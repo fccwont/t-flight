@@ -1,0 +1,11 @@
+Model Information:
+* title:	Bombardier Learjet 35A
+* source:	https://sketchfab.com/3d-models/bombardier-learjet-35a-c0af95a623734d7aba3ca13ce508975f
+* author:	mudkipz321 (https://sketchfab.com/mudkipz321)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Commercial use is allowed.
+
+If you use this 3D model in your project be sure to copy paste this credit wherever you share it:
+This work is based on "Bombardier Learjet 35A" (https://sketchfab.com/3d-models/bombardier-learjet-35a-c0af95a623734d7aba3ca13ce508975f) by mudkipz321 (https://sketchfab.com/mudkipz321) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)

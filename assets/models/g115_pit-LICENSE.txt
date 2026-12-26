@@ -1,0 +1,7 @@
+assets/models/g115_pit.glb
+Grob G 115E Tutor cabin, instrument panel, seats and sticks, a modified version of the FlightGear "Grob-G115" (FGAddon,
+https://sourceforge.net/p/flightgear/fgaddon/HEAD/tree/trunk/Aircraft/Grob-G115/),
+(c) 2008-2024 Emmanuel Baranger (helijah), Jon Stockill and the FlightGear contributors.
+Licence: GNU General Public License v2 or later, https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
+Changes (December 2026, tools/gltf/pack_g115.mjs = the complete modification script): paint redrawn with the registration
+G-BYVZ, new propeller blades, GPS screen contents left out, converted to glTF. Not an official Grob product.
