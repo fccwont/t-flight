@@ -1,0 +1,4 @@
+assets/models/f16_parts.glb
+F-16 side consoles, throttle, side stick and ejection seat from the FlightGear F-16, https://github.com/NikolaiVChr/f16
+(Models/Cockpit), (c) its contributors (see the repository history). Licence: GNU General Public License v2.0,
+https://www.gnu.org/licenses/old-licenses/gpl-2.0.html . Converted by tools/gltf/ac2glb.mjs + pack_f16parts.mjs.

@@ -1,0 +1,13 @@
+Extra 300L: ea300.glb, ea300_pit.glb and the pictures and reduced models made from them
+(assets/ui/cards, load, show, fly: ea300.*)
+
+Source: EXTRA-EA300 2.2 alpha for FlightGear, (c) 2017-2019 Patrizio Melis
+https://github.com/cobe571/EXTRA-EA300
+Licence: GNU General Public License version 2 (LICENSE file and file headers of the source; its README names version 3 or later).
+https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
+
+Changed for T-Flight (2026-12): converted to glTF. Exterior: paint drawn new after photographs of D-EXXT, a real Extra 300L;
+propeller colours; main legs split left / right; lighter tail spring; sight frame added. Cabin: tube frame, side walls, stick and
+supports kept; instrument panels, seats, belts, pedals, levers and placards built new after the figures of the Extra 300L
+Pilot's Operating Handbook and Illustrated Parts Catalogue; daylight baked into the vertices.
+The changed files are under the same licence; the scripts that made them are tools/gltf/pack_ea300.mjs, pack_ea300art.mjs and pack_ea300pit.mjs.

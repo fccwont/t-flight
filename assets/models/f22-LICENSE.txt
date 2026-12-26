@@ -1,0 +1,11 @@
+Model Information:
+* title:	F22 Raptor FREE
+* source:	https://sketchfab.com/3d-models/f22-raptor-free-2a64abf0866a405c865466c7642ca689
+* author:	NLM (https://sketchfab.com/NLM-Group)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Commercial use is allowed.
+
+If you use this 3D model in your project be sure to copy paste this credit wherever you share it:
+This work is based on "F22 Raptor FREE" (https://sketchfab.com/3d-models/f22-raptor-free-2a64abf0866a405c865466c7642ca689) by NLM (https://sketchfab.com/NLM-Group) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
