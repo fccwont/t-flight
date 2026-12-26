@@ -1,0 +1,7 @@
+assets/models/c17_pit.glb
+C-17A Globemaster III flight deck (deck shell, main instrument panel, glareshield AFCS panel, instruments, centre
+pedestal / throttle quadrant) from the FlightGear C-17 aircraft (https://github.com/FGMEMBERS/C-17, Models/Panels/...),
+(c) the FlightGear C-17 contributors (IAHM-COL et al., see the repository history).
+Licence: GNU General Public License v3 (GPL-3.0), https://www.gnu.org/licenses/gpl-3.0.html
+Converted (geometry, textures, FlightGear animation records) by tools/gltf/ac2glb.mjs via tools/gltf/pack_c17pit.mjs.
+The source of this conversion is the repository above.

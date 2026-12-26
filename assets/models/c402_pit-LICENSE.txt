@@ -1,0 +1,12 @@
+assets/models/c402_pit.glb: cockpit, cabin and instruments of our Cessna 402C, made from two FlightGear aircraft.
+1. Cessna 310 ("c310-family", https://github.com/TheFGFSEagle/c310-family): cabin lining, seats, glareshield, instrument panel, engine and
+   flight instruments, switches, yokes, pedals, pedestal. Authors: magnetic-eagle (TheFGFSEagle), ysopflying, chad3006 and contributors.
+   Licence: GNU General Public License, version 3, https://www.gnu.org/licenses/gpl-3.0.html
+2. Cessna 421 Golden Eagle (FGAddon, https://sourceforge.net/p/flightgear/fgaddon/HEAD/tree/trunk/Aircraft/Cessna-421-Golden-Eagle/):
+   attitude indicator, HSI, KX 165 / KNS 80 / KT 76A radios, radar altimeter, compass. (c) 2011 Emmanuel Baranger (helijah) and contributors.
+   Licence: GNU General Public License, version 2 or (at your option) any later version.
+The combined file is distributed under the GNU General Public License, version 3.
+Changed for T-Flight in December 2026 (tools/gltf/pack_c402pit.mjs = the complete modification script): lining bent onto the 402C fuselage and
+continued over five window bays, new rear wall and door trims, seats repeated, wider panel with another layout, dial faces redrawn for the
+402C's ranges, new switch panel lettering, daylight baked into the vertices, converted to glTF.
+Not an official Cessna / Textron product; not for real flight.

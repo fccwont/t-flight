@@ -1,0 +1,8 @@
+assets/models/c402.glb
+Cessna 402C exterior, a modified version of the FlightGear "Cessna-421-Golden-Eagle" (FGAddon,
+https://sourceforge.net/p/flightgear/fgaddon/HEAD/tree/trunk/Aircraft/Cessna-421-Golden-Eagle/),
+(c) 2011 Emmanuel Baranger (helijah) and the FlightGear contributors.
+Licence: GNU General Public License v2 or later, https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
+Changes (December 2026, tools/gltf/pack_c402.mjs = the complete modification script): 402C windows, wing without tip
+tanks and with longer outer panels, shorter nacelles, longer nose bay, new paint scheme, converted to glTF.
+Not an official Cessna / Textron product; fictional registration.

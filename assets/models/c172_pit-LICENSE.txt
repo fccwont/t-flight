@@ -1,0 +1,6 @@
+assets/models/c172_pit.glb
+Cessna 172P cabin, instrument panel and airframe from the FlightGear c172p aircraft
+(https://github.com/c172p-team/c172p, Models/c172-common.ac, Models/c172p.xml, Models/Interior/...),
+(c) the c172p team (see their Thanks file / git history) and the FlightGear contributors.
+Licence: GNU General Public License v2 or later (GPL-2.0-or-later), https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
+Converted (geometry, textures, FlightGear animation records) by tools/gltf/ac2glb.mjs via tools/gltf/pack_c172pit.mjs.

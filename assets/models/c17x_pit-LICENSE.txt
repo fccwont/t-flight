@@ -1,0 +1,21 @@
+c17x_pit.bin, c17x_tex.bin - Boeing C-17A Globemaster III flight deck
+
+Source:   C-17 for Microsoft Flight Simulator (interior model C17INT, its textures and animations) by Delta Simulations
+          https://github.com/Delta-Simulations/MSFS-C-17
+Licence:  "Original 3D assets are licensed under CC BY-NC 4.0"
+          Creative Commons Attribution-NonCommercial 4.0 International
+          https://creativecommons.org/licenses/by-nc/4.0/
+          The files here are an adaptation and stay under the same licence: no commercial use.
+
+Changes made for this simulator (December 2026, tools/gltf/pack_c17x.mjs, pack_c17x_atlas.py, pack_c17x_own.py):
+- meshes simplified (to about 0.41 million triangles), quantised, merged per material; daylight worked out per vertex
+- textures: largest mip levels removed, block compression kept, unused maps left out; lettering put into one new sheet
+- left out: cargo hold, collision / click helper meshes, windshield glass, loose items; walls added where the source is open
+- seat covers recoloured, plain colours moved into a small palette
+- screw heads and compass tape are our own drawings, not the sheets of the source package
+- the source animations are stored as keys per part and driven by this simulator's own code
+- displays, head-up display, systems, lighting levels and click behaviour are this simulator's own, not Delta Simulations'
+
+No warranty is given by the authors. Delta Simulations does not endorse this simulator and is not connected with it.
+Only the interior model and textures from the source project's own texture folder were used; nothing that the add-on
+borrows from Microsoft Flight Simulator itself is included.
