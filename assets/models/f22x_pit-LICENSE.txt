@@ -1,0 +1,10 @@
+assets/models/f22x_pit.glb, assets/models/f22x_tex.bin, assets/models/f22x_pilot.glb
+
+Cockpit and pilot of the "Grinnelli Designs F-22A Raptor", a mod for DCS World.
+Copyright (C) 2024 Joseph Grinnelli.  Source: https://github.com/grinnellidesigns/f-22a (release v2.1.0)
+Licence: GNU General Public License, version 3 or (at your option) any later version: https://www.gnu.org/licenses/gpl-3.0.html
+There is no warranty, to the extent permitted by law.
+
+Changes made for T-Flight (December 2026): converted from EDM / DDS by tools/gltf/edm.mjs, pack_f22x.mjs and pack_f22pilot.mjs, very
+small triangles merged, toy figure, photo and knee boards left out, daylight worked out per vertex, displays, HUD and
+switch functions replaced by the simulator's own. The files above, in this form, are under the same licence.
