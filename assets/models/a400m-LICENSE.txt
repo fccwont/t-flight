@@ -1,0 +1,8 @@
+Model Information:
+* title:	Airbus A400M Atlas — ZM403
+* source:	https://sketchfab.com/3d-models/airbus-a400m-atlas-zm403-31265c33e48146c28124fdd11e34a674
+* author:	mgg8 (https://sketchfab.com/mgg8)
+
+Model License:
+* license type:	CC0-1.0 (http://creativecommons.org/publicdomain/zero/1.0/)
+* requirements:	Credit is not mandatory. Commercial use is allowed.

@@ -1,0 +1,8 @@
+assets/models/an225fg.glb
+Antonov An-225 Mriya exterior from the FlightGear "AN-225-Mrija" (https://github.com/HerbyW/AN-225-Mrija,
+Models/AN225-48.ac, Models/AN-225-Mrija.xml, Models/Interior/an-225interior-48b.ac, livery "AN-225-Mrija"
+Models/AN225-tx-001.png), (c) Herbert Wagner (HerbyW) 2014-2016, firefly (3D model improvements), eagle (liveries),
+Lee Elliott (original model).
+Licence: GNU General Public License v2 or later (GPL-2.0), https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
+Converted (geometry, textures, FlightGear animation records) by tools/gltf/ac2glb.mjs via tools/gltf/pack_an225fg.mjs;
+flight deck (assets/models/an225_pit.glb), payloads, stairs, effects and light models are not included.

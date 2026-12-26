@@ -1,0 +1,13 @@
+An-225 main instrument panel: assets/models/an225_pit.glb
+
+Source: FlightGear "AN-225-Mrija" (https://github.com/HerbyW/AN-225-Mrija), Models/Interior/Panel (panel-225-m.ac,
+panel.xml and the instrument sub-models in Instruments/). Authors: Herbert Wagner "HerbyW" (instrumentation,
+animation), firefly (Blender interior / panel design), Lee Elliott (original 3D model / FDM); liveries by eagle.
+
+License: GNU General Public License v2 or later (GPL-2.0-or-later), like the FlightGear aircraft it comes from.
+https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
+
+Converted from AC3D + FlightGear model XML by tools/gltf/ac2glb.mjs (geometry, textures, animation definitions;
+textures packed into atlases; SGI .rgb textures converted to PNG by tools/gltf/sgi2png.mjs). Only the main panel,
+lower centre panel and their instruments are included. The converted data remains under the GPL; the original
+sources are available at the URL above.
