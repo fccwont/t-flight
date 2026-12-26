@@ -1,0 +1,8 @@
+b350_pit.glb: flight deck, cabin and instruments of the FlightGear aircraft "KingAir-350" (repository of C-FWES).
+Authors: SM (Sharath Mahadevan), D-ECHO, Lesbof, Bomber, it0uchpods (Joshua Davidson), GabrielYV, IAHM-COL, JWocky (2015-2017), C-FWES (2021 and later).
+Pilots' seats and inner side of the cabin door: Emmanuel Baranger (helijah.free.fr), FlightGear aircraft "Beechcraft-King-Air", GNU General Public License version 2.
+Walls and roof of the flight deck: made from the skin of assets/models/b350.glb (same author and licence). Wood veneer: Poly Haven (CC0).
+Licence: GNU General Public License, version 2 or (at your option) any later version as stated in the README; the repository carries the GPL version 3 text.
+Changed for T-Flight in December 2026 (tools/gltf/pack_b350pit.mjs, the complete modification script): fitted into another exterior model, cabin windows and seats moved,
+rotation axes repaired, switches made to turn, further needles and lamps, new colours for seats, carpet and wood, daylight baked into the vertices, converted to glTF.
+Full licence text: https://www.gnu.org/licenses/gpl-3.0.html

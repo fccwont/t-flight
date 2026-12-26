@@ -1,0 +1,7 @@
+assets/models/b350.glb
+Beechcraft King Air 350 exterior, a modified version of the FlightGear "Beechcraft-King-Air"
+(c) Emmanuel Baranger (helijah.free.fr) and the FlightGear contributors.
+Licence: GNU General Public License v2, https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
+Changes (December 2026, tools/gltf/pack_b350.mjs = the complete modification script): dimensions corrected to the type
+data, feathering propeller blades, repaired gear and gauge animations, converted to glTF.
+Not an official Beechcraft / Textron product.

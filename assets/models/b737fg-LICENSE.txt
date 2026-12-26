@@ -1,0 +1,7 @@
+assets/models/b737fg.glb
+Boeing 737-800 exterior from the FlightGear 737-800YV (https://github.com/YV3399/737-800YV, Models/737-800.xml +
+737-800.ac, LWing / RWing / NoseGear / HorzStab / VertStab / winglet2), (c) the FlightGear 737-800YV / 737 authors
+(YV3399 et al.). Licence: GNU General Public License v2 (GPL-2.0), https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
+Converted (geometry, textures, FlightGear animation records) by tools/gltf/ac2glb.mjs via tools/gltf/pack_b737fg.mjs;
+flight deck (b737_pit.glb), cabin, ground services, effects and light models are not included here.
+Airline liveries: assets/liveries/ (CREDITS.txt).

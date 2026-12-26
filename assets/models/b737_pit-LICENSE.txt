@@ -1,0 +1,16 @@
+Boeing 737-800 flight deck: assets/models/b737_pit.glb (the default 737 cockpit; the old Sketchfab deck stays on
+flight.html?aircraft=b737&pit=hakai)
+
+Source: FlightGear "737-800YV" (https://github.com/YV3399/737-800YV), Models/ only: cockpit.xml with its sub-models
+(flightdesk, Overhead / OH-panel, pedestal, yoke, seats, pedals, Instruments/: autopilot panel, EFIS control panels,
+CDUs, standby instruments, clocks, warnings) and the cockpit windows / nose of the fuselage from 737-800.ac.
+Authors: YV3399 and the 737-800YV contributors, building on the FlightGear Boeing 737-300 / 737-800 models by the
+FlightGear 737 authors.
+
+License: GNU General Public License v2 or later (GPL-2.0-or-later), like the FlightGear aircraft it comes from.
+https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
+
+Converted from AC3D + FlightGear model XML by tools/gltf/ac2glb.mjs (node tools/gltf/pack_b737pit.mjs: geometry,
+textures, animation definitions; textures packed into atlases; SGI .rgb textures converted to PNG by
+tools/gltf/sgi2png.mjs). The converted data remains under the GPL; the original sources are available at the URL
+above.
