@@ -1,0 +1,8 @@
+assets/models/a320.glb
+Airbus A320-200 (CFM56-5B) exterior from the FlightGear A320-family (https://github.com/legoboyvdlp/A320-family,
+Models/A320-200-CFM.xml, Models/Fuselage/fuselage.xml + res/A320-216.ac, Models/Fuselage/a320.cfm.xml + res/CFM56.ac,
+livery "Swiss (HB-JLS)" Models/Liveries/CFM/4k/SWR-fuselage.png + 2k/SWR-engine.png),
+(c) the FlightGear A320-family authors (Josh Davidson / Octal450, Jonathan Redpath, legoboyvdlp et al.).
+Licence: GNU General Public License v2 (GPL-2.0), https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
+Converted (geometry, textures, FlightGear animation records) by tools/gltf/ac2glb.mjs via tools/gltf/pack_a320.mjs;
+flight deck (a320_pit.glb), ground services, effects and light models are not included here.

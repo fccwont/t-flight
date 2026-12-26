@@ -1,0 +1,19 @@
+a380x_pit.bin, a380x_tex.bin - Airbus A380 flight deck
+
+Source:   A380X cockpit (A380_COCKPIT_LOD00, original 3D model and textures) by FlyByWire Simulations
+          https://flybywiresim.com
+          https://github.com/flybywiresim/aircraft-large-files (fbw-a380x)
+Licence:  Creative Commons Attribution-NonCommercial 4.0 International (CC BY-NC 4.0)
+          https://creativecommons.org/licenses/by-nc/4.0/
+          https://flybywiresim.com/licenses/
+          The files here are an adaptation and stay under the same licence: no commercial use.
+
+Changes made for this simulator (2026-12-25, tools/gltf/pack_a380x.mjs):
+- meshes simplified (2.87 million to about 0.60 million triangles), quantised, merged per material
+- textures: largest mip levels removed, block compression kept, unused maps left out
+- left out: main deck, collision / click helper meshes, rain and ice layers, windshield glass, lowered window shades, loose items
+- the source animations are stored as keys per part and driven by this simulator's own code
+- screens, systems, lighting levels and click behaviour are this simulator's own, not FlyByWire's
+
+No warranty is given by the authors. FlyByWire Simulations does not endorse this simulator and is not connected with it.
+Nothing was taken from the A32NX project or from Microsoft / Asobo Studio.

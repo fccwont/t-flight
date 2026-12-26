@@ -1,0 +1,8 @@
+assets/models/a380.glb
+Airbus A380-800 exterior from the FlightGear "Advanced A380 for FlightGear" A380-omega
+(https://github.com/LincolnWorks-FlightGear/A380-omega, Models/a380.ac, Models/A380.xml, Models/trent900.ac/.xml,
+livery "Singapore Airlines" 9V-SKA Models/Liveries/9V-5KA.png), (c) the A380-omega authors (Narendran Muraleedharan
+"omega95", Tapaninen, Toryx, Hamilton, Dalvi, Cunningham, Ampere).
+Licence: GNU General Public License v2 (GPL-2.0), https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
+Converted (geometry, textures, FlightGear animation records) by tools/gltf/ac2glb.mjs via tools/gltf/pack_a380.mjs;
+flight deck, pushback tug, effects and light models are not included.

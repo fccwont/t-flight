@@ -1,0 +1,12 @@
+assets/models/a380_pit.glb
+Airbus A380-800 flight deck from the FlightGear "A380-omega" (https://github.com/LincolnWorks-FlightGear/A380-omega,
+Models/FlightDeck/flightdeck.xml with fcu / glare / hud / inner / misc / ohp / panel / pedals / pedestal / brk:
+flight deck shell, glareshield with FCU + EFIS control panels, main / centre panels, overhead, pedestal with KCCUs,
+ECAM control panel, engine masters and thrust levers, sidesticks, rudder pedals, seats, brake / accumulator gauge),
+(c) Narendran Muraleedharan (omega95), Tapaninen, Toryx and the A380-omega contributors.
+Licence: GNU General Public License v2 (GPL-2.0), https://www.gnu.org/licenses/old-licenses/gpl-2.0.html - the
+A380-omega was relicensed to GPL-2.0 on 2015-05-31 (A380-omega License/README); some flight-deck XML headers still
+carry the earlier Creative Commons BY-NC 3.0 notice (Tapaninen, Muraleedharan 2014).
+Converted (geometry, textures, FlightGear animation / pick records) by tools/gltf/ac2glb.mjs via
+tools/gltf/pack_a380pit.mjs; the Nasal canvas displays, the 3D PFD instrument and sounds are not included (the
+displays are drawn live by sim/aircraft/a380/a380Displays.js).

@@ -1,0 +1,10 @@
+assets/models/a320_pit.glb
+Airbus A320 flight deck from the FlightGear A320-family (https://github.com/legoboyvdlp/A320-family,
+Models/FlightDeck/a320.flightdeck.xml + res/fd_complete.ac and textures, Models/Instruments screen faces: flight deck
+shell, glareshield with FCU and EFIS control panels, main instrument panel, pedestal (MCDUs, thrust levers, engine
+masters, radios), overhead panel, sidesticks, seats), (c) Josh Davidson (Octal450), Jonathan Redpath and the
+FlightGear A320-family contributors.
+Licence: GNU General Public License v2 (GPL-2.0), https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
+Converted (geometry, textures, FlightGear animation / pick records) by tools/gltf/ac2glb.mjs via
+tools/gltf/pack_a320pit.mjs; the Nasal canvas displays and sounds are not included (the displays are drawn live by
+sim/aircraft/a320/a320Displays.js).
