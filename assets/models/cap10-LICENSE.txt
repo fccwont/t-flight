@@ -1,0 +1,11 @@
+assets/models/cap10.glb
+Mudry / Apex CAP 10 C exterior, a modified version of the FlightGear "Cap10C" (FGAddon,
+https://sourceforge.net/p/flightgear/fgaddon/HEAD/tree/trunk/Aircraft/Cap10C/),
+(c) 2011-2012 Flavien Blanc, Clement de l'Hamaide, Christian Thiriot (PATTEN), the PAF team and the FlightGear contributors.
+Audio panel GMA 340 by Torsten Dreyer. Directional gyro from the FlightGear Diamond DA40 (Bea Wolf), turn-and-bank gauge from the
+FlightGear dhc6 (M. Kraus, Jonathan Schellhase).
+Licence: GNU General Public License v2 or later, https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
+Changes (December 2026, tools/gltf/pack_cap10.mjs = the complete modification script): sliding canopy separated, windscreen hoop
+and the arch behind it resampled, cover between the seats rebuilt, seat shells and panel sheet meshed finer, back cushions, harnesses,
+canopy edge frames and label plates added, carpet repainted, circuit breakers separated, display contents left out, cabin daylight
+baked, converted to glTF. Not an official Apex / Mudry product.

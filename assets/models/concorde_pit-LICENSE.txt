@@ -1,0 +1,12 @@
+Concorde flight deck: assets/models/concorde_pit.glb, concorde_panels.json, concorde_panels.webp
+
+Source: FlightGear Concorde (FGAddons lineage, retextured and debugged by BAWV12, https://github.com/BAWV12/Concorde;
+3D instruments based on https://github.com/godarklight/concorde). Original authors: Christian Le Moigne and the
+FlightGear Concorde contributors (J.P. Lemaire cockpit night lighting, et al.).
+
+License: GNU General Public License v2 or later (GPL-2.0-or-later), like the FlightGear aircraft it comes from.
+https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
+
+Converted from AC3D + FlightGear model / panel XML by tools/gltf/ac2glb.mjs and tools/gltf/fgpanels.mjs
+(geometry, textures, animation and panel definitions; textures packed into atlases). The converted data
+remains under the GPL; the original sources are available at the URLs above.
