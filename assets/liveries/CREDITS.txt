@@ -1,0 +1,49 @@
+assets/liveries/ - real airline liveries for the FlightGear-based airliner exteriors
+Packed (resized to the glb skin size, JPEG) by tools/gltf/pack_liveries.mjs; applied by sim/aircraft/liveries.js.
+All textures are FlightGear community repaints distributed with their aircraft under the
+GNU General Public License v2 (GPL-2.0), https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
+Airline names / logos are trademarks of their owners; shown here only as the liveries of the depicted aircraft.
+Where the livery file names no painter, the author given is the repository contributor who added it (git history).
+
+b737/  (FlightGear Boeing 737-800YV, https://github.com/YV3399/737-800YV, Models/Liveries-800, GPL-2.0)
+  thy/        Turkish Airlines TC-JFO        THY.png    - IskenderWang, based on the original by Laurent Basset;
+                                                          updates Brandon Amaro, GabrielVenezuela, omega13a
+  thy-bvb/    Turkish Airlines "Borussia Dortmund" TC-JHU  TC-JHU.png - added by Suleman Siddiqui
+  ajet/       AJet / AnadoluJet TC-JFP       AJA.png    - added by Suleman Siddiqui (AnadoluJet colours; AJet
+                                                          brand since 2024 - no free AJet-titled 737 repaint found)
+  pgt/        Pegasus Airlines TC-AAE        PGT.png    - added by omega13a
+  sxs/        SunExpress TC-SNY              SXS.png    - added by omega13a
+  cai/        Corendon Airlines TC-TJM       CAI.png    - added by omega13a
+  cai-detur/  Corendon Airlines "Detur" TC-TJJ  TC-TJJ.png - added by omega13a
+
+a320/  (FlightGear A320-family liveries, https://github.com/legoboyvdlp/A320-family-liveries, GPL-2.0)
+  thy/  Turkish Airlines TC-JUF   Liveries/IAE/4k/THY-fuselage.png - legoboyvdlp, update semir;
+        engine: A320-family Liveries/CFM/2k/CFM56-white.png (FlightGear A320-family authors)
+  pgt/  Pegasus TC-DCE            Liveries/CFM/4k/PGT-fuselage.png + 2k/PGT-engine.png - Jonathan Redpath, update semir
+
+b779/  (FlightGear Boeing 777 by Franck VMD, https://github.com/franck-vmd/Boeing-777-Flightgear, GPL-2.0)
+  thy/  Turkish Airlines (777-300ER "17 AIR Turkish" repaint, Models/Liveries-300ER/AFR1/3/4/5Turkish.png +
+        AFR8storme.png, same UV layout as the 777-9) - Franck VMD; AFR1rac = the 777-X9's own AFR1rac.png with
+        the Air France titles painted out (derivative, GPL-2.0)
+
+b77f/  (FlightGear Boeing 777-200F by Franck VMD, https://github.com/franck-vmd/Boeing-777-Flightgear,
+        777-VMD/Models/Liveries-F, GPL-2.0) - repaints by Franck VMD and the FlightGear 777 contributors
+  default/  Turkish Cargo TC-LJL       "11 AIR Turkish": AFR1/3/4/5Turkish.png + AFR8storme.png (also the skin
+                                       baked into assets/models/b77f.glb)
+  fedex/    FedEx Express              AFR1/3FEDEX.png, AFR4blanc.png, AFR5panda.png, AFR8panda.png
+  dhl/      DHL / AeroLogic            AFR1/3/4/5DHL.png, AFR8LAT.png
+  uae/      Emirates SkyCargo          AFR1/3/4/5/8emirates.png
+  boeing/   Boeing "Worldliner" N6066Z AFR1/3/4/5/8BOE.png
+
+More airlines (2026-12, packed by tools/gltf/pack_liveries2.mjs; only airlines that fly / flew the type, for the 777-9
+airlines that have ordered it). The painters are the FlightGear contributors of these repositories, all GPL-2.0:
+  a320/  legoboyvdlp/A320-family-liveries; Austrian, Qatar, Air New Zealand: Pilot2938/Pilot2938-FG-liveries
+  b737/  YV3399/737-800YV (Models/Liveries-800)
+  b779/  franck-vmd/Boeing-777-Flightgear (777-300ER / 777-X9 repaints, same UV layout)
+  a380/  LincolnWorks-FlightGear/A380-omega
+  b744/  LincolnWorks-FlightGear/747-400; Lufthansa 2018 and UPS: naviat-dev/FG-Liveries
+concorde/  afr, sia (left side Singapore Airlines, right side British Airways: G-BOAD, 1977-80): derivative works made by
+  tools/gltf/paint_extra.py from the Concorde glb's own skin and pieces of the A380-omega repaints (GPL-2.0)
+  pa18/  g-blln, cs-aqn, hb-oyb, d-elqy, usarmy: FlightGear Piper-PA-18 (FGAddon) repaints by Brett Harrison, GPL-2.0-or-later
+  b350/  airinuit (C-GRJZ), wheelsup (N848UP): FlightGear Beechcraft King Air (Emmanuel Baranger), paints by Gary Brown (N-SCOT), GPL-2.0-or-later;
+  edited: engine lettering removed, wing shading softened
