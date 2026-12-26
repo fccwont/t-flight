@@ -1,0 +1,8 @@
+assets/models/b77f.glb
+Boeing 777F (777-200F freighter) exterior from the FlightGear Boeing 777 family by Franck VMD
+(https://github.com/franck-vmd/Boeing-777-Flightgear, 777-VMD/Models/Liveries-F/777-200F.ac, Models/777-200F-v2.xml,
+livery "11 AIR Turkish" = Turkish Cargo TC-LJL: Liveries-F/AFR1/3/4/5Turkish.png, AFR8storme.png),
+(c) Franck VMD and the FlightGear 777 contributors.
+Licence: GNU General Public License v2 (GPL-2.0), https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
+Converted (geometry, textures, FlightGear animation records) by tools/gltf/ac2glb.mjs via tools/gltf/pack_b77f.mjs;
+cabin / cargo-hold interior, crew, ground equipment and the flight deck are not included.

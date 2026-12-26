@@ -1,0 +1,7 @@
+assets/models/b744.glb
+Boeing 747-400 exterior from the FlightGear Boeing 747-400 (https://github.com/Gijsrooy/747-400, Models/747-400.ac,
+Models/747-400.xml, Models/GE_CF6-80C2B1F.ac/.xml, livery "KLM Royal Dutch Airlines" Models/Liveries/KLM.png),
+(c) the FlightGear 747-400 authors (Gijs de Rooy et al.).
+Licence: GNU General Public License v2 (GPL-2.0), https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
+Converted (geometry, textures, FlightGear animation records) by tools/gltf/ac2glb.mjs via tools/gltf/pack_b744.mjs;
+flight deck, pushback tug, effects and light models are not included.

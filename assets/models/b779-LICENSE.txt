@@ -1,0 +1,7 @@
+assets/models/b779.glb
+Boeing 777-9 (777X) exterior from the FlightGear Boeing 777 family by Franck VMD
+(https://github.com/franck-vmd/Boeing-777-Flightgear, 777-VMD/Models/Liveries-X9/777-X9.ac, Models/777-X9-v2.xml,
+livery "BOEING BLEU" textures), (c) Franck VMD and the FlightGear 777 contributors.
+Licence: GNU General Public License v2 (GPL-2.0), https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
+Converted (geometry, textures, FlightGear animation records) by tools/gltf/ac2glb.mjs via tools/gltf/pack_b779.mjs;
+cabin interior, crew, ground equipment and the flight deck are not included.

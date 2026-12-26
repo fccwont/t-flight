@@ -1,0 +1,9 @@
+assets/models/b779_pit.glb
+Boeing 777-9 (777X) flight deck from the FlightGear Boeing 777 family by Franck VMD
+(https://github.com/franck-vmd/Boeing-777-Flightgear, 777-VMD/Models/CockpitX/flightdeck-X9.xml with its CockpitX /
+InstrumentsX parts: flight deck shell, glareshield + MCP, overhead, pedestal, CDUs, radios, display units, standby
+instruments, HUDs, yokes, seats), (c) Franck VMD and the FlightGear 777 contributors.
+Licence: GNU General Public License v2 (GPL-2.0), https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
+Converted (geometry, textures, FlightGear animation / pick records) by tools/gltf/ac2glb.mjs via
+tools/gltf/pack_b779pit.mjs; the EFB tablets, Nasal canvas displays and sounds are not included (the displays are
+drawn live by sim/aircraft/b779/b779Displays.js).

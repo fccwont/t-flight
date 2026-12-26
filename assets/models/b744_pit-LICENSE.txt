@@ -1,0 +1,9 @@
+assets/models/b744_pit.glb
+Boeing 747-400 flight deck from the FlightGear Boeing 747-400 (https://github.com/Gijsrooy/747-400,
+Models/Cockpit/cockpit.xml with overhead.xml and Models/Cockpit/Instruments: flight deck shell, glareshield + MCP,
+main / centre panels, overhead, control stand with the four thrust levers, CDUs, radios, standby instruments,
+yokes, seats), (c) Gijs de Rooy and the FlightGear 747-400 contributors.
+Licence: GNU General Public License v2 (GPL-2.0), https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
+Converted (geometry, textures, FlightGear animation / pick records) by tools/gltf/ac2glb.mjs via
+tools/gltf/pack_b744pit.mjs; the Nasal canvas displays and sounds are not included (the displays are drawn live by
+sim/aircraft/b744/b744Displays.js).
