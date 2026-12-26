@@ -1,0 +1,6 @@
+assets/models/sr22_pit.glb
+Cirrus SR22 cockpit and cabin, a modified version of the FlightGear "SR22T" by Benedikt Wolf (D-ECHO) and contributors
+(https://github.com/bartacruz/SR22T); side yokes from the FlightGear "Cirrus-SR22" (FGAddon) by Emmanuel Baranger (helijah).
+Changes (December 2026, tools/gltf/pack_sr22.mjs = the complete modification script): fitted into the exterior model, trim colours repainted, daylight baked per vertex, display contents redrawn, converted to glTF.
+Licence: GNU General Public License v2 or later, https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
+Not an official Cirrus product.

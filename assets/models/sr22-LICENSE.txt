@@ -1,0 +1,7 @@
+assets/models/sr22.glb
+Cirrus SR22 exterior, a modified version of the FlightGear "Cirrus-SR22" (FGAddon,
+https://sourceforge.net/p/flightgear/fgaddon/HEAD/tree/trunk/Aircraft/Cirrus-SR22/),
+(c) 2013-2024 Emmanuel Baranger (helijah) and the FlightGear contributors.
+Changes (December 2026, tools/gltf/pack_sr22.mjs = the complete modification script): wing span corrected to 11.68 m, converted to glTF.
+Licence: GNU General Public License v2 or later, https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
+Not an official Cirrus product.

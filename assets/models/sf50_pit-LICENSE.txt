@@ -1,0 +1,10 @@
+assets/models/sf50_pit.glb - Cirrus Vision SF50 cabin
+Dash, pedestal, levers, switches, pedals, armrest, seats and standby display: a modified version of the FlightGear "SR22T" by
+Benedikt Wolf (D-ECHO) and contributors (https://github.com/bartacruz/SR22T), GNU General Public License version 2.
+Side yokes: FlightGear "Cirrus-SR22" (FGAddon) by Emmanuel Baranger (helijah), GNU General Public License version 2 or later.
+Lining, display and touch controller housings, gear handle: own model for T-Flight.
+Changes (December 2026, tools/gltf/pack_sf50pit.mjs = the complete modification script): fitted into our SF50 exterior, labels
+rewritten for a jet, seats copied, piston controls removed, daylight baked per vertex, converted to glTF.
+Because it contains those parts, the file as a whole is under the GNU GPL version 2:
+https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
+Not an official Cirrus product.

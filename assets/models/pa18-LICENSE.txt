@@ -1,0 +1,14 @@
+assets/models/pa18.glb and assets/liveries/pa18/*/pa18paint.jpg
+Piper PA-18-150 Super Cub exterior, a modified version of the FlightGear "J3Cub" (its variant PA-18; FGAddon,
+https://sourceforge.net/p/flightgear/fgaddon/HEAD/tree/trunk/Aircraft/J3Cub/),
+(c) David Megginson, Jim Wilson, Don Lavelle, Erik Hofman, Anders Gidenstam, Gilberto Agostinho, Wayne Bragg, with thanks to
+the c172p team.
+The paint schemes G-BLLN, CS-AQN, HB-OYB, D-ELQY and U.S. Army 15445 were carried over from the FlightGear "Piper-PA-18"
+(https://sourceforge.net/p/flightgear/fgaddon/HEAD/tree/trunk/Aircraft/Piper-PA-18/), (c) 2010-2024 Emmanuel Baranger (helijah),
+Brett Harrison (paints), GPL version 2 or later.
+Licence: GNU General Public License version 3, https://www.gnu.org/licenses/gpl-3.0.html (the source's README says "GPL", the text it ships
+as copying.txt is version 3; its Models/Liveries carries version 2).
+Changes (December 2026, tools/gltf/pack_pa18*.mjs = the complete modification script): variants, floats, skis, tie-downs and damaged parts
+left out; the used parts of the 4096 px texture laid out again on a 4096 x 2048 sheet, cowling unwrapped anew; the paints above drawn onto this
+sheet; tail springs and aerials with fewer triangles; suspension, steering and door motions rewritten; converted to glTF.
+Not an official Piper product.

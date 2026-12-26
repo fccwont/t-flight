@@ -1,0 +1,13 @@
+assets/models/pa18_pit.glb
+Piper PA-18-150 Super Cub cabin, instrument panel, instruments, seats and sticks, a modified version of the FlightGear
+"J3Cub" (its variant PA-18; FGAddon,
+https://sourceforge.net/p/flightgear/fgaddon/HEAD/tree/trunk/Aircraft/J3Cub/),
+(c) David Megginson, Jim Wilson, Don Lavelle, Erik Hofman, Anders Gidenstam, Gilberto Agostinho, Wayne Bragg, with thanks to
+the c172p team.
+Attitude indicator: Models/Interior/ai of the same project's FGAddon archive. Compass: the source's J-3 compass.
+Licence: GNU General Public License version 3, https://www.gnu.org/licenses/gpl-3.0.html (the source's README says "GPL", the text it ships
+as copying.txt is version 3; its Models/Liveries carries version 2).
+Changes (December 2026, tools/gltf/pack_pa18*.mjs = the complete modification script): variants, glass-panel version and duplicate gauges left
+out; gauge faces, panel lettering and placards redrawn for a PA-18-150; compass moved to the glareshield; gap under the windscreen closed;
+textures laid out again and their painted light removed, seats and floor recoloured; flap lever direction as on the aircraft; panel sheet meshed
+finer; cabin daylight baked per vertex; converted to glTF. Not an official Piper product.

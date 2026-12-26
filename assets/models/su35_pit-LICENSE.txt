@@ -1,0 +1,3 @@
+Su-35S cockpit: tub, side consoles, seat, stick and throttles from the FlightGear Su-27SK by Yanes Bechir, the FGUK team, Sidi Liang and contributors; instrument panel modelled for T-Flight after photographs
+GPL-2.0, https://github.com/yanes19/SU-27SK
+Converted and changed for T-Flight (tools/gltf/ac2glb.mjs, tools/gltf/pack_jetpit.mjs, tools/gltf/jets/su35.mjs).

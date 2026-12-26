@@ -1,0 +1,26 @@
+assets/models/static/gse.bin + gse.webp
+Airport ground vehicles and equipment, converted from FlightGear models (AC3D). All sources are published under the
+GNU General Public License; this file as a whole is therefore distributed under the GNU GPL, version 3
+(https://www.gnu.org/licenses/gpl-3.0.html). The converted data and the tools that made it may be copied, changed and
+passed on under the same terms.
+
+Model                                   Source (FlightGear)                          Authors
+catering truck, fuel truck, stairs,     FGAddon Aircraft/777, Models/Ground/         Syd Adams, Justin Smithies and the other
+baggage dolly, container, ground power  Services                                     authors listed in Aircraft/777/AUTHORS (GPL)
+belt loader, container loader           FGAddon Aircraft/707                         (c) 2013 M. Kraus, Lake of Constance Hangar
+                                                                                     (GPL version 3 or later)
+passenger bus, de-icing truck,          737-800YV, github.com/YV3399/737-800YV       YV3399 and the 737-800YV authors (GPL v2)
+Kalmar pushback tug
+towbarless tug (Goldhofer), baggage     fgdata, Airport/Pushback                     FlightGear authors; truck models and artwork
+tractor                                                                              courtesy of the XPGoodWay team (GPL)
+baggage cart                            FGAddon Aircraft/737-300                     FlightGear 737-300 authors (GPL)
+follow-me car                           FGAddon Aircraft/767-300                     Liam Gathercole, Isaias V. Prestes and others
+                                                                                     (GPL)
+airport fire engine                     fgdata, Airport/Vehicle                      FlightGear authors (GPL)
+
+Changes made (December 2026): converted to a compact binary format, scaled and turned to a common frame, simplified to two
+levels of detail, moving parts tagged for animation, textures packed into one atlas, company logos of the originals removed,
+plain lettering added. Tools: tools/gltf/gse_src.mjs, gse_tex.py, pack_gse.mjs.
+
+"TGS" lettering is plain text naming a ground handling company at Turkish airports; it is not a logo, and there is no
+connection with or endorsement by that company.

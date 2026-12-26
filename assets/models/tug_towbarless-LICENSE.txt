@@ -1,0 +1,11 @@
+Model Information:
+* title:	Towing Tractor
+* source:	https://sketchfab.com/3d-models/towing-tractor-250a1ba9d6774abe895069a49cbdd07d
+* author:	Swissport Academy (https://sketchfab.com/Swissport_Academy)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Commercial use is allowed.
+
+If you use this 3D model in your project be sure to copy paste this credit wherever you share it:
+This work is based on "Towing Tractor" (https://sketchfab.com/3d-models/towing-tractor-250a1ba9d6774abe895069a49cbdd07d) by Swissport Academy (https://sketchfab.com/Swissport_Academy) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
