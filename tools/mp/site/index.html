@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>T-Flight – ücretsiz uçuş simülatörü</title>
+<meta name="description" content="Türkiye üzerinde uçulan ücretsiz uçuş simülatörü. 24 uçak, 73 havalimanı, çok oyunculu.">
+<meta property="og:title" content="T-Flight"><meta property="og:description" content="Türkiye üzerinde uçulan ücretsiz uçuş simülatörü. 24 uçak, 73 havalimanı, çok oyunculu."><meta property="og:image" content="http://{{HOST}}/paylas.jpg">
+<link rel="icon" href="/favicon.png">
+<style>
+*{box-sizing:border-box}html{scroll-behavior:smooth}
+body{margin:0;background:#17191b;color:#d9dcdf;font:16px/1.6 "Segoe UI",system-ui,sans-serif}
+.w{max-width:1120px;margin:0 auto;padding:0 24px}
+a{color:#6db3ea}
+header{position:absolute;inset:0 0 auto;z-index:1}header .w{display:flex;align-items:center;gap:28px;height:68px}
+header b{font:600 20px Bahnschrift,"Segoe UI",sans-serif;color:#fff;margin-right:auto}header a{color:#fff;text-decoration:none;font-size:15px}header a:hover{text-decoration:underline}
+.kapak{position:relative;height:min(82vh,760px);min-height:520px;background:url(/kapak.jpg) 62% 55%/cover}
+.kapak::after{content:"";position:absolute;inset:0;background:linear-gradient(rgba(16,24,32,.45),transparent 28%,transparent 48%,rgba(14,18,22,.86))}
+.kapak .w{position:absolute;inset:auto 0 40px;z-index:1;display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:24px}
+h1{margin:0;font:600 clamp(40px,6vw,68px)/1 Bahnschrift,"Segoe UI",sans-serif;color:#fff}
+.kapak p{margin:12px 0 0;max-width:460px;color:#eef1f3;font-size:18px;line-height:1.45}
+.in{text-align:left}.btn{display:inline-block;padding:15px 30px;background:#2f82c6;color:#fff;font-size:18px;font-weight:600;text-decoration:none;border-radius:4px}.btn:hover{background:#3b92d8}.btn:focus-visible{outline:3px solid #fff}
+.btn.yok{background:#54595e;pointer-events:none}
+.in small{display:block;margin-top:8px;color:#dfe3e6;font-size:14px}
+section{padding:64px 0 0}h2{margin:0 0 20px;font-size:26px;font-weight:600;color:#fff}h3{margin:28px 0 12px;font-size:16px;font-weight:600;color:#aeb4ba}
+.iki{display:grid;grid-template-columns:1fr 1fr;gap:48px}.iki p{margin:0 0 14px}
+.foto{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}.foto img{display:block;width:100%;height:auto;border-radius:3px}
+.uc{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px}
+.uc li{font-size:14px;color:#c4c9cd}.uc img{display:block;width:100%;height:auto;aspect-ratio:2;object-fit:contain;padding:8px;margin-bottom:6px;background:#767e85;border-radius:3px}
+table{border-collapse:collapse;width:100%}td{padding:11px 0;border-top:1px solid #303438;vertical-align:top}td:first-child{width:38%;color:#9aa1a7}
+ol{margin:0;padding-left:20px}li{margin-bottom:8px}
+code{font:13px Consolas,monospace;color:#aeb4ba;overflow-wrap:anywhere}
+.oda{display:flex;gap:40px;margin:18px 0 0}.oda div{font-size:15px;color:#9aa1a7}.oda b{display:block;font:600 30px/1.2 Bahnschrift,"Segoe UI",sans-serif;color:#fff}
+footer{margin-top:72px;padding:28px 0 48px;border-top:1px solid #303438;font-size:14px;color:#9aa1a7}footer p{margin:0 0 10px;max-width:820px}
+@media(max-width:760px){.iki{grid-template-columns:1fr;gap:32px}.foto{grid-template-columns:1fr}header .w{gap:18px}.kapak .w{bottom:28px}section{padding-top:48px}}
+</style></head><body>
+<header><div class="w"><b>T-Flight</b><a href="#ucaklar">Uçaklar</a><a href="#cok">Çok oyunculu</a><a href="#kurulum">Kurulum</a></div></header>
+<div class="kapak"><div class="w"><div><h1>T-Flight</h1><p>Türkiye üzerinde uçulan, ücretsiz uçuş simülatörü.</p></div>
+<div class="in">{{BUTTON}}</div></div></div>
+<main class="w">
+<section class="iki"><div><h2>Türkiye haritası</h2><p>Dağlar, kıyılar, şehirler ve yollar uydu görüntüsü ve açık harita verisinden yapıldı. 73 havalimanı tek tek modellendi.</p><p>İstanbul Boğazı'ndan geçebilir, Kapadokya'nın üstünde dolaşabilir ya da Ankara'dan İzmir'e uçabilirsin.</p></div>
+<div><h2>Kokpit</h2><p>Düğmelere fareyle tıklanır. Motoru kapalı uçağı kontrol listesini izleyerek kendin çalıştırabilir ya da doğrudan pistten kalkabilirsin.</p><p>Saat, bulut ve rüzgâr menüden ayarlanır.</p></div></section>
+<section class="foto"><img src="/foto-g115.jpg" alt="Grob G 115E Tutor" loading="lazy" width="1200" height="675"><img src="/foto-a380.jpg" alt="Airbus A380" loading="lazy" width="1200" height="675"><img src="/foto-sr71.jpg" alt="SR-71 Blackbird" loading="lazy" width="1200" height="675"><img src="/foto-an225.jpg" alt="Antonov An-225" loading="lazy" width="1200" height="675"></section>
+<section id="ucaklar"><h2>24 uçak</h2><h3>Sivil</h3><ul class="uc"><li><img src="/u-a320.webp" alt="" loading="lazy" width="504" height="194">Airbus A320-200</li><li><img src="/u-a380.webp" alt="" loading="lazy" width="517" height="191">Airbus A380-800</li><li><img src="/u-b737.webp" alt="" loading="lazy" width="504" height="196">Boeing 737-800</li><li><img src="/u-b744.webp" alt="" loading="lazy" width="553" height="183">Boeing 747-400</li><li><img src="/u-b779.webp" alt="" loading="lazy" width="571" height="177">Boeing 777-9</li><li><img src="/u-concorde.webp" alt="" loading="lazy" width="671" height="160">Concorde</li><li><img src="/u-c172.webp" alt="" loading="lazy" width="447" height="164">Cessna 172SP</li><li><img src="/u-pa18.webp" alt="" loading="lazy" width="395" height="190">Piper Super Cub</li><li><img src="/u-sr22.webp" alt="" loading="lazy" width="420" height="181">Cirrus SR22</li><li><img src="/u-c402.webp" alt="" loading="lazy" width="459" height="187">Cessna 402C</li><li><img src="/u-b58.webp" alt="" loading="lazy" width="442" height="181">Baron 58</li><li><img src="/u-sf50.webp" alt="" loading="lazy" width="467" height="187">Cirrus Vision Jet</li><li><img src="/u-b350.webp" alt="" loading="lazy" width="485" height="188">King Air 350</li><li><img src="/u-g120tp.webp" alt="" loading="lazy" width="444" height="178">Grob G 120TP</li><li><img src="/u-g115.webp" alt="" loading="lazy" width="434" height="188">Grob G 115E Tutor</li><li><img src="/u-lj35.webp" alt="" loading="lazy" width="577" height="179">Learjet 35A</li><li><img src="/u-an225.webp" alt="" loading="lazy" width="572" height="160">Antonov An-225</li><li><img src="/u-b77f.webp" alt="" loading="lazy" width="531" height="176">Boeing 777F</li></ul><h3>Askeri</h3><ul class="uc"><li><img src="/u-f22.webp" alt="" loading="lazy" width="624" height="172">F-22A Raptor</li><li><img src="/u-b2.webp" alt="" loading="lazy" width="556" height="94">B-2A Spirit</li><li><img src="/u-f117.webp" alt="" loading="lazy" width="666" height="162">F-117A Nighthawk</li><li><img src="/u-sr71.webp" alt="" loading="lazy" width="736" height="148">SR-71A Blackbird</li><li><img src="/u-a400.webp" alt="" loading="lazy" width="528" height="195">A400M Atlas</li><li><img src="/u-c17.webp" alt="" loading="lazy" width="529" height="190">C-17A Globemaster III</li></ul></section>
+<section id="cok" class="iki"><div><h2>Çok oyunculu</h2><p>İki oda var, ikisi de 10 kişilik. Ana menüden <b>Çok oyunculu</b>'ya gir, pilot adını yaz ve odanı seç.</p><p>Saat ve hava odadaki herkes için aynıdır. Diğer oyuncular haritada adlarıyla görünür. Buluşmanın en kolay yolu aynı havalimanını seçmek.</p></div>
+<div><table><tr><td>Sivil oda</td><td>Yolcu, kargo ve küçük uçaklar. Ateş edilmez.</td></tr><tr><td>Askeri oda</td><td>Askeri uçaklar. F-22 diğer oyuncuları vurabilir.</td></tr></table><div class="oda" id="oda" hidden><div><b id="s"></b>Sivil</div><div><b id="m"></b>Askeri</div></div></div></section>
+<section id="kurulum" class="iki"><div><h2>Kurulum</h2><ol><li><b>T-Flight-Setup.exe</b> dosyasını indir ve çalıştır. Yönetici izni istemez.</li><li>Tarayıcı indirmeyi durdurursa indirilenler listesinde dosyanın yanından Chrome'da <b>Sakla</b>, Edge'de <b>Tut</b> seçeneğini kullan. Site https olmadığı için sorar.</li><li>Windows "bilinmeyen yayıncı" uyarısı verirse <b>Ek bilgi</b>, sonra <b>Yine de çalıştır</b>. Dosya dijital imzalı değil.</li><li>Masaüstündeki T-Flight kısayoluyla aç.</li></ol>{{SUM}}</div>
+<div><h2>Gerekenler</h2><table><tr><td>Sistem</td><td>Windows 10 veya 11, 64 bit</td></tr><tr><td>Tarayıcı</td><td>Microsoft Edge ya da Google Chrome (oyun kendi penceresinde açılır)</td></tr><tr><td>Boş alan</td><td>Kurulum dosyasıyla birlikte 8 GB</td></tr><tr><td>İnternet</td><td>Yalnız indirmek ve çok oyunculu için</td></tr></table></div></section>
+</main>
+<footer><div class="w"><p>T-Flight ücretsizdir ve satılamaz. Uçak ve kokpit modellerinin bir kısmı FlightGear topluluğunun GPL lisanslı çalışmalarıdır. Bütün kaynaklar ve lisanslar oyunun içinde ve kurulum klasöründe yazar.</p><p>Harita verisi: © OpenStreetMap katkıcıları, Copernicus DEM, ESA WorldCover, Sentinel-2 cloudless (EOX). Adı ve boyası geçen havayolları ile üreticilerin bu oyunla ilgisi yoktur. Gerçek uçuşta kullanılmaz.</p></div></footer>
+<script>const f=()=>fetch('/rooms').then(r=>r.json()).then(c=>{s.textContent=c.civil+' / '+c.max;m.textContent=c.mil+' / '+c.max;oda.hidden=false}).catch(()=>{});const s=document.getElementById('s'),m=document.getElementById('m'),oda=document.getElementById('oda');f();setInterval(f,15000)</script>
+</body></html>

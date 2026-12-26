@@ -1,0 +1,2 @@
+Tree pictures rendered from Poly Haven models (polyhaven.com), CC0: Fir Tree 01, Pine Sapling Medium, Jacaranda Tree, Tree Small 02.
+Made with tools/trees/bake.mjs (own work).

@@ -1,0 +1,60 @@
+// Real-time headless screenshot of the full page (DOM UI included) via the Chrome DevTools Protocol, with optional
+// JS run in the page before the shot (open windows, press keys…). Unlike shot.js (virtual time) the page loads
+// at real speed, so fetch() / dynamic imports finish normally.
+// Usage: node tools/cdpshot.js "<page?query>" <out.png> [waitMs=15000] [js-to-eval-before-shot] [width=1280] [height=720]
+const http = require('http'), fs = require('fs'), path = require('path'), { spawn } = require('child_process'), killTree = require('./killtree.js');
+const root = path.join(__dirname, '..');
+const [page, out, wait = 15000, js = '', W = 1280, H = 720] = process.argv.slice(2);
+if (!page || !out) { console.log('usage: node tools/cdpshot.js "<page?query>" <out.png> [waitMs] [js] [w] [h]'); process.exit(1); }
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.jpg': 'image/jpeg', '.png': 'image/png', '.css': 'text/css', '.svg': 'image/svg+xml', '.glb': 'model/gltf-binary', '.hdr': 'application/octet-stream' };
+const server = http.createServer((req, res) => {
+  const file = path.join(root, decodeURIComponent(req.url.split('?')[0]));
+  fs.readFile(file, (err, data) => {
+    if (err) return res.writeHead(404).end();
+    res.writeHead(200, { 'Content-Type': types[path.extname(file)] || 'application/octet-stream' });
+    res.end(data);
+  });
+}).listen(0, async () => {
+  const port = server.address().port, dbg = 10000 + Math.floor(Math.random() * 20000);
+  const chrome = ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find((p) => fs.existsSync(p));
+  const userDir = path.join(require('os').tmpdir(), 'tcdp-' + process.pid);
+  const proc = spawn(chrome, ['--headless=new', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', `--remote-debugging-port=${dbg}`,
+    `--user-data-dir=${userDir}`, `--window-size=${W},${H}`, 'about:blank']);
+  const done = (code) => { killTree(proc); server.close(); setTimeout(() => process.exit(code), 300); };
+  setTimeout(() => { console.log('TIMEOUT'); done(1); }, +wait + 240000);
+  let targets;
+  for (let i = 0; i < 60 && !targets; i++) {
+    await new Promise((r) => setTimeout(r, 500));
+    targets = await new Promise((r) => http.get(`http://127.0.0.1:${dbg}/json`, (res) => { let s = ''; res.on('data', (d) => (s += d)); res.on('end', () => { try { r(JSON.parse(s)); } catch { r(null); } }); }).on('error', () => r(null)));
+  }
+  const t = targets?.find((x) => x.type === 'page');
+  if (!t) { console.log('no page target'); return done(1); }
+  const ws = new WebSocket(t.webSocketDebuggerUrl);
+  let id = 0;
+  const pending = new Map();
+  const send = (method, params = {}) => new Promise((res) => { const i = ++id; pending.set(i, res); ws.send(JSON.stringify({ id: i, method, params })); });
+  ws.onmessage = (m) => {
+    const d = JSON.parse(m.data);
+    if (d.id && pending.has(d.id)) { pending.get(d.id)(d.result || d.error); pending.delete(d.id); }
+    if (d.method === 'Runtime.consoleAPICalled') console.log('console:', d.params.args.map((a) => a.value ?? a.description).join(' '));
+    if (d.method === 'Runtime.exceptionThrown') console.log('exception:', d.params.exceptionDetails?.exception?.description || d.params.exceptionDetails?.text);
+  };
+  ws.onopen = async () => {
+    await send('Runtime.enable');
+    await send('Page.enable');
+    await send('Emulation.setDeviceMetricsOverride', { width: +W, height: +H, deviceScaleFactor: 1, mobile: false });
+    await send('Page.navigate', { url: `${process.env.SHOT_BASE || `http://localhost:${port}`}/${page}` }); // SHOT_BASE=http://localhost:8090 targets a running game server
+    await new Promise((r) => setTimeout(r, +wait));
+    if (js) {
+      const r = await send('Runtime.evaluate', { expression: js, awaitPromise: true });
+      if (r?.exceptionDetails) console.log('eval error:', r.exceptionDetails.exception?.description);
+      else if (r?.result?.value !== undefined) console.log('eval:', r.result.value);
+      await new Promise((r2) => setTimeout(r2, 1500));
+    }
+    const shot = await send('Page.captureScreenshot', { format: 'png' });
+    if (!shot?.data) { console.log('screenshot failed:', JSON.stringify(shot)); return done(1); }
+    fs.writeFileSync(out, Buffer.from(shot.data, 'base64'));
+    console.log('screenshot:', out);
+    done(0);
+  };
+});

@@ -1,0 +1,17 @@
+# Learjet 35A: nodes removed by tools/pack_glb.py (exact node names, one regex per line).
+# Generated from the node list of _shots/lj35src/scene.gltf; see sim/aircraft/jet/build/build_lj35.mjs.
+# The Learjet's own dash / pedestal / glareshield / yokes / pedals are KEPT (lj35_dash.txt) and the passenger cabin is kept
+# (user request, Nov 2026: 1:1 Learjet interior incl. cabin); only hidden micro detail is removed.
+
+# Antenna-wire tension spring on the fin (microscopic); seat springs too (hidden under the cushions)
+^Seat\ Springs_118$
+^Spring_399$
+^Spring\ Base_400$
+^Spring\ Ring\ 1_401$
+^Spring\ Ring\ 2_402$
+^Spring\ Ring\ 3_403$
+^Spring\ Ring\ 4_404$
+^Wire\ 2_406$
+^Wire\ End_407$
+^Wire\ End\ 2_408$
+^Wire\ Mount\ Tail_410$

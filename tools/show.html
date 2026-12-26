@@ -1,0 +1,9 @@
+<!doctype html><meta charset="utf-8"><!-- menu thumbnails: tools/gpuperf.js "tools/show.html" … → window.thumb(id) returns a transparent webp (assets/ui/cards/<id>.webp) -->
+<script type="importmap">{ "imports": { "three": "../vendor/three/build/three.module.js", "three/addons/": "../vendor/three/jsm/" } }</script>
+<style>body{margin:0;background:#747c82}canvas{width:440px;height:200px;display:block}</style><canvas id="c"></canvas>
+<script type="module">
+import { AcViewer } from '../sim/ui/acviewer.js';
+const c = document.getElementById('c'), v = new AcViewer(c); v.renderer.setPixelRatio(2); v.floor.visible = false;
+window.sim = { renderer: v.renderer };
+window.thumb = async (id, liv) => { await v.show(id, liv); v.yaw = 1.05; v.pitch = 0.12; v.zoom = 1.0; v.render(); return c.toDataURL('image/webp', 0.9); };
+</script>

@@ -1,0 +1,85 @@
+// Properties of the FlightGear Su-27SK interior (github.com/yanes19/SU-27SK, GPL-2.0): what its needles, drums, lamps and
+// switches read. Common to every cockpit of the fighter base (jetpit.js) that takes parts from it; the KPP, PNP-72-12, IPK and
+// SPO-15LM of the MiG-29 9-12 (Mercenary_Mercury) use the same names. Spread it into the config of a cockpit, own entries last:
+//   live: { ...SU27.live, ... }, liveRe: [...SU27.liveRe], defaults: { ...SU27.defaults }, hooks: { ...SU27.hooks },
+//   labels: { ...SU27.labels }, names: [...SU27.names], nasal: SU27.nasal, tick: (C, dt, s) => SU27.tick(C, dt, s)
+//
+// The converted file has two faults of the original, put right by su27fix() in tools/gltf/jets/su27fix.mjs (call it in
+// pit.edit): SPO-15 azimuth lamps L1 / R1 can never light, the distance drums of the PNP turn without steps.
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x)), FT = 3.28084, rel = (a) => ((a % 360) + 540) % 360 - 180, near = (a) => ((a % 360) + 360) % 360;
+const PW = (c) => (c.power ? 28 : 0), on = (v) => (v ? 1 : 0), st = (c, p, d = 0) => (c.store[p] ?? d);
+
+// ---- radar warning set SPO-15LM. Main threat = the nearest radar that points at us or, without one, a missile in the air
+//   { main: { az, pwr, kind }, all: [{ az, kind }], lock, up, down }   kind 1..6: П fighter, З long, Х medium, Н short range SAM, F, С AWACS
+export function rwr(c) {
+  if (c._rw === c.t && c._rwr) return c._rwr; c._rw = c.t; const f = c.d?.f22 || {}, L = [], o = { main: null, all: L, lock: false, up: 0, down: 0 }; if (!c.power) return (c._rwr = o);
+  for (const b of f.bandits || []) { if (b.dist > 90000) continue; const face = Math.abs(rel(b.hdg + 180 - b.brg)); L.push({ az: b.off, pwr: clamp(1.05 - b.dist / 70000, 0.05, 1), kind: 1, el: b.el, lock: face < 14 && b.dist < 28000 }); }
+  for (const s of f.tac?.sams || f.tac?.sites || []) { const own = c.d.own || {}, dx = s.x - own.x, dz = s.z - own.z, d = Math.hypot(dx, dz); if (s.dead || !(d < 45000)) continue; L.push({ az: rel((Math.atan2(dx, -dz) * 180) / Math.PI - c.hdg), pwr: clamp(1.05 - d / 40000, 0.05, 1), kind: 3, el: -10, lock: d < 14000 }); }
+  const M = (f.msl || []).filter((m) => m.in).sort((a, b) => a.dist - b.dist)[0]; if (M) { const own = c.d.own || {}; o.main = { az: rel((Math.atan2(M.x - own.x, -(M.z - own.z)) * 180) / Math.PI - c.hdg), pwr: clamp(1.1 - M.dist / 12000, 0.3, 1), kind: 1, el: 0 }; o.lock = true; }
+  else { const m = L.slice().sort((a, b) => (b.lock ? 2 : 0) + b.pwr - (a.lock ? 2 : 0) - a.pwr)[0]; if (m) { o.main = m; o.lock = m.lock; } } if (o.main) { o.up = on((o.main.el ?? 0) > -3); o.down = on((o.main.el ?? 0) < 3); } return (c._rwr = o);
+}
+// lamp of an azimuth: 10, 30, 50, 90 degrees, behind
+const BIN = (a) => { const q = Math.abs(a); return q < 20 ? 1 : q < 40 ? 2 : q < 70 ? 3 : q < 110 ? 4 : 5; };
+export const threatLamp = (c, side, n, all) => { const r = rwr(c), hit = (t) => BIN(t.az) === n && (side === 'L' ? t.az < 4 : t.az > -4); return on(all ? r.all.some(hit) : r.main && hit(r.main)); };
+// all lamps on for two seconds (test)
+const test = (c, p) => c.t - (c.tests?.[p] ?? -9) < 2;
+
+const live = {
+  'systems/electrical/VDC-bus[1]': PW, 'systems/electrical/outputs/WarnLeds': PW, 'mig29/instrumentation/electrical/v27': PW, 'systems/hydraulic/serviceable': (c) => on(Math.max(...c.n2) > 45),
+  'mig29/systems/cockpitlighting/instruments-norm': (c) => on(c.power) * st(c, 'controls/lighting/instruments-norm', 0.7), 'mig29/systems/cockpitlighting/panel-norm': (c) => on(c.power) * st(c, 'controls/lighting/instruments-norm', 0.7), 'mig29/systems/cockpitlighting/annunciators-norm': (c) => on(c.power),
+  // flight instruments
+  'su-27/instrumentation/ASI/airspeed-kmh': (c) => c.ias * 1.852, 'su-27/instrumentation/UV-30-3/indicated-altitude-m': (c) => c.alt / FT + (c.store.qnh || 0) * 270, 'su-27/instrumentation/Rdr.Altimeter/altitude': (c) => clamp(c.agl / FT, 0, 1600), 'velocities/vertical-speed-fps': (c) => c.vs / 60, 'fdm/jsbsim/forces/load-factor': (c) => c.nz, 'fdm/jsbsim/accelerations/Nz': (c) => c.nz,
+  'instrumentation/altimeter/setting-inhg': (c) => 29.92 + (c.store.qnh || 0), 'instrumentation/attitude-indicator/serviceable': (c) => on(c.power), 'instrumentation/attitude-indicator/caged-flag': (c) => on(c.up < 4), 'instrumentation/attitude-indicator/horizon-offset-deg': (c) => 0, 'constants/zero': () => 0,
+  'mig29/instrumentation/KPP/roll-director': (c) => (c.wp.on ? clamp((rel(c.wp.brg - c.hdg) - c.roll) / 45, -1, 1) : 0), 'mig29/instrumentation/KPP/pitch-director': () => 0, 'mig29/instrumentation/KPP/course-director': (c) => (c.wp.on ? clamp(rel(c.wp.brg - c.hdg) / 30, -1, 1) : 0), 'mig29/o/snv': () => 0, 'fdm/jsbsim/systems/IK-VK/IK-VK-on': (c) => on(c.power),
+  'su-27/instrumentation/HSI/IndicatedTrgtourse': (c) => (c.wp.on ? c.wp.brg - c.hdg : 0), 'su-27/instrumentation/HSI/SelectedCourseDirector': (c) => st(c, 'instrumentation/nav/radials/selected-deg') - c.hdg, 'instrumentation/dme/indicated-distance-nm': (c) => (c.wp.on ? c.wp.dist * 1.852 : 0), 'mig29/instrumentation/PNP/km': (c) => (c.wp.on ? Math.min(999, c.wp.dist * 1.852) : 0),
+  'instrumentation/nav/crosstrack-error-m': (c) => (c.wp.on ? clamp(Math.sin((rel(c.wp.brg - st(c, 'instrumentation/nav/radials/selected-deg')) * Math.PI) / 180) * 250, -62, 62) : 0), 'instrumentation/nav/gs-needle-deflection-norm': (c) => (c.wp.on && c.wp.dist < 25 ? clamp((c.agl - Math.max(0, c.wp.dist) * 318) / 700, -1, 1) * -1 : 0), 'instrumentation/nav/in-range': (c) => on(c.wp.on && c.wp.dist < 3.2 && c.wp.dist > 2 && c.gear > 0.5), 'instrumentation/nav/gs-in-range': (c) => on(c.wp.on && c.wp.dist < 0.9 && c.gear > 0.5),
+  // engines, fuel, intakes
+  'engines/engine/augmentation': (c) => on(c.ab > 0.02), 'engines/engine[1]/augmentation': (c) => on(c.ab > 0.02), 'controls/engines/engine/throttle': (c) => c.throttle, 'controls/engines/engine[1]/throttle': (c) => c.throttle, 'controls/engines/engine/cutoff': (c) => on((c.ctl.engStates?.[0] ?? 'run') === 'off'), 'controls/engines/engine[1]/cutoff': (c) => on((c.ctl.engStates?.[1] ?? 'run') === 'off'),
+  'mig29/instrumentation/IPK/pos-left': (c) => ramp(c), 'mig29/instrumentation/IPK/pos-right': (c) => ramp(c), 'consumables/fuel/tank/level-kg': (c) => tank(c, 0), 'consumables/fuel/tank[1]/level-kg': (c) => tank(c, 1), 'consumables/fuel/tank[2]/level-kg': (c) => tank(c, 2), 'consumables/fuel/tank[3]/level-kg': (c) => tank(c, 3), 'consumables/fuel/tank[4]/level-kg': (c) => tank(c, 4),
+  // lamps and states
+  'gear/serviceable': () => 1, 'surface-positions/slat-pos-norm': (c) => on(c.flap > 0.02 || c.alpha > 9), 'surface-positions/left-aileron-pos-norm': (c) => c.stick.roll, 'fdm/jsbsim/fcs/parachute_reef-cmd-norm': (c) => on(c.ctl.chute), 'fdm/jsbsim/fcs/parachute/drop_cmd': () => 0, 'sim/crashed': (c) => (c.warn.includes('FIRE') ? 'true' : 'false'), 'systems/SAU/ready': (c) => (c.power ? 'true' : 'false'), 'su-27/instrumentation/N010-radar/emitting': (c) => on(c.power && c.d?.f22?.active), 'controls/flight/aileron-trim': (c) => (Math.abs(c.fcs?.trimR || 0) < 0.02 ? 0 : 1), 'controls/flight/elevator-trim': (c) => (Math.abs(c.fcs?.trim || 0) < 0.02 ? 0 : 1), 'controls/flight/rudder-trim': () => 0,
+  'autopilot/locks/altitude': (c) => (c.d?.f22?.ap?.on ? 'altitude-hold' : ''), 'autopilot/locks/heading': (c) => (c.d?.f22?.ap?.on ? 'nav1-hold' : ''), 'autopilot/route-manager/active': (c) => on(c.wp.on), 'sim/current-view/internal': () => 1, 'sim/current-view/pitch-offset-deg': () => 0,
+  // radar warning set
+  'mig29/systems/SPO-15LM/bright': (c) => on(c.power) * st(c, 'mig29/controls/SPO-15LM/bright', 0.8), 'mig29/instrumentation/SPO-15LM/serviceable': (c) => on(c.power), 'mig29/instrumentation/SPO-15LM/range_M-norm': (c) => (test(c, 'spo') ? 1 : rwr(c).main?.pwr ?? 0), 'mig29/instrumentation/SPO-15LM/losig': (c) => on(test(c, 'spo') || (rwr(c).lock && Math.floor(c.t * 5) % 2)), 'mig29/instrumentation/SPO-15LM/psV': (c) => (test(c, 'spo') ? 1 : rwr(c).up), 'mig29/instrumentation/SPO-15LM/psN': (c) => (test(c, 'spo') ? 1 : rwr(c).down), 'mig29/instrumentation/SPO-15LM/azimut_M-norm': (c) => (rwr(c).main ? near(rwr(c).main.az) : 199), 'mig29/instrumentation/SPO-15LM/azimut_S-norm': () => 0, 'mig29/instrumentation/SPO-15LM/izl': () => 0, 'mig29/instrumentation/SPO-15LM/izlM': () => 0, 'mig29/controls/SPO-15LM/volume': (c) => st(c, 'mig29/controls/SPO-15LM/volume', 1),
+};
+// movable intake ramp, percent of its travel / 100: 0 on the ground, closes with the Mach number
+const ramp = (c) => (c.wow ? 0 : clamp((c.mach - 1.2) / 1.2, 0, 1) * 0.9 + 0.08), W = [0.13, 0.31, 0.2, 0.18, 0.18]; // tanks: wing tanks empty first, the feeder last
+const tank = (c, i) => { const max = c.fuelMax / 2.20462, now = c.fuel / 2.20462, out = [0, 4, 2, 3, 1]; let used = max - now; for (const k of out) { const v = W[k] * max; if (k === i) return clamp(v - used, 0, v); used -= Math.min(used, v); } return 0; };
+
+const DRUM = (v, k) => { const d = 10 ** (3 - k), x = v / d, b = Math.floor(x) % 10, lo = (v % d) / d, f = k === 3 ? lo : clamp((lo - (1 - 1 / d)) * d, 0, 1); return b + (f > 0.8 ? (f - 0.8) * 5 : 0); };
+const liveRe = [
+  [/^mig29\/instrumentation\/PNP\/km-digit([123])$/, (c, m) => DRUM(c.wp.on ? Math.min(999, c.wp.dist * 1.852) : 0, +m[1])],
+  // (after su27fix) lamps of the threat ring: M = main threat, S = the others; types
+  [/^mig29\/instrumentation\/SPO-15LM\/lamp-([MS])([LR])(\d)$/, (c, m) => on(test(c, 'spo') || threatLamp(c, m[2], +m[3], m[1] === 'S'))], [/^mig29\/instrumentation\/SPO-15LM\/type-([MS])(\d)$/, (c, m) => on(test(c, 'spo') || (m[1] === 'M' ? rwr(c).main?.kind === +m[2] : rwr(c).all.some((t) => t.kind === +m[2])))],
+  // stores board: [0] .. [9] left outer .. right outer
+  [/^fdm\/jsbsim\/inertia\/pointmass-weight-lbs(?:\[(\d)\])?$/, (c, m) => (hung(c, +(m[1] || 0)) ? 200 : 0)], [/^sim\/weight(?:\[(\d)\])?\/selected$/, (c, m) => (KIND[+(m[1] || 0)] || '-')],
+];
+const KIND = ['ir', 'ir', 'ir', 'rdr', 'rdr', 'rdr', 'rdr', 'ir', 'ir', 'ir'], hung = (c, i) => { const a = c.d?.f22?.ammo || c.d?.weapons || {}, L = KIND.map((k, n) => (k === KIND[i] ? n : -1)).filter((n) => n >= 0), n = a[KIND[i]] ?? (KIND[i] === 'ir' ? a.aim9 : a.aim120) ?? 0, order = L.slice().sort((p, q) => Math.abs(p - 4.5) - Math.abs(q - 4.5)); return order.indexOf(i) < n; };
+live['controls/armament/selected-weapon'] = (c) => c.d?.f22?.sel || '';
+
+const defaults = {
+  'controls/lighting/instruments-norm': 0.7, 'mig29/controls/SPO-15LM/bright': 0.8, 'mig29/controls/SPO-15LM/volume': 0.7, 'mig29/controls/SPO-15LM/ruchn-kontr-avt': 2, 'controls/electric/Battery-breakers': 1, 'controls/electric/Battery-breakers[1]': 1, 'controls/electric/PTC-800-inverter-on': 1, 'controls/electric/PTC-800-inverter-on[1]': 1, 'controls/electric/engine/GP-21Left': 1, 'controls/electric/engine[1]/GP-21Right': 1,
+  'su-27/instrumentation/IPV-mode': 'TACTICAL', 'su-27/SDU-10/active': 1, 'su-27/instrumentation/PNK-10/ready': 1, 'su-27/instrumentation/PNK-10/active': 1, 'su-27/instrumentation/PNK-10/manual-alt': 4, 'su-27/instrumentation/PNK-10/manual-speed': 0.9, 'su-27/instrumentation/Energy-Engines-panel/Anti-ice-switch-pos': 0, 'systems/SAU/active': 1, 'fdm/jsbsim/systems/intake/command_left': 0.5, 'fdm/jsbsim/systems/intake/command_right': 0.5, 'su-27/instrumentation/MarkerSelector/SelectedMarker': 0,
+};
+// a button springs back
+export const spring = (p, ms = 220) => (C, v) => { if (v) setTimeout(() => (C.fg.s[p] = 0), ms); return v; };
+const hooks = {
+  'controls/gear/gear-down': (C) => { C.ctl.gear?.(); return false; }, 'instrumentation/altimeter/setting-inhg': (C, v, d) => { C.fg.s.qnh = clamp((C.fg.s.qnh || 0) + d * 0.03, -2.5, 1.5); return false; }, 'mig29/controls/PNP-72-12/test': spring('mig29/controls/PNP-72-12/test'), 'mig29/controls/SPO-15LM/ruchn-kontr-avt': (C, v) => { if (v === 1) { (C.c.tests ||= {}).spo = C.c.t; setTimeout(() => (C.fg.s['mig29/controls/SPO-15LM/ruchn-kontr-avt'] = 2), 900); } return v; },
+  'controls/electric/Battery-breakers': (C, v) => { if (on(C.c.ctl.battery) !== v) C.ctl.battery?.(); return v; }, 'systems/SAU/active': (C, v) => { C.ctl.apToggle?.(); return v; },
+};
+function nasal(s, C) { if (/startEngine1/.test(s)) C.ctl.engineSw?.(0); else if (/startEngine2/.test(s)) C.ctl.engineSw?.(1); else if (/engine\[1\]\/cutoff", 1/.test(s)) { if (C.c.ctl.engStates?.[1] !== 'off') C.ctl.engineSw?.(1); } else if (/engine\/cutoff", 1/.test(s)) { if (C.c.ctl.engStates?.[0] !== 'off') C.ctl.engineSw?.(0); } else if (/HoldBaroAlt|SAUNavigHold|SAU_Auto\(|SAU_Land/.test(s)) C.ctl.apToggle?.(); else if (/incThrottle\((-?)/.test(s)) C.ctl.throttle?.(/incThrottle\(-/.test(s) ? -0.06 : 0.06); }
+// every frame: seconds since power came on
+function tick(C) { const c = C.c; c.up = c.power ? (c.up ?? 99) + Math.max(0, c.t - (c.t0 ?? c.t)) : 0; c.t0 = c.t; }
+
+const AF = ['KAPALI', 'AÇIK'], CV = ['KAPALI', 'AÇIK'];
+const labels = {
+  'controls/gear/gear-down': ['İniş takımı kolu', ['YUKARI', 'AŞAĞI']], 'controls/lighting/instruments-norm': ['Gösterge ışığı'], 'instrumentation/altimeter/setting-inhg': ['Altimetre basıncı', (v) => `${Math.round(v * 25.4)} mmHg`], 'instrumentation/nav/radials/selected-deg': ['Rota düğmesi', (v) => `${String(Math.round(v)).padStart(3, '0')}°`], 'mig29/controls/PNP-72-12/test': ['PNP deneme düğmesi'], 'mig29/controls/SPO-15LM/bright': ['SPO-15 parlaklığı'], 'mig29/controls/SPO-15LM/ruchn-kontr-avt': ['SPO-15', ['EL İLE', 'DENEME', 'OTOMATİK']],
+  'controls/electric/Battery-breakers': ['Sol akü', AF], 'controls/electric/Battery-breakers[1]': ['Sağ akü', AF], 'controls/electric/PTC-800-inverter-on': ['Sol çevirici (PTS-800)', AF], 'controls/electric/PTC-800-inverter-on[1]': ['Sağ çevirici (PTS-800)', AF], 'controls/electric/engine/GP-21Left': ['Sol jeneratör', AF], 'controls/electric/engine[1]/GP-21Right': ['Sağ jeneratör', AF], 'controls/electric/engine/GP-21Left-EMerg-off': ['Sol jeneratörü ayır', AF], 'controls/electric/engine[1]/GP-21Right-EMerg-off': ['Sağ jeneratörü ayır', AF], 'controls/electric/external-power': ['Dış güç', AF],
+  'fdm/jsbsim/systems/intake/command_left': ['Sol hava alığı rampası (elle)'], 'fdm/jsbsim/systems/intake/command_right': ['Sağ hava alığı rampası (elle)'], 'instrumentation/clock/inf_sec': ['Uçuş süresi ayarı'], 'instrumentation/clock/inf_set': ['Uçuş süresi başlat / durdur'], 'instrumentation/clock/offset-sec': ['Saat ayarı'], 'instrumentation/clock/sec_set': ['Kronometre'],
+  'su-27/SDU-10/active': ['Uçuş kumandası (SDU-10)', AF], 'su-27/instrumentation/SDU-panel/SDU-fail-off-cover': ['SDU arıza şalteri kapağı', CV], 'su-27/instrumentation/SDU-panel/SDU-off-switch-cover-pos': ['SDU şalteri kapağı', CV], 'su-27/instrumentation/Engines-Fire-emergency-panel/Start-cover-pos': ['Yangın söndürme kapağı', CV], 'su-27/instrumentation/Engines-Fire-emergency-panel/Switch-restrict-pos': ['Hava alığı koruma kapakları', AF], 'su-27/instrumentation/Energy-Engines-panel/Anti-ice-switch-pos': ['Buz önleme', ['OTOMATİK', 'KAPALI', 'ELLE'], -1],
+  'su-27/instrumentation/Energy-Engines-panel/Crank-Start-APU-Left-pos': ['Sol motor marşı', ['APU', 'DÖNDÜR', 'ÇALIŞTIR'], -1], 'su-27/instrumentation/Energy-Engines-panel/Crank-Start-APU-Right-pos': ['Sağ motor marşı', ['APU', 'DÖNDÜR', 'ÇALIŞTIR'], -1], 'su-27/instrumentation/Energy-Engines-panel/Emergency-alternator-0-off-COVER': ['Sol jeneratör kapağı', CV], 'su-27/instrumentation/Energy-Engines-panel/Emergency-alternator-1-off-COVER': ['Sağ jeneratör kapağı', CV], 'su-27/instrumentation/MarkerSelector/SelectedMarker': ['İşaret alıcısı', ['UZAK', 'OTOMATİK', 'YAKIN'], -1],
+  'su-27/instrumentation/PNK-10/active-mode': ['Seyrüsefer programı', (v) => Math.round(v) + 1], 'su-27/instrumentation/PNK-10/guidance-mode': ['Yönlendirme', ['OTOMATİK', 'ELLE']], 'su-27/instrumentation/PNK-10/manual-alt': ['Seçili irtifa', (v) => `${v} km`], 'su-27/instrumentation/PNK-10/manual-speed': ['Seçili hız', (v) => `Mach ${v}`], 'su-27/instrumentation/PNK-10/ready': ['PNK-10 gücü', AF], 'su-27/instrumentation/PNK-10/active': ['PNK-10 devrede', AF], 'su-27/instrumentation/PNK-10/PNK-Power-Switch-Pos': ['PNK-10 şalter kapağı', CV], 'systems/SAU/active': ['Otopilot (SAU)', AF],
+};
+const names = [[/ACS\.Button\.AUTO/, 'Otopilot: durum tutma'], [/ACS\.Button\.BARO/, 'Otopilot: irtifa tutma'], [/ACS\.Button\.LAND/, 'Otopilot: iniş'], [/ACS\.Button\.NAVIG/, 'Otopilot: seyrüsefer'], [/StartEngine\.Left/, 'Sol motoru çalıştır'], [/StartEngine\.Right/, 'Sağ motoru çalıştır'], [/StopEngine\.Left/, 'Sol motoru durdur'], [/StopEngine\.Right/, 'Sağ motoru durdur'], [/OC-button-1/, 'PPM düğmesi'], [/OC-button-2/, 'AER (havalimanı) düğmesi'], [/OC-button-3/, 'RM (ara nokta) düğmesi'], [/OC-button-(\d)|plus180/, 'Seyrüsefer düğmesi'], [/Throttler/, (C) => `Gaz kolları: ${C.c.throttle > 0.905 ? 'art yakıcı' : `%${Math.round((C.c.throttle / 0.9) * 100)}`}`]];
+
+export const SU27 = { live, liveRe, defaults, hooks, labels, names, nasal, tick };

@@ -1,0 +1,12 @@
+[Unit]
+Description=T-Flight multiplayer server
+After=network.target
+[Service]
+ExecStart=/usr/bin/node /opt/tflight/server.mjs 40036
+User=tflight
+Restart=always
+RestartSec=2
+MemoryMax=300M
+NoNewPrivileges=true
+[Install]
+WantedBy=multi-user.target

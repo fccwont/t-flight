@@ -1,0 +1,16 @@
+/* T-Flight UI tokens (ui.css holds the rules). Neutral greys, one accent used sparingly, solid panels, 4/8 px grid,
+   2-4 px corners. Fonts: Segoe UI for text, Bahnschrift (DIN) for flight numbers, Cascadia Mono / Consolas for keys. */
+:root {
+  --bg0: #141516; --bg1: #1b1c1e; --bg2: #222326; --bg3: #2a2b2f; --bg4: #34363a;
+  --line: #2e3033; --line2: #3e4044; --line3: #56595e;
+  --txt: #e6e7e8; --txt2: #c5c7ca; --dim: #9a9da2; --mute: #6e7176;
+  --acc: #3d8fd1; --acc-h: #4c9be0; --acc-t: #86bde8; --acc-bg: rgba(61, 143, 209, 0.15);
+  --ok: #4cbb6c; --warn: #e8a92e; --bad: #e0574b;
+  --hud-bg: rgba(24, 25, 27, 0.86); --hud-line: rgba(255, 255, 255, 0.12);
+  --r: 3px;
+  --ui: 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
+  --num: Bahnschrift, 'DIN Alternate', 'Segoe UI', system-ui, sans-serif;
+  --mono: 'Cascadia Mono', Consolas, 'SF Mono', ui-monospace, monospace;
+  /* legacy names still read by a few inline styles */
+  --glass: var(--bg1); --glass2: var(--bg2); --acc2: var(--acc-t); --text: var(--txt);
+}

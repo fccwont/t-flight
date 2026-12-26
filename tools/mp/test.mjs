@@ -1,0 +1,26 @@
+// node tools/mp/test.mjs [url]   checks the lobby server with simulated players (needs Node 22 or the browser WebSocket)
+import { spawn } from 'node:child_process'; import { fileURLToPath } from 'node:url'; import path from 'node:path';
+const ext = process.argv[2], port = 41036, base = ext || `ws://127.0.0.1:${port}/ws`;
+const srv = ext ? null : spawn(process.execPath, [path.join(path.dirname(fileURLToPath(import.meta.url)), 'server.mjs'), port], { stdio: 'inherit' });
+const wait = (ms) => new Promise((r) => setTimeout(r, ms)); await wait(700);
+let bad = 0; const ok = (c, t) => { console.log(c ? 'ok  ' : 'FAIL', t); if (!c) bad++; };
+const cl = (j, raw) => new Promise((r) => { const ws = new WebSocket(base), c = { ws, in: [], closed: false, send: (o) => ws.send(JSON.stringify(o)), of: (t) => c.in.filter((m) => m.t === t) }; ws.onmessage = (e) => { c.in.push(JSON.parse(e.data)); if (c.in.length === 1) r(c); }; ws.onclose = () => { c.closed = true; r(c); }; ws.onopen = () => (raw ? ws.send(raw) : c.send({ t: 'join', v: 1, room: 'civil', name: 'Ali', ac: 'a320', skin: 'thy', w: 'earth', ...j })); });
+const S = (x) => [41 + x, 29, 1000, 0, 0, 0, 1, 0, 0, -100, 3, 0];
+const E = { time: 18.5, clouds: 'few', cloudBase: 1200, visibility: 30000, windDir: 90, windKt: 8, turbulence: 0 };
+const a = []; for (let i = 0; i < 10; i++) a.push(await cl({ env: { ...E, time: 18.5 + i / 10 } }));
+ok(a.every((c) => c.in[0].t === 'hi'), '10 civil players accepted'); ok(new Set(a.map((c) => c.in[0].name)).size === 10, 'duplicate names made different');
+const x = await cl({}); ok(x.in[0].t === 'no' && x.in[0].why === 'full', '11th refused: full');
+const m1 = await cl({ room: 'mil', ac: 'f22' }), m2 = await cl({ room: 'mil', ac: 'b2' }); ok(m1.in[0].t === 'hi' && m1.in[0].players.length === 0, 'military room separate');
+ok((await cl({ room: 'mil', ac: 'a320' })).in[0].why === 'aircraft', 'airliner refused in military'); ok((await cl({ room: 'civil', ac: 'f22' })).in[0].why === 'aircraft', 'F-22 refused in civil');
+ok((await cl({ room: '__proto__' })).in[0].why === 'aircraft', 'bad room refused'); ok((await cl({ v: 9 })).in[0].why === 'version', 'old version refused');
+ok((await cl(null, 'not json')).closed, 'bad JSON closes only that socket');
+a[0].send({ t: 's', ts: 5, s: S(0) }); a[1].send({ t: 's', ts: 5, s: [NaN, 1] }); a[1].send({ t: 's', ts: 5, s: Array(12).fill('x') }); await wait(250);
+ok(a[2].of('s').some((m) => m.p[0][0] === a[0].in[0].id && m.p[0][2][0] === 41), 'state reaches the others'); ok(!a[2].of('s').some((m) => m.p.some((p) => p[0] === a[1].in[0].id)), 'bad state dropped'); ok(!a[0].of('s').length && !m1.of('s').length, 'not echoed, not in the other room');
+m1.send({ t: 'e', k: 'hit', to: m2.in[0].id, dmg: 50, how: 'ir' }); m1.send({ t: 'e', k: 'hit', to: m2.in[0].id, dmg: 9999, how: 'ir' }); a[0].send({ t: 'e', k: 'hit', to: a[1].in[0].id, dmg: 50 }); await wait(150);
+ok(m2.of('e').filter((e) => e.k === 'hit').length === 1, 'hit delivered once, absurd damage dropped'); ok(!a[1].of('e').length, 'no damage in the civil room');
+ok(a[7].in[0].env?.time === 18.5, 'room keeps the first player\'s time'); a[3].send({ t: 'env', env: { ...E, time: 2 } }); a[4].send({ t: 'env', env: { ...E, time: 99 } }); a[5].send({ t: 'env', env: { ...E, clouds: 'x' } }); await wait(200);
+ok(a[0].of('env').length === 1 && a[0].of('env')[0].env.time === 2 && !a[3].of('env').length && !m1.of('env').length, 'change reaches the room only, bad weather dropped');
+m2.send({ t: 'e', k: 'die', to: m1.in[0].id }); await wait(150); ok(m1.of('e').some((e) => e.k === 'die' && e.bk[0] === 1), 'kill counted');
+a[9].ws.close(); await wait(200); ok(a[0].of('out').length === 1, 'leave announced'); const y = await cl({ name: '<b>Çağ</b>' }); ok(y.in[0].env?.time === 2, 'late joiner gets the current weather'); ok(y.in[0].t === 'hi' && !/[<>]/.test(y.in[0].name), 'seat free again, name cleaned: ' + y.in[0].name);
+const c = await (await fetch(base.replace(/^ws/, 'http').replace(/ws$/, ''))).json(); ok(c.civil === 10 && c.mil === 2, 'count ' + JSON.stringify(c));
+srv?.kill(); console.log(bad ? bad + ' FAILED' : 'ALL OK'); process.exit(bad ? 1 : 0);

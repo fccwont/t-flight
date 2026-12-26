@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>T-Flight — T-Engine</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #000; font-family: 'Segoe UI', system-ui, sans-serif; user-select: none; }
+    #game { display: block; width: 100%; height: 100%; }
+    #panel { position: fixed; left: 0; bottom: 0; width: 100%; pointer-events: none; }
+    #hud { position: fixed; top: 10px; left: 12px; color: #fff; font-size: 14px; line-height: 1.5; text-shadow: 0 1px 3px #000;
+      background: rgba(0, 0, 0, 0.35); padding: 8px 12px; border-radius: 6px; pointer-events: none; font-variant-numeric: tabular-nums; }
+    #hud .warn { color: #ff4a4a; font-weight: 800; }
+    #hud .amber { color: #ffb020; font-weight: 700; }
+    #fps { position: fixed; top: 10px; right: 12px; color: #fff; font-size: 12px; opacity: 0.7; text-shadow: 0 1px 2px #000; pointer-events: none; }
+    #msg { display: none; position: fixed; top: 16%; left: 50%; transform: translateX(-50%); color: #fff; font-size: 28px; font-weight: 700;
+      text-align: center; background: rgba(0, 0, 0, 0.45); padding: 10px 26px; border-radius: 8px; pointer-events: none; text-shadow: 0 2px 4px #000; }
+    #msg small { font-size: 16px; font-weight: 400; opacity: 0.9; }
+    #msg.bad { color: #ff6a5a; }
+    #yoke { display: none; position: fixed; width: 66vmin; height: 66vmin; transform: translate(-50%, -50%); border: 1px solid rgba(255,255,255,0.35);
+      pointer-events: none; }
+    #yoke::before, #yoke::after { content: ''; position: absolute; background: rgba(255,255,255,0.5); }
+    #yoke::before { left: 50%; top: 46%; width: 1px; height: 8%; }
+    #yoke::after { top: 50%; left: 46%; height: 1px; width: 8%; }
+    #map { display: none; position: fixed; top: 60px; right: 14px; border: 2px solid #222; box-shadow: 0 4px 18px rgba(0,0,0,0.6); }
+    .dlg { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); background: rgba(18, 22, 30, 0.94); color: #e8ecf2;
+      border-radius: 12px; padding: 22px 30px; min-width: 460px; box-shadow: 0 10px 40px rgba(0,0,0,0.6); }
+    #menu { display: none; }
+    .dlg h1 { margin: 0 0 4px; font-size: 30px; letter-spacing: 1px; }
+    .dlg h1 span { color: #5fb4ff; }
+    .dlg .sub { margin: 0 0 16px; opacity: 0.7; font-size: 13px; }
+    .dlg label { display: block; margin: 12px 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: 1px; opacity: 0.75; }
+    .dlg select, .dlg input[type=range] { width: 100%; font-size: 14px; }
+    .dlg select { background: #222833; color: #fff; border: 1px solid #3a4352; padding: 6px; border-radius: 4px; }
+    .row { display: flex; gap: 16px; }
+    .row > div { flex: 1; }
+    .btns { margin-top: 20px; display: flex; gap: 10px; justify-content: flex-end; }
+    button { font-size: 15px; padding: 9px 22px; border-radius: 6px; border: 0; cursor: pointer; background: #3a4352; color: #fff; }
+    button.primary { background: #2a7fff; font-weight: 700; }
+    button:hover { filter: brightness(1.15); }
+    #help { display: none; z-index: 5; font-size: 14px; }
+    #help table { border-collapse: collapse; }
+    #help td { padding: 3px 12px 3px 0; vertical-align: top; }
+    #help td:first-child { color: #ffd34d; font-weight: 600; white-space: nowrap; }
+    #loading { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 26px; background: #0b1220; }
+    .hint { font-size: 12px; opacity: 0.6; margin-top: 10px; }
+  </style>
+</head>
+<body>
+  <canvas id="game"></canvas>
+  <canvas id="panel"></canvas>
+  <div id="hud"></div>
+  <div id="fps"></div>
+  <div id="msg"></div>
+  <div id="yoke"></div>
+  <canvas id="map" width="400" height="400"></canvas>
+
+  <div id="menu" class="dlg">
+    <h1>T-<span>FLIGHT</span></h1>
+    <p class="sub">Flight Configuration · Cessna 172SP Skyhawk · per-surface flight model</p>
+    <label>Start location</label>
+    <select id="cfg-start"></select>
+    <div class="row">
+      <div><label>Time of day</label>
+        <select id="cfg-time"><option value="morning">Morning</option><option value="noon">Noon</option><option value="evening">Evening</option></select></div>
+      <div><label>Weather</label>
+        <select id="cfg-weather"><option value="clear">Clear</option><option value="scattered">Scattered clouds</option><option value="broken">Broken clouds</option><option value="hazy">Hazy</option></select></div>
+    </div>
+    <label>Wind: <span id="cfg-wind-label"></span></label>
+    <div class="row">
+      <div><input id="cfg-wdir" type="range" min="0" max="350" step="10" /></div>
+      <div><input id="cfg-wkt" type="range" min="0" max="30" step="1" /></div>
+    </div>
+    <label><input id="cfg-turb" type="checkbox" /> Turbulence &amp; gusts</label>
+    <div class="btns">
+      <button id="btn-resume">Resume</button>
+      <button id="btn-fly" class="primary">Fly!</button>
+    </div>
+    <div class="hint">Press <b>H</b> in flight for all controls · <b>Space</b> = mouse yoke · <b>Esc</b> = this menu</div>
+  </div>
+
+  <div id="help" class="dlg">
+    <h1>Controls</h1>
+    <table>
+      <tr><td>W / S &nbsp;or&nbsp; ↑ / ↓</td><td>Pitch (S / ↓ = pull back, nose up)</td></tr>
+      <tr><td>A / D &nbsp;or&nbsp; ← / →</td><td>Roll (ailerons)</td></tr>
+      <tr><td>Q / E</td><td>Rudder &amp; nosewheel steering</td></tr>
+      <tr><td>Space</td><td>Toggle mouse yoke (X-Plane style: mouse position = yoke)</td></tr>
+      <tr><td>R / F &nbsp;or&nbsp; PgUp / PgDn</td><td>Throttle up / down</td></tr>
+      <tr><td>[ &nbsp; ]</td><td>Flaps up / down one notch (0 · 10 · 20 · 30°)</td></tr>
+      <tr><td>T / G</td><td>Elevator trim nose-up / nose-down</td></tr>
+      <tr><td>B (hold) · V</td><td>Wheel brakes · parking brake</td></tr>
+      <tr><td>C · 1–5</td><td>Cycle view · Cockpit, Chase, External, Tower, Fly-by</td></tr>
+      <tr><td>Right-drag · wheel</td><td>Look around (cockpit) / orbit &amp; zoom (external) · Home = reset look</td></tr>
+      <tr><td>I · M</td><td>Toggle instrument panel · island map</td></tr>
+      <tr><td>P · Esc · Backspace</td><td>Pause · flight setup · restart flight</td></tr>
+      <tr><td>U</td><td>Sound on / off</td></tr>
+      <tr><td>Gamepad</td><td>Left stick yoke · right stick rudder · triggers throttle · A brakes · bumpers flaps · Y view</td></tr>
+    </table>
+    <p class="hint">Takeoff: full throttle (hold R), keep the centerline with Q/E, gently pull back at 55 kt.
+      Climb at 74 kt. Land at ~65 kt with flaps 30 — PAPI lights show two white / two red on the 3° glide path.</p>
+  </div>
+
+  <div id="loading">Generating the island…</div>
+
+  <script src="engine/math.js"></script>
+  <script src="engine/geometry.js"></script>
+  <script src="engine/scene.js"></script>
+  <script src="engine/renderer.js"></script>
+  <script src="engine/input.js"></script>
+  <script src="engine/physics.js"></script>
+  <script src="engine/engine.js"></script>
+  <script src="flight/fdm.js"></script>
+  <script src="flight/aircraft.js"></script>
+  <script src="flight/world.js"></script>
+  <script src="flight/panel.js"></script>
+  <script src="flight/audio.js"></script>
+  <script src="flight/sim.js"></script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+import { NodeIO } from '@gltf-transform/core'; import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
+const doc = await new NodeIO().registerExtensions(ALL_EXTENSIONS).read(process.argv[2] || '_dbg/jets/work/su35_ext0.glb'); const T = [];
+for (const n of doc.getRoot().listNodes()) { const e = n.getExtras(), nm = n.getName(); if (!n.getMesh() || !/Hull_Upper\.001|ELV_|WNG_|static/.test(nm)) continue; for (const p of n.getMesh().listPrimitives()) { const a = p.getAttribute('POSITION'), I = p.getIndices(), v = []; for (let i = 0; i < I.getCount(); i += 3) { const t = [0, 1, 2].map((k) => a.getElement(I.getScalar(i + k), []).slice()); T.push({ nm, t, m: p.getMaterial().getName() }); } } }
+console.log('tris', T.length);
+// slice planform: for plane x = X: z range and y range at hits (upper wing)
+const slice = (ax, X, f) => { const out = []; for (const { nm, t } of T) { if (f && !f(nm, t)) continue; const P = []; for (let k = 0; k < 3; k++) { const a = t[k], b = t[(k + 1) % 3]; if ((a[ax] < X) !== (b[ax] < X)) { const s = (X - a[ax]) / (b[ax] - a[ax]); P.push(a.map((v, i) => v + (b[i] - v) * s)); } } if (P.length > 1) out.push(...P); } return out; };
+const R = (P, k) => P.length ? [Math.min(...P.map((p) => p[k])), Math.max(...P.map((p) => p[k]))].map((v) => +v.toFixed(2)) : null;
+console.log('wing planes x: z range, y range'); for (const x of [0.02, 0.6, 1.2, 1.6, 2.0, 2.3, 2.6, 3, 4, 5, 6, 7, 7.4]) { const P = slice(0, x, (n, t) => t.every((p) => p[1] > -0.1 && p[1] < 0.9)); console.log(x, 'z', R(P, 2), 'y', R(P, 1)); }
+console.log('stab'); for (const x of [2, 3, 4, 4.9]) { const P = slice(0, x, (n) => /ELV_/.test(n)); console.log(x, 'z', R(P, 2), 'y', R(P, 1)); }
+console.log('fin y: x, z'); for (const y of [0.3, 0.6, 1, 1.5, 2, 2.5, 3, 3.4, 3.7]) { const P = slice(1, y, (n, t) => t.every((p) => p[0] > 1.5 && p[2] > 13)); console.log(y, 'x', R(P, 0), 'z', R(P, 2)); }
+console.log('fuselage z: width at sections, y'); for (const z of [0.5, 1, 2, 3, 3.7, 4.5, 5.5, 6.5, 8, 10, 12, 14, 16, 18, 19, 20, 21, 22]) { const P = slice(2, z, (n, t) => t.every((p) => Math.abs(p[0]) < 2.6 && p[1] < 1.9)); const Q = P.filter((p) => Math.abs(p[0]) < 0.25); console.log(z, 'x', R(P, 0), 'y', R(P, 1), 'centre y', R(Q, 1)); }

@@ -1,0 +1,1683 @@
+{
+ "version": 1,
+ "note": "Landmark models: own work of the T-Engine project; positions / footprints derived from OpenStreetMap (ODbL). confirmed / estimated list what is measured and what was scaled from photos.",
+ "landmarks": [
+  {
+   "id": "bursa-stadyum",
+   "name": "Bursa Yüzüncü Yıl Atatürk Stadyumu (Timsah Arena)",
+   "lat": 40.2106692,
+   "lon": 29.0094647,
+   "heading": 11.3,
+   "near": 1900,
+   "shadowR": 225,
+   "flat": {
+    "r": 190,
+    "blend": 130,
+    "length": 420,
+    "width": 350
+   },
+   "flood": [
+    0.75,
+    0.85,
+    0.8
+   ],
+   "confirmed": [
+    "position, footprint, axis and head outline (OSM relation 7634004)",
+    "pitch 105 x 68 m",
+    "head top just over 43 m (StadiumDB, via search summary)",
+    "capacity 43 361",
+    "green / white PTFE roof, green PVC mesh skirt, glass; seat colours and tier layout (Commons photos + seating plan)"
+   ],
+   "estimated": [
+    "roof rail 26 m, crest 37 m, inner edge 30 m, skirt arches (scaled from photos)",
+    "bay count 80",
+    "row count / rake",
+    "inner roof structure",
+    "plaza, parking and mast positions"
+   ],
+   "sources": [
+    "https://www.openstreetmap.org/relation/7634004",
+    "https://commons.wikimedia.org/wiki/Category:Bursa_B%C3%BCy%C3%BCk%C5%9Fehir_Belediye_Stadium",
+    "https://en.wikipedia.org/wiki/Centennial_Atat%C3%BCrk_Stadium"
+   ],
+   "clear": [
+    [
+     40.2100788,
+     29.0133333
+    ],
+    [
+     40.2093343,
+     29.0130014
+    ],
+    [
+     40.2086808,
+     29.0124285
+    ],
+    [
+     40.2081627,
+     29.0116536
+    ],
+    [
+     40.2078155,
+     29.0107295
+    ],
+    [
+     40.2076627,
+     29.0097193
+    ],
+    [
+     40.2077148,
+     29.0086917
+    ],
+    [
+     40.2079683,
+     29.0077168
+    ],
+    [
+     40.2084058,
+     29.006861
+    ],
+    [
+     40.2089976,
+     29.0061826
+    ],
+    [
+     40.2097033,
+     29.0057279
+    ],
+    [
+     40.2104748,
+     29.0055279
+    ],
+    [
+     40.2112595,
+     29.0055961
+    ],
+    [
+     40.212004,
+     29.005928
+    ],
+    [
+     40.2126576,
+     29.0065009
+    ],
+    [
+     40.2131756,
+     29.0072758
+    ],
+    [
+     40.2135229,
+     29.0081999
+    ],
+    [
+     40.2136756,
+     29.0092101
+    ],
+    [
+     40.2136235,
+     29.0102377
+    ],
+    [
+     40.21337,
+     29.0112126
+    ],
+    [
+     40.2129325,
+     29.0120684
+    ],
+    [
+     40.2123408,
+     29.0127468
+    ],
+    [
+     40.2116351,
+     29.0132015
+    ],
+    [
+     40.2108636,
+     29.0134015
+    ]
+   ],
+   "pad": [
+    [
+     40.2118295,
+     29.0083513
+    ],
+    [
+     40.2120677,
+     29.0087738
+    ],
+    [
+     40.2120272,
+     29.0095799
+    ],
+    [
+     40.211851,
+     29.0104945
+    ],
+    [
+     40.2115371,
+     29.0111089
+    ],
+    [
+     40.2109587,
+     29.0112938
+    ],
+    [
+     40.2103943,
+     29.0112662
+    ],
+    [
+     40.2097664,
+     29.0110538
+    ],
+    [
+     40.209343,
+     29.0102225
+    ],
+    [
+     40.2090042,
+     29.0093173
+    ],
+    [
+     40.208669,
+     29.0082688
+    ],
+    [
+     40.2090887,
+     29.0078022
+    ],
+    [
+     40.2098858,
+     29.0075064
+    ],
+    [
+     40.2103973,
+     29.0076402
+    ],
+    [
+     40.2110746,
+     29.0080096
+    ]
+   ],
+   "lights": [
+    {
+     "p": [
+      -124,
+      37,
+      -70
+     ],
+     "c": [
+      1,
+      0.9,
+      0.75
+     ],
+     "s": 1.2,
+     "i": 4
+    },
+    {
+     "p": [
+      -136,
+      37,
+      20
+     ],
+     "c": [
+      1,
+      0.9,
+      0.75
+     ],
+     "s": 1.2,
+     "i": 4
+    },
+    {
+     "p": [
+      -138,
+      37,
+      100
+     ],
+     "c": [
+      1,
+      0.9,
+      0.75
+     ],
+     "s": 1.2,
+     "i": 4
+    },
+    {
+     "p": [
+      -84,
+      37,
+      190
+     ],
+     "c": [
+      1,
+      0.9,
+      0.75
+     ],
+     "s": 1.2,
+     "i": 4
+    },
+    {
+     "p": [
+      -10,
+      37,
+      160
+     ],
+     "c": [
+      1,
+      0.9,
+      0.75
+     ],
+     "s": 1.2,
+     "i": 4
+    },
+    {
+     "p": [
+      60,
+      37,
+      150
+     ],
+     "c": [
+      1,
+      0.9,
+      0.75
+     ],
+     "s": 1.2,
+     "i": 4
+    },
+    {
+     "p": [
+      112,
+      37,
+      108
+     ],
+     "c": [
+      1,
+      0.9,
+      0.75
+     ],
+     "s": 1.2,
+     "i": 4
+    },
+    {
+     "p": [
+      148,
+      37,
+      50
+     ],
+     "c": [
+      1,
+      0.9,
+      0.75
+     ],
+     "s": 1.2,
+     "i": 4
+    },
+    {
+     "p": [
+      150,
+      37,
+      -20
+     ],
+     "c": [
+      1,
+      0.9,
+      0.75
+     ],
+     "s": 1.2,
+     "i": 4
+    },
+    {
+     "p": [
+      126,
+      37,
+      -100
+     ],
+     "c": [
+      1,
+      0.9,
+      0.75
+     ],
+     "s": 1.2,
+     "i": 4
+    },
+    {
+     "p": [
+      40,
+      37,
+      -146
+     ],
+     "c": [
+      1,
+      0.9,
+      0.75
+     ],
+     "s": 1.2,
+     "i": 4
+    },
+    {
+     "p": [
+      -50,
+      37,
+      -146
+     ],
+     "c": [
+      1,
+      0.9,
+      0.75
+     ],
+     "s": 1.2,
+     "i": 4
+    }
+   ],
+   "lod": {
+    "near": {
+     "tris": 117534,
+     "verts": 204606,
+     "bytes": 819083
+    },
+    "far": {
+     "tris": 6258,
+     "verts": 9856,
+     "bytes": 42631
+    }
+   }
+  },
+  {
+   "id": "ayasofya",
+   "name": "Ayasofya",
+   "lat": 41.0085262,
+   "lon": 28.9800486,
+   "heading": 123,
+   "near": 1500,
+   "noRoads": true,
+   "ground": "center",
+   "flood": [
+    0.62,
+    0.48,
+    0.3
+   ],
+   "aoDist": 30,
+   "confirmed": [
+    "position, axis, plan of all parts, dome springing 40 m / top 56 m, semi-domes 39 m, buttress towers, minaret positions and 72 m height (OSM building:part)",
+    "dome ~31-33 m across, 55.6 m high, 40 drum windows (Wikipedia)"
+   ],
+   "estimated": [
+    "window sizes / rows, buttress steps, tympanum arch, colours (from Commons photos)",
+    "low annexes around the church"
+   ],
+   "sources": [
+    "https://www.openstreetmap.org/way/109862851",
+    "https://en.wikipedia.org/wiki/Hagia_Sophia",
+    "https://commons.wikimedia.org/wiki/Category:Exterior_of_Hagia_Sophia"
+   ],
+   "clear": [
+    [
+     41.0086706,
+     28.9811107
+    ],
+    [
+     41.0079314,
+     28.9804746
+    ],
+    [
+     41.0075271,
+     28.9798992
+    ],
+    [
+     41.0078496,
+     28.9791536
+    ],
+    [
+     41.0082937,
+     28.9791664
+    ],
+    [
+     41.0085274,
+     28.9790833
+    ],
+    [
+     41.0092062,
+     28.9796675
+    ],
+    [
+     41.0091898,
+     28.9800512
+    ]
+   ],
+   "lod": {
+    "near": {
+     "tris": 51716,
+     "verts": 60106,
+     "bytes": 180708
+    },
+    "far": {
+     "tris": 7470,
+     "verts": 8678,
+     "bytes": 29636
+    }
+   }
+  },
+  {
+   "id": "sultanahmet",
+   "name": "Sultanahmet Camii",
+   "lat": 41.0052524,
+   "lon": 28.9768783,
+   "heading": 133.9,
+   "near": 1500,
+   "noRoads": true,
+   "ground": "center",
+   "flood": [
+    0.62,
+    0.52,
+    0.36
+   ],
+   "aoDist": 30,
+   "confirmed": [
+    "position, axis, plan of domes / semi-domes / turrets / courtyard, six minaret positions, 64 m hall minarets, 54 m courtyard minarets (OSM building:part)",
+    "dome 23.5 m across, 43 m high inside (Wikipedia)"
+   ],
+   "estimated": [
+    "outer heights of the dome cascade (scaled to 43 m)",
+    "window rows, galleries, courtyard arcades (from Commons photos)"
+   ],
+   "sources": [
+    "https://www.openstreetmap.org/?mlat=41.0054&mlon=28.9768#map=19/41.0054/28.9768",
+    "https://en.wikipedia.org/wiki/Blue_Mosque,_Istanbul",
+    "https://commons.wikimedia.org/wiki/Category:Sultan_Ahmed_I_Mosque"
+   ],
+   "clear": [
+    [
+     41.0052521,
+     28.977738
+    ],
+    [
+     41.0046041,
+     28.9769116
+    ],
+    [
+     41.0055146,
+     28.975658
+    ],
+    [
+     41.0061626,
+     28.9764843
+    ]
+   ],
+   "lod": {
+    "near": {
+     "tris": 99284,
+     "verts": 101001,
+     "bytes": 244781
+    },
+    "far": {
+     "tris": 16446,
+     "verts": 16428,
+     "bytes": 40115
+    }
+   }
+  },
+  {
+   "id": "galata",
+   "name": "Galata Kulesi",
+   "lat": 41.0256348,
+   "lon": 28.974213,
+   "heading": 0,
+   "near": 1300,
+   "ground": "center",
+   "flood": [
+    0.75,
+    0.52,
+    0.28
+   ],
+   "aoDist": 25,
+   "confirmed": [
+    "position and round plan (OSM way 23236783)",
+    "height 62.59 m to the tip of the cone, outer diameter 16.45 m (OSM, Wikipedia)"
+   ],
+   "estimated": [
+    "heights of the cornices, arcade, viewing gallery (42 m) and cone (46.5 m), number of openings: scaled from Commons photos",
+    "small window positions"
+   ],
+   "sources": [
+    "https://www.openstreetmap.org/way/23236783",
+    "https://en.wikipedia.org/wiki/Galata_Tower",
+    "https://commons.wikimedia.org/wiki/Category:Galata_Tower"
+   ],
+   "clear": [
+    [
+     41.0255494,
+     28.974213
+    ],
+    [
+     41.0255523,
+     28.9742423
+    ],
+    [
+     41.0255608,
+     28.9742696
+    ],
+    [
+     41.0255744,
+     28.9742931
+    ],
+    [
+     41.0255921,
+     28.9743111
+    ],
+    [
+     41.0256127,
+     28.9743224
+    ],
+    [
+     41.0256348,
+     28.9743262
+    ],
+    [
+     41.0256569,
+     28.9743224
+    ],
+    [
+     41.0256775,
+     28.9743111
+    ],
+    [
+     41.0256952,
+     28.9742931
+    ],
+    [
+     41.0257088,
+     28.9742696
+    ],
+    [
+     41.0257173,
+     28.9742423
+    ],
+    [
+     41.0257203,
+     28.974213
+    ],
+    [
+     41.0257173,
+     28.9741837
+    ],
+    [
+     41.0257088,
+     28.9741564
+    ],
+    [
+     41.0256952,
+     28.9741329
+    ],
+    [
+     41.0256775,
+     28.9741149
+    ],
+    [
+     41.0256569,
+     28.9741036
+    ],
+    [
+     41.0256348,
+     28.9740997
+    ],
+    [
+     41.0256127,
+     28.9741036
+    ],
+    [
+     41.0255921,
+     28.9741149
+    ],
+    [
+     41.0255744,
+     28.9741329
+    ],
+    [
+     41.0255608,
+     28.9741564
+    ],
+    [
+     41.0255523,
+     28.9741837
+    ]
+   ],
+   "pad": [
+    [
+     41.0254999,
+     28.974213
+    ],
+    [
+     41.0255045,
+     28.9742593
+    ],
+    [
+     41.025518,
+     28.9743024
+    ],
+    [
+     41.0255394,
+     28.9743394
+    ],
+    [
+     41.0255674,
+     28.9743678
+    ],
+    [
+     41.0255999,
+     28.9743857
+    ],
+    [
+     41.0256348,
+     28.9743918
+    ],
+    [
+     41.0256697,
+     28.9743857
+    ],
+    [
+     41.0257023,
+     28.9743678
+    ],
+    [
+     41.0257302,
+     28.9743394
+    ],
+    [
+     41.0257516,
+     28.9743024
+    ],
+    [
+     41.0257651,
+     28.9742593
+    ],
+    [
+     41.0257697,
+     28.974213
+    ],
+    [
+     41.0257651,
+     28.9741667
+    ],
+    [
+     41.0257516,
+     28.9741236
+    ],
+    [
+     41.0257302,
+     28.9740865
+    ],
+    [
+     41.0257023,
+     28.9740581
+    ],
+    [
+     41.0256697,
+     28.9740403
+    ],
+    [
+     41.0256348,
+     28.9740342
+    ],
+    [
+     41.0255999,
+     28.9740403
+    ],
+    [
+     41.0255674,
+     28.9740581
+    ],
+    [
+     41.0255394,
+     28.9740865
+    ],
+    [
+     41.025518,
+     28.9741236
+    ],
+    [
+     41.0255045,
+     28.9741667
+    ]
+   ],
+   "lod": {
+    "near": {
+     "tris": 14254,
+     "verts": 22861,
+     "bytes": 79528
+    },
+    "far": {
+     "tris": 1388,
+     "verts": 1745,
+     "bytes": 7152
+    }
+   }
+  },
+  {
+   "id": "kiz-kulesi",
+   "name": "Kız Kulesi",
+   "lat": 41.021059,
+   "lon": 29.00409,
+   "heading": 351,
+   "near": 1300,
+   "sea": 1.5,
+   "flood": [
+    0.8,
+    0.56,
+    0.3
+   ],
+   "aoDist": 20,
+   "confirmed": [
+    "position, islet outline, fort / annex / terrace plan, octagonal gallery (OSM)",
+    "tower 25 m, flagpole on top (OSM)"
+   ],
+   "estimated": [
+    "storey levels and roofs, windows, beacon size (scaled from Commons photos taken before the 2021-23 restoration)",
+    "quay height 1.5 m above the sea"
+   ],
+   "sources": [
+    "https://www.openstreetmap.org/way/398210643",
+    "https://en.wikipedia.org/wiki/Maiden%27s_Tower",
+    "https://commons.wikimedia.org/wiki/Category:Maiden%27s_Tower"
+   ],
+   "clear": [
+    [
+     41.0212768,
+     29.0037788
+    ],
+    [
+     41.0213584,
+     29.0044616
+    ],
+    [
+     41.020932,
+     29.0045511
+    ],
+    [
+     41.0208504,
+     29.0038683
+    ]
+   ],
+   "lights": [
+    {
+     "p": [
+      -12.6,
+      6.5,
+      -21.6
+     ],
+     "c": [
+      1,
+      1,
+      1
+     ],
+     "s": 0.6,
+     "i": 0.8,
+     "blink": 1
+    }
+   ],
+   "lod": {
+    "near": {
+     "tris": 11753,
+     "verts": 15664,
+     "bytes": 50555
+    },
+    "far": {
+     "tris": 901,
+     "verts": 1601,
+     "bytes": 9568
+    }
+   }
+  },
+  {
+   "id": "anitkabir",
+   "name": "Anıtkabir",
+   "lat": 39.9252169,
+   "lon": 32.8373106,
+   "heading": 52.3,
+   "near": 1700,
+   "noRoads": true,
+   "flat": {
+    "width": 150,
+    "length": 250,
+    "blend": 70
+   },
+   "flats": [
+    {
+     "x": -200,
+     "z": 39,
+     "width": 230,
+     "length": 60,
+     "blend": 60
+    }
+   ],
+   "flood": [
+    0.7,
+    0.58,
+    0.4
+   ],
+   "aoDist": 25,
+   "shadowR": 215,
+   "confirmed": [
+    "plan of the mausoleum, its 8 + 14 columns per side, corner piers, hall, colonnades, ten towers, square, road of lions, flagpole (OSM)",
+    "columns 14.4 m, square 129 x 84 m, 42 steps, 24 lions, road of lions 262 m (Wikipedia)",
+    "colonnade wings 9.5 m, flagpole about 30 m (OSM)"
+   ],
+   "estimated": [
+    "entablature and cornice 3.4 m, step size 0.16 m, tower roofs, pillar pitch of the wings (from Commons photos)",
+    "lions and statue groups are simplified",
+    "inscriptions are only suggested by gilt lines"
+   ],
+   "sources": [
+    "https://www.openstreetmap.org/way/28241512",
+    "https://en.wikipedia.org/wiki/An%C4%B1tkabir",
+    "https://commons.wikimedia.org/wiki/Category:An%C4%B1tkabir"
+   ],
+   "clear": [
+    [
+     39.9263843,
+     32.8379571
+    ],
+    [
+     39.9254024,
+     32.8389467
+    ],
+    [
+     39.9240275,
+     32.836627
+    ],
+    [
+     39.9250094,
+     32.8356374
+    ],
+    [
+     39.9253064,
+     32.8361384
+    ],
+    [
+     39.9270782,
+     32.8343528
+    ],
+    [
+     39.9274412,
+     32.8349652
+    ],
+    [
+     39.9256694,
+     32.8367508
+    ]
+   ],
+   "lod": {
+    "near": {
+     "tris": 129124,
+     "verts": 121487,
+     "bytes": 305214
+    },
+    "far": {
+     "tris": 5296,
+     "verts": 7738,
+     "bytes": 23027
+    }
+   }
+  },
+  {
+   "id": "bursa-ulucami",
+   "name": "Bursa Ulu Cami",
+   "lat": 40.183922,
+   "lon": 29.0618821,
+   "heading": 353.5,
+   "near": 1200,
+   "ground": "center",
+   "noRoads": true,
+   "flood": [
+    0.75,
+    0.55,
+    0.32
+   ],
+   "aoDist": 25,
+   "confirmed": [
+    "position, outline 70 x 61 m, both minaret positions, two fountains (OSM)",
+    "20 domes in 4 rows of 5, one glazed above the fountain, two minarets (Wikipedia)",
+    "brick minaret shaft, marble base, corbelled gallery, onion cap (Commons photo)"
+   ],
+   "estimated": [
+    "wall height 13 m, drum and dome heights, minaret height 43 m",
+    "window layout (blind arch per bay with two rows of windows)",
+    "north portal"
+   ],
+   "sources": [
+    "https://www.openstreetmap.org/way/26434413",
+    "https://en.wikipedia.org/wiki/Grand_Mosque_of_Bursa",
+    "https://commons.wikimedia.org/wiki/File:Bursa_Ulu_Camii,_Minaret.jpg"
+   ],
+   "clear": [
+    [
+     40.184324,
+     29.0613009
+    ],
+    [
+     40.1844136,
+     29.0623301
+    ],
+    [
+     40.1836183,
+     29.0624487
+    ],
+    [
+     40.1835288,
+     29.0614195
+    ]
+   ],
+   "lod": {
+    "near": {
+     "tris": 44492,
+     "verts": 45040,
+     "bytes": 83228
+    },
+    "far": {
+     "tris": 8485,
+     "verts": 9011,
+     "bytes": 19787
+    }
+   }
+  },
+  {
+   "id": "camlica-kulesi",
+   "name": "Çamlıca Kulesi",
+   "lat": 41.0163726,
+   "lon": 29.0655405,
+   "heading": 40,
+   "near": 2600,
+   "ground": "center",
+   "flood": [
+    0.55,
+    0.6,
+    0.72
+   ],
+   "aoDist": 40,
+   "shadowR": 215,
+   "confirmed": [
+    "position, base diameter 22.6 m, height 369 m, 49 storeys (OSM)"
+   ],
+   "estimated": [
+    "silhouette (radii by height), 145 m mast, band and slot layout: scaled from Commons photos",
+    "direction of the slots"
+   ],
+   "sources": [
+    "https://www.openstreetmap.org/way/722961117",
+    "https://en.wikipedia.org/wiki/K%C3%BC%C3%A7%C3%BCk_%C3%87aml%C4%B1ca_TV_Radio_Tower",
+    "https://commons.wikimedia.org/wiki/File:%C3%87aml%C4%B1ca_TV_Tower_in_September_2025.jpg"
+   ],
+   "clear": [
+    [
+     41.0161246,
+     29.0652647
+    ],
+    [
+     41.0160792,
+     29.0653592
+    ],
+    [
+     41.0160538,
+     29.065466
+    ],
+    [
+     41.0160501,
+     29.0655779
+    ],
+    [
+     41.0160684,
+     29.0656873
+    ],
+    [
+     41.0161074,
+     29.0657866
+    ],
+    [
+     41.0161645,
+     29.0658692
+    ],
+    [
+     41.0162358,
+     29.0659294
+    ],
+    [
+     41.0163164,
+     29.0659631
+    ],
+    [
+     41.0164008,
+     29.0659679
+    ],
+    [
+     41.0164833,
+     29.0659437
+    ],
+    [
+     41.0165583,
+     29.065892
+    ],
+    [
+     41.0166206,
+     29.0658163
+    ],
+    [
+     41.016666,
+     29.0657218
+    ],
+    [
+     41.0166914,
+     29.065615
+    ],
+    [
+     41.0166951,
+     29.0655031
+    ],
+    [
+     41.0166768,
+     29.0653937
+    ],
+    [
+     41.0166378,
+     29.0652944
+    ],
+    [
+     41.0165807,
+     29.0652118
+    ],
+    [
+     41.0165094,
+     29.0651516
+    ],
+    [
+     41.0164288,
+     29.0651179
+    ],
+    [
+     41.0163444,
+     29.065113
+    ],
+    [
+     41.0162619,
+     29.0651373
+    ],
+    [
+     41.0161869,
+     29.065189
+    ]
+   ],
+   "lights": [
+    {
+     "p": [
+      0,
+      369,
+      0
+     ],
+     "c": [
+      1,
+      0.1,
+      0.05
+     ],
+     "s": 1.2,
+     "i": 4
+    },
+    {
+     "p": [
+      0,
+      250,
+      2.6
+     ],
+     "c": [
+      1,
+      0.1,
+      0.05
+     ],
+     "s": 0.7,
+     "i": 1.6
+    },
+    {
+     "p": [
+      2.2521795071881545,
+      250,
+      -1.299110259909343
+     ],
+     "c": [
+      1,
+      0.1,
+      0.05
+     ],
+     "s": 0.7,
+     "i": 1.6
+    },
+    {
+     "p": [
+      -2.2506380807274615,
+      250,
+      -1.3017788712294456
+     ],
+     "c": [
+      1,
+      0.1,
+      0.05
+     ],
+     "s": 0.7,
+     "i": 1.6
+    },
+    {
+     "p": [
+      0,
+      305,
+      2
+     ],
+     "c": [
+      1,
+      0.1,
+      0.05
+     ],
+     "s": 0.7,
+     "i": 1.6
+    },
+    {
+     "p": [
+      1.732445774760119,
+      305,
+      -0.9993155845456484
+     ],
+     "c": [
+      1,
+      0.1,
+      0.05
+     ],
+     "s": 0.7,
+     "i": 1.6
+    },
+    {
+     "p": [
+      -1.7312600620980472,
+      305,
+      -1.001368362484189
+     ],
+     "c": [
+      1,
+      0.1,
+      0.05
+     ],
+     "s": 0.7,
+     "i": 1.6
+    },
+    {
+     "p": [
+      0,
+      224,
+      8
+     ],
+     "c": [
+      1,
+      0.1,
+      0.05
+     ],
+     "s": 0.7,
+     "i": 1.6
+    },
+    {
+     "p": [
+      6.929783099040476,
+      224,
+      -3.9972623381825936
+     ],
+     "c": [
+      1,
+      0.1,
+      0.05
+     ],
+     "s": 0.7,
+     "i": 1.6
+    },
+    {
+     "p": [
+      -6.925040248392189,
+      224,
+      -4.005473449936756
+     ],
+     "c": [
+      1,
+      0.1,
+      0.05
+     ],
+     "s": 0.7,
+     "i": 1.6
+    },
+    {
+     "p": [
+      0,
+      184,
+      20.5
+     ],
+     "c": [
+      1,
+      0.1,
+      0.05
+     ],
+     "s": 0.7,
+     "i": 1.6
+    },
+    {
+     "p": [
+      17.757569191291218,
+      184,
+      -10.242984741592895
+     ],
+     "c": [
+      1,
+      0.1,
+      0.05
+     ],
+     "s": 0.7,
+     "i": 1.6
+    },
+    {
+     "p": [
+      -17.745415636504983,
+      184,
+      -10.264025715462937
+     ],
+     "c": [
+      1,
+      0.1,
+      0.05
+     ],
+     "s": 0.7,
+     "i": 1.6
+    },
+    {
+     "p": [
+      0,
+      115,
+      11
+     ],
+     "c": [
+      1,
+      0.1,
+      0.05
+     ],
+     "s": 0.7,
+     "i": 1.6
+    },
+    {
+     "p": [
+      9.528451761180655,
+      115,
+      -5.496235715001066
+     ],
+     "c": [
+      1,
+      0.1,
+      0.05
+     ],
+     "s": 0.7,
+     "i": 1.6
+    },
+    {
+     "p": [
+      -9.52193034153926,
+      115,
+      -5.507525993663039
+     ],
+     "c": [
+      1,
+      0.1,
+      0.05
+     ],
+     "s": 0.7,
+     "i": 1.6
+    }
+   ],
+   "lod": {
+    "near": {
+     "tris": 37696,
+     "verts": 39208,
+     "bytes": 126219
+    },
+    "far": {
+     "tris": 1890,
+     "verts": 1784,
+     "bytes": 9357
+    }
+   }
+  },
+  {
+   "id": "atakule",
+   "name": "Atakule",
+   "lat": 39.8861359,
+   "lon": 32.8561371,
+   "heading": 0,
+   "near": 1700,
+   "ground": "center",
+   "flood": [
+    0.5,
+    0.55,
+    0.65
+   ],
+   "aoDist": 40,
+   "confirmed": [
+    "position, height 125 m, pod diameter 23 m, outline of the shopping centre (OSM)"
+   ],
+   "estimated": [
+    "levels of the pod tiers, shaft width 8.5 m at the top and lattice pattern (measured on Commons photos)",
+    "height of the shopping centre 14 m and its facade"
+   ],
+   "sources": [
+    "https://www.openstreetmap.org/way/72079962",
+    "https://en.wikipedia.org/wiki/Atakule",
+    "https://commons.wikimedia.org/wiki/Category:Atakule_Tower"
+   ],
+   "clear": [
+    [
+     39.8862771,
+     32.8565918
+    ],
+    [
+     39.8862609,
+     32.8564688
+    ],
+    [
+     39.8862591,
+     32.8562086
+    ],
+    [
+     39.886269,
+     32.8560914
+    ],
+    [
+     39.8862879,
+     32.8559449
+    ],
+    [
+     39.8863247,
+     32.8558265
+    ],
+    [
+     39.8863931,
+     32.8556858
+    ],
+    [
+     39.8864803,
+     32.8555323
+    ],
+    [
+     39.8865289,
+     32.8554503
+    ],
+    [
+     39.8865136,
+     32.8553342
+    ],
+    [
+     39.8862024,
+     32.8554139
+    ],
+    [
+     39.8861026,
+     32.8554421
+    ],
+    [
+     39.8858976,
+     32.855496
+    ],
+    [
+     39.8857833,
+     32.8555393
+    ],
+    [
+     39.8857042,
+     32.8555827
+    ],
+    [
+     39.8856574,
+     32.8556425
+    ],
+    [
+     39.8856314,
+     32.8557105
+    ],
+    [
+     39.8856287,
+     32.8557984
+    ],
+    [
+     39.8856574,
+     32.8558698
+    ],
+    [
+     39.8862069,
+     32.8567055
+    ]
+   ],
+   "lights": [
+    {
+     "p": [
+      0,
+      125.4,
+      0
+     ],
+     "c": [
+      1,
+      0.12,
+      0.06
+     ],
+     "s": 0.8,
+     "i": 2
+    },
+    {
+     "p": [
+      0,
+      107,
+      11.9
+     ],
+     "c": [
+      1,
+      0.12,
+      0.06
+     ],
+     "s": 0.5,
+     "i": 1
+    },
+    {
+     "p": [
+      11.9,
+      107,
+      7.286648454926752e-16
+     ],
+     "c": [
+      1,
+      0.12,
+      0.06
+     ],
+     "s": 0.5,
+     "i": 1
+    },
+    {
+     "p": [
+      1.4573296909853504e-15,
+      107,
+      -11.9
+     ],
+     "c": [
+      1,
+      0.12,
+      0.06
+     ],
+     "s": 0.5,
+     "i": 1
+    },
+    {
+     "p": [
+      -11.9,
+      107,
+      -2.1859945364780254e-15
+     ],
+     "c": [
+      1,
+      0.12,
+      0.06
+     ],
+     "s": 0.5,
+     "i": 1
+    }
+   ],
+   "lod": {
+    "near": {
+     "tris": 9496,
+     "verts": 12191,
+     "bytes": 41813
+    },
+    "far": {
+     "tris": 1730,
+     "verts": 2182,
+     "bytes": 9400
+    }
+   }
+  },
+  {
+   "id": "izmir-saat-kulesi",
+   "name": "İzmir Saat Kulesi",
+   "lat": 38.4188851,
+   "lon": 27.1287187,
+   "heading": 15,
+   "near": 1000,
+   "flat": {
+    "width": 34,
+    "length": 34,
+    "blend": 30
+   },
+   "noRoads": true,
+   "flood": [
+    0.6,
+    0.45,
+    0.28
+   ],
+   "aoDist": 12,
+   "confirmed": [
+    "position, octagonal plan, steps, four fountain kiosks with domes (OSM)",
+    "height 25 m, 1901, white marble and stone (Wikipedia)"
+   ],
+   "estimated": [
+    "storey heights and carving pattern (scaled from Commons photos)"
+   ],
+   "sources": [
+    "https://www.openstreetmap.org/way/401936664",
+    "https://en.wikipedia.org/wiki/%C4%B0zmir_Clock_Tower",
+    "https://commons.wikimedia.org/wiki/Category:%C4%B0zmir_Clock_Tower"
+   ],
+   "clear": [
+    [
+     38.4187548,
+     27.1286741
+    ],
+    [
+     38.4187502,
+     27.1287187
+    ],
+    [
+     38.4187548,
+     27.1287633
+    ],
+    [
+     38.4187683,
+     27.1288048
+    ],
+    [
+     38.4187898,
+     27.1288404
+    ],
+    [
+     38.4188177,
+     27.1288678
+    ],
+    [
+     38.4188502,
+     27.128885
+    ],
+    [
+     38.4188851,
+     27.1288909
+    ],
+    [
+     38.4189201,
+     27.128885
+    ],
+    [
+     38.4189526,
+     27.1288678
+    ],
+    [
+     38.4189805,
+     27.1288404
+    ],
+    [
+     38.419002,
+     27.1288048
+    ],
+    [
+     38.4190154,
+     27.1287633
+    ],
+    [
+     38.41902,
+     27.1287187
+    ],
+    [
+     38.4190154,
+     27.1286741
+    ],
+    [
+     38.419002,
+     27.1286326
+    ],
+    [
+     38.4189805,
+     27.1285969
+    ],
+    [
+     38.4189526,
+     27.1285696
+    ],
+    [
+     38.4189201,
+     27.1285524
+    ],
+    [
+     38.4188851,
+     27.1285465
+    ],
+    [
+     38.4188502,
+     27.1285524
+    ],
+    [
+     38.4188177,
+     27.1285696
+    ],
+    [
+     38.4187898,
+     27.1285969
+    ],
+    [
+     38.4187683,
+     27.1286326
+    ]
+   ],
+   "lod": {
+    "near": {
+     "tris": 25220,
+     "verts": 40194,
+     "bytes": 111109
+    },
+    "far": {
+     "tris": 4376,
+     "verts": 5866,
+     "bytes": 25575
+    }
+   }
+  }
+ ]
+}

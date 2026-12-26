@@ -1,0 +1,4 @@
+Airport layouts in this folder (<ICAO>.json.gz) are converted from the X-Plane Scenery Gateway
+(https://gateway.x-plane.com), contributed by the X-Plane community. They are licensed under the GNU General Public
+License, version 2 or (at your option) any later version: https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
+Credit: X-Plane Scenery Gateway contributors. Converted by tools/earth/bake_xpgw.mjs; scenery ids and artists per airport: AUTHORS.txt.

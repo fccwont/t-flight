@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>C172SP aircraft test viewer</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; font-family: 'Segoe UI', sans-serif; }
+  canvas { display: block; }
+  #tip { position: fixed; pointer-events: none; background: rgba(10,12,16,0.85); color: #fff; font-size: 13px; padding: 3px 8px; border-radius: 4px; display: none; }
+  #info { position: fixed; left: 8px; top: 6px; color: #fff; font-size: 12px; text-shadow: 0 1px 2px #000; pointer-events: none; }
+</style>
+<script type="importmap">{ "imports": { "three": "../../vendor/three/build/three.module.js", "three/addons/": "../../vendor/three/jsm/" } }</script>
+</head>
+<body>
+<div id="tip"></div><div id="info"></div>
+<script type="module">
+// Standalone viewer for the aircraft module.
+// URL params: view=exterior|cockpit|panel  quality=low|medium|high  night=1
+//   exterior: az, el, dist, ty, tz   cockpit: yaw, pitch, fov   panel: cx, cy, cz, fov
+//   fake state: ail, elev, rud, flap, rpm, trim, panel (0..1), anim=0 (freeze), hover=x,y (simulate mouse hover px)
+//   lighting: sunel / sunaz (deg; default 42 / 214), hdri=day|sunset|..., tm=aces (default AgX like the sim)
+//   mc=1: use the glTF model cockpit (modelCockpit.js) instead of the procedural one
+//   frames=N&post=1: after N frames POST the canvas to /__shot (node tools/canvasshot.js "sim/aircraft/test.html?..." out.png)
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
+import { Aircraft } from './Aircraft.js';
+import { StubSystems } from './stubSystems.js';
+
+const P = new URLSearchParams(location.search);
+const num = (k, d) => (P.has(k) ? parseFloat(P.get(k)) : d);
+const view = P.get('view') || 'exterior';
+const quality = P.get('quality') || 'medium';
+const night = P.get('night') === '1';
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: true });
+renderer.setPixelRatio(Math.min(2, devicePixelRatio));
+renderer.setSize(innerWidth, innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = P.get('tm') === 'aces' ? THREE.ACESFilmicToneMapping : THREE.AgXToneMapping;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(view === 'exterior' ? 40 : 55, innerWidth / innerHeight, 0.05, 120000);
+
+// HDRI environment
+const pmrem = new THREE.PMREMGenerator(renderer);
+const hdrReady = new Promise((res) => new HDRLoader().load('../../assets/hdri/' + (P.get('hdri') || 'day') + '.hdr', (hdr) => {
+  hdr.mapping = THREE.EquirectangularReflectionMapping;
+  scene.environment = pmrem.fromEquirectangular(hdr).texture;
+  scene.environmentIntensity = night ? 0.02 : 1;
+  scene.background = night ? new THREE.Color(0x02040a) : hdr;
+  res();
+}, undefined, () => res()));
+const sunEl = num('sunel', 42) * Math.PI / 180, sunAz = num('sunaz', 214) * Math.PI / 180;
+// warm, dimmer sun near the horizon (rough match of the sim's sky.sunLight)
+const sunCol = new THREE.Color(1, 0.96, 0.9).lerp(new THREE.Color(1, 0.55, 0.25), THREE.MathUtils.smoothstep(25, 3, sunEl * 180 / Math.PI));
+const sun = new THREE.DirectionalLight(sunCol, night ? 0.0 : 3.2 * (0.35 + 0.65 * THREE.MathUtils.smoothstep(2, 30, sunEl * 180 / Math.PI)));
+sun.position.set(Math.sin(sunAz) * Math.cos(sunEl) * 60, Math.sin(sunEl) * 60, -Math.cos(sunAz) * Math.cos(sunEl) * 60);
+if (P.has('sx')) sun.position.set(num('sx', -30), 45, num('sz', -20));
+sun.castShadow = true;
+sun.shadow.mapSize.set(quality === 'low' ? 1024 : 2048, quality === 'low' ? 1024 : 2048);
+Object.assign(sun.shadow.camera, { left: -8, right: 8, top: 8, bottom: -8, near: 1, far: 150 });
+sun.shadow.bias = -0.0004;
+sun.shadow.normalBias = 0.02;
+scene.add(sun, sun.target);
+if (night) scene.add(new THREE.HemisphereLight(0x223355, 0x111111, 0.12));
+
+// ground
+const gtex = new THREE.TextureLoader().load('../../assets/textures/concrete_diff.jpg');
+gtex.colorSpace = THREE.SRGBColorSpace;
+gtex.wrapS = gtex.wrapT = THREE.RepeatWrapping;
+gtex.repeat.set(60, 60);
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ map: gtex, roughness: 0.9 }));
+ground.rotation.x = -Math.PI / 2;
+ground.receiveShadow = true;
+scene.add(ground);
+
+// fake flight model
+const fm = {
+  pos: [0, 1.32, 0], q: [0, 0, 0, 1], vel: [0, 0, 0], w: [0, 0, 0],
+  surf: { aileron: num('ail', 0), elevator: num('elev', 0), rudder: num('rud', 0) },
+  flap: num('flap', 0), rpm: num('rpm', 0), propAngle: 0.6, onGround: true,
+  gearState: [{ compression: 0.04 }, { compression: 0.03 }, { compression: 0.03 }],
+  controls: { pitch: num('elev', 0), roll: num('ail', 0), yaw: num('rud', 0), throttle: 0.6, flaps: num('flap', 0), brake: 0, parkingBrake: false, trim: num('trim', 0) },
+};
+const world = { setupMaterial() {}, isNight: night, renderer, quality, sky: { night: night ? 1 : 0 }, env: { time: night ? 22 : 14 } };
+const sys = new StubSystems(fm);
+if (night) Object.assign(sys.state.lights, { landing: true, taxi: true, panel: 1 });
+if (P.has('panel')) sys.state.lights.panel = num('panel', 0);
+let modelUrl;
+if (P.get('glbtest') === '1') {
+  // synthetic glTF (nose +Z, Y up, 9 m span) with named parts, to exercise the GLB path
+  const { GLTFExporter } = await import('three/addons/exporters/GLTFExporter.js');
+  const m = new THREE.Group(), mat = new THREE.MeshStandardMaterial({ color: 0xcc4444 });
+  const box = (n, w, h, d, x, y, z) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); o.name = n; o.position.set(x, y, z); m.add(o); return o; };
+  box('fuselage', 1, 1.2, 7, 0, 1.2, 0); box('wing', 9, 0.15, 1.3, 0, 1.9, 0.6); box('aileron_left', 1.5, 0.1, 0.3, 3.5, 1.9, -0.2);
+  box('elevator', 3, 0.08, 0.4, 0, 1.4, -3.4); box('rudder', 0.08, 1.2, 0.4, 0, 2.1, -3.4); box('propeller', 1.8, 0.1, 0.05, 0, 1.1, 3.6);
+  const glb = await new GLTFExporter().parseAsync(m, { binary: true });
+  modelUrl = URL.createObjectURL(new Blob([glb], { type: 'model/gltf-binary' }));
+}
+const ac = new Aircraft({ renderer, scene, world, systems: sys, fm, quality, ...(modelUrl ? { modelUrl } : {}) });
+window.ac = ac; window.sys = sys; window.fm = fm;
+const t0 = performance.now();
+await ac.load((f, t) => (document.getElementById('info').textContent = `${Math.round(f * 100)}% ${t}`));
+let mc = null;
+if (P.get('mc') === '1') {
+  const { ModelCockpit } = await import('./modelCockpit.js');
+  mc = new ModelCockpit({ ac, sys, fm, world, url: '../../assets/models/c172_interior.glb' });
+  await mc.load();
+  window.mc = mc;
+}
+await hdrReady;
+{ const cnt = {}; ac.root.traverse((o) => { if ((o.isMesh || o.isSprite || o.isLineSegments) && o.visible && (Array.isArray(o.material) || o.material.visible !== false)) { let p = o, path = []; while (p && p !== ac.root) { path.unshift(p.name || p.type); p = p.parent; } const k = path.slice(0, 3).join('/'); cnt[k] = (cnt[k] || 0) + 1; } }); console.log('mesh counts', JSON.stringify(cnt)); }
+if (ac.glb) { const b = new THREE.Box3().setFromObject(ac.glb.root); console.log('GLB used; parts', ac.glb.parts.map((p) => p.key).join(','), 'bbox', b.min.toArray().map((v) => v.toFixed(2)).join(','), '/', b.max.toArray().map((v) => v.toFixed(2)).join(',')); }
+console.log('aircraft loaded in', Math.round(performance.now() - t0), 'ms');
+document.getElementById('info').textContent = '';
+
+if (P.get('hideext') === '1') ac.ext.root.visible = false;
+if (P.get('hidecp') === '1') ac.cockpit.group.visible = false;
+if (P.has('dumptex')) { const c = ac.tex[P.get('dumptex')].image; c.style.cssText = 'position:fixed;left:0;top:0;width:100%;height:100%;z-index:9;background:#f0f'; document.body.appendChild(c); }
+const controls = new OrbitControls(camera, renderer.domElement);
+const eyeW = new THREE.Vector3();
+if (view === 'exterior') {
+  const az = (num('az', -35) * Math.PI) / 180, el = (num('el', 10) * Math.PI) / 180, d = num('dist', 13);
+  controls.target.set(num('tx', 0), num('ty', 1.0), num('tz', 0.8));
+  camera.position.set(Math.sin(az) * Math.cos(el) * d, Math.sin(el) * d, -Math.cos(az) * Math.cos(el) * d).add(controls.target);
+} else if (view === 'cockpit') {
+  ac.setInterior(true);
+  eyeW.copy(ac.eye).add(new THREE.Vector3(...fm.pos));
+  camera.position.copy(eyeW);
+  const yaw = (num('yaw', 0) * Math.PI) / 180, pitch = (num('pitch', -10) * Math.PI) / 180;
+  controls.target.copy(eyeW).add(new THREE.Vector3(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)).multiplyScalar(0.01));
+  camera.fov = num('fov', 55);
+} else if (view === 'panel') {
+  ac.setInterior(true);
+  const cx = num('cx', -0.06), cy = num('cy', 0.2);
+  camera.position.set(cx, cy + 1.32 + num('dy', 0.05), num('cz', -0.5));
+  controls.target.set(cx, cy + 1.32, -0.98);
+  camera.fov = num('fov', 50);
+}
+camera.updateProjectionMatrix();
+controls.update();
+
+// pointer → cockpit
+const raycaster = new THREE.Raycaster(), ndc = new THREE.Vector2(), tip = document.getElementById('tip');
+const send = (type, e) => {
+  ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+  raycaster.setFromCamera(ndc, camera);
+  const r = (mc || ac).pointer(type, raycaster, e);
+  renderer.domElement.style.cursor = r.cursor || 'default';
+  if (r.label) { tip.style.display = 'block'; tip.textContent = r.label; tip.style.left = e.clientX + 14 + 'px'; tip.style.top = e.clientY + 12 + 'px'; } else tip.style.display = 'none';
+  return r;
+};
+renderer.domElement.addEventListener('pointerdown', (e) => { if (e.button === 0 && send('down', e).consumed) controls.enabled = false; });
+addEventListener('pointerup', (e) => { send('up', e); controls.enabled = true; });
+addEventListener('pointermove', (e) => send('move', e));
+renderer.domElement.addEventListener('wheel', (e) => { if (send('wheel', e).consumed) { e.preventDefault(); e.stopImmediatePropagation(); } }, { capture: true, passive: false });
+addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
+// scripted interaction for headless tests: click=x,y[;x,y...] performs down/up at those pixels; hover=x,y
+ac.update(0.016, sys.readouts());
+mc?.update(0.016, sys.readouts(), view !== 'exterior');
+scene.updateMatrixWorld(true); camera.updateMatrixWorld(true);
+const px = (x, y) => (x <= 1 && y <= 1 ? [x * innerWidth, y * innerHeight] : [x, y]);
+const fake = (x, y, extra = {}) => ({ clientX: x, clientY: y, button: 0, deltaY: 0, movementX: 0, movementY: 0, preventDefault() {}, ...extra });
+if (P.has('click')) for (const pt of P.get('click').split(';')) { const [x, y] = px(...pt.split(',').map(Number)); send('move', fake(x, y)); const r = send('down', fake(x, y)); send('up', fake(x, y)); console.log('click', Math.round(x), Math.round(y), '->', JSON.stringify(r), 'lights', JSON.stringify(sys.state.lights)); }
+if (P.has('debugray')) { const [x, y] = px(...P.get('debugray').split(',').map(Number)); ndc.set((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1); raycaster.setFromCamera(ndc, camera); const hs = raycaster.intersectObjects(scene.children, true).slice(0, 4); console.log('win', innerWidth, innerHeight, 'hits', hs.map((h) => (h.object.name || h.object.type) + '@' + h.point.toArray().map((v) => v.toFixed(3)).join(',')).join(' | '), 'hitboxes', ac.cockpit.hits.length, ac.cockpit.inside); }
+// drag=x,y,dy (fractional x,y; dy in px, negative = up)   wheel=x,y,n (n notches, + = up)   hold=x,y (down, report, up)
+if (P.has('drag')) { const [fx, fy, dy] = P.get('drag').split(',').map(Number); const [x, y] = px(fx, fy); send('move', fake(x, y)); send('down', fake(x, y)); for (let i = 1; i <= 10; i++) send('move', fake(x, y + (dy * i) / 10)); const r = send('up', fake(x, y + dy)); console.log('drag ->', JSON.stringify(r), 'throttle', fm.controls.throttle.toFixed(2), 'mixture', sys.state.engine.mixture.toFixed(2), 'flaps', fm.controls.flaps.toFixed(2), 'trim', fm.controls.trim.toFixed(2)); }
+if (P.has('wheel')) { const [fx, fy, n] = P.get('wheel').split(',').map(Number); const [x, y] = px(fx, fy); let r; for (let i = 0; i < Math.abs(n); i++) r = send('wheel', fake(x, y, { deltaY: n > 0 ? -100 : 100 })); console.log('wheel ->', JSON.stringify(r)); }
+if (P.has('hold')) { const [x, y] = px(...P.get('hold').split(',').map(Number)); send('move', fake(x, y)); send('down', fake(x, y)); console.log('held: magnetos', sys.state.engine.magnetos); send('up', fake(x, y)); console.log('released: magnetos', sys.state.engine.magnetos); }
+if (P.has('hover')) { const [x, y] = px(...P.get('hover').split(',').map(Number)); console.log('hover →', JSON.stringify(send('move', fake(x, y)))); }
+
+let last = performance.now(), frames = 0;
+const anim = P.get('anim') !== '0';
+function loop(now) {
+  try { step(now); } catch (err) { if (!/^stop/.test(err.message)) console.log('LOOP ERROR', err.message, err.stack); return; }
+  requestAnimationFrame(loop);
+}
+function step(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  const t = now / 1000;
+  fm.propAngle += (fm.rpm / 60) * Math.PI * 2 * dt;
+  if (anim) {
+    if (!P.has('ail')) fm.surf.aileron = fm.controls.roll = 0.6 * Math.sin(t * 0.7);
+    if (!P.has('elev')) fm.surf.elevator = fm.controls.pitch = 0.4 * Math.sin(t * 0.5);
+    if (!P.has('rud')) fm.surf.rudder = fm.controls.yaw = 0.5 * Math.sin(t * 0.4);
+  }
+  fm.flap += (fm.controls.flaps - fm.flap) * Math.min(1, dt * 0.5);
+  sys.update(dt);
+  const rd = sys.readouts();
+  for (const k of ['bank', 'pitch', 'heading', 'ias', 'altitude', 'vsi', 'turnRate', 'slip', 'rpm']) if (P.has('r_' + k)) rd[k] = num('r_' + k, 0);
+  if (P.has('r_cdi')) rd.nav1.cdi = num('r_cdi', 0);
+  ac.update(dt, rd);
+  mc?.update(dt, rd, view !== 'exterior');
+  controls.update();
+  renderer.render(scene, camera);
+  if (++frames === 3 || frames === 30) console.log('frame', frames, 'ms', Math.round(performance.now() - now), 'draw calls', renderer.info.render.calls, 'tris', renderer.info.render.triangles, 'textures', renderer.info.memory.textures, 'geometries', renderer.info.memory.geometries);
+  if (P.has('frames') && frames >= +P.get('frames')) {
+    console.log('shot frame', frames, 'draw calls', renderer.info.render.calls, 'tris', renderer.info.render.triangles);
+    if (P.has('post')) renderer.domElement.toBlob((b) => fetch('/__shot', { method: 'POST', body: b }));
+    throw new Error('stop (frames reached)');
+  }
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

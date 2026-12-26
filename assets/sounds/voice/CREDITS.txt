@@ -1,0 +1,3 @@
+Cockpit voices
+*.wav       FlightGear A320-family (Josh Davidson / Octal450 et al.) and FlightGear base package (fgdata), GPL-2.0-or-later
+betty/*.wav F-16 warning voice, github.com/NikolaiVChr/f16, licence: betty/LICENSE.txt

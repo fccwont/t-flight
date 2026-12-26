@@ -1,0 +1,51 @@
+<!doctype html><meta charset="utf-8"><!-- tree impostor baker page, driven by tools/trees/bake.mjs -->
+<script type="importmap">{ "imports": { "three": "../../vendor/three/build/three.module.js", "three/addons/": "../../vendor/three/jsm/" } }</script><canvas id="c"></canvas>
+<script type="module">
+import * as THREE from 'three'; import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+const r = new THREE.WebGLRenderer({ canvas: document.getElementById('c'), alpha: true, antialias: false, premultipliedAlpha: false }); r.outputColorSpace = THREE.LinearSRGBColorSpace; r.setClearColor(0, 0);
+const N = 8;
+// frame (i, j) -> view direction on the upper hemisphere (hemi-octahedral), same mapping in sim/world/treeImpostor.js
+const dirOf = (i, j) => { const u = (i / (N - 1)) * 2 - 1, v = (j / (N - 1)) * 2 - 1, x = (u + v) / 2, z = (u - v) / 2; return new THREE.Vector3(x, 1 - Math.abs(x) - Math.abs(z), z).normalize(); };
+// copies: the crown again, turned about the trunk (denser foliage); wide: horizontal stretch
+window.bake = async (url, node, F, alpha, copies = 1, wide = 1, SS = 4) => {
+  const g = await new GLTFLoader().loadAsync(url); let root = null; g.scene.updateMatrixWorld(true); g.scene.traverse((o) => { if (o.name === node) root = o; });
+  if (!root) throw new Error('no node ' + node);
+  const al = {}; for (const k in alpha) { al[k] = await new THREE.TextureLoader().loadAsync(alpha[k]); al[k].flipY = false; al[k].wrapS = al[k].wrapT = THREE.RepeatWrapping; al[k].generateMipmaps = false; al[k].minFilter = THREE.LinearFilter; al[k].needsUpdate = true; }
+  const sc = new THREE.Scene(), box = new THREE.Box3(), ms = []; root.position.set(0, 0, 0); root.updateMatrixWorld(true); root.scale.set(root.scale.x * wide, root.scale.y, root.scale.z * wide); root.updateMatrixWorld(true); root.traverse((o) => { if (o.isMesh) ms.push(o); });
+  for (const m of ms) box.expandByObject(m);
+  const H = box.max.y, cy = H / 2, crown = new THREE.Vector3(0, H * 0.55, 0); let R = 0; const v = new THREE.Vector3();
+  for (const m of ms) { const p = m.geometry.attributes.position; for (let i = 0; i < p.count; i += 7) { v.fromBufferAttribute(p, i).applyMatrix4(m.matrixWorld); v.y -= cy; R = Math.max(R, v.length()); } }
+  R *= 1.01; const W = Math.max(box.max.x, -box.min.x, box.max.z, -box.min.z);
+  for (const m of ms) {
+    const o = m.material, a = Object.entries(al).find(([k]) => o.name.includes(k))?.[1] || null;
+    if (o.map) { o.map.colorSpace = THREE.NoColorSpace; o.map.needsUpdate = true; }
+    m.material = new THREE.ShaderMaterial({ side: THREE.DoubleSide, uniforms: { t: { value: o.map }, a: { value: a }, on: { value: a ? 1 : 0 }, has: { value: o.map ? 1 : 0 }, mode: { value: 0 }, cr: { value: crown }, W: { value: W }, H: { value: H }, leaf: { value: /leav|twig/i.test(o.name) ? 1 : 0 } },
+      vertexShader: 'varying vec2 u; varying vec3 n, p; void main(){ u=uv; n=mat3(modelMatrix)*normal; vec4 w=modelMatrix*vec4(position,1.0); p=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; }',
+      fragmentShader: `uniform sampler2D t, a; uniform float on, has, mode, W, H, leaf; uniform vec3 cr; varying vec2 u; varying vec3 n, p;
+      void main(){ if(on>0.5 && texture2D(a,u).r<0.35) discard; vec3 N=normalize(n); if(!gl_FrontFacing) N=-N; vec3 q=(p-cr)/vec3(W,H*0.5,W); float d=length(q);
+        if(mode<0.5){ vec3 c=has>0.5?texture2D(t,u).rgb:vec3(0.3,0.25,0.2); float ao=mix(0.55,1.0,smoothstep(0.15,0.85,d)); gl_FragColor=vec4(c*mix(1.0,ao,leaf),1.0); }
+        else { vec3 o=normalize(q+vec3(0.0,0.25,0.0)); gl_FragColor=vec4(normalize(mix(N,o,leaf>0.5?0.55:0.1))*0.5+0.5,1.0); } }` });
+    m.frustumCulled = false; sc.add(m); m.matrixAutoUpdate = false; m.matrix.copy(m.matrixWorld);
+    if (/leav|twig/i.test(o.name)) for (let c = 1; c < copies; c++) { const q = new THREE.Mesh(m.geometry, m.material); q.frustumCulled = false; q.matrixAutoUpdate = false; q.matrix.makeRotationY((c / copies) * 6.283).multiply(m.matrix); q.matrix.elements[13] -= H * 0.02 * c; sc.add(q); }
+  }
+  const S = F * SS, rt = new THREE.WebGLRenderTarget(S, S, { depthBuffer: true }), cam = new THREE.OrthographicCamera(-R, R, R, -R, 0.01, R * 4), px = new Uint8Array(S * S * 4), out = [];
+  for (const mode of [0, 1]) {
+    const A = new Uint8ClampedArray(N * F * N * F * 4); for (const m of ms) m.material.uniforms.mode.value = mode;
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      const d = dirOf(i, j); cam.up.set(0, 1, 0); if (d.y > 0.999) cam.up.set(0, 0, -1);
+      cam.position.copy(d).multiplyScalar(R * 2).add(new THREE.Vector3(0, cy, 0)); cam.lookAt(0, cy, 0);
+      r.setRenderTarget(rt); r.clear(); r.render(sc, cam); r.readRenderTargetPixels(rt, 0, 0, S, S, px); r.setRenderTarget(null);
+      for (let y = 0; y < F; y++) for (let x = 0; x < F; x++) {
+        let q = [0, 0, 0, 0]; for (let b = 0; b < SS; b++) for (let a = 0; a < SS; a++) { const k = ((y * SS + b) * S + x * SS + a) * 4; if (px[k + 3]) { q[0] += px[k]; q[1] += px[k + 1]; q[2] += px[k + 2]; q[3]++; } }
+        const o = ((j * F + y) * N * F + i * F + x) * 4; if (q[3]) { A[o] = q[0] / q[3]; A[o + 1] = q[1] / q[3]; A[o + 2] = q[2] / q[3]; A[o + 3] = (q[3] / (SS * SS)) * 255; }
+      }
+      if (i === 0) await new Promise((r) => setTimeout(r, 0));
+    }
+    out.push(A);
+  }
+  rt.dispose(); for (const m of ms) { m.geometry.dispose(); m.material.dispose(); } sc.clear();
+  await fetch('/__bake', { method: 'POST', body: new Blob(out) });
+  return { H, R: R / H, W: W / H };
+};
+window.sim = 1;
+</script>

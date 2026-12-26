@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>T-Engine</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #000; font-family: system-ui, sans-serif; }
+    #game { display: block; width: 100%; height: 100%; }
+    #overlay {
+      position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      background: rgba(0, 0, 0, 0.55); color: #fff; text-align: center; cursor: pointer; pointer-events: none;
+    }
+    #overlay h1 { margin: 0 0 12px; font-size: 42px; letter-spacing: 2px; }
+    #overlay p { margin: 4px; opacity: 0.85; }
+    .hud { position: fixed; color: #fff; text-shadow: 0 1px 3px #000; font-size: 18px; pointer-events: none; }
+    #score { top: 14px; left: 16px; font-weight: 600; }
+    #fps { top: 14px; right: 16px; font-size: 14px; opacity: 0.8; }
+    #crosshair { top: 50%; left: 50%; transform: translate(-50%, -50%); font-size: 22px; opacity: 0.8; }
+    #message {
+      display: none; top: 30%; left: 50%; transform: translateX(-50%);
+      font-size: 32px; font-weight: 700; background: rgba(0, 0, 0, 0.4); padding: 12px 24px; border-radius: 8px;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="game"></canvas>
+  <div id="overlay">
+    <h1>T-ENGINE</h1>
+    <p><b>Click to play</b></p>
+    <p>WASD / Arrows — move &nbsp;·&nbsp; Mouse — look &nbsp;·&nbsp; Space — jump &nbsp;·&nbsp; Shift — sprint</p>
+    <p>Left click — throw a crate (stack them to climb!) &nbsp;·&nbsp; R — respawn &nbsp;·&nbsp; Esc — release mouse</p>
+    <p>Collect all the golden gems. Climb the floating spiral!</p>
+  </div>
+  <div id="score" class="hud"></div>
+  <div id="fps" class="hud"></div>
+  <div id="crosshair" class="hud">+</div>
+  <div id="message" class="hud"></div>
+
+  <!-- Engine (plain scripts so it works by just double-clicking this file) -->
+  <script src="engine/math.js"></script>
+  <script src="engine/geometry.js"></script>
+  <script src="engine/scene.js"></script>
+  <script src="engine/renderer.js"></script>
+  <script src="engine/input.js"></script>
+  <script src="engine/physics.js"></script>
+  <script src="engine/engine.js"></script>
+  <!-- Game -->
+  <script src="game.js"></script>
+</body>
+</html>

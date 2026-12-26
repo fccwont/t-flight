@@ -1,0 +1,114 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>T-Flight world viewer</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; font: 12px/1.4 system-ui, sans-serif; color: #fff; }
+  #hud { position: absolute; left: 8px; top: 8px; background: rgba(0,0,0,0.45); padding: 6px 9px; border-radius: 4px; white-space: pre; pointer-events: none; }
+  #load { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font-size: 16px; }
+  #map { position: absolute; right: 8px; top: 8px; width: 256px; height: 256px; display: none; border: 1px solid #fff8; }
+</style>
+<script type="importmap">{ "imports": { "three": "../../vendor/three/build/three.module.js", "three/addons/": "../../vendor/three/jsm/" } }</script>
+</head>
+<body>
+<div id="hud"></div><div id="load">Loading…</div><canvas id="map"></canvas>
+<script type="module">
+// URL params: quality=low|medium|high time=13.5 clouds=clear|few|scattered|broken|overcast base=1500 vis=30000 rain=0
+//   wind=270 kt=8  x= z= alt=(m above ground) hdg=(deg) pitch=(deg)  apt=XTEN rw=0 end=0 back=-30 (camera on a runway)
+//   map=1 (show map) fov=60 hud=0
+import * as THREE from 'three';
+import { World } from './World.js';
+
+const Q = new URLSearchParams(location.search);
+const num = (k, d) => (Q.has(k) ? parseFloat(Q.get(k)) : d);
+const quality = Q.get('quality') || 'high';
+const renderer = new THREE.WebGLRenderer({ antialias: Q.has('aa') ? Q.get('aa') === '1' : quality !== 'low', logarithmicDepthBuffer: true, preserveDrawingBuffer: Q.has('frames') });
+renderer.setPixelRatio(Math.min(devicePixelRatio, quality === 'high' ? 2 : 1));
+renderer.setSize(innerWidth, innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap; // PCFSoftShadowMap was removed in r187
+document.body.appendChild(renderer.domElement);
+renderer.domElement.addEventListener('webglcontextlost', () => console.error('WEBGL CONTEXT LOST'));
+renderer.debug.onShaderError = (gl, program, vs, fs) => {
+  const lines = (sh) => { const log = gl.getShaderInfoLog(sh) || ''; const src = gl.getShaderSource(sh).split(String.fromCharCode(10)); return log.split(String.fromCharCode(10)).filter(Boolean).slice(0, 6).map((l) => { const m = l.match(/0:([0-9]+)/); return l + (m ? '  >> ' + (src[+m[1] - 1] || '').trim() : ''); }).join(' | '); };
+  console.error('SHADER ERROR vs: ' + lines(vs) + ' fs: ' + lines(fs) + ' prog: ' + (gl.getProgramInfoLog(program) || '').slice(0, 300).split(String.fromCharCode(10)).join(' '));
+};
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(num('fov', 60), innerWidth / innerHeight, 0.05, 120000);
+camera.rotation.order = 'YXZ';
+addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
+window.onerror = (m, s, l) => console.error('ERR', m, s, l);
+
+const world = new World({ renderer, scene, camera, quality, skip: (Q.get('skip') || '').split(',') });
+window.world = world;
+camera.position.set(num('x', 2500), 600, num('z', 7000));
+const t0 = performance.now();
+await world.init((f, t) => { document.getElementById('load').textContent = `${t} ${Math.round(f * 100)}%`; });
+console.log('world init ms', Math.round(performance.now() - t0));
+document.getElementById('load').style.display = 'none';
+world.setEnvironment({ time: num('time', 13.5), clouds: Q.get('clouds') || 'scattered', cloudBase: num('base', 1500), visibility: num('vis', 30000), rain: num('rain', 0), windDir: num('wind', 270), windKt: num('kt', 8) });
+
+let yaw = -num('hdg', 0) * Math.PI / 180, pitch = num('pitch', -5) * Math.PI / 180;
+const focus = new THREE.Vector3();
+if (Q.has('apt')) {
+  const a = world.airports.find((x) => x.id === Q.get('apt'));
+  const s = world.runwayStart(a, num('rw', 0), num('end', 0), num('back', -30));
+  camera.position.set(s.pos[0], s.pos[1] + num('alt', 2), s.pos[2]);
+  if (!Q.has('hdg')) yaw = -s.heading * Math.PI / 180;
+  if (!Q.has('pitch')) pitch = -2 * Math.PI / 180;
+} else {
+  const x = num('x', 2500), z = num('z', 7000);
+  camera.position.set(x, Math.max(world.groundAt(x, z).height, 0) + num('alt', 500), z);
+}
+if (Q.get('map') === '1') {
+  const m = document.getElementById('map'); m.style.display = 'block';
+  const mc = world.mapCanvas(); m.width = mc.width; m.height = mc.height; m.getContext('2d').drawImage(mc, 0, 0);
+}
+// simple fly camera: drag to look, WASD/QE to move, shift = fast
+const keys = {};
+addEventListener('keydown', (e) => (keys[e.code] = true));
+addEventListener('keyup', (e) => (keys[e.code] = false));
+let drag = false;
+renderer.domElement.addEventListener('mousedown', () => (drag = true));
+addEventListener('mouseup', () => (drag = false));
+addEventListener('mousemove', (e) => { if (drag) { yaw -= e.movementX * 0.003; pitch = Math.max(-1.5, Math.min(1.5, pitch - e.movementY * 0.003)); } });
+addEventListener('wheel', (e) => { world.env.time = (world.env.time + Math.sign(e.deltaY) * 0.25 + 24) % 24; world.setEnvironment({}); });
+const hud = document.getElementById('hud');
+if (Q.get('hud') === '0') hud.style.display = 'none';
+let last = performance.now(), fps = 60, frames = 0;
+function loop() {
+  const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000);
+  last = now;
+  fps = fps * 0.95 + (1 / Math.max(dt, 1e-3)) * 0.05;
+  const sp = (keys.ShiftLeft ? 600 : 60) * dt;
+  const fwd = new THREE.Vector3(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
+  const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+  if (keys.KeyW) camera.position.addScaledVector(fwd, sp);
+  if (keys.KeyS) camera.position.addScaledVector(fwd, -sp);
+  if (keys.KeyD) camera.position.addScaledVector(right, sp);
+  if (keys.KeyA) camera.position.addScaledVector(right, -sp);
+  if (keys.KeyE) camera.position.y += sp;
+  if (keys.KeyQ) camera.position.y -= sp;
+  camera.rotation.set(pitch, yaw, 0);
+  camera.updateMatrixWorld();
+  focus.copy(camera.position).addScaledVector(fwd, 8);
+  world.update(dt, camera, focus);
+  renderer.render(scene, camera);
+  frames++;
+  if (frames % 10 === 0) {
+    const g = world.groundAt(camera.position.x, camera.position.z);
+    hud.textContent = `fps ${fps.toFixed(0)}  calls ${renderer.info.render.calls}  tris ${(renderer.info.render.triangles / 1e6).toFixed(2)}M\n` +
+      `pos ${camera.position.x.toFixed(0)}, ${camera.position.y.toFixed(0)}, ${camera.position.z.toFixed(0)}  agl ${(camera.position.y - g.height).toFixed(1)} (${g.surface})\n` +
+      `time ${world.env.time.toFixed(2)}  clouds ${world.env.clouds}  hdg ${((-yaw * 180 / Math.PI) % 360 + 360) % 360 | 0}`;
+  }
+  if (frames === 3) console.log('first frames rendered; calls', renderer.info.render.calls, 'tris', renderer.info.render.triangles);
+  if (Q.has('frames') && frames >= num('frames', 5)) { const gl = renderer.getContext(); const px = new Uint8Array(4); gl.readPixels(innerWidth / 2 | 0, innerHeight / 2 | 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); const px2 = new Uint8Array(4); gl.readPixels(innerWidth / 2 | 0, innerHeight - 5, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px2); console.log('pixels center', [...px].join(','), 'top', [...px2].join(','), 'sun', JSON.stringify(world.sky.sunLight), 'zen', JSON.stringify(world.sky.zenith), 'err', gl.getError()); if (Q.has('post')) (Q.get('mapshot') === '1' ? world.mapCanvas() : renderer.domElement).toBlob((b) => fetch('/__shot', { method: 'POST', body: b })); console.log('done', frames, 'frames; calls', renderer.info.render.calls, 'tris', renderer.info.render.triangles); return; }
+  requestAnimationFrame(loop);
+}
+loop();
+</script>
+</body>
+</html>

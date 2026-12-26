@@ -1,0 +1,32 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Systems browser smoke test</title></head>
+<body style="font: 14px monospace; background: #111; color: #ccc">
+<pre id="out">running…</pre>
+<script src="../../../engine/math.js"></script>
+<script src="../../../flight/fdm.js"></script>
+<script type="module">
+  import { Systems } from '../Systems.js';
+  const out = document.getElementById('out');
+  try {
+    const world = { navaids: [], airports: [], groundAt: () => ({ height: 0, surface: 'asphalt' }) };
+    const fm = new FS.FlightModel(FS.C172);
+    fm.reset([0, 1.28, 0], 0, 0, true);
+    const sys = new Systems(fm, world);
+    sys.reset('ready');
+    const env = { groundAt: world.groundAt, wind: [0, 0, 0] };
+    for (let i = 0; i < 300; i++) {
+      sys.update(1 / 60, env);
+      for (let k = 0; k < 4; k++) fm.step(1 / 240, env);
+    }
+    const r = sys.readouts(env);
+    const msg = `SYSTEMS OK rpm=${r.rpm.toFixed(0)} volts=${r.volts.toFixed(1)} running=${r.engineRunning} ap="${r.ap.display}"`;
+    out.textContent = msg;
+    console.log(msg);
+  } catch (e) {
+    out.textContent = 'ERROR ' + e.stack;
+    console.error('ERROR', e.stack);
+  }
+</script>
+</body>
+</html>

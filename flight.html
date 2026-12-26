@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>T-Flight 3D — Cessna 172SP</title>
+  <link rel="icon" type="image/png" href="assets/ui/favicon.png" />
+  <link rel="stylesheet" href="sim/ui/ui.css" />
+  <link rel="stylesheet" href="sim/ui/theme.css" />
+  <script type="importmap">
+    { "imports": { "three": "./vendor/three/build/three.module.js", "three/addons/": "./vendor/three/jsm/" } }
+  </script>
+</head>
+<body>
+  <canvas id="view"></canvas>
+
+  <!-- In-flight overlays -->
+  <div id="topbar">
+    <div class="brand">T-Flight</div>
+    <div class="dock">
+      <button data-cmd="home" data-icon="menu" data-key="Esc" title="Ana menü"><i></i><span>Menü</span></button>
+      <button data-cmd="newflight" data-icon="plane" title="Yeni uçuş"><i></i><span>Uçuş</span></button>
+      <span class="sep"></span>
+      <button data-cmd="checklist" data-icon="list" data-key="K" title="Kontrol listesi"><i></i><span>Kontrol listesi</span></button>
+      <button data-cmd="goto" data-icon="pin" data-key="F6" title="Gideceğin yeri seç (F6)"><i></i><span>Nereye?</span></button>
+      <button data-cmd="autopilot" data-icon="compass" data-key="O" title="Otopilot"><i></i><span>Otopilot</span></button>
+      <button data-cmd="services" data-icon="fuel" data-key="⇧G" title="Yer hizmetleri (Shift+G)"><i></i><span>Yer hizmetleri</span></button>
+      <button data-cmd="map" data-icon="map" data-key="M" title="Harita"><i></i><span>Harita</span></button>
+      <button data-cmd="view" data-icon="camera" data-key="C" title="Görünüm"><i></i><span id="viewname">Kokpit</span></button>
+      <span class="sep"></span>
+      <button data-cmd="settings" data-icon="gear" title="Ayarlar"><i></i><span>Ayarlar</span></button>
+      <button data-cmd="help" data-icon="keyboard" data-key="H" title="Tuşlar"><i></i><span>Tuşlar</span></button>
+      <button data-cmd="pause" data-icon="pause" data-key="P" title="Duraklat"><i></i><span>Duraklat</span></button>
+    </div>
+    <div class="status" id="topstatus"></div>
+  </div>
+  <div id="hud" class="hidden"></div>
+  <div id="gobar" class="hidden"></div>
+  <div id="fps"></div>
+  <div id="msg" class="hidden"></div>
+  <div id="tip" class="hidden"></div>
+  <div id="yoke" class="hidden"></div>
+  <div id="yokedot" class="hidden"></div>
+
+  <!-- Floating windows (draggable by the title) -->
+  <div id="gotowin" class="win hidden" style="top:60px;left:50%;transform:translateX(-50%);width:420px">
+    <div class="title"><i data-icon="pin"></i>Nereye? <span class="x" data-close="gotowin">×</span></div>
+    <div class="body"></div>
+  </div>
+  <div id="mapwin" class="win hidden" style="top:60px;right:16px;width:560px;height:560px">
+    <div class="title"><i data-icon="map"></i>Harita <span class="sub">Tekerlek: yakınlaş · sürükle: kaydır · tık: hedef seç · çift tık: ortala</span><span class="x" data-close="mapwin">×</span></div>
+    <canvas id="map"></canvas>
+  </div>
+  <div id="lessonwin" class="win hidden" style="top:64px;right:16px;width:390px"><div class="title"><i data-icon="list"></i><span class="lt">737 İniş Kursu</span></div><div class="body"></div></div>
+  <div id="checkwin" class="win hidden" style="top:150px;left:16px;width:380px">
+    <div class="title"><i data-icon="list"></i><span id="checktitle">Cessna 172SP Checklist</span> <span class="x" data-close="checkwin">×</span></div>
+    <div class="tabs" id="checktabs"></div>
+    <div class="body" id="checkbody"></div>
+  </div>
+  <div id="setwin" class="win hidden" style="top:50%;left:50%;transform:translate(-50%,-50%);width:580px">
+    <div class="title"><i data-icon="gear"></i>Ayarlar <span class="x" data-close="setwin">×</span></div>
+    <div class="body" id="setbody"></div>
+  </div>
+  <div id="apwin" class="win hidden" style="top:60px;right:16px;width:400px">
+    <div class="title"><i data-icon="compass"></i>Otopilot ve yaklaşma <span class="x" data-close="apwin">×</span></div>
+    <div class="body scroll" id="apwin-body"></div>
+  </div>
+  <div id="svcwin" class="win hidden" style="top:60px;right:16px;width:380px">
+    <div class="title"><i data-icon="fuel"></i>Yer hizmetleri <span class="x" data-close="svcwin">×</span></div>
+    <div class="body" id="svcbody"></div>
+  </div>
+  <div id="crashwin" class="win hidden" style="top:50%;left:50%;transform:translate(-50%,-50%);width:440px">
+    <div class="title" id="crash-title"><i data-icon="warn"></i>Kaza raporu</div>
+    <div class="body">
+      <div id="crash-reason" class="crash-reason"></div>
+      <div id="crash-list" class="crash-list"></div>
+      <div class="actions">
+        <button class="btn" id="crash-look">Enkaza bak</button>
+        <button class="btn" id="crash-new">Yeni uçuş</button>
+        <button class="btn primary" id="crash-restart">Yeniden başla</button>
+      </div>
+    </div>
+  </div>
+  <div id="helpwin" class="win hidden" style="top:50%;left:50%;transform:translate(-50%,-50%);width:760px">
+    <div class="title"><i data-icon="keyboard"></i>Tuşlar ve fare <span class="x" data-close="helpwin">×</span></div>
+    <div class="body scroll">
+      <table class="keys">
+        <tr data-ac="c172"><td>Fare (kokpitte)</td><td>Şalter ve butonlara tıkla; düğme ve kolları sürükle veya tekerle çevir (gaz, mixture, trim tekeri, telsizler, OBS, heading bug, otopilot…)</td></tr>
+        <tr data-ac="lj35"><td>Fare (kokpitte)</td><td>Şalter ve butonlara tıkla; kolları sürükle veya tekerle çevir (gaz kolları, yakıt kesme, motor START, iniş takımı, flap, spoiler, telsizler, otopilot…)</td></tr>
+        <tr><td>Space</td><td>Fare yoke modu aç/kapa (X-Plane gibi: farenin yeri = lövye)</td></tr>
+        <tr><td>Sağ tık sürükle · tekerlek</td><td>Etrafa bak · zoom (bir kumandanın üstünde değilken)</td></tr>
+        <tr><td>W/S veya ↑/↓</td><td>Yunuslama (S/↓ = lövyeyi çek)</td></tr>
+        <tr><td>A/D veya ←/→</td><td>Yatış (aileron)</td></tr>
+        <tr><td>Q/E veya Z/X</td><td>Rudder ve burun tekeri</td></tr>
+        <tr><td>R/F · PgUp/PgDn</td><td>Gaz artır / azalt</td></tr>
+        <tr data-ac="c172"><td>Shift+R / Shift+F</td><td>Mixture zengin / fakir</td></tr>
+        <tr data-ac="lj35"><td>J</td><td>Kokpit görünümünde koltuk değiştir: kaptan → yardımcı pilot → kabin ön koltuk → kabin arka kanepe</td></tr>
+        <tr><td>Shift+G</td><td>Yer hizmetleri: yakıt, ikram, merdiven ve otobüs, bagaj / kargo, pushback çağır veya gönder</td></tr>
+        <tr data-ac="lj35"><td>Shift+P</td><td>Pushback: tug park yerinin yakınından (varsa GSE garajından) çıkıp gelir, burun tekerleğini arka yuvasına alır; park frenini (V) bırakınca geri iter, Q / E kuyruğu sola / sağa çevirir; tekrar Shift+P durdurur, park freni çekilince tug garajına döner</td></tr>
+        <tr data-ac="lj35" class="revrow"><td>Shift+F (basılı tut)</td><td>Ters itki (yerde): gaz rölantiye çekilir, reverser açılır, basılı tuttukça güç artar; bırakınca kapanır</td></tr>
+        <tr data-ac="c172"><td>[ &nbsp; ]</td><td>Flap bir kademe yukarı / aşağı (0° · 10° · 20° · 30°)</td></tr>
+        <tr data-ac="lj35" class="flaprow"><td>[ &nbsp; ]</td><td>Flap bir kademe yukarı / aşağı (0° · 8° · 20° · 40°)</td></tr>
+        <tr data-ac="c172"><td>T/G · Home/End</td><td>Trim burun yukarı / aşağı</td></tr>
+        <tr data-ac="lj35"><td>T/Y · Home/End</td><td>Trim burun yukarı / aşağı</td></tr>
+        <tr data-ac="lj35"><td>G</td><td>İniş takımı aşağı / yukarı (yerdeyken toplanmaz; geçiş ~7 sn)</td></tr>
+        <tr data-ac="lj35" class="flaprow"><td>N</td><td>Spoiler (hava freni) aç / kapa</td></tr>
+        <tr data-ac="concorde"><td>[ &nbsp; ]</td><td>Concorde burun / vizör kolu: vizör YUKARI (süpersonik) · vizör AŞAĞI · burun 5° (taksi, kalkış) · burun 12,5° (iniş). Vizör burun inmeden önce iner, burun kalktıktan sonra kalkar</td></tr>
+        <tr data-ac="concorde"><td>Shift+R</td><td>Reheat (afterburner) hazır / kapalı: gaz kolları tam ileride (%92+) yanar — kalkış ve M0,95 → M1,7 transonik hızlanma; kalkıştan sonra kapat</td></tr>
+        <tr data-ac="concorde"><td>Fare (kokpit)</td><td>Concorde kokpiti: tık = şalter / düğme (FG eylemi), Shift+tık = ikinci yön (düğme geri, kol yukarı), tekerlek = döner düğmeler (irtifa, rota, baro, frekans), gaz kolları ve burun kolu sürüklenir. AFCS paneli: AP 1/2, FD, A/T, HH · TH · VL · INS · GL · LA · AH · AA · VS · PH · IP · MP · CL · IA · IH · MH modları; kırmızı / sarı MWS lambalarına tık = uyarıyı sustur</td></tr>
+        <tr data-ac="concorde"><td>J (mühendis)</td><td>Uçuş mühendisi paneli (2B FG panelleri): bataryalar, dört motor START + tavandaki HP VALVE ile soğuk çalıştırma, CSD (jeneratörler), yakıt pompaları / LP valfleri, trim tankları arası yakıt aktarımı (9 + 10 → 11 kıça: süpersonik için CG %58-59; 11 → 9 + 10 öne: yaklaşma), hidrolik, hava girişi rampaları (AUTO / manuel)</td></tr>
+        <tr data-ac="b779"><td>[ &nbsp; ]</td><td>777-9 flap kolu: UP · 1 · 5 · 15 · 20 · 25 · 30 (slatlar flap 1-20 kapalı, 25-30 açık konumda; flaperonlar flapla sarkar)</td></tr>
+        <tr data-ac="b779"><td>N</td><td>Spoiler (hava freni) aç / kapa — yerde 60°, havada 30°</td></tr>
+        <tr data-ac="b779"><td>U</td><td>777-9 katlanır kanat uçları: kaldır / indir (yalnız yerde, 50 kt altı; ~20 sn). Park yerinde kalkık (açıklık 64,8 m), kalkış gücü verilince kendiliğinden iner (71,8 m), inişten sonra 50 kt altında kalkar</td></tr>
+        <tr data-ac="b77f"><td>[ &nbsp; ]</td><td>777F flap kolu: UP · 1 · 5 · 15 · 20 · 25 · 30 (slatlar flap 1-20 kapalı, 25-30 açık konumda; flaperonlar flapla sarkar)</td></tr>
+        <tr data-ac="b77f"><td>N</td><td>Spoiler (hava freni) aç / kapa — yerde 60°, havada 30°</td></tr>
+        <tr data-ac="b77f"><td>U</td><td>777F ana güverte kargo kapısı (sol arka, yukarı açılır): aç / kapat (yalnız yerde, dururken; ~25 sn). 30 kt üzerinde kendiliğinden kapanır</td></tr>
+        <tr data-ac="b744"><td>[ &nbsp; ]</td><td>747-400 flap kolu: UP · 1 · 5 · 10 · 20 · 25 · 30 (flap 1: hücum kenarı Krueger flapları açılır, arka flaplar 5'ten itibaren; üç yarıklı flaplar)</td></tr>
+        <tr data-ac="b744"><td>N</td><td>Spoiler (hava freni) aç / kapa — havada dış 4 panel 20°, yerde 12 panel 60°</td></tr>
+        <tr data-ac="b744"><td>U</td><td>747-400 ön alt kargo kapağı: aç / kapat (yalnız yerde, dururken; ~12 sn)</td></tr>
+        <tr data-ac="a380"><td>[ &nbsp; ]</td><td>A380 flap kolu: 0 · 1 · 1+F · 2 · 3 · FULL (CONF 1: slatlar + iç kanat droop nose; 1+F'den itibaren Fowler flaplar 8° → 33°, aileronlar flapla sarkar)</td></tr>
+        <tr data-ac="a380"><td>N</td><td>Spoiler (hava freni) aç / kapa — havada 5 panel 30°, yerde 16 panel 50°; ters itki yalnız iç motorlarda (2 ve 3)</td></tr>
+        <tr data-ac="a320"><td>[ &nbsp; ]</td><td>A320 flap kolu: 0 · 1 · 1+F · 2 · 3 · FULL (CONF 1: slatlar 18°; 1+F'den itibaren Fowler flaplar 10° → 35°)</td></tr>
+        <tr data-ac="a320"><td>N</td><td>Spoiler (hava freni) aç / kapa — havada 2-4 numaralı paneller 40°, yerde 10 panel 50° (ground spoiler)</td></tr>
+        <tr data-ac="a320"><td>U</td><td>A320 yolcu kapısı L1 + ön / arka kargo kapıları: aç / kapat (yalnız yerde, dururken; ~8 sn)</td></tr>
+        <tr data-ac="c402"><td>Shift+R / Shift+F</td><td>Cessna 402 karışım kolları: zengin / fakir (iki motor; en geri = yakıt kesme)</td></tr>
+        <tr data-ac="c402"><td>Shift+PgUp / PgDn</td><td>Pervane kolları: devir artır / azalt (iki motor; en geri = feather). Tek motorun kolunu kokpitte fareyle sürükle</td></tr>
+        <tr data-ac="c402"><td>[ &nbsp; ]</td><td>Flap bir kademe yukarı / aşağı (0° · 15° · 30° · 45°)</td></tr>
+        <tr data-ac="sf50"><td>[ &nbsp; ]</td><td>Flap bir kademe yukarı / aşağı (0 · %50 · %100)</td></tr>
+        <tr data-ac="sf50"><td>CAPS kolu (fare)</td><td>Tavandaki kırmızı kola iki kez tıkla: uçak paraşütü açılır (140 kt altında, en az 1000 ft)</td></tr>
+        <tr data-ac="pa18"><td>Shift+R / Shift+F</td><td>Super Cub karışım düğmesi: zengin / fakir (en geri = CUTOFF)</td></tr>
+        <tr data-ac="pa18"><td>[ &nbsp; ]</td><td>Flap kolu bir kademe bırak / çek (0 · 21° · 36° · 50°)</td></tr>
+        <tr data-ac="pa18"><td>Kuyruk tekerleği</td><td>Yerde rudder pedallarıyla döner. Taksi ve frende lövyeyi geride tut; sert fren burnu yere vurdurur</td></tr>
+        <tr data-ac="pa18"><td>U</td><td>Sağ kapı: aç / kapat (yalnız yerde, dururken)</td></tr>
+        <tr data-ac="sr22"><td>Shift+R / Shift+F</td><td>Cirrus SR22 karışım kolu: zengin / fakir (en geri = CUTOFF)</td></tr>
+        <tr data-ac="sr22"><td>[ &nbsp; ]</td><td>Flap bir kademe yukarı / aşağı (0 · %50 · %100)</td></tr>
+        <tr data-ac="sr22"><td>U</td><td>Kabin kapıları ve bagaj kapağı: aç / kapat (yalnız yerde, dururken)</td></tr>
+        <tr data-ac="sr22"><td>CAPS kolu (fare)</td><td>Tavandaki kırmızı kola iki kez tıkla: uçak paraşütü açılır (133 kt altında, tercihen en az 500 ft)</td></tr>
+        <tr data-ac="cap10"><td>Shift+R / Shift+F</td><td>CAP 10C karışım: zengin / fakir</td></tr>
+        <tr data-ac="cap10"><td>[ &nbsp; ]</td><td>Flap bir kademe yukarı / aşağı</td></tr>
+        <tr data-ac="cap10"><td>U</td><td>Kanopi: aç / kapat (yalnız yerde, dururken)</td></tr>
+        <tr data-ac="ea300"><td>Shift+R / Shift+F</td><td>Extra 300 karışım: zengin / fakir</td></tr>
+        <tr data-ac="ea300"><td>Shift+PgUp / PgDn</td><td>Pervane kolu: devir artır / azalt</td></tr>
+        <tr data-ac="ea300"><td>U</td><td>Kanopi: aç / kapat (yalnız yerde, dururken)</td></tr>
+        <tr data-ac="g115"><td>Shift+R / Shift+F</td><td>Grob Tutor karışım kolu: zengin / fakir (en geri = CUT OFF)</td></tr>
+        <tr data-ac="g115"><td>Shift+PgUp / PgDn</td><td>Pervane kolu: devir artır / azalt (1.800 – 2.700 dev/dk)</td></tr>
+        <tr data-ac="g115"><td>[ &nbsp; ]</td><td>Flap bir kademe yukarı / aşağı (UP · T/O · LDG)</td></tr>
+        <tr data-ac="g115"><td>U</td><td>Kanopi: aç / kapat (yalnız yerde, dururken)</td></tr>
+        <tr data-ac="g120tp"><td>[ &nbsp; ]</td><td>Flap bir kademe yukarı / aşağı (UP · T/O · LDG)</td></tr>
+        <tr data-ac="g120tp"><td>U</td><td>Kanopi: aç / kapat (yalnız yerde)</td></tr>
+        <tr data-ac="c402"><td>U</td><td>Kabin kapısı: aç / kapat (yalnız yerde, dururken)</td></tr>
+        <tr data-ac="b58"><td>Shift+R / Shift+F</td><td>Baron 58 karışım kolları: zengin / fakir (iki motor; en geri = yakıt kesme)</td></tr>
+        <tr data-ac="b58"><td>Shift+PgUp / PgDn</td><td>Pervane kolları: devir artır / azalt (iki motor; en geri = feather). Tek motorun kolunu kokpitte fareyle sürükle</td></tr>
+        <tr data-ac="b58"><td>[ &nbsp; ]</td><td>Flap bir kademe yukarı / aşağı (UP · 15° · 30°)</td></tr>
+        <tr data-ac="b350"><td>Shift+PgUp / PgDn</td><td>King Air 350 pervane kolları: devir artır / azalt (iki motor; en geri = feather). Tek motorun kolunu kokpitte fareyle sürükle</td></tr>
+        <tr data-ac="b350"><td>[ &nbsp; ]</td><td>Flap bir kademe yukarı / aşağı (UP · APPROACH 14° · DOWN 35°)</td></tr>
+        <tr data-ac="b350"><td>U</td><td>Merdivenli kapı: aç / kapat (yerde, sol motor dururken)</td></tr>
+        <tr data-ac="concorde"><td>U</td><td>Yolcu kapısı (sol ön) ve servis kapısı (sağ ön): aç / kapat — yalnızca yerde, uçak dururken; hareket edince kendiliğinden kapanır</td></tr>
+        <tr><td>B (basılı) · V</td><td>Fren · park freni</td></tr>
+        <tr><td>L · Shift+L · Shift+A</td><td>İniş farı · panel ışıkları · otopilot aç/kapa</td></tr>
+        <tr><td>O</td><td>Otopilot paneli + yaklaşma asistanı (pist seç, seni kademe kademe piste hizalar)</td></tr>
+        <tr><td>1 2 3 4 5 · C</td><td>Kokpit · Takip · Dış · Kule · Geçiş · görünüm değiştir</td></tr>
+        <tr><td>Shift+Home</td><td>Bakış yönünü sıfırla</td></tr>
+        <tr><td>F3</td><td>Performans göstergesi (FPS, ms, çizim sayısı, üçgen, çözünürlük)</td></tr>
+        <tr><td>F6</td><td>Nereye? — bir yer seç, yön ve mesafe ekranın üstünde yazsın (haritaya tıklayarak da seçilir)</td></tr>
+        <tr><td>K · M · I · P</td><td>Checklist · harita · uçuş verisi · duraklat</td></tr>
+        <tr><td>Esc · Backspace</td><td>Ana menü · uçuşu yeniden başlat</td></tr>
+        <tr><td>Gamepad</td><td>Sol çubuk lövye · sağ çubuk X rudder · tetikler gaz · A fren · omuz tuşları flap · Y görünüm · Start menü</td></tr>
+      </table>
+      <p class="credits">Gerçek dünya sahnesi (?world=earth): yollar, binalar, havalimanı apronları ve arazi kullanımı eksik binaların planları Microsoft Global ML Building Footprints (CDLA-Permissive-2.0) · © OpenStreetMap katkıcıları (ODbL 1.0, openstreetmap.org/copyright) · Türkiye havalimanı yer düzenleri: X-Plane Scenery Gateway contributors (GPL v2+, gateway.x-plane.com; lisans: scenery/earth/airports/xp/LICENSE.txt) · ILS kimlik ve frekansları uydurmadır ·
+        yükseklik Copernicus DEM GLO-30 © DLR e.V. 2010–2014 ve © Airbus Defence and Space GmbH 2014–2018, AB ve ESA'nın COPERNICUS programı kapsamında ·
+        uydu görüntüsü: Sentinel-2 cloudless – https://s2maps.eu, EOX IT Services GmbH (modifiye Copernicus Sentinel verisi 2017, CC-BY 4.0) · arazi örtüsü © ESA WorldCover projesi 2021 / modifiye Copernicus Sentinel verisi (CC-BY 4.0) · havalimanları OurAirports (kamu malı).</p>
+      <p class="credits">3D modeller (CC-BY-4.0): "Cessna172" — KOG_THORNS (sketchfab.com/ioai25312) ·
+        "Bombardier Learjet 35A" — mudkipz321 (sketchfab.com/mudkipz321), https://sketchfab.com/3d-models/bombardier-learjet-35a-c0af95a623734d7aba3ca13ce508975f ·
+        "Antonov An-225 Mriya" (?an225model=old) — Giallovero (sketchfab.com/Giallovero), https://sketchfab.com/3d-models/antonov-an-225-mriya-1b315978f1f74759814786db7c8ae893 ·
+        "Concorde 3D Model" — thomas333 (sketchfab.com/thomas333), https://sketchfab.com/3d-models/concorde-3d-model-d2222f34152d4850afff0124872fc9ba<br>
+        Concorde kokpiti (GPL-2.0+): FlightGear Concorde — Christian Le Moigne ve FlightGear Concorde katkıcıları (BAWV12 dokuları), https://github.com/BAWV12/Concorde<br>
+        An-225 Mriya gövdesi, kokpiti ve 3B göstergeleri (GPL-2.0+): FlightGear AN-225-Mrija — Herbert Wagner (HerbyW), firefly, eagle (livery), Lee Elliott, https://github.com/HerbyW/AN-225-Mrija<br>
+        Cessna 172 kabini, paneli ve gövdesi (GPL-2.0+): FlightGear c172p — c172p ekibi ve FlightGear katkıcıları, https://github.com/c172p-team/c172p<br>
+        Boeing 777-9 dış modeli ve dokuları (GPL-2.0): FlightGear Boeing 777 ailesi, 777-X9 — Franck VMD, https://github.com/franck-vmd/Boeing-777-Flightgear<br>
+        Boeing 747-400 dış modeli ve dokuları (GPL-2.0): FlightGear Boeing 747-400 — Gijs de Rooy ve FlightGear 747-400 katkıcıları (KLM PH-BFT boyası), https://github.com/Gijsrooy/747-400<br>
+        Boeing 777-9 kokpiti (GPL-2.0): FlightGear 777-X9 CockpitX / InstrumentsX — Franck VMD ve FlightGear 777 katkıcıları, https://github.com/franck-vmd/Boeing-777-Flightgear<br>
+        Boeing 777F (777-200F) dış modeli ve Turkish Cargo / FedEx / DHL / Emirates SkyCargo / Boeing boyaları (GPL-2.0): FlightGear Boeing 777 ailesi, 777-200F Liveries-F — Franck VMD ve FlightGear 777 katkıcıları, https://github.com/franck-vmd/Boeing-777-Flightgear (kokpit: 777-X9 kokpiti)<br>
+        Boeing 747-400 kokpiti (GPL-2.0): FlightGear 747-400 Models/Cockpit (overhead, CDU, yedek göstergeler) — Gijs de Rooy ve FlightGear 747-400 katkıcıları, https://github.com/Gijsrooy/747-400<br>
+        Airbus A320-200 dış modeli ve kokpiti (GPL-2.0): FlightGear A320-family (CFM56, Swiss HB-JLS boyası, a320.flightdeck) — Josh Davidson (Octal450), Jonathan Redpath ve A320-family katkıcıları, https://github.com/legoboyvdlp/A320-family<br>
+        Airbus A380-800 dış modeli, dokuları ve kokpiti (GPL-2.0): FlightGear A380-omega — Narendran Muraleedharan (omega95), Tapaninen, Toryx, Hamilton, Dalvi, Cunningham, Ampere (Singapore Airlines 9V-SKA boyası), https://github.com/LincolnWorks-FlightGear/A380-omega<br>
+        Airbus A380-800 kokpiti (CC BY-NC 4.0): A380X kokpiti — FlyByWire Simulations (https://flybywiresim.com), https://github.com/flybywiresim/aircraft-large-files; bu simülatör için sadeleştirildi, FlyByWire bu oyunu onaylamış ya da oyunla bağlantılı değildir<br>
+        Beechcraft King Air 350 dış modeli ve boyaları (GPL-2.0): FlightGear Beechcraft King Air — Emmanuel Baranger, boyalar Gary Brown; kokpiti ve kabini (GPL-2.0 veya sonrası): FlightGear KingAir-350 — SM, D-ECHO, Lesbof, Bomber, it0uchpods, GabrielYV, IAHM-COL, JWocky, C-FWES; değiştirildi<br>
+        Beechcraft Baron 58 dış modeli ve kokpiti (GPL-2.0): FlightGear B58-Baron modelinden değiştirildi — Adrián Fernández Gómez ve FlightGear katkıcıları<br>
+        Cessna 402C dış modeli (GPL-2.0+): FlightGear Cessna 421 Golden Eagle — Emmanuel Baranger (helijah) ve FlightGear katkıcıları, https://sourceforge.net/p/flightgear/fgaddon/; kokpiti ve kabini (GPL-3.0): FlightGear Cessna 310 — magnetic-eagle (TheFGFSEagle), ysopflying, chad3006, https://github.com/TheFGFSEagle/c310-family; değiştirildi<br>
+        Grob G 115E Tutor dış modeli, kokpiti ve G-BYVZ boyası (GPL-2.0+): FlightGear Grob-G115 modelinden değiştirildi — Emmanuel Baranger (helijah), Jon Stockill, https://sourceforge.net/p/flightgear/fgaddon/<br>
+        Cirrus Vision Jet: dış model ve kabin kaplaması kendi modelimiz; gösterge paneli, orta konsol, şalterler ve koltuklar (GPL-2.0): FlightGear Cirrus SR22T — Benedikt Wolf (D-ECHO) ve katkıcıları; yan kumandalar: FlightGear Cirrus SR22 — Emmanuel Baranger (helijah)<br>
+        CAP 10C dış modeli ve kokpiti (GPL-2.0+): FlightGear Cap10C modelinden değiştirildi — Flavien Blanc, Clément de l'Hamaide, Christian Thiriot (PATTEN) ve PAF ekibi, https://sourceforge.net/p/flightgear/fgaddon/<br>
+        Extra 300L dış modeli ve kokpiti (GPL-2.0): FlightGear EXTRA-EA300 modelinden değiştirildi — Patrizio Melis, https://github.com/cobe571/EXTRA-EA300<br>
+        Boeing 737-800 kokpiti (GPL-2.0+): FlightGear 737-800YV — YV3399 ve 737-800YV / FlightGear 737 katkıcıları, https://github.com/YV3399/737-800YV</p>
+    </div>
+  </div>
+
+  <!-- Home screen (main menu over the live scene) -->
+  <div id="home" class="hidden">
+    <div class="home-left">
+      <div class="logo">T-Flight</div>
+      <div class="tag" id="home-tag">Cessna 172SP · Tenby Takımadaları</div>
+      <nav class="home-nav">
+        <button class="hbtn primary" data-home="resume" id="home-resume" data-icon="play"><i></i><div><b>Devam et</b><span>Uçuşa dön</span></div><em>Esc</em></button>
+        <button class="hbtn" data-home="newflight" data-icon="plane"><i></i><div><b>Yeni uçuş</b><span>Uçak, konum, hava ve saat</span></div></button>
+        <button class="hbtn" data-home="mp" data-icon="users"><i></i><div><b>Çok oyunculu</b><span>Sivil ve askeri oda, 10'ar kişi</span></div></button>
+        <!--mil--><button class="hbtn" data-home="f22" data-icon="plane"><i></i><div><b>F-22 ve uçak gemisi</b><span>Askerî mod (ayrı sayfa)</span></div></button><!--/mil-->
+        <button class="hbtn" data-home="checklist" data-icon="list"><i></i><div><b>Kontrol listesi</b><span>Motor çalıştırma adımları</span></div><em>K</em></button>
+        <button class="hbtn" data-home="settings" data-icon="gear"><i></i><div><b>Ayarlar</b><span>Grafik, ses, kontroller</span></div></button>
+        <button class="hbtn" data-home="help" data-icon="keyboard"><i></i><div><b>Tuşlar</b><span>Klavye, fare, gamepad</span></div><em>H</em></button>
+      </nav>
+      <div class="home-foot">Türkiye ve Tenby Takımadaları</div>
+    </div>
+    <div class="home-card" id="home-card"></div>
+  </div>
+
+  <!-- Flight configuration (X-Plane style): aircraft grid | location, weather, time of day; "Özelleştir" opens a panel over the grid -->
+  <div id="flightcfg" class="hidden" data-step="ac">
+    <div class="fc-head">
+      <button class="fc-link" id="fc-close" title="Ana menü (Esc)">‹ Ana menü</button>
+      <div class="fc-steps">
+        <button data-step="ac"><i>1</i><span><b>Uçak</b><em id="fc-st-ac"></em></span></button>
+        <button data-step="loc"><i>2</i><span><b>Pist ve park yeri</b><em id="fc-st-loc"></em></span></button>
+      </div>
+      <div class="fc-tools"><span class="fc-room">Çok oyunculu · Sivil</span><button id="fc-set" data-icon="gear" title="Ayarlar"><i></i></button><button id="fc-help" data-icon="info" title="Tuşlar"><i></i></button></div>
+    </div>
+
+    <div class="fc-page fc-page-ac">
+      <div class="fc-stage">
+        <canvas id="fc-view3d" title="Sürükle: döndür · tekerlek: yakınlaştır"></canvas>
+        <div class="fc-info"><h2 id="fc-custname"></h2><p id="fc-acsub"></p><dl class="fc-spec" id="fc-spec"></dl><p id="fc-acnote"></p></div>
+        <div class="fc-wait hidden" id="fc-wait">Yükleniyor…</div>
+      </div>
+      <div class="fc-skins"><span>Dış kaplama</span><div id="fc-livs"></div></div>
+      <div class="fc-deck">
+        <button class="fc-arrow" id="fc-pgl" title="Önceki uçaklar">‹</button>
+          <div id="fc-aircraft" class="fc-cards">
+            <div class="acard" data-ac="a320" data-class="airliner" data-engine="jet" data-maker="Airbus" title="Airbus A320-200 · Dar gövde · 2× CFM56-5B · fly-by-wire"><div class="ac-name"><b>Airbus A320-200</b></div><div class="aimg a320"></div><span>Dar gövde · 2× CFM56-5B · fly-by-wire</span></div>
+            <div class="acard" data-ac="a380" data-class="airliner" data-engine="jet" data-maker="Airbus" title="Airbus A380-800 · Çift katlı · 4× Trent 970 · 575 t"><div class="ac-name"><b>Airbus A380-800</b></div><div class="aimg a380"></div><span>Çift katlı · 4× Trent 970 · 575 t</span></div>
+            <div class="acard" data-ac="b737" data-class="airliner" data-engine="jet" data-maker="Boeing" title="Boeing 737-800 · Dar gövde · 2× CFM56-7B · 189 yolcu"><div class="ac-name"><b>Boeing 737-800</b></div><div class="aimg b737"></div><span>Dar gövde · 2× CFM56-7B · 189 yolcu</span></div>
+            <div class="acard" data-ac="b744" data-class="airliner" data-engine="jet" data-maker="Boeing" title="Boeing 747-400 · Geniş gövde · 4× CF6-80C2 · 397 t"><div class="ac-name"><b>Boeing 747-400</b></div><div class="aimg b744"></div><span>Geniş gövde · 4× CF6-80C2 · 397 t</span></div>
+            <div class="acard" data-ac="b779" data-class="airliner" data-engine="jet" data-maker="Boeing" title="Boeing 777-9 · Geniş gövde · 2× GE9X · katlanır kanat ucu"><div class="ac-name"><b>Boeing 777-9</b></div><div class="aimg b779"></div><span>Geniş gövde · 2× GE9X · katlanır kanat ucu</span></div>
+            <div class="acard" data-ac="concorde" data-class="airliner" data-engine="jet" data-maker="Aérospatiale / BAC" title="Concorde · Süpersonik · 4× Olympus 593 · Mach 2,02"><div class="ac-name"><b>Concorde</b></div><div class="aimg concorde"></div><span>Süpersonik · 4× Olympus 593 · Mach 2,02</span></div>
+            <div class="acard" data-ac="c172" data-class="ga" data-engine="piston" data-maker="Cessna" title="Cessna 172SP Skyhawk · Pistonlu · 180 hp · klasik göstergeler"><div class="ac-name"><b>Cessna 172SP Skyhawk</b></div><div class="aimg c172"></div><span>Pistonlu · 180 hp · klasik göstergeler</span></div>
+            <div class="acard" data-ac="pa18" data-class="ga" data-engine="piston" data-maker="Piper" title="Piper PA-18-150 Super Cub · Tek pistonlu · 150 hp · kuyruk tekerlekli"><div class="ac-name"><b>Piper Super Cub</b></div><div class="aimg pa18"></div><span>Tek pistonlu · 150 hp · kuyruk tekerlekli</span></div>
+            <div class="acard" data-ac="sr22" data-class="ga" data-engine="piston" data-maker="Cirrus" title="Cirrus SR22 · Tek pistonlu · 310 hp · uçak paraşütü (CAPS)"><div class="ac-name"><b>Cirrus SR22</b></div><div class="aimg sr22"></div><span>Tek pistonlu · 310 hp · uçak paraşütü</span></div>
+            <div class="acard" data-ac="c402" data-class="ga" data-engine="piston" data-maker="Cessna" title="Cessna 402C · Çift pistonlu · 2× 325 hp · 10 koltuk"><div class="ac-name"><b>Cessna 402C</b></div><div class="aimg c402"></div><span>Çift pistonlu · 2× 325 hp · 10 koltuk</span></div>
+            <div class="acard" data-ac="b58" data-class="ga" data-engine="piston" data-maker="Beechcraft" title="Beechcraft Baron 58 · Çift pistonlu · 2× 300 hp · 6 koltuk"><div class="ac-name"><b>Beechcraft Baron 58</b></div><div class="aimg b58"></div><span>Çift pistonlu · 2× 300 hp · 6 koltuk</span></div>
+            <div class="acard" data-ac="sf50" data-class="ga" data-engine="jet" data-maker="Cirrus" title="Cirrus Vision Jet · Tek motorlu jet · FJ33-5A · FL310"><div class="ac-name"><b>Cirrus Vision Jet</b></div><div class="aimg sf50"></div><span>Tek motorlu jet · FJ33-5A · FL310</span></div>
+            <div class="acard" data-ac="b350" data-class="ga" data-engine="turboprop" data-maker="Beechcraft" title="Beechcraft King Air 350 · Çift turboprop · 2× 1.050 shp · 9 yolcu"><div class="ac-name"><b>Beechcraft King Air 350</b></div><div class="aimg b350"></div><span>Çift turboprop · 2× 1.050 shp · 9 yolcu</span></div>
+            <div class="acard" data-ac="ea300" data-class="ga" data-engine="piston" data-maker="Extra" title="Extra 300L · Gösteri / akrobasi · 300 hp · ±10 g"><div class="ac-name"><b>Extra 300L</b></div><div class="aimg ea300"></div><span>Gösteri uçağı · 300 hp pistonlu · ±10 g</span></div>
+            <div class="acard" data-ac="cap10" data-class="ga" data-engine="piston" data-maker="Mudry" title="CAP 10C · Akrobasi · 180 hp · +6 / −4,5 g"><div class="ac-name"><b>CAP 10C</b></div><div class="aimg cap10"></div><span>Akrobasi · 180 hp pistonlu · +6/−4,5 g</span></div>
+            <div class="acard" data-ac="g120tp" data-class="ga" data-engine="turboprop" data-maker="Grob" title="Grob G 120TP · Akrobasi / eğitim · 450 shp turboprop · +6 / −4 g"><div class="ac-name"><b>Grob G 120TP</b></div><div class="aimg g120tp"></div><span>Akrobasi · 450 shp turboprop · +6/−4 g</span></div>
+            <div class="acard" data-ac="g115" data-class="ga" data-engine="piston" data-maker="Grob" title="Grob G 115E Tutor · Akrobasi / eğitim · 180 hp · +6 / −3 g"><div class="ac-name"><b>Grob G 115E Tutor</b></div><div class="aimg g115"></div><span>Akrobasi · 180 hp pistonlu · +6/−3 g</span></div>
+            <div class="acard" data-ac="lj35" data-class="ga" data-engine="jet" data-maker="Learjet" title="Learjet 35A · İş jeti · 2× TFE731 · FL410"><div class="ac-name"><b>Learjet 35A</b></div><div class="aimg lj35"></div><span>İş jeti · 2× TFE731 · FL410</span></div>
+            <div class="acard" data-ac="an225" data-class="cargo" data-engine="jet" data-maker="Antonov" title="Antonov An-225 Mriya · Ağır kargo · 6× D-18T · 640 t"><div class="ac-name"><b>Antonov An-225 Mriya</b></div><div class="aimg an225"></div><span>Ağır kargo · 6× D-18T · 640 t</span></div>
+            <div class="acard" data-ac="b77f" data-class="cargo" data-engine="jet" data-maker="Boeing" title="Boeing 777F · Kargo · 2× GE90-110B1 · Turkish Cargo"><div class="ac-name"><b>Boeing 777F</b></div><div class="aimg b77f"></div><span>Kargo · 2× GE90-110B1 · Turkish Cargo</span></div>
+            <!--mil-->
+            <div class="acard" data-href="f22.html?ac=a400&amp;start=cargo" data-class="mil" data-engine="turboprop" data-maker="Airbus" title="A400M Atlas · Askerî · kargo (ayrı sayfa)"><div class="ac-name"><b>A400M Atlas</b></div><div class="aimg a400"></div><span>Askerî · kargo</span></div>
+            <div class="acard" data-href="f22.html?ac=b2&amp;start=runway" data-class="mil" data-engine="jet" data-maker="Northrop" title="B-2A Spirit · Askerî · uçan kanat (ayrı sayfa)"><div class="ac-name"><b>B-2A Spirit</b></div><div class="aimg b2"></div><span>Askerî · uçan kanat</span></div>
+            <div class="acard" data-href="f22.html?ac=c17&amp;start=cargo" data-class="mil" data-engine="jet" data-maker="Boeing" title="C-17A Globemaster III · Askerî · kargo (ayrı sayfa)"><div class="ac-name"><b>C-17A Globemaster III</b></div><div class="aimg c17"></div><span>Askerî · kargo</span></div>
+            <div class="acard" data-href="f22.html?ac=f117&amp;start=strike" data-class="mil" data-engine="jet" data-maker="Lockheed" title="F-117A Nighthawk · Askerî · gece taarruzu (ayrı sayfa)"><div class="ac-name"><b>F-117A Nighthawk</b></div><div class="aimg f117"></div><span>Askerî · gece taarruzu</span></div>
+            <div class="acard" data-href="f22.html" data-class="mil" data-engine="jet" data-maker="Lockheed" title="F-22A Raptor · Askerî · uçak gemisi (ayrı sayfa)"><div class="ac-name"><b>F-22A Raptor</b></div><div class="aimg f22"></div><span>Askerî · uçak gemisi</span></div>
+            <div class="acard" data-href="f22.html?ac=sr71&amp;start=recon" data-class="mil" data-engine="jet" data-maker="Lockheed" title="SR-71A Blackbird · Askerî · keşif · Mach 3,2 (ayrı sayfa)"><div class="ac-name"><b>SR-71A Blackbird</b></div><div class="aimg sr71"></div><span>Askerî · keşif · Mach 3,2</span></div>
+            <!--/mil-->
+          </div>
+        <button class="fc-arrow" id="fc-pgr" title="Sonraki uçaklar">›</button>
+      </div>
+    </div>
+
+    <div class="fc-page fc-page-loc">
+      <aside class="fc-apts">
+        <div class="fc-bar col">
+          <div class="seg small" id="fc-world"><button data-v="earth">Türkiye</button><button data-v="island">Tenby</button></div>
+          <input id="fc-search" class="fc-q" placeholder="Havalimanı ara" spellcheck="false" />
+        </div>
+        <div class="apt-list" id="fc-apts"></div>
+      </aside>
+      <section class="fc-canvas"><canvas id="fc-diagram"></canvas>
+        <div class="fc-info"><h2 id="fc-locname"></h2><p id="fc-locsub"></p></div>
+        <div class="fc-zoom"><button data-z="1" title="Yakınlaştır">+</button><button data-z="-1" title="Uzaklaştır">−</button><button data-z="0" title="Tümünü göster">⤢</button></div>
+        <div class="fc-hint" id="fc-hint"></div>
+      </section>
+      <div class="fc-condwin fc-cond hidden" id="fc-condwin">
+          <h3>Motorlar</h3>
+          <div class="seg" id="fc-state">
+            <button data-v="ready"><b>Çalışıyor</b><span>Kalkışa hazır</span></button>
+            <button data-v="cold"><b>Kapalı</b><span>Sen çalıştırırsın</span></button>
+          </div>
+          <h3>Saat <em><span id="fc-time-icon"></span><b id="fc-time-l"></b><span id="fc-utc"></span></em></h3>
+          <div class="fc-day"><input type="range" id="fc-time" min="0" max="24" step="0.25" /></div>
+          <div class="fc-ticks"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
+          <h3>Hava <em id="fc-wx-l"></em></h3>
+          <div class="wx" id="fc-clouds">
+            <button data-v="clear" data-icon="sun"><i></i>Açık</button><button data-v="few" data-icon="suncloud"><i></i>Az</button><button data-v="scattered" data-icon="cloud"><i></i>Parçalı</button><button data-v="broken" data-icon="clouds"><i></i>Çok</button><button data-v="overcast" data-icon="rain"><i></i>Yağmur</button>
+          </div>
+          <label>Bulut tabanı <em id="fc-base-l"></em></label><input type="range" id="fc-base" min="300" max="4000" step="100" />
+          <label>Görüş <em id="fc-vis-l"></em></label><input type="range" id="fc-vis" min="1500" max="80000" step="500" />
+          <label>Rüzgâr yönü <em id="fc-wdir-l"></em></label><input type="range" id="fc-wdir" min="0" max="355" step="5" />
+          <label>Rüzgâr hızı <em id="fc-wkt-l"></em></label><input type="range" id="fc-wkt" min="0" max="35" step="1" />
+          <label>Türbülans <em id="fc-turb-l"></em></label><input type="range" id="fc-turb" min="0" max="10" step="1" />
+          <h3>Grafik kalitesi</h3>
+          <div class="seg small" id="fc-quality"><button data-v="auto">Oto</button><button data-v="low">Düşük</button><button data-v="medium">Orta</button><button data-v="high">Yüksek</button><button data-v="ultra">Ultra</button></div>
+      </div>
+    </div>
+
+    <div class="fc-foot">
+      <label class="fc-startrow"><span>Başlangıç</span><select id="fc-startsel"></select></label>
+      <button class="btn" id="fc-condbtn"></button>
+      <i></i>
+      <button class="btn" id="fc-prev">‹ Uçaklar</button>
+      <button class="btn primary" id="fc-next">Devam</button>
+      <button class="btn primary" id="fc-start">Uçuşa başla</button>
+    </div>
+  </div>
+
+  <div id="loading">
+    <div class="ld-img"></div>
+    <div class="ld-brand">T-Flight</div>
+    <div class="ld-foot">
+      <div id="loaderr"></div>
+      <div class="ld-cols">
+        <section><h3 id="load-tag">Cessna 172SP · Tenby Takımadaları</h3><p id="ld-tip"></p></section>
+        <section><h3>Bu sürüm hakkında</h3><p>T-Flight ücretsizdir. Uçak modelleri FlightGear topluluğundan, havalimanları X-Plane Scenery Gateway'den, harita verisi OpenStreetMap ve Copernicus'tan gelir.</p></section>
+      </div>
+      <div class="ld-stat"><span id="loadtext">Başlatılıyor…</span><b id="ld-pct">0%</b></div>
+      <div id="bar"><div></div></div>
+    </div>
+  </div>
+
+  <script>
+    // Explain load problems on the loading screen instead of hanging silently.
+    (function () {
+      const err = (t) => { const e = document.getElementById('loaderr'); e.textContent += t + '\n'; };
+      if (location.protocol === 'file:') {
+        err('Bu sayfa dosyaya çift tıklanarak açılamaz (tarayıcı file:// üzerinden 3D dosyaları engelliyor).\n' +
+            'Klasördeki start.bat dosyasına çift tıkla; tarayıcıda http://localhost:8080/flight.html açılacak.');
+        document.getElementById('loadtext').textContent = 'start.bat ile aç';
+      }
+      const c = document.createElement('canvas');
+      if (!c.getContext('webgl2')) err('Tarayıcın / ekran kartın WebGL2 desteklemiyor (veya donanım hızlandırma kapalı). Chrome/Edge: Ayarlar → Sistem → "Donanım hızlandırma" açık olmalı.');
+      // (scripts marked data-optional may be missing: main.js reports and falls back by itself)
+      addEventListener('error', (e) => e.target?.dataset?.optional === undefined && err('Hata: ' + (e.message || e.target?.src || e) + (e.filename ? '\n  @ ' + e.filename + ':' + e.lineno : '')), true);
+      addEventListener('unhandledrejection', (e) => err('Hata: ' + (e.reason?.stack || e.reason)));
+      setTimeout(() => {
+        if (!document.getElementById('loading').classList.contains('hidden'))
+          err('Yükleme 60 saniyedir bitmedi. F12 → Console sekmesindeki kırmızı yazıları gönder.');
+      }, 60000);
+    })();
+  </script>
+  <script src="engine/math.js"></script>
+  <script src="flight/fdm.js"></script>
+  <script src="flight/lj35.js" data-optional></script>
+  <script src="flight/b737.js" data-optional></script>
+  <script src="flight/an225.js" data-optional></script>
+  <script src="flight/concorde.js" data-optional></script>
+  <script src="flight/b779.js" data-optional></script>
+  <script src="flight/b77f.js" data-optional></script>
+  <script src="flight/b744.js" data-optional></script>
+  <script src="flight/a380.js" data-optional></script>
+  <script src="flight/a320.js" data-optional></script>
+  <script src="flight/c402.js" data-optional></script>
+  <script src="flight/b58.js" data-optional></script>
+  <script src="flight/b350.js" data-optional></script>
+  <script src="flight/sf50.js" data-optional></script>
+  <script src="flight/g120tp.js" data-optional></script>
+  <script src="flight/sr22.js" data-optional></script>
+  <script src="flight/pa18.js" data-optional></script>
+  <script src="flight/g115.js" data-optional></script>
+  <script src="flight/cap10.js" data-optional></script>
+  <script src="flight/ea300.js" data-optional></script>
+  <script src="flight/panel.js"></script>
+  <script type="module" src="sim/main.js"></script>
+  <script type="module" src="sim/ui/presence.js"></script>
+</body>
+</html>

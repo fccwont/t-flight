@@ -1,0 +1,105 @@
+/* Jets page: only what sim/ui/ui.css (shared with flight.html) does not have */
+#jhud, #combat { position: fixed; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
+#fps { position: fixed; right: 10px; bottom: 8px; z-index: 11; font: 11px var(--mono); color: rgba(255,255,255,.5); pointer-events: none; }
+#lso { position: fixed; left: 50%; bottom: 14%; z-index: 9; transform: translateX(-50%); padding: 5px 12px; background: var(--hud-bg); border: 1px solid var(--hud-line); border-radius: 3px; font: 600 14px var(--num); color: var(--warn); pointer-events: none; }
+#stick { position: fixed; left: 50%; top: 50%; width: 220px; height: 220px; margin: -110px 0 0 -110px; border: 1px solid rgba(255,255,255,.25); border-radius: 50%; pointer-events: none; }
+#stick i { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; background: rgba(255,255,255,.8); left: 50%; top: 50%; }
+#gfx { position: fixed; inset: 0; pointer-events: none; opacity: 0; }
+
+/* loading screen: same layout as flight.html */
+#loading { --ldx: 13vw; position: fixed; inset: 0; z-index: 60; background: #1c2733; color: #fff; }
+.ld-img { position: absolute; inset: 0; background: 50% 50% / cover no-repeat; }
+.ld-img::after { content: ''; position: absolute; inset: 0; background: linear-gradient(#0006, #0000 22%), linear-gradient(#0000 60%, rgba(8, 14, 22, .78) 92%); }
+.ld-brand { position: absolute; left: var(--ldx); top: 3.5vh; font-size: clamp(30px, 4.2vw, 60px); line-height: 1; font-weight: 700; letter-spacing: -.02em; }
+.ld-foot { position: absolute; left: var(--ldx); right: var(--ldx); bottom: 3.5vh; }
+.ld-foot h3 { margin: 0; padding-bottom: 6px; font-size: 13px; font-weight: 600; border-bottom: 1px solid #ffffff59; }
+.ld-stat { display: flex; justify-content: space-between; margin-top: 16px; font-size: 12px; color: #e4e8ec; }
+.ld-bar { height: 3px; margin-top: 8px; background: rgba(255,255,255,.18); }
+.ld-bar div { height: 100%; width: 0; background: #e8eaec; transition: width .2s; }
+
+/* flight configuration (Esc menu): layout classes fc-* come from ui.css, here only what differs from flight.html */
+#menu { position: fixed; inset: 0; z-index: 45; display: flex; flex-direction: column; overflow: hidden; background: var(--bg0); font-size: 14px; }
+#menu[data-step=ac] :is(.fc-page-loc, #btn-prev, #btn-fly, .fc-startrow, #fc-condbtn), #menu[data-step=loc] :is(.fc-page-ac, #btn-next) { display: none; }
+#menu h2 { margin: 0; font-size: 20px; font-weight: 600; line-height: 1.25; }
+#menu .fc-link { text-decoration: none; }
+#menu-sub { align-self: center; margin-right: 8px; font-size: 13px; color: var(--dim); }
+/* "terrain loading" shows above the footer while the menu is still open */
+body:has(> #menu:not(.hidden)) #msg { z-index: 46; top: auto; bottom: 80px; }
+#menu .fc-page-ac { grid-template-rows: minmax(0, 1fr) auto auto; }
+#menu[data-step=loc] #btn-opt { display: none; }
+#opt-ac { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-auto-rows: clamp(84px, 15vh, 150px); gap: 8px; padding: 12px 20px; }
+#opt-ac .acard { width: 100%; padding: 0; font: inherit; color: inherit; text-align: left; }
+#menu .fc-row > span { flex: 0 0 76px; }
+#menu .fc-row input { flex: 1; min-width: 0; }
+#menu .fc-row em { width: 40px; text-align: right; font: 13px var(--num); }
+
+/* keys window */
+#help { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.35); }
+.help-card { width: min(860px, 94vw); max-height: 88vh; display: flex; flex-direction: column; background: var(--bg1); border: 1px solid var(--line2); border-radius: 4px; }
+.help-head { display: flex; align-items: center; height: 38px; padding: 0 6px 0 14px; font-weight: 600; background: var(--bg2); border-bottom: 1px solid var(--line2); }
+.help-body { overflow: auto; padding: 4px 16px 16px; }
+.help-body table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.help-body th { padding: 14px 0 4px; text-align: left; font-size: 13px; font-weight: 600; }
+.help-body td { padding: 5px 0; vertical-align: top; color: var(--txt2); border-bottom: 1px solid var(--line); }
+.help-body td:first-child { width: 34%; padding-right: 12px; font: 12px var(--mono); color: var(--txt); }
+.credits { margin-top: 14px; font-size: 11px; color: var(--mute); }
+
+/* ACLS panel: dark avionics page */
+#acls { position: fixed; left: 14px; top: 50%; transform: translateY(-50%); width: 310px; background: rgba(6,7,8,.92); border: 1px solid #23272b; border-radius: 3px; font: 12px/1.4 Consolas, "Lucida Console", monospace; color: #cfd4d8; pointer-events: none; z-index: 3; }
+#acls:not(.on) { width: auto; top: 14px; transform: none; background: rgba(6,7,8,.7); }
+#acls kbd { border: 1px solid #3a3f44; border-radius: 2px; padding: 0 3px; font: inherit; color: #cfd4d8; }
+.ac-off { padding: 5px 9px; color: #80878d; font-size: 11px; }
+.ac-off b { color: #e8ecef; letter-spacing: .1em; margin-right: 4px; }
+.ac-h { display: flex; align-items: baseline; gap: 8px; padding: 7px 10px; border-bottom: 1px solid #1b1f22; }
+.ac-h b { color: #fff; letter-spacing: .14em; }
+.ac-h span { flex: 1; color: #70777d; font-size: 10px; letter-spacing: .06em; }
+.ac-h em { font-style: normal; font-size: 10px; color: #3ddc84; border: 1px solid #2a6a44; padding: 0 5px; }
+.ac-ph { display: flex; border-bottom: 1px solid #1b1f22; }
+.ac-ph span { flex: 1; text-align: center; padding: 4px 0; font-size: 9.5px; color: #4f555a; letter-spacing: .03em; }
+.ac-ph span.done { color: #3a8a5c; }
+.ac-ph span.cur { color: #0a0a0a; background: #ffb020; font-weight: 700; }
+.ac-note { padding: 4px 10px; color: #ff6a4d; border-bottom: 1px solid #1b1f22; font-weight: 700; }
+.ac-g { display: flex; gap: 10px; padding: 8px 10px; }
+.ac-t { flex: 1; }
+.ac-t div { display: flex; align-items: baseline; gap: 6px; }
+.ac-t label { width: 32px; color: #646b70; font-size: 10.5px; }
+.ac-t b { width: 50px; text-align: right; color: #eef1f3; font-weight: 600; }
+.ac-t small { color: #80878d; font-size: 10.5px; }
+.ac-dev { width: 92px; text-align: center; }
+.ac-dev.dim { opacity: .3; }
+.ac-box { position: relative; width: 76px; height: 76px; margin: 0 auto 4px; border: 1px solid #2c3135;
+  background: linear-gradient(#2c3135, #2c3135) center / 1px 100% no-repeat, linear-gradient(#2c3135, #2c3135) center / 100% 1px no-repeat; }
+.ac-box i { position: absolute; background: #ffb020; }
+.ac-box i.h { left: 8%; right: 8%; height: 2px; margin-top: -1px; }
+.ac-box i.v { top: 8%; bottom: 8%; width: 2px; margin-left: -1px; }
+.ac-dev small { font-size: 10px; color: #80878d; }
+.ac-cfg { padding: 6px 10px; border-top: 1px solid #1b1f22; font-size: 10.5px; color: #646b70; }
+.ac-cfg i { font-style: normal; color: #80878d; margin-right: 9px; }
+.ac-cfg i.g { color: #3ddc84; }
+.ac-cfg i.a { color: #ffb020; }
+.ac-f { padding: 5px 10px; border-top: 1px solid #1b1f22; font-size: 10px; color: #50565b; }
+
+/* cold & dark start checklist (startup.js) */
+#ck { position: fixed; right: 14px; top: 44px; width: 330px; background: rgba(6,7,8,.92); border: 1px solid #23272b; border-radius: 3px; font: 12px/1.45 "Segoe UI", system-ui, sans-serif; color: #cfd4d8; z-index: 4; }
+.ck-h { display: flex; align-items: baseline; gap: 8px; padding: 7px 10px; border-bottom: 1px solid #1b1f22; }
+.ck-h b { color: #fff; letter-spacing: .06em; }
+.ck-h span { flex: 1; color: #70777d; font-size: 10.5px; }
+.ck-h i { font-style: normal; cursor: pointer; color: #8a9196; padding: 0 4px; }
+.ck-tabs { display: flex; border-bottom: 1px solid #1b1f22; }
+.ck-tabs span { flex: 1; text-align: center; padding: 4px 2px; font-size: 10.5px; color: #6a7177; cursor: pointer; }
+.ck-tabs span.done { color: #3ddc84; }
+.ck-tabs span.cur { color: #0a0a0a; background: #e8ecef; font-weight: 700; }
+.ck-body { padding: 6px 10px 4px; }
+.ck-row { display: flex; align-items: baseline; gap: 6px; padding: 2px 0; color: #9aa1a6; }
+.ck-row .ck-c { width: 12px; color: #3ddc84; font-weight: 700; }
+.ck-row .ck-dots { flex: 1; border-bottom: 1px dotted #3a3f44; transform: translateY(-3px); }
+.ck-row .ck-r { font-weight: 600; letter-spacing: .02em; }
+.ck-row.ok { color: #5f8f72; }
+.ck-row.next { color: #fff; }
+.ck-row.next .ck-r { color: #ffb020; }
+.ck-hint { margin: 0 0 4px 18px; padding: 3px 7px; font-size: 11px; color: #c9cfd3; background: #15191c; border-left: 2px solid #ffb020; }
+.ck-foot { padding: 5px 10px 7px; font-size: 10.5px; color: #70777d; border-top: 1px solid #1b1f22; }
+
+.earth-only { display: none; }
+body.earth .earth-only { display: block; }
+body.earth .earth-only.hidden { display: none; }

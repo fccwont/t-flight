@@ -1,0 +1,74 @@
+T-Engine landmark models - sources and licences
+Models (*.lm.gz): own work of the T-Engine project, built procedurally by tools/earth/landmarks/*.mjs. No third-party meshes or textures.
+Positions, footprints, plan geometry, tagged heights: (c) OpenStreetMap contributors, ODbL 1.0 (https://www.openstreetmap.org/copyright).
+Dimensions and proportions were checked against Wikipedia (CC BY-SA 4.0 facts) and Wikimedia Commons photos; no photo is contained in the game.
+
+Bursa Yüzüncü Yıl Atatürk Stadyumu (Timsah Arena)
+  confirmed: position, footprint, axis and head outline (OSM relation 7634004); pitch 105 x 68 m; head top just over 43 m (StadiumDB, via search summary); capacity 43 361; green / white PTFE roof, green PVC mesh skirt, glass; seat colours and tier layout (Commons photos + seating plan)
+  estimated: roof rail 26 m, crest 37 m, inner edge 30 m, skirt arches (scaled from photos); bay count 80; row count / rake; inner roof structure; plaza, parking and mast positions
+  https://www.openstreetmap.org/relation/7634004
+  https://commons.wikimedia.org/wiki/Category:Bursa_B%C3%BCy%C3%BCk%C5%9Fehir_Belediye_Stadium
+  https://en.wikipedia.org/wiki/Centennial_Atat%C3%BCrk_Stadium
+
+Ayasofya
+  confirmed: position, axis, plan of all parts, dome springing 40 m / top 56 m, semi-domes 39 m, buttress towers, minaret positions and 72 m height (OSM building:part); dome ~31-33 m across, 55.6 m high, 40 drum windows (Wikipedia)
+  estimated: window sizes / rows, buttress steps, tympanum arch, colours (from Commons photos); low annexes around the church
+  https://www.openstreetmap.org/way/109862851
+  https://en.wikipedia.org/wiki/Hagia_Sophia
+  https://commons.wikimedia.org/wiki/Category:Exterior_of_Hagia_Sophia
+
+Sultanahmet Camii
+  confirmed: position, axis, plan of domes / semi-domes / turrets / courtyard, six minaret positions, 64 m hall minarets, 54 m courtyard minarets (OSM building:part); dome 23.5 m across, 43 m high inside (Wikipedia)
+  estimated: outer heights of the dome cascade (scaled to 43 m); window rows, galleries, courtyard arcades (from Commons photos)
+  https://www.openstreetmap.org/?mlat=41.0054&mlon=28.9768#map=19/41.0054/28.9768
+  https://en.wikipedia.org/wiki/Blue_Mosque,_Istanbul
+  https://commons.wikimedia.org/wiki/Category:Sultan_Ahmed_I_Mosque
+
+Galata Kulesi
+  confirmed: position and round plan (OSM way 23236783); height 62.59 m to the tip of the cone, outer diameter 16.45 m (OSM, Wikipedia)
+  estimated: heights of the cornices, arcade, viewing gallery (42 m) and cone (46.5 m), number of openings: scaled from Commons photos; small window positions
+  https://www.openstreetmap.org/way/23236783
+  https://en.wikipedia.org/wiki/Galata_Tower
+  https://commons.wikimedia.org/wiki/Category:Galata_Tower
+
+Kız Kulesi
+  confirmed: position, islet outline, fort / annex / terrace plan, octagonal gallery (OSM); tower 25 m, flagpole on top (OSM)
+  estimated: storey levels and roofs, windows, beacon size (scaled from Commons photos taken before the 2021-23 restoration); quay height 1.5 m above the sea
+  https://www.openstreetmap.org/way/398210643
+  https://en.wikipedia.org/wiki/Maiden%27s_Tower
+  https://commons.wikimedia.org/wiki/Category:Maiden%27s_Tower
+
+Anıtkabir
+  confirmed: plan of the mausoleum, its 8 + 14 columns per side, corner piers, hall, colonnades, ten towers, square, road of lions, flagpole (OSM); columns 14.4 m, square 129 x 84 m, 42 steps, 24 lions, road of lions 262 m (Wikipedia); colonnade wings 9.5 m, flagpole about 30 m (OSM)
+  estimated: entablature and cornice 3.4 m, step size 0.16 m, tower roofs, pillar pitch of the wings (from Commons photos); lions and statue groups are simplified; inscriptions are only suggested by gilt lines
+  https://www.openstreetmap.org/way/28241512
+  https://en.wikipedia.org/wiki/An%C4%B1tkabir
+  https://commons.wikimedia.org/wiki/Category:An%C4%B1tkabir
+
+Bursa Ulu Cami
+  confirmed: position, outline 70 x 61 m, both minaret positions, two fountains (OSM); 20 domes in 4 rows of 5, one glazed above the fountain, two minarets (Wikipedia); brick minaret shaft, marble base, corbelled gallery, onion cap (Commons photo)
+  estimated: wall height 13 m, drum and dome heights, minaret height 43 m; window layout (blind arch per bay with two rows of windows); north portal
+  https://www.openstreetmap.org/way/26434413
+  https://en.wikipedia.org/wiki/Grand_Mosque_of_Bursa
+  https://commons.wikimedia.org/wiki/File:Bursa_Ulu_Camii,_Minaret.jpg
+
+Çamlıca Kulesi
+  confirmed: position, base diameter 22.6 m, height 369 m, 49 storeys (OSM)
+  estimated: silhouette (radii by height), 145 m mast, band and slot layout: scaled from Commons photos; direction of the slots
+  https://www.openstreetmap.org/way/722961117
+  https://en.wikipedia.org/wiki/K%C3%BC%C3%A7%C3%BCk_%C3%87aml%C4%B1ca_TV_Radio_Tower
+  https://commons.wikimedia.org/wiki/File:%C3%87aml%C4%B1ca_TV_Tower_in_September_2025.jpg
+
+Atakule
+  confirmed: position, height 125 m, pod diameter 23 m, outline of the shopping centre (OSM)
+  estimated: levels of the pod tiers, shaft width 8.5 m at the top and lattice pattern (measured on Commons photos); height of the shopping centre 14 m and its facade
+  https://www.openstreetmap.org/way/72079962
+  https://en.wikipedia.org/wiki/Atakule
+  https://commons.wikimedia.org/wiki/Category:Atakule_Tower
+
+İzmir Saat Kulesi
+  confirmed: position, octagonal plan, steps, four fountain kiosks with domes (OSM); height 25 m, 1901, white marble and stone (Wikipedia)
+  estimated: storey heights and carving pattern (scaled from Commons photos)
+  https://www.openstreetmap.org/way/401936664
+  https://en.wikipedia.org/wiki/%C4%B0zmir_Clock_Tower
+  https://commons.wikimedia.org/wiki/Category:%C4%B0zmir_Clock_Tower

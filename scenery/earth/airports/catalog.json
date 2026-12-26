@@ -1,0 +1,3032 @@
+{
+ "version": 1,
+ "note": "Shown earth airports (allow-list), Turkish names, provinces; ILS idents / frequencies are invented (no free ILS data). tools/earth/airport_catalog.mjs",
+ "airports": [
+  {
+   "icao": "LTAF",
+   "name": "Adana Şakirpaşa",
+   "kind": "c",
+   "city": "Adana",
+   "town": "Seyhan",
+   "type": "small_airport",
+   "sched": false,
+   "iata": "ADA",
+   "lat": 36.9822,
+   "lon": 35.2804,
+   "elevFt": 65,
+   "gateway": 65946,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "05",
+      "23"
+     ],
+     "len": 2736,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "05",
+     "id": "IAF05",
+     "freq": 110.35
+    },
+    {
+     "rwy": "23",
+     "id": "IAF23",
+     "freq": 108.15
+    }
+   ]
+  },
+  {
+   "icao": "LTAG",
+   "name": "İncirlik Hava Üssü",
+   "kind": "m",
+   "city": "Adana",
+   "town": "Sarıçam",
+   "type": "medium_airport",
+   "sched": false,
+   "iata": "UAB",
+   "lat": 37.0021,
+   "lon": 35.4259,
+   "elevFt": 238,
+   "gateway": 72844,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "05",
+      "23"
+     ],
+     "len": 3048,
+     "paved": true
+    }
+   ],
+   "ils": []
+  },
+  {
+   "icao": "LTCP",
+   "name": "Adıyaman Havalimanı",
+   "kind": "c",
+   "city": "Adıyaman",
+   "town": "Adıyaman",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "ADF",
+   "lat": 37.7314,
+   "lon": 38.4689,
+   "elevFt": 2216,
+   "gateway": 67998,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "04",
+      "22"
+     ],
+     "len": 2492,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "04",
+     "id": "ICP04",
+     "freq": 108.95
+    },
+    {
+     "rwy": "22",
+     "id": "ICP22",
+     "freq": 110.15
+    }
+   ]
+  },
+  {
+   "icao": "LTAH",
+   "name": "Afyon Hava Üssü",
+   "kind": "m",
+   "city": "Afyonkarahisar",
+   "town": "Afyonkarahisar",
+   "type": "medium_airport",
+   "sched": false,
+   "iata": "AFY",
+   "lat": 38.7264,
+   "lon": 30.6011,
+   "elevFt": 3310,
+   "gateway": 57597,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "13L",
+      "31R"
+     ],
+     "len": 3664,
+     "paved": true
+    },
+    {
+     "ends": [
+      "13R",
+      "31L"
+     ],
+     "len": 3000,
+     "paved": true
+    }
+   ],
+   "ils": []
+  },
+  {
+   "icao": "LTCO",
+   "name": "Ağrı Ahmed-i Hani",
+   "kind": "c",
+   "city": "Ağrı",
+   "town": "Ağrı",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "AJI",
+   "lat": 39.65564,
+   "lon": 43.02574,
+   "elevFt": 5462,
+   "gateway": 110245,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "16",
+      "34"
+     ],
+     "len": 3009,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "16",
+     "id": "ICO16",
+     "freq": 108.1
+    },
+    {
+     "rwy": "34",
+     "id": "ICO34",
+     "freq": 109.9
+    }
+   ]
+  },
+  {
+   "icao": "LTAP",
+   "name": "Amasya Merzifon",
+   "kind": "c",
+   "city": "Amasya",
+   "town": "Amasya",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "MZH",
+   "lat": 40.8294,
+   "lon": 35.522,
+   "elevFt": 1758,
+   "gateway": 56177,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "05R",
+      "23L"
+     ],
+     "len": 2922,
+     "paved": true
+    },
+    {
+     "ends": [
+      "05L",
+      "23R"
+     ],
+     "len": 2737,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "05L",
+     "id": "IAP05L",
+     "freq": 110.95
+    },
+    {
+     "rwy": "05R",
+     "id": "IAP05R",
+     "freq": 111.5
+    },
+    {
+     "rwy": "23L",
+     "id": "IAP23L",
+     "freq": 108.95
+    },
+    {
+     "rwy": "23R",
+     "id": "IAP23R",
+     "freq": 109.5
+    }
+   ]
+  },
+  {
+   "icao": "LTAE",
+   "name": "Akıncı Hava Üssü",
+   "kind": "m",
+   "city": "Ankara",
+   "town": "Ankara",
+   "type": "medium_airport",
+   "sched": false,
+   "iata": "",
+   "lat": 40.0789,
+   "lon": 32.5656,
+   "elevFt": 2767,
+   "gateway": 87156,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "03",
+      "21"
+     ],
+     "len": 3351,
+     "paved": true
+    }
+   ],
+   "ils": []
+  },
+  {
+   "icao": "LTAC",
+   "name": "Ankara Esenboğa",
+   "kind": "c",
+   "city": "Ankara",
+   "town": "Ankara",
+   "type": "large_airport",
+   "sched": true,
+   "iata": "ESB",
+   "lat": 40.1281,
+   "lon": 32.9951,
+   "elevFt": 3125,
+   "gateway": 110310,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "03C",
+      "21C"
+     ],
+     "len": 3752,
+     "paved": true
+    },
+    {
+     "ends": [
+      "03L",
+      "21R"
+     ],
+     "len": 3390,
+     "paved": true
+    },
+    {
+     "ends": [
+      "03R",
+      "21L"
+     ],
+     "len": 3751,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "03C",
+     "id": "IAC03C",
+     "freq": 110.15
+    },
+    {
+     "rwy": "03L",
+     "id": "IAC03L",
+     "freq": 111.1
+    },
+    {
+     "rwy": "03R",
+     "id": "IAC03R",
+     "freq": 111.7
+    },
+    {
+     "rwy": "21C",
+     "id": "IAC21C",
+     "freq": 108.15
+    },
+    {
+     "rwy": "21L",
+     "id": "IAC21L",
+     "freq": 109.1
+    },
+    {
+     "rwy": "21R",
+     "id": "IAC21R",
+     "freq": 109.7
+    }
+   ]
+  },
+  {
+   "icao": "LTAD",
+   "name": "Etimesgut Hava Üssü",
+   "kind": "m",
+   "city": "Ankara",
+   "town": "Ankara",
+   "type": "medium_airport",
+   "sched": false,
+   "iata": "ANK",
+   "lat": 39.9498,
+   "lon": 32.6886,
+   "elevFt": 2653,
+   "gateway": 54153,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "11",
+      "29"
+     ],
+     "len": 2603,
+     "paved": true
+    },
+    {
+     "ends": [
+      "11R",
+      "29L"
+     ],
+     "len": 1506,
+     "paved": true
+    }
+   ],
+   "ils": []
+  },
+  {
+   "icao": "LTAI",
+   "name": "Antalya Havalimanı",
+   "kind": "c",
+   "city": "Antalya",
+   "town": "Antalya",
+   "type": "large_airport",
+   "sched": true,
+   "iata": "AYT",
+   "lat": 36.8987,
+   "lon": 30.8005,
+   "elevFt": 177,
+   "gateway": 106492,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "18L",
+      "36R"
+     ],
+     "len": 3402,
+     "paved": true
+    },
+    {
+     "ends": [
+      "18C",
+      "36C"
+     ],
+     "len": 3411,
+     "paved": true
+    },
+    {
+     "ends": [
+      "18R",
+      "36L"
+     ],
+     "len": 3009,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "18C",
+     "id": "IAI18C",
+     "freq": 108.95
+    },
+    {
+     "rwy": "18L",
+     "id": "IAI18L",
+     "freq": 109.9
+    },
+    {
+     "rwy": "18R",
+     "id": "IAI18R",
+     "freq": 110.5
+    },
+    {
+     "rwy": "36C",
+     "id": "IAI36C",
+     "freq": 110.95
+    },
+    {
+     "rwy": "36L",
+     "id": "IAI36L",
+     "freq": 111.9
+    },
+    {
+     "rwy": "36R",
+     "id": "IAI36R",
+     "freq": 108.5
+    }
+   ]
+  },
+  {
+   "icao": "LTFG",
+   "name": "Gazipaşa-Alanya",
+   "kind": "c",
+   "city": "Antalya",
+   "town": "Gazipaşa",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "GZP",
+   "lat": 36.29883,
+   "lon": 32.29702,
+   "elevFt": 92,
+   "gateway": 103180,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "08",
+      "26"
+     ],
+     "len": 2345,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "08",
+     "id": "IFG08",
+     "freq": 110.9
+    },
+    {
+     "rwy": "26",
+     "id": "IFG26",
+     "freq": 109.5
+    }
+   ]
+  },
+  {
+   "icao": "LTBD",
+   "name": "Aydın Çıldır",
+   "kind": "g",
+   "city": "Aydın",
+   "town": "Aydın",
+   "type": "small_airport",
+   "sched": false,
+   "iata": "CII",
+   "lat": 37.81539,
+   "lon": 27.88757,
+   "elevFt": 102,
+   "gateway": 88439,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "09",
+      "27"
+     ],
+     "len": 1431,
+     "paved": true
+    }
+   ],
+   "ils": []
+  },
+  {
+   "icao": "LTFD",
+   "name": "Balıkesir Koca Seyit",
+   "kind": "c",
+   "city": "Balıkesir",
+   "town": "Edremit",
+   "type": "large_airport",
+   "sched": true,
+   "iata": "EDO",
+   "lat": 39.55253,
+   "lon": 27.01019,
+   "elevFt": 50,
+   "gateway": 84903,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "05",
+      "23"
+     ],
+     "len": 2987,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "05",
+     "id": "IFD05",
+     "freq": 109.95
+    },
+    {
+     "rwy": "23",
+     "id": "IFD23",
+     "freq": 108.15
+    }
+   ]
+  },
+  {
+   "icao": "LTBF",
+   "name": "Balıkesir Merkez",
+   "kind": "c",
+   "city": "Balıkesir",
+   "town": "Balıkesir",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "BZI",
+   "lat": 39.6193,
+   "lon": 27.926,
+   "elevFt": 340,
+   "gateway": 88139,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "18L",
+      "36R"
+     ],
+     "len": 2994,
+     "paved": true
+    },
+    {
+     "ends": [
+      "18R",
+      "36L"
+     ],
+     "len": 3001,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "18L",
+     "id": "IBF18L",
+     "freq": 111.7
+    },
+    {
+     "rwy": "18R",
+     "id": "IBF18R",
+     "freq": 109.55
+    },
+    {
+     "rwy": "36L",
+     "id": "IBF36L",
+     "freq": 109.7
+    },
+    {
+     "rwy": "36R",
+     "id": "IBF36R",
+     "freq": 110.15
+    }
+   ]
+  },
+  {
+   "icao": "LTBG",
+   "name": "Bandırma Hava Üssü",
+   "kind": "m",
+   "city": "Balıkesir",
+   "town": "Bandırma",
+   "type": "medium_airport",
+   "sched": false,
+   "iata": "BDM",
+   "lat": 40.318,
+   "lon": 27.9777,
+   "elevFt": 170,
+   "gateway": 54405,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "18",
+      "36"
+     ],
+     "len": 3045,
+     "paved": true
+    }
+   ],
+   "ils": []
+  },
+  {
+   "icao": "LTCJ",
+   "name": "Batman Havalimanı",
+   "kind": "c",
+   "city": "Batman",
+   "town": "Batman",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "BAL",
+   "lat": 37.929,
+   "lon": 41.1166,
+   "elevFt": 1822,
+   "gateway": 55496,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "02",
+      "20"
+     ],
+     "len": 3052,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "02",
+     "id": "ICJ02",
+     "freq": 111.95
+    },
+    {
+     "rwy": "20",
+     "id": "ICJ20",
+     "freq": 109.75
+    }
+   ]
+  },
+  {
+   "icao": "LTCU",
+   "name": "Bingöl Havalimanı",
+   "kind": "c",
+   "city": "Bingöl",
+   "town": "Bingöl",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "BGG",
+   "lat": 38.86013,
+   "lon": 40.59449,
+   "elevFt": 3506,
+   "gateway": 56422,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "12",
+      "30"
+     ],
+     "len": 2414,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "12",
+     "id": "ICU12",
+     "freq": 109.1
+    },
+    {
+     "rwy": "30",
+     "id": "ICU30",
+     "freq": 109.15
+    }
+   ]
+  },
+  {
+   "icao": "LTBR",
+   "name": "Bursa Yenişehir",
+   "kind": "c",
+   "city": "Bursa",
+   "town": "Yenişehir",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "YEI",
+   "lat": 40.2552,
+   "lon": 29.5626,
+   "elevFt": 764,
+   "gateway": 91070,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "07L",
+      "25R"
+     ],
+     "len": 2985,
+     "paved": true
+    },
+    {
+     "ends": [
+      "07R",
+      "25L"
+     ],
+     "len": 2986,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "07L",
+     "id": "IBR07L",
+     "freq": 108.1
+    },
+    {
+     "rwy": "07R",
+     "id": "IBR07R",
+     "freq": 108.7
+    },
+    {
+     "rwy": "25L",
+     "id": "IBR25L",
+     "freq": 109.1
+    },
+    {
+     "rwy": "25R",
+     "id": "IBR25R",
+     "freq": 110.55
+    }
+   ]
+  },
+  {
+   "icao": "LTBH",
+   "name": "Çanakkale Havalimanı",
+   "kind": "c",
+   "city": "Çanakkale",
+   "town": "Çanakkale",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "CKZ",
+   "lat": 40.1377,
+   "lon": 26.4268,
+   "elevFt": 23,
+   "gateway": 66963,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "04",
+      "22"
+     ],
+     "len": 2352,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "04",
+     "id": "IBH04",
+     "freq": 109.9
+    },
+    {
+     "rwy": "22",
+     "id": "IBH22",
+     "freq": 111.9
+    }
+   ]
+  },
+  {
+   "icao": "LTAY",
+   "name": "Denizli Çardak",
+   "kind": "c",
+   "city": "Denizli",
+   "town": "Denizli",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "DNZ",
+   "lat": 37.7856,
+   "lon": 29.7013,
+   "elevFt": 2795,
+   "gateway": 83576,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "05",
+      "23"
+     ],
+     "len": 2995,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "05",
+     "id": "IAY05",
+     "freq": 110.55
+    },
+    {
+     "rwy": "23",
+     "id": "IAY23",
+     "freq": 108.55
+    }
+   ]
+  },
+  {
+   "icao": "LTCC",
+   "name": "Diyarbakır Havalimanı",
+   "kind": "c",
+   "city": "Diyarbakır",
+   "town": "Diyarbakır",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "DIY",
+   "lat": 37.8939,
+   "lon": 40.201,
+   "elevFt": 2251,
+   "gateway": 75687,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "16",
+      "34"
+     ],
+     "len": 3552,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "16",
+     "id": "ICC16",
+     "freq": 111.5
+    },
+    {
+     "rwy": "34",
+     "id": "ICC34",
+     "freq": 109.5
+    }
+   ]
+  },
+  {
+   "icao": "LTCA",
+   "name": "Elazığ Havalimanı",
+   "kind": "c",
+   "city": "Elazığ",
+   "town": "Elazığ",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "EZS",
+   "lat": 38.59797,
+   "lon": 39.28348,
+   "elevFt": 2927,
+   "gateway": 107264,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "07L",
+      "25R"
+     ],
+     "len": 2993,
+     "paved": true
+    },
+    {
+     "ends": [
+      "07R",
+      "25L"
+     ],
+     "len": 3002,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "07L",
+     "id": "ICA07L",
+     "freq": 108.75
+    },
+    {
+     "rwy": "07R",
+     "id": "ICA07R",
+     "freq": 109.35
+    },
+    {
+     "rwy": "25L",
+     "id": "ICA25L",
+     "freq": 110.75
+    },
+    {
+     "rwy": "25R",
+     "id": "ICA25R",
+     "freq": 111.35
+    }
+   ]
+  },
+  {
+   "icao": "LTCD",
+   "name": "Erzincan Yıldırım Akbulut",
+   "kind": "c",
+   "city": "Erzincan",
+   "town": "Erzincan",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "ERC",
+   "lat": 39.7102,
+   "lon": 39.527,
+   "elevFt": 3783,
+   "gateway": 72386,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "10",
+      "28"
+     ],
+     "len": 2994,
+     "paved": true
+    },
+    {
+     "ends": [
+      "13",
+      "31"
+     ],
+     "len": 1795,
+     "paved": false
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "10",
+     "id": "ICD10",
+     "freq": 111.7
+    },
+    {
+     "rwy": "28",
+     "id": "ICD28",
+     "freq": 110.9
+    }
+   ]
+  },
+  {
+   "icao": "LTCE",
+   "name": "Erzurum Havalimanı",
+   "kind": "c",
+   "city": "Erzurum",
+   "town": "Erzurum",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "ERZ",
+   "lat": 39.9565,
+   "lon": 41.1702,
+   "elevFt": 5763,
+   "gateway": 60367,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "08R",
+      "26L"
+     ],
+     "len": 3813,
+     "paved": true
+    },
+    {
+     "ends": [
+      "08L",
+      "26R"
+     ],
+     "len": 3813,
+     "paved": true
+    },
+    {
+     "ends": [
+      "05",
+      "23"
+     ],
+     "len": 922,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "08L",
+     "id": "ICE08L",
+     "freq": 108.7
+    },
+    {
+     "rwy": "08R",
+     "id": "ICE08R",
+     "freq": 109.3
+    },
+    {
+     "rwy": "26L",
+     "id": "ICE26L",
+     "freq": 110.95
+    },
+    {
+     "rwy": "26R",
+     "id": "ICE26R",
+     "freq": 111.3
+    }
+   ]
+  },
+  {
+   "icao": "LTBY",
+   "name": "Eskişehir Hasan Polatkan",
+   "kind": "c",
+   "city": "Eskişehir",
+   "town": "Eskişehir",
+   "type": "large_airport",
+   "sched": true,
+   "iata": "AOE",
+   "lat": 39.81164,
+   "lon": 30.51927,
+   "elevFt": 2588,
+   "gateway": 53730,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "09",
+      "27"
+     ],
+     "len": 3018,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "09",
+     "id": "IBY09",
+     "freq": 109.3
+    },
+    {
+     "rwy": "27",
+     "id": "IBY27",
+     "freq": 111.15
+    }
+   ]
+  },
+  {
+   "icao": "LTBI",
+   "name": "Eskişehir Hava Üssü",
+   "kind": "m",
+   "city": "Eskişehir",
+   "town": "Eskişehir",
+   "type": "medium_airport",
+   "sched": false,
+   "iata": "ESK",
+   "lat": 39.7841,
+   "lon": 30.5821,
+   "elevFt": 2581,
+   "gateway": 57601,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "09",
+      "27"
+     ],
+     "len": 3042,
+     "paved": true
+    }
+   ],
+   "ils": []
+  },
+  {
+   "icao": "LTAV",
+   "name": "Sivrihisar Havaalanı",
+   "kind": "g",
+   "city": "Eskişehir",
+   "town": "Sivrihisar",
+   "type": "medium_airport",
+   "sched": false,
+   "iata": "",
+   "lat": 39.4515,
+   "lon": 31.3653,
+   "elevFt": 3185,
+   "gateway": 57658,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "11",
+      "29"
+     ],
+     "len": 3393,
+     "paved": true
+    }
+   ],
+   "ils": []
+  },
+  {
+   "icao": "LTAJ",
+   "name": "Gaziantep Havalimanı",
+   "kind": "c",
+   "city": "Gaziantep",
+   "town": "Gaziantep",
+   "type": "large_airport",
+   "sched": true,
+   "iata": "GZT",
+   "lat": 36.9472,
+   "lon": 37.4787,
+   "elevFt": 2315,
+   "gateway": 107262,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "10",
+      "28"
+     ],
+     "len": 3001,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "10",
+     "id": "IAJ10",
+     "freq": 111.9
+    },
+    {
+     "rwy": "28",
+     "id": "IAJ28",
+     "freq": 111.75
+    }
+   ]
+  },
+  {
+   "icao": "LTCW",
+   "name": "Hakkari Yüksekova Selahaddin Eyyubi",
+   "kind": "c",
+   "city": "Hakkari",
+   "town": "Hakkari",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "YKO",
+   "lat": 37.5497,
+   "lon": 44.2381,
+   "elevFt": 6400,
+   "gateway": 69654,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "11",
+      "29"
+     ],
+     "len": 3202,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "11",
+     "id": "ICW11",
+     "freq": 110.5
+    },
+    {
+     "rwy": "29",
+     "id": "ICW29",
+     "freq": 110.75
+    }
+   ]
+  },
+  {
+   "icao": "LTDA",
+   "name": "Hatay Havalimanı",
+   "kind": "c",
+   "city": "Hatay",
+   "town": "Antakya",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "HTY",
+   "lat": 36.36079,
+   "lon": 36.28559,
+   "elevFt": 269,
+   "gateway": 53231,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "04",
+      "22"
+     ],
+     "len": 3013,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "04",
+     "id": "IDA04",
+     "freq": 111.15
+    },
+    {
+     "rwy": "22",
+     "id": "IDA22",
+     "freq": 109.9
+    }
+   ]
+  },
+  {
+   "icao": "LTCT",
+   "name": "Iğdır Şehit Bülent Aydın",
+   "kind": "c",
+   "city": "Iğdır",
+   "town": "Iğdır",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "IGD",
+   "lat": 39.97663,
+   "lon": 43.87665,
+   "elevFt": 3101,
+   "gateway": 82728,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "12",
+      "30"
+     ],
+     "len": 2993,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "12",
+     "id": "ICT12",
+     "freq": 110.15
+    },
+    {
+     "rwy": "30",
+     "id": "ICT30",
+     "freq": 108.5
+    }
+   ]
+  },
+  {
+   "icao": "LTFC",
+   "name": "Isparta Süleyman Demirel",
+   "kind": "c",
+   "city": "Isparta",
+   "town": "Isparta",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "ISE",
+   "lat": 37.8554,
+   "lon": 30.3684,
+   "elevFt": 2835,
+   "gateway": 72387,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "04",
+      "22"
+     ],
+     "len": 1644,
+     "paved": true
+    },
+    {
+     "ends": [
+      "05",
+      "23"
+     ],
+     "len": 3007,
+     "paved": true
+    },
+    {
+     "ends": [
+      "13",
+      "31"
+     ],
+     "len": 1718,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "05",
+     "id": "IFC05",
+     "freq": 110.3
+    },
+    {
+     "rwy": "23",
+     "id": "IFC23",
+     "freq": 108.75
+    }
+   ]
+  },
+  {
+   "icao": "LTBA",
+   "name": "İstanbul Atatürk",
+   "kind": "c",
+   "city": "İstanbul",
+   "town": "Istanbul(Bakırköy)",
+   "type": "large_airport",
+   "sched": false,
+   "iata": "ISL",
+   "lat": 40.97191,
+   "lon": 28.82371,
+   "elevFt": 163,
+   "gateway": 83544,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "17R",
+      "35L"
+     ],
+     "len": 3005,
+     "paved": true
+    },
+    {
+     "ends": [
+      "17L",
+      "35R"
+     ],
+     "len": 3006,
+     "paved": true
+    },
+    {
+     "ends": [
+      "05",
+      "23"
+     ],
+     "len": 2582,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "05",
+     "id": "IBA05",
+     "freq": 108.9
+    },
+    {
+     "rwy": "17L",
+     "id": "IBA17L",
+     "freq": 108.35
+    },
+    {
+     "rwy": "17R",
+     "id": "IBA17R",
+     "freq": 108.95
+    },
+    {
+     "rwy": "23",
+     "id": "IBA23",
+     "freq": 110.9
+    },
+    {
+     "rwy": "35L",
+     "id": "IBA35L",
+     "freq": 110.35
+    },
+    {
+     "rwy": "35R",
+     "id": "IBA35R",
+     "freq": 110.95
+    }
+   ]
+  },
+  {
+   "icao": "LTFM",
+   "name": "İstanbul Havalimanı",
+   "kind": "c",
+   "city": "İstanbul",
+   "town": "Istanbul",
+   "type": "large_airport",
+   "sched": true,
+   "iata": "IST",
+   "lat": 41.27487,
+   "lon": 28.73214,
+   "elevFt": 325,
+   "gateway": 105504,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "17R",
+      "35L"
+     ],
+     "len": 4104,
+     "paved": true
+    },
+    {
+     "ends": [
+      "17L",
+      "35R"
+     ],
+     "len": 4105,
+     "paved": true
+    },
+    {
+     "ends": [
+      "16R",
+      "34L"
+     ],
+     "len": 3755,
+     "paved": true
+    },
+    {
+     "ends": [
+      "16L",
+      "34R"
+     ],
+     "len": 3754,
+     "paved": true
+    },
+    {
+     "ends": [
+      "18",
+      "36"
+     ],
+     "len": 3064,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "16L",
+     "id": "IFM16L",
+     "freq": 111.3
+    },
+    {
+     "rwy": "16R",
+     "id": "IFM16R",
+     "freq": 111.75
+    },
+    {
+     "rwy": "17L",
+     "id": "IFM17L",
+     "freq": 110.3
+    },
+    {
+     "rwy": "17R",
+     "id": "IFM17R",
+     "freq": 110.75
+    },
+    {
+     "rwy": "18",
+     "id": "IFM18",
+     "freq": 109.15
+    },
+    {
+     "rwy": "34L",
+     "id": "IFM34L",
+     "freq": 109.5
+    },
+    {
+     "rwy": "34R",
+     "id": "IFM34R",
+     "freq": 109.75
+    },
+    {
+     "rwy": "35L",
+     "id": "IFM35L",
+     "freq": 108.5
+    },
+    {
+     "rwy": "35R",
+     "id": "IFM35R",
+     "freq": 108.75
+    },
+    {
+     "rwy": "36",
+     "id": "IFM36",
+     "freq": 111.55
+    }
+   ]
+  },
+  {
+   "icao": "LTBW",
+   "name": "İstanbul Hezarfen",
+   "kind": "g",
+   "city": "İstanbul",
+   "town": "Çatalca",
+   "type": "small_airport",
+   "sched": false,
+   "iata": "",
+   "lat": 41.1036,
+   "lon": 28.5477,
+   "elevFt": 61,
+   "gateway": null,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "05",
+      "23"
+     ],
+     "len": 535,
+     "paved": true
+    }
+   ],
+   "ils": []
+  },
+  {
+   "icao": "LTFJ",
+   "name": "İstanbul Sabiha Gökçen",
+   "kind": "c",
+   "city": "İstanbul",
+   "town": "Pendik, Istanbul",
+   "type": "large_airport",
+   "sched": true,
+   "iata": "SAW",
+   "lat": 40.8986,
+   "lon": 29.3092,
+   "elevFt": 312,
+   "gateway": 108112,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "06L",
+      "24R"
+     ],
+     "len": 2997,
+     "paved": true
+    },
+    {
+     "ends": [
+      "06R",
+      "24L"
+     ],
+     "len": 3534,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "06L",
+     "id": "IFJ06L",
+     "freq": 109.35
+    },
+    {
+     "rwy": "06R",
+     "id": "IFJ06R",
+     "freq": 110.1
+    },
+    {
+     "rwy": "24L",
+     "id": "IFJ24L",
+     "freq": 111.5
+    },
+    {
+     "rwy": "24R",
+     "id": "IFJ24R",
+     "freq": 108.3
+    }
+   ]
+  },
+  {
+   "icao": "LTBX",
+   "name": "Samandıra Kara Hava Üssü",
+   "kind": "m",
+   "city": "İstanbul",
+   "town": "Ümraniye, Istanbul",
+   "type": "medium_airport",
+   "sched": false,
+   "iata": "",
+   "lat": 40.993,
+   "lon": 29.2165,
+   "elevFt": 400,
+   "gateway": 54368,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "18",
+      "36"
+     ],
+     "len": 1355,
+     "paved": true
+    },
+    {
+     "ends": [
+      "04",
+      "22"
+     ],
+     "len": 763,
+     "paved": true
+    }
+   ],
+   "ils": []
+  },
+  {
+   "icao": "LTBL",
+   "name": "Çiğli Hava Üssü",
+   "kind": "m",
+   "city": "İzmir",
+   "town": "Çiğli",
+   "type": "medium_airport",
+   "sched": false,
+   "iata": "IGL",
+   "lat": 38.513,
+   "lon": 27.0101,
+   "elevFt": 16,
+   "gateway": 88130,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "17",
+      "35"
+     ],
+     "len": 2998,
+     "paved": true
+    }
+   ],
+   "ils": []
+  },
+  {
+   "icao": "LTBJ",
+   "name": "İzmir Adnan Menderes",
+   "kind": "c",
+   "city": "İzmir",
+   "town": "Gaziemir",
+   "type": "large_airport",
+   "sched": true,
+   "iata": "ADB",
+   "lat": 38.2924,
+   "lon": 27.157,
+   "elevFt": 412,
+   "gateway": 111623,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "16L",
+      "34R"
+     ],
+     "len": 3240,
+     "paved": true
+    },
+    {
+     "ends": [
+      "16R",
+      "34L"
+     ],
+     "len": 3240,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "16L",
+     "id": "IBJ16L",
+     "freq": 111.35
+    },
+    {
+     "rwy": "16R",
+     "id": "IBJ16R",
+     "freq": 111.95
+    },
+    {
+     "rwy": "34L",
+     "id": "IBJ34L",
+     "freq": 108.1
+    },
+    {
+     "rwy": "34R",
+     "id": "IBJ34R",
+     "freq": 108.7
+    }
+   ]
+  },
+  {
+   "icao": "LTFB",
+   "name": "Selçuk Efes",
+   "kind": "g",
+   "city": "İzmir",
+   "town": "Selçuk",
+   "type": "small_airport",
+   "sched": false,
+   "iata": "IZM",
+   "lat": 37.9507,
+   "lon": 27.329,
+   "elevFt": 10,
+   "gateway": 112013,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "09",
+      "27"
+     ],
+     "len": 1585,
+     "paved": true
+    }
+   ],
+   "ils": []
+  },
+  {
+   "icao": "LTCN",
+   "name": "Kahramanmaraş Havalimanı",
+   "kind": "c",
+   "city": "Kahramanmaraş",
+   "town": "Kahramanmaraş",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "KCM",
+   "lat": 37.53883,
+   "lon": 36.95352,
+   "elevFt": 1723,
+   "gateway": 75201,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "07",
+      "25"
+     ],
+     "len": 2306,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "07",
+     "id": "ICN07",
+     "freq": 108.55
+    },
+    {
+     "rwy": "25",
+     "id": "ICN25",
+     "freq": 110.3
+    }
+   ]
+  },
+  {
+   "icao": "LTCF",
+   "name": "Kars Harakani",
+   "kind": "c",
+   "city": "Kars",
+   "town": "Kars",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "KSY",
+   "lat": 40.5622,
+   "lon": 43.115,
+   "elevFt": 5889,
+   "gateway": 96032,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "06L",
+      "24R"
+     ],
+     "len": 3494,
+     "paved": true
+    },
+    {
+     "ends": [
+      "06R",
+      "24L"
+     ],
+     "len": 3493,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "06L",
+     "id": "ICF06L",
+     "freq": 109.7
+    },
+    {
+     "rwy": "06R",
+     "id": "ICF06R",
+     "freq": 110.3
+    },
+    {
+     "rwy": "24L",
+     "id": "ICF24L",
+     "freq": 111.75
+    },
+    {
+     "rwy": "24R",
+     "id": "ICF24R",
+     "freq": 108.3
+    }
+   ]
+  },
+  {
+   "icao": "LTAL",
+   "name": "Kastamonu Havalimanı",
+   "kind": "c",
+   "city": "Kastamonu",
+   "town": "Kastamonu",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "KFS",
+   "lat": 41.3142,
+   "lon": 33.7958,
+   "elevFt": 3520,
+   "gateway": 51898,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "18",
+      "36"
+     ],
+     "len": 2252,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "18",
+     "id": "IAL18",
+     "freq": 108.9
+    },
+    {
+     "rwy": "36",
+     "id": "IAL36",
+     "freq": 110.9
+    }
+   ]
+  },
+  {
+   "icao": "LTAU",
+   "name": "Kayseri Erkilet",
+   "kind": "c",
+   "city": "Kayseri",
+   "town": "Kayseri",
+   "type": "large_airport",
+   "sched": true,
+   "iata": "ASR",
+   "lat": 38.7704,
+   "lon": 35.4954,
+   "elevFt": 3463,
+   "gateway": 79489,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "07",
+      "25"
+     ],
+     "len": 2993,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "07",
+     "id": "IAU07",
+     "freq": 109.3
+    },
+    {
+     "rwy": "25",
+     "id": "IAU25",
+     "freq": 111.3
+    }
+   ]
+  },
+  {
+   "icao": "LTBQ",
+   "name": "Kocaeli Cengiz Topel",
+   "kind": "c",
+   "city": "Kocaeli",
+   "town": "Kartepe",
+   "type": "medium_airport",
+   "sched": false,
+   "iata": "KCO",
+   "lat": 40.735,
+   "lon": 30.0833,
+   "elevFt": 182,
+   "gateway": 57886,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "09",
+      "27"
+     ],
+     "len": 2980,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "09",
+     "id": "IBQ09",
+     "freq": 111.35
+    },
+    {
+     "rwy": "27",
+     "id": "IBQ27",
+     "freq": 111.95
+    }
+   ]
+  },
+  {
+   "icao": "LTAN",
+   "name": "Konya Havalimanı",
+   "kind": "c",
+   "city": "Konya",
+   "town": "Konya",
+   "type": "large_airport",
+   "sched": true,
+   "iata": "KYA",
+   "lat": 37.979,
+   "lon": 32.5619,
+   "elevFt": 3392,
+   "gateway": 46075,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "01L",
+      "19R"
+     ],
+     "len": 3481,
+     "paved": true
+    },
+    {
+     "ends": [
+      "01R",
+      "19L"
+     ],
+     "len": 3485,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "01L",
+     "id": "IAN01L",
+     "freq": 108.1
+    },
+    {
+     "rwy": "01R",
+     "id": "IAN01R",
+     "freq": 108.7
+    },
+    {
+     "rwy": "19L",
+     "id": "IAN19L",
+     "freq": 109.15
+    },
+    {
+     "rwy": "19R",
+     "id": "IAN19R",
+     "freq": 109.55
+    }
+   ]
+  },
+  {
+   "icao": "LTBN",
+   "name": "Kütahya Havaalanı",
+   "kind": "g",
+   "city": "Kütahya",
+   "town": "Kütahya",
+   "type": "medium_airport",
+   "sched": false,
+   "iata": "",
+   "lat": 39.4267,
+   "lon": 30.0169,
+   "elevFt": 3026,
+   "gateway": 59677,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "16",
+      "34"
+     ],
+     "len": 1504,
+     "paved": true
+    }
+   ],
+   "ils": []
+  },
+  {
+   "icao": "LTBZ",
+   "name": "Kütahya Zafer",
+   "kind": "c",
+   "city": "Kütahya",
+   "town": "Altıntaş",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "KZR",
+   "lat": 39.11111,
+   "lon": 30.1304,
+   "elevFt": 3327,
+   "gateway": 86679,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "13",
+      "31"
+     ],
+     "len": 3002,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "13",
+     "id": "IBZ13",
+     "freq": 109.95
+    },
+    {
+     "rwy": "31",
+     "id": "IBZ31",
+     "freq": 108.15
+    }
+   ]
+  },
+  {
+   "icao": "LTAT",
+   "name": "Malatya Erhaç",
+   "kind": "c",
+   "city": "Malatya",
+   "town": "Malatya",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "MLX",
+   "lat": 38.4353,
+   "lon": 38.091,
+   "elevFt": 2828,
+   "gateway": 51473,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "03L",
+      "21R"
+     ],
+     "len": 3352,
+     "paved": true
+    },
+    {
+     "ends": [
+      "03R",
+      "21L"
+     ],
+     "len": 3357,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "03L",
+     "id": "IAT03L",
+     "freq": 109.7
+    },
+    {
+     "rwy": "03R",
+     "id": "IAT03R",
+     "freq": 110.1
+    },
+    {
+     "rwy": "21L",
+     "id": "IAT21L",
+     "freq": 111.55
+    },
+    {
+     "rwy": "21R",
+     "id": "IAT21R",
+     "freq": 108.1
+    }
+   ]
+  },
+  {
+   "icao": "LTAO",
+   "name": "Malatya Tulga",
+   "kind": "g",
+   "city": "Malatya",
+   "town": "Malatya",
+   "type": "small_airport",
+   "sched": false,
+   "iata": "",
+   "lat": 38.3537,
+   "lon": 38.2539,
+   "elevFt": 3016,
+   "gateway": 101328,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "04L",
+      "22R"
+     ],
+     "len": 2318,
+     "paved": true
+    },
+    {
+     "ends": [
+      "04R",
+      "22L"
+     ],
+     "len": 2168,
+     "paved": true
+    }
+   ],
+   "ils": []
+  },
+  {
+   "icao": "LTBT",
+   "name": "Akhisar Hava Üssü",
+   "kind": "m",
+   "city": "Manisa",
+   "town": "Akhisar",
+   "type": "medium_airport",
+   "sched": false,
+   "iata": "",
+   "lat": 38.8089,
+   "lon": 27.8339,
+   "elevFt": 263,
+   "gateway": 88473,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "14L",
+      "32R"
+     ],
+     "len": 2991,
+     "paved": true
+    },
+    {
+     "ends": [
+      "14R",
+      "32L"
+     ],
+     "len": 2991,
+     "paved": true
+    }
+   ],
+   "ils": []
+  },
+  {
+   "icao": "LTCR",
+   "name": "Mardin Prof. Dr. Aziz Sancar",
+   "kind": "c",
+   "city": "Mardin",
+   "town": "Mardin",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "MQM",
+   "lat": 37.2233,
+   "lon": 40.6317,
+   "elevFt": 1729,
+   "gateway": 55292,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "03",
+      "21"
+     ],
+     "len": 2505,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "03",
+     "id": "ICR03",
+     "freq": 108.3
+    },
+    {
+     "rwy": "21",
+     "id": "ICR21",
+     "freq": 110.55
+    }
+   ]
+  },
+  {
+   "icao": "LTDB",
+   "name": "Çukurova Uluslararası",
+   "kind": "c",
+   "city": "Mersin",
+   "town": "Tarsus",
+   "type": "large_airport",
+   "sched": true,
+   "iata": "COV",
+   "lat": 36.89148,
+   "lon": 35.07124,
+   "elevFt": 35,
+   "gateway": null,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "03L",
+      "21R"
+     ],
+     "len": 3500,
+     "paved": true
+    },
+    {
+     "ends": [
+      "03R",
+      "21L"
+     ],
+     "len": 3500,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "03L",
+     "id": "IDB03L",
+     "freq": 110.75
+    },
+    {
+     "rwy": "03R",
+     "id": "IDB03R",
+     "freq": 111.35
+    },
+    {
+     "rwy": "21L",
+     "id": "IDB21L",
+     "freq": 108.75
+    },
+    {
+     "rwy": "21R",
+     "id": "IDB21R",
+     "freq": 109.35
+    }
+   ]
+  },
+  {
+   "icao": "LTBV",
+   "name": "Bodrum İmsık",
+   "kind": "g",
+   "city": "Muğla",
+   "town": "Bodrum",
+   "type": "small_airport",
+   "sched": false,
+   "iata": "BXN",
+   "lat": 37.1401,
+   "lon": 27.6697,
+   "elevFt": 202,
+   "gateway": 89152,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "06",
+      "24"
+     ],
+     "len": 1575,
+     "paved": true
+    }
+   ],
+   "ils": []
+  },
+  {
+   "icao": "LTBS",
+   "name": "Dalaman Havalimanı",
+   "kind": "c",
+   "city": "Muğla",
+   "town": "Dalaman",
+   "type": "large_airport",
+   "sched": true,
+   "iata": "DLM",
+   "lat": 36.7131,
+   "lon": 28.7925,
+   "elevFt": 20,
+   "gateway": 103492,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "01",
+      "19"
+     ],
+     "len": 3006,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "01",
+     "id": "IBS01",
+     "freq": 109.1
+    },
+    {
+     "rwy": "19",
+     "id": "IBS19",
+     "freq": 108.9
+    }
+   ]
+  },
+  {
+   "icao": "LTFE",
+   "name": "Milas-Bodrum Havalimanı",
+   "kind": "c",
+   "city": "Muğla",
+   "town": "Bodrum",
+   "type": "large_airport",
+   "sched": true,
+   "iata": "BJV",
+   "lat": 37.24931,
+   "lon": 27.66401,
+   "elevFt": 21,
+   "gateway": 112536,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "10L",
+      "28R"
+     ],
+     "len": 2996,
+     "paved": true
+    },
+    {
+     "ends": [
+      "10R",
+      "28L"
+     ],
+     "len": 2939,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "10L",
+     "id": "IFE10L",
+     "freq": 110.9
+    },
+    {
+     "rwy": "10R",
+     "id": "IFE10R",
+     "freq": 111.5
+    },
+    {
+     "rwy": "28L",
+     "id": "IFE28L",
+     "freq": 111.75
+    },
+    {
+     "rwy": "28R",
+     "id": "IFE28R",
+     "freq": 108.35
+    }
+   ]
+  },
+  {
+   "icao": "LTCK",
+   "name": "Muş Sultan Alparslan",
+   "kind": "c",
+   "city": "Muş",
+   "town": "Muş",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "MSR",
+   "lat": 38.7478,
+   "lon": 41.6612,
+   "elevFt": 4157,
+   "gateway": 51601,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "11L",
+      "29R"
+     ],
+     "len": 3549,
+     "paved": true
+    },
+    {
+     "ends": [
+      "11R",
+      "29L"
+     ],
+     "len": 3553,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "11L",
+     "id": "ICK11L",
+     "freq": 110.35
+    },
+    {
+     "rwy": "11R",
+     "id": "ICK11R",
+     "freq": 111.15
+    },
+    {
+     "rwy": "29L",
+     "id": "ICK29L",
+     "freq": 108.35
+    },
+    {
+     "rwy": "29R",
+     "id": "ICK29R",
+     "freq": 108.55
+    }
+   ]
+  },
+  {
+   "icao": "LTAZ",
+   "name": "Nevşehir Kapadokya",
+   "kind": "c",
+   "city": "Nevşehir",
+   "town": "Nevşehir",
+   "type": "large_airport",
+   "sched": true,
+   "iata": "NAV",
+   "lat": 38.7719,
+   "lon": 34.5345,
+   "elevFt": 3100,
+   "gateway": 103462,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "11",
+      "29"
+     ],
+     "len": 2995,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "11",
+     "id": "IAZ11",
+     "freq": 108.3
+    },
+    {
+     "rwy": "29",
+     "id": "IAZ29",
+     "freq": 108.35
+    }
+   ]
+  },
+  {
+   "icao": "LTCB",
+   "name": "Ordu-Giresun",
+   "kind": "c",
+   "city": "Ordu",
+   "town": "Ordu",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "OGU",
+   "lat": 40.96687,
+   "lon": 38.08599,
+   "elevFt": 11,
+   "gateway": 111658,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "10",
+      "28"
+     ],
+     "len": 3000,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "10",
+     "id": "ICB10",
+     "freq": 111.1
+    },
+    {
+     "rwy": "28",
+     "id": "ICB28",
+     "freq": 110.7
+    }
+   ]
+  },
+  {
+   "icao": "LTFO",
+   "name": "Rize-Artvin Havalimanı",
+   "kind": "c",
+   "city": "Rize",
+   "town": "Rize",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "RZV",
+   "lat": 41.17977,
+   "lon": 40.8488,
+   "elevFt": 16,
+   "gateway": null,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "06",
+      "24"
+     ],
+     "len": 3000,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "06",
+     "id": "IFO06",
+     "freq": 110.5
+    },
+    {
+     "rwy": "24",
+     "id": "IFO24",
+     "freq": 108.95
+    }
+   ]
+  },
+  {
+   "icao": "LTFH",
+   "name": "Samsun Çarşamba",
+   "kind": "c",
+   "city": "Samsun",
+   "town": "Samsun",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "SZF",
+   "lat": 41.25399,
+   "lon": 36.56755,
+   "elevFt": 18,
+   "gateway": 109447,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "13",
+      "31"
+     ],
+     "len": 2993,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "13",
+     "id": "IFH13",
+     "freq": 110.3
+    },
+    {
+     "rwy": "31",
+     "id": "IFH31",
+     "freq": 111.75
+    }
+   ]
+  },
+  {
+   "icao": "LTCL",
+   "name": "Siirt Havalimanı",
+   "kind": "c",
+   "city": "Siirt",
+   "town": "Siirt",
+   "type": "medium_airport",
+   "sched": false,
+   "iata": "SXZ",
+   "lat": 37.9789,
+   "lon": 41.8404,
+   "elevFt": 2001,
+   "gateway": 82686,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "06",
+      "24"
+     ],
+     "len": 1997,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "06",
+     "id": "ICL06",
+     "freq": 108.9
+    },
+    {
+     "rwy": "24",
+     "id": "ICL24",
+     "freq": 109.95
+    }
+   ]
+  },
+  {
+   "icao": "LTCM",
+   "name": "Sinop Havalimanı",
+   "kind": "c",
+   "city": "Sinop",
+   "town": "Sinop",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "NOP",
+   "lat": 42.01831,
+   "lon": 35.07177,
+   "elevFt": 20,
+   "gateway": 75203,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "05",
+      "23"
+     ],
+     "len": 1992,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "05",
+     "id": "ICM05",
+     "freq": 108.1
+    },
+    {
+     "rwy": "23",
+     "id": "ICM23",
+     "freq": 109.95
+    }
+   ]
+  },
+  {
+   "icao": "LTAR",
+   "name": "Sivas Nuri Demirağ",
+   "kind": "c",
+   "city": "Sivas",
+   "town": "Sivas",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "VAS",
+   "lat": 39.8138,
+   "lon": 36.9035,
+   "elevFt": 5239,
+   "gateway": 108100,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "01",
+      "19"
+     ],
+     "len": 3813,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "01",
+     "id": "IAR01",
+     "freq": 109.75
+    },
+    {
+     "rwy": "19",
+     "id": "IAR19",
+     "freq": 109.55
+    }
+   ]
+  },
+  {
+   "icao": "LTCS",
+   "name": "Şanlıurfa GAP",
+   "kind": "c",
+   "city": "Şanlıurfa",
+   "town": "Şanlıurfa",
+   "type": "large_airport",
+   "sched": true,
+   "iata": "GNY",
+   "lat": 37.44566,
+   "lon": 38.89559,
+   "elevFt": 2708,
+   "gateway": 105523,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "04",
+      "22"
+     ],
+     "len": 4005,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "04",
+     "id": "ICS04",
+     "freq": 108.5
+    },
+    {
+     "rwy": "22",
+     "id": "ICS22",
+     "freq": 110.5
+    }
+   ]
+  },
+  {
+   "icao": "LTCV",
+   "name": "Şırnak Şerafettin Elçi",
+   "kind": "c",
+   "city": "Şırnak",
+   "town": "Şırnak",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "NKT",
+   "lat": 37.3647,
+   "lon": 42.0582,
+   "elevFt": 2038,
+   "gateway": 74861,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "11",
+      "29"
+     ],
+     "len": 2995,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "11",
+     "id": "ICV11",
+     "freq": 110.7
+    },
+    {
+     "rwy": "29",
+     "id": "ICV29",
+     "freq": 111.1
+    }
+   ]
+  },
+  {
+   "icao": "LTBU",
+   "name": "Tekirdağ Çorlu",
+   "kind": "c",
+   "city": "Tekirdağ",
+   "town": "Çorlu",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "TEQ",
+   "lat": 41.1382,
+   "lon": 27.9191,
+   "elevFt": 574,
+   "gateway": 107278,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "04",
+      "22"
+     ],
+     "len": 2997,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "04",
+     "id": "IBU04",
+     "freq": 108.55
+    },
+    {
+     "rwy": "22",
+     "id": "IBU22",
+     "freq": 110.5
+    }
+   ]
+  },
+  {
+   "icao": "LTAW",
+   "name": "Tokat Havalimanı",
+   "kind": "c",
+   "city": "Tokat",
+   "town": "Tokat",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "TJK",
+   "lat": 40.32472,
+   "lon": 36.39056,
+   "elevFt": 1859,
+   "gateway": 96031,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "04",
+      "22"
+     ],
+     "len": 1924,
+     "paved": true
+    },
+    {
+     "ends": [
+      "06",
+      "24"
+     ],
+     "len": 2695,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "04",
+     "id": "IAW04",
+     "freq": 109.15
+    },
+    {
+     "rwy": "06",
+     "id": "IAW06",
+     "freq": 109.9
+    },
+    {
+     "rwy": "22",
+     "id": "IAW22",
+     "freq": 111.15
+    },
+    {
+     "rwy": "24",
+     "id": "IAW24",
+     "freq": 111.95
+    }
+   ]
+  },
+  {
+   "icao": "LTCG",
+   "name": "Trabzon Havalimanı",
+   "kind": "c",
+   "city": "Trabzon",
+   "town": "Trabzon",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "TZX",
+   "lat": 40.9951,
+   "lon": 39.7897,
+   "elevFt": 104,
+   "gateway": 111625,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "11",
+      "29"
+     ],
+     "len": 2640,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "11",
+     "id": "ICG11",
+     "freq": 111.9
+    },
+    {
+     "rwy": "29",
+     "id": "ICG29",
+     "freq": 108.15
+    }
+   ]
+  },
+  {
+   "icao": "LTBO",
+   "name": "Uşak Havalimanı",
+   "kind": "c",
+   "city": "Uşak",
+   "town": "Uşak",
+   "type": "medium_airport",
+   "sched": false,
+   "iata": "USQ",
+   "lat": 38.6815,
+   "lon": 29.4717,
+   "elevFt": 2897,
+   "gateway": 103040,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "09",
+      "27"
+     ],
+     "len": 2549,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "09",
+     "id": "IBO09",
+     "freq": 110.7
+    },
+    {
+     "rwy": "27",
+     "id": "IBO27",
+     "freq": 111.1
+    }
+   ]
+  },
+  {
+   "icao": "LTCI",
+   "name": "Van Ferit Melen",
+   "kind": "c",
+   "city": "Van",
+   "town": "Van",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "VAN",
+   "lat": 38.4682,
+   "lon": 43.3323,
+   "elevFt": 5480,
+   "gateway": 103445,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "03",
+      "21"
+     ],
+     "len": 2758,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "03",
+     "id": "ICI03",
+     "freq": 111.55
+    },
+    {
+     "rwy": "21",
+     "id": "ICI21",
+     "freq": 109.55
+    }
+   ]
+  },
+  {
+   "icao": "LTBP",
+   "name": "Yalova Havaalanı",
+   "kind": "g",
+   "city": "Yalova",
+   "town": "Çiftlikköy",
+   "type": "small_airport",
+   "sched": false,
+   "iata": "",
+   "lat": 40.68628,
+   "lon": 29.37707,
+   "elevFt": 6,
+   "gateway": null,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "08",
+      "26"
+     ],
+     "len": 1403,
+     "paved": true
+    },
+    {
+     "ends": [
+      "18",
+      "36"
+     ],
+     "len": 1349,
+     "paved": true
+    }
+   ],
+   "ils": []
+  },
+  {
+   "icao": "LTAS",
+   "name": "Zonguldak Çaycuma",
+   "kind": "c",
+   "city": "Zonguldak",
+   "town": "Zonguldak",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "ONQ",
+   "lat": 41.5064,
+   "lon": 32.0886,
+   "elevFt": 44,
+   "gateway": 101341,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "18",
+      "36"
+     ],
+     "len": 2132,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "18",
+     "id": "IAS18",
+     "freq": 108.55
+    },
+    {
+     "rwy": "36",
+     "id": "IAS36",
+     "freq": 110.5
+    }
+   ]
+  }
+ ]
+}

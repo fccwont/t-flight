@@ -1,0 +1,38 @@
+# scratch folders, backups, screenshots, finished packages
+/_*/
+/dist*/
+/local/
+/.claude/
+__pycache__/
+node_modules/
+/tools/app/out/
+/tools/app/*/bin/
+/tools/app/*/obj/
+/tools/gltf/_*
+
+# the map tiles come as region zips (see README.md)
+/scenery/*
+!/scenery/earth/
+/scenery/earth/*
+!/scenery/earth/packs.json
+!/scenery/earth/overview.json
+!/scenery/earth/overview.bin.gz
+!/scenery/earth/far.jpg
+!/scenery/earth/airports/
+!/scenery/earth/landmarks/
+
+# other games in the same folder
+/house*
+/electric*
+/mmo*
+/assets/house/
+/assets/electric/
+
+# source models that the game does not load (the first is over GitHub's 100 MB limit)
+/assets/models/learjet35a.glb
+/assets/models/c172_full.glb
+/assets/models/c172_exterior_only.glb
+/assets/mmo/*
+!/assets/mmo/models/
+/assets/mmo/models/*
+!/assets/mmo/models/wooden_crate_01/

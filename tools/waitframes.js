@@ -1,0 +1,1 @@
+new Promise(r=>{const t0=Date.now();const f=()=>{const d=window.dev,fr=d&&d.ctx.R.renderer.info.render.frame;if((fr>3)||Date.now()-t0>200000){console.log('frames',fr,'after',((Date.now()-t0)/1000).toFixed(1),'s');setTimeout(()=>r(1),800)}else setTimeout(f,400)};f()})

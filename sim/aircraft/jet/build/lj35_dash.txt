@@ -1,0 +1,142 @@
+# Learjet 35A dash / glareshield / pedestal / yokes / pedals (exact node names, one regex per line), used by build_lj35.mjs.
+# KEEP: kept as separate nodes with their original names under the group node "LJ35_Dash" (not merged, so the
+# cockpit modules can find, hide, split or animate them; see sim/aircraft/jet/lj35_dashmap.json "node").
+# DECOR: purely static cases / plates / rails, merged into the cockpit zone (Merged_pit_<material>).
+
+[keep]
+^Main\ Console\ \+\ Dash_27$
+^Console\ Block_30$
+^Console\ Detail_31$
+^Throttle\ Arm_41$
+^Console\ Detail\ 2_42$
+^Console\ Detail\ 3_43$
+^Console\ Detail\ 4_44$
+^Console\ Detail\ 5_45$
+^Radio_47$
+^Radio\ Top_49$
+^Dash\ Detail\ 1_57$
+^Dash\ Detail\ 2\ \(1\)_58$
+^Dash\ Detail\ 2\ \(2\)_59$
+^Dash\ Detail\ 3_60$
+^Dash\ Detail\ 3\ \(1\)_61$
+^Dash\ Detail\ 6_62$
+^Dash\ Detail\ 7_63$
+^Dash\ Detail\ 8_64$
+^Dash\ Detail\ 9_65$
+^Dash\ Detail\ 11_66$
+^Dash\ Detail\ 12_67$
+^Dash\ Detail\ 13_68$
+^Dash\ Detail\ 14_69$
+^Dash\ Detail\ 2_70$
+^Dash\ Detail\ 3\ \(3\)_71$
+^Radio\ Buttons\ 1_73$
+^Radio\ Detail\ 1_74$
+^Top\ Radio\ Center\ Detail_75$
+^Console\ Detail\ 15_87$
+^Console\ Detail\ 16_93$
+^Console\ Detail\ 17_94$
+^Console\ Button_95$
+^Dash\ Dial\ 2_98$
+^Dash\ Dial\ 4_99$
+^Dash\ Dial\ Row\ 3\ Top_100$
+^Dash\ Dial\ Row\ 3\ Middle_101$
+^Dash\ Dial\ Row\ 3\ Bottom_102$
+^Dash\ Dial\ Small\ 2_103$
+^Dash\ Dial\ Small\ Row\ 3\ Bottom_104$
+^Dash\ Button\ Mounts_105$
+^Dash\ Buttons_106$
+^Switches\ Cluster\ 1_107$
+^Switches\ Cluster\ 2_108$
+^Buttons\ Cluster\ 1_109$
+^Switches\ Cluster\ 3_110$
+^Switches\ Cluster\ 4_111$
+^Switches\ Cluster\ 5_112$
+^Button\ Cluster\ 2_113$
+^Big\ Buttons\ 1_114$
+^Button\ Cluster\ 3_115$
+^Radio\ Detail_116$
+^Radio\ Buttons\ 1\.001_124$
+^Radio\ Center\ Button_125$
+^Radio\ Top\ Dial_126$
+^Radio\ Top\ Button_127$
+^Console\ Detail\ 18_129$
+^Console\ Detail\ 19_130$
+^Console\ Detail\ 20_131$
+^Console\ Button\ Details_132$
+^Console\ Button\ Details\ 2_133$
+^Console\ Button\ Details\ 3_134$
+^Console\ Button\ Details\ 4_135$
+^Console\ Button\ Details\ 5_137$
+^Console\ Button\ Details\ 9_138$
+^Console\ Button\ Details\ 7_139$
+^Console\ Button\ Details\ 6_140$
+^Console\ Button\ Details\ 4\.004_142$
+^Console\ Button\ Details\ 9\.001_144$
+^Console\ Button\ Details\ 9\.004_145$
+^Console\ Button\ Details\ 8\.002_146$
+^Console\ Button\ Details\ 8\.003_147$
+^Console\ Detail\ 15\.001_157$
+^Console\ Detail\ 4\.001_158$
+^Radio\ Buttons\ 1\.002_159$
+^Radio\ Buttons\ 1\.003_160$
+^Radio\ Buttons\ 1\.004_161$
+^Radio\ Buttons\ 1\.005_162$
+^Radio\ Buttons\ 1\.006_163$
+^Radio\ Buttons\ 1\.007_164$
+^Radio\ Buttons\ 1\.008_165$
+^Radio\ Buttons\ 1\.009_166$
+^Radio\ Detail\ 2_167$
+^Radio\ Switch_168$
+^Console\ Button\ Details\ 7\.001_169$
+^Console\ Detail\ 16\.001_171$
+^Console\ Detail\ 16\.002_174$
+^Dash\ Detail\ 3\ \(1\)\.001_175$
+^Dash\ Detail\ 12\.001_176$
+^Dash\ Dial\ Small\ Row\ 3\ Bottom\.001_177$
+^Dash\ Dial\ 6\.001_178$
+^Dash\ Dial\ 7\.001_179$
+^Dash\ Dial\ 6\.002_180$
+^Dash\ Dial\ 7\.002_182$
+^Dash\ Dial\ 7\.003_183$
+^Dash\ Dial\ 4\.002_184$
+^Dash\ Dial\ 4\.004_185$
+^Dash\ Dial\ 2\.001_186$
+^Dash\ Dial\ 4\.005_188$
+^Dash\ Dial\ 4\.006_189$
+^Dash\ Dial\ 7\.004_191$
+^Dash\ Dial\ 4\.007_193$
+^Dash\ Dial\ 4\.008_194$
+^Dash\ Dial\ 4\.009_195$
+^Dash\ Dial\ 4\.010_197$
+^Dash\ Dial\ 4\.012_199$
+^Dash\ Dial\ 4\.014_200$
+^Dash\ Dial\ 4\.015_201$
+^Dash\ Dial\ 4\.016_202$
+^Dash\ Dial\ 4\.017_203$
+^Dash\ Dial\ 4\.018_204$
+^Dash\ Dial\ 4\.026_205$
+^Dash\ Dial\ 4\.027_206$
+^Dash\ Detail\ 6\.002_207$
+^Dash\ Dial\ 4\.028_208$
+^ADI\ Dials_209$
+^ADI\ Dials\ 2_210$
+^Yoke\ Pivot_371$
+^Rudder\ Pedals_46$
+^Rudder\ Pedal\ Arms_48$
+^Compass_117$
+
+[decor]
+^Throttle\ Rails_36$
+^Yolk\ Base_55$
+^Dash\ Detail\ 3\ \(2\)\.001_181$
+^Dash\ Detail\ 3\ \(2\)\.005_187$
+^Dash\ Detail\ 3\ \(2\)\.007_190$
+^Dash\ Detail\ 3\ \(2\)\.008_192$
+^Dash\ Detail\ 3\ \(2\)\.011_196$
+^Dash\ Detail\ 3\ \(2\)\.012_198$
+^Console\ Detail\ 21_136$
+^Console\ Detail\ 22_170$
+^Console\ Detail\ 23_143$
+^Console\ Detail\ 24_141$
+^Console\ Detail\ 25_148$
+^Console\ Detail\ 26_149$

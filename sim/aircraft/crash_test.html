@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>C172SP crash / landing effects test</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; font-family: 'Segoe UI', sans-serif; }
+  canvas { display: block; }
+  #info { position: fixed; left: 8px; top: 6px; color: #fff; font-size: 12px; text-shadow: 0 1px 2px #000; pointer-events: none; white-space: pre; }
+</style>
+<script type="importmap">{ "imports": { "three": "../../vendor/three/build/three.module.js", "three/addons/": "../../vendor/three/jsm/" } }</script>
+</head>
+<body>
+<div id="info"></div>
+<script>addEventListener('error', (e) => { console.log('PAGE ERROR', e.message, e.filename, e.lineno); if (location.search.includes('post=1')) fetch('/__shot', { method: 'POST', body: 'error' }); });
+addEventListener('unhandledrejection', (e) => { console.log('PAGE REJECTION', e.reason?.message, e.reason?.stack); if (location.search.includes('post=1')) fetch('/__shot', { method: 'POST', body: 'error' }); });</script>
+<script type="module">
+// Crash / landing effects test bench with a scripted fake flight model (fm.damage / fm.events / fm.contacts).
+// URL: scenario=hard|nose|wing|splash|crash|reset   t=<s> (start / snapshot time)   frames=N (headless: render N frames at t, post with post=1)
+//      quality=low|medium|high  view=chase|cockpit|fixed  az el dist ty (camera around the aircraft; az 0 = from behind)
+//      fx/fy/fz (fixed camera position)  speed=<playback rate>  bloom=0
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { Aircraft } from './Aircraft.js';
+import { StubSystems } from './stubSystems.js';
+
+const P = new URLSearchParams(location.search);
+const num = (k, d) => (P.has(k) ? parseFloat(P.get(k)) : d);
+const quality = P.get('quality') || 'medium';
+const scenarioName = P.get('scenario') || 'hard';
+const view = P.get('view') || 'chase';
+const DEG = Math.PI / 180;
+const info = document.getElementById('info');
+// Math.random is used by the effects: make it deterministic for repeatable screenshots
+{ let s = 12345; Math.random = () => ((s = (s * 16807) % 2147483647) / 2147483647); }
+
+const renderer = new THREE.WebGLRenderer({ antialias: quality !== 'low', logarithmicDepthBuffer: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1);
+renderer.setSize(innerWidth, innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(num('fov', 50), innerWidth / innerHeight, 0.05, 120000);
+scene.add(camera);
+let composer = null;
+if (quality !== 'low' && P.get('bloom') !== '0') {
+  composer = new EffectComposer(renderer);
+  composer.addPass(new RenderPass(scene, camera));
+  composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.12, 0.4, 3.0));
+  composer.addPass(new OutputPass());
+}
+
+// ---------- environment ----------
+const pmrem = new THREE.PMREMGenerator(renderer);
+const hdrReady = new Promise((res) => new HDRLoader().load('../../assets/hdri/' + (P.get('hdri') || 'day') + '.hdr', (hdr) => {
+  hdr.mapping = THREE.EquirectangularReflectionMapping;
+  scene.environment = pmrem.fromEquirectangular(hdr).texture;
+  scene.background = hdr;
+  res();
+}, undefined, () => res()));
+const sunDir = new THREE.Vector3(-0.45, 0.62, -0.35).normalize();
+const sun = new THREE.DirectionalLight(0xfff4e6, 3.0);
+sun.castShadow = true;
+sun.shadow.mapSize.set(quality === 'low' ? 1024 : 2048, quality === 'low' ? 1024 : 2048);
+Object.assign(sun.shadow.camera, { left: -25, right: 25, top: 25, bottom: -25, near: 1, far: 300 });
+sun.shadow.bias = -0.0004;
+sun.shadow.normalBias = 0.03;
+scene.add(sun, sun.target);
+scene.fog = new THREE.FogExp2(0xa8bccf, 0.0012);
+
+const tl = new THREE.TextureLoader();
+const tex = (n, rep) => { const t = tl.load('../../assets/textures/' + n + '_diff.jpg'); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rep[0], rep[1]); t.anisotropy = 8; return t; };
+const RW = { x0: -15, x1: 15, z0: -800, z1: 800 }, LAKE_X = 70;
+const grass = new THREE.Mesh(new THREE.PlaneGeometry(3000, 3000), new THREE.MeshStandardMaterial({ map: tex('grass', [300, 300]), color: 0x9cb070, roughness: 0.95 }));
+grass.rotation.x = -Math.PI / 2;
+grass.receiveShadow = true;
+scene.add(grass);
+const rwy = new THREE.Mesh(new THREE.PlaneGeometry(RW.x1 - RW.x0, RW.z1 - RW.z0), new THREE.MeshStandardMaterial({ map: tex('asphalt', [3, 160]), roughness: 0.85 }));
+rwy.rotation.x = -Math.PI / 2;
+rwy.position.y = 0.03;
+rwy.receiveShadow = true;
+scene.add(rwy);
+// centreline dashes
+{
+  const g = [];
+  for (let z = RW.z0 + 20; z < RW.z1 - 20; z += 50) { const p = new THREE.PlaneGeometry(0.9, 30); p.rotateX(-Math.PI / 2); p.translate(0, 0.045, z); g.push(p); }
+  const { mergeGeometries } = await import('three/addons/utils/BufferGeometryUtils.js');
+  const m = new THREE.Mesh(mergeGeometries(g), new THREE.MeshStandardMaterial({ color: 0xdedede, roughness: 0.7 }));
+  m.receiveShadow = true;
+  scene.add(m);
+}
+const lake = new THREE.Mesh(new THREE.PlaneGeometry(2000, 3000), new THREE.MeshPhysicalMaterial({ color: 0x1d3a44, roughness: 0.06, metalness: 0, transparent: true, opacity: 0.93 }));
+lake.rotation.x = -Math.PI / 2;
+lake.position.set(LAKE_X + 1000, 0.1, 0);
+scene.add(lake);
+
+const G_ASP = { height: 0.03, surface: 'asphalt', water: false, grass: false, paved: true };
+const G_GRS = { height: 0, surface: 'grass', water: false, grass: true, paved: false };
+const G_WAT = { height: 0.1, surface: 'water', water: true, grass: false, paved: false };
+const groundAt = (x, z) => (x > LAKE_X ? G_WAT : x >= RW.x0 && x <= RW.x1 && z >= RW.z0 && z <= RW.z1 ? G_ASP : G_GRS);
+const world = { setupMaterial() {}, isNight: false, sunDirection: sunDir, env: { windDir: 250, windKt: 7 }, groundAt, terrainHeight: () => 0 };
+
+// ---------- fake fm ----------
+const OK = () => ({ noseGear: 'ok', leftGear: 'ok', rightGear: 'ok', prop: 'ok', engine: 'ok', leftWingOuter: 'ok', leftWingInner: 'ok', rightWingOuter: 'ok', rightWingInner: 'ok', hstab: 'ok', vstab: 'ok', fuselage: 1, destroyed: false });
+// scenario=real-hard|real-crash|real-ditch: the real flight/fdm.js (damage physics) instead of the scripted fake
+const REAL = scenarioName.startsWith('real');
+const loadScript = (src) => new Promise((res, rej) => { const e = document.createElement('script'); e.src = src; e.onload = res; e.onerror = rej; document.head.appendChild(e); });
+if (REAL) { await loadScript('../../engine/math.js'); await loadScript('../../flight/fdm.js'); }
+const fm = REAL ? new FS.FlightModel(FS.C172) : {
+  pos: [0, 1.28, 0], q: [0, 0, 0, 1], vel: [0, 0, 0], w: [0, 0, 0], surf: { aileron: 0, elevator: 0, rudder: 0 }, flap: 0.3, rpm: 0, propAngle: 0, onGround: true,
+  gearState: [{ compression: 0.04 }, { compression: 0.03 }, { compression: 0.03 }],
+  controls: { pitch: 0, roll: 0, yaw: 0, throttle: 0.2, flaps: 0.3, brake: 0, parkingBrake: false, trim: 0 },
+  damage: OK(), events: [], contacts: [], crashed: null, atRest: false,
+};
+const sys = new StubSystems(fm);
+const ac = new Aircraft({ renderer, scene, world, systems: sys, fm, quality, modelUrl: null });
+window.ac = ac; window.fm = fm;
+await ac.load(() => {});
+await hdrReady;
+if (view === 'cockpit') ac.setInterior(true);
+const PROF = {};
+if (P.has('prof')) {
+  const wrap = (o, k, name) => { const f = o[k].bind(o); o[k] = (...a) => { const t = performance.now(); const r = f(...a); PROF[name] = (PROF[name] || 0) + performance.now() - t; return r; }; };
+  const fx = ac.fx;
+  for (const k of ['_event', '_syncDamage', '_contacts', '_engine', '_mark', '_detach']) wrap(fx, k, k);
+  wrap(fx.particles, 'update', 'particles'); wrap(fx.debris, 'update', 'debris'); wrap(fx.marks, 'update', 'marks'); wrap(fx.dmg, 'applyDeform', 'deform');
+  wrap(ac, 'update', 'ac.update'); wrap(fx.debris, '_updateFrags', 'frags');
+}
+
+// pose helpers
+const _q = new THREE.Quaternion(), _qa = new THREE.Quaternion(), _e = new THREE.Euler(), _v = new THREE.Vector3();
+function setPose(x, y, z, hdg, pitch, roll) {
+  _e.set(pitch * DEG, -hdg * DEG, -roll * DEG, 'YXZ');
+  _q.setFromEuler(_e);
+  fm.pos[0] = x; fm.pos[1] = y; fm.pos[2] = z;
+  fm.q[0] = _q.x; fm.q[1] = _q.y; fm.q[2] = _q.z; fm.q[3] = _q.w;
+}
+const toWorld = (b) => _v.set(b[0], b[1], b[2]).applyQuaternion(_q.set(fm.q[0], fm.q[1], fm.q[2], fm.q[3])).add(new THREE.Vector3(...fm.pos)).toArray();
+const contact = (kind, body, slip, surface, load = 5000) => {
+  const p = toWorld(body);
+  const g = groundAt(p[0], p[2]);
+  if (kind !== 'water') p[1] = g.height;
+  fm.contacts.push({ pos: p, kind, slip, load, surface: surface || g.surface });
+};
+const ev = (type, body, severity, part, vel) => fm.events.push({ type, part, pos: toWorld(body), vel: vel || fm.vel.slice(), severity, time: S.t });
+const TIRE = { nose: [0, -1.32, -1.55], left: [-1.25, -1.32, 0.42], right: [1.25, -1.32, 0.42] };
+const fwd = (hdg, v) => [Math.sin(hdg * DEG) * v, 0, -Math.cos(hdg * DEG) * v];
+const once = (k) => (S.done[k] ? false : (S.done[k] = true));
+
+// scenario state
+const S = { t: 0, x: 0, y: 1.28, z: 300, v: 30, vy: 0, hdg: 0, pitch: 0, roll: 0, yawRate: 0, done: {} };
+const SCEN = {
+  // hard landing: firm arrival, tire smoke, bounce, left main leg damaged
+  hard: {
+    init() { Object.assign(S, { x: -2, y: 1.28 + 3.5 * 1.5, z: 300, v: 30, vy: -3.5, pitch: 5 }); fm.rpm = 900; },
+    step(dt) {
+      const t = S.t;
+      S.y += S.vy * dt;
+      if (!S.done.td1 && S.y <= 1.28) {
+        S.done.td1 = true; S.y = 1.28; S.vy = 2.9; S.tTD = t;
+        ev('touchdown', TIRE.left, 0.8, 'leftGear'); ev('touchdown', TIRE.right, 0.7, 'rightGear');
+        fm.damage.leftGear = 'damaged';
+      } else if (S.done.td1 && !S.done.td2 && S.y <= 1.28) {
+        S.done.td2 = true; S.y = 1.28; S.vy = 0; S.tTD = t;
+        ev('touchdown', TIRE.left, 0.4, 'leftGear'); ev('touchdown', TIRE.right, 0.35, 'rightGear'); fm.damage.noseGear = 'damaged'; fm.damage.fuselage = 0.9;
+      }
+      if (S.done.td1 && !S.done.td2) S.vy -= 9.81 * dt;
+      if (S.done.td2) { S.vy = 0; S.y = 1.28; S.v = Math.max(0, S.v - 2.2 * dt); S.pitch += (0 - S.pitch) * Math.min(1, dt * 1.5); }
+      fm.rpm = Math.max(700, fm.rpm - 50 * dt);
+      fm.onGround = S.y <= 1.2801;
+      if (fm.onGround && S.tTD != null) {
+        const spin = Math.exp(-(t - S.tTD) / 0.09);
+        contact('tire', TIRE.left, S.v * spin + (S.done.td2 ? 0 : 0), 'asphalt');
+        contact('tire', TIRE.right, S.v * spin, 'asphalt');
+        if (S.pitch < 1.5) contact('tire', TIRE.nose, 0, 'asphalt');
+      }
+      fm.gearState[1].compression = fm.onGround ? 0.06 : 0; fm.gearState[2].compression = fm.gearState[1].compression;
+    },
+  },
+  // nose gear collapse on the roll-out: prop strike, sparks + gouge while sliding on the cowling
+  nose: {
+    init() { Object.assign(S, { x: 1, y: 1.28, z: 200, v: 22, pitch: 0 }); fm.rpm = 1200; },
+    step(dt) {
+      const t = S.t;
+      if (t > 0.8 && once('col')) { ev('gearCollapse', TIRE.nose, 0.6, 'noseGear'); fm.damage.noseGear = 'collapsed'; }
+      if (t > 0.88 && once('ps')) { ev('propStrike', [0, -1.0, -2.2], 0.8, 'prop'); fm.damage.prop = 'bent'; fm.damage.fuselage = 0.8; }
+      if (t > 1.0 && once('sz')) fm.damage.engine = 'seized';
+      const col = S.done.col;
+      if (col) { S.pitch = Math.max(-6.5, S.pitch - 30 * dt); S.y = Math.max(1.28 - 0.18, S.y - 0.8 * dt); S.v = Math.max(0, S.v - 3.6 * dt); S.hdg += 1.5 * dt * Math.min(1, S.v / 10); }
+      fm.rpm = S.done.ps ? Math.max(0, fm.rpm - 1700 * dt) : fm.rpm;
+      contact('tire', TIRE.left, 0.3, 'asphalt'); contact('tire', TIRE.right, 0.3, 'asphalt');
+      if (!col) contact('tire', TIRE.nose, 0.2, 'asphalt');
+      else if (S.v > 0.05) { contact('metal', [0, -0.62, -1.95], S.v, 'asphalt'); if (S.pitch < -5) contact('metal', [0.05, -0.6, -1.5], S.v * 0.8, 'asphalt'); }
+      if (col && S.v > 1 && Math.floor(t * 3) !== Math.floor((t - dt) * 3)) ev('scrape', [0, -0.62, -1.95], 0.5, 'fuselage');
+    },
+  },
+  // wing strike: right main collapses, right wingtip digs in and tears off, ground loop
+  wing: {
+    init() { Object.assign(S, { x: 4, y: 1.28, z: 200, v: 20, pitch: 0, roll: 0, hdg: 0 }); fm.rpm = 1000; },
+    step(dt) {
+      const t = S.t;
+      if (t > 0.6 && once('rg')) { ev('gearCollapse', TIRE.right, 0.7, 'rightGear'); fm.damage.rightGear = 'collapsed'; fm.damage.fuselage = 0.85; }
+      if (S.done.rg) { S.roll = Math.min(13, S.roll + 40 * dt); S.y = Math.max(1.0, S.y - 0.9 * dt); }
+      if (t > 0.95 && once('wt')) {
+        const vel = fwd(S.hdg, S.v * 0.85); vel[1] = 1.5;
+        ev('impact', [5.2, 1.0, 0.3], 0.55, 'rightWingOuter');
+        ev('partDetached', [4.1, 1.05, 0.4], 0.6, 'rightWingOuter', vel);
+        fm.damage.rightWingOuter = 'detached'; fm.damage.fuselage = 0.65; fm.damage.prop = 'ok';
+        S.yawRate = 55;
+      }
+      if (S.done.wt) { S.roll = Math.max(8, S.roll - 10 * dt); S.v = Math.max(0, S.v - 5 * dt); S.yawRate *= Math.exp(-dt * 0.8); S.hdg += S.yawRate * dt * Math.min(1, S.v / 6); }
+      else if (S.done.rg) S.v = Math.max(0, S.v - 2 * dt);
+      fm.rpm = Math.max(0, fm.rpm - (S.done.rg ? 600 : 0) * dt);
+      fm.w[1] = -S.yawRate * DEG * Math.min(1, S.v / 6);
+      contact('tire', TIRE.left, S.done.wt ? S.v * 0.6 : 0.3); contact('tire', TIRE.nose, S.done.wt ? S.v * 0.5 : 0.2);
+      if (S.done.rg && S.v > 0.05) contact('metal', [0.6, -0.62, 0.45], S.v);
+      if (S.done.wt && S.v > 0.05) contact('metal', [3.0, 0.98, 0.2], S.v * 1.1);
+    },
+  },
+  // ditching: touch the water, nose digs in, gear torn off, comes to rest floating
+  splash: {
+    init() { Object.assign(S, { x: LAKE_X + 60, y: 1.6 + 1.5 * 1.1, z: 250, v: 26, vy: -1.5, pitch: 7 }); fm.rpm = 800; },
+    step(dt) {
+      const t = S.t;
+      if (!S.done.w1) { S.y += S.vy * dt; if (S.y <= 1.55) { S.done.w1 = true; S.t1 = t; ev('splash', TIRE.left, 0.7, 'leftGear'); ev('splash', TIRE.right, 0.7, 'rightGear'); } }
+      else {
+        const k = t - S.t1;
+        S.v = Math.max(0, S.v - (k < 0.6 ? 14 : 3.5) * dt);
+        S.pitch += (-3 - S.pitch) * Math.min(1, dt * 3);
+        S.y += (0.25 - S.y) * Math.min(1, dt * 2.5);
+        if (k > 0.35 && once('w2')) { ev('splash', [0, -0.8, -1.8], 0.95, 'noseGear'); fm.damage.noseGear = 'collapsed'; fm.damage.prop = 'bent'; fm.damage.engine = 'seized'; fm.damage.fuselage = 0.7; fm.damage.hstab = 'damaged'; }
+        fm.rpm = Math.max(0, fm.rpm - 1500 * dt);
+        if (S.v > 0.3) { contact('water', TIRE.left, S.v); contact('water', TIRE.right, S.v); contact('water', [0, -0.6, -1.6], S.v); contact('water', [0, -0.3, 3.5], S.v * 0.6); }
+      }
+    },
+  },
+  // high-energy crash on grass: destroyed, engine fire, wing + fin torn off, broken windows
+  crash: {
+    init() { Object.assign(S, { x: -40, y: 1.0 + 6.0 * 0.6, z: 200, v: 32, vy: -6, pitch: -8, roll: 12, hdg: 8 }); fm.rpm = 2300; },
+    step(dt) {
+      const t = S.t;
+      if (!S.done.hit) { S.y += S.vy * dt; if (S.y <= 1.0) { S.done.hit = true; S.tH = t; } }
+      if (S.done.hit && once('boom')) {
+        ev('impact', [0, -0.6, -1.9], 1.0, 'fuselage'); ev('propStrike', [0, -1.0, -2.2], 1, 'prop');
+        ev('impact', [-5.0, 1.0, 0.2], 0.8, 'leftWingInner');
+        const vel = fwd(S.hdg, S.v * 0.7); vel[1] = 3;
+        ev('partDetached', [-3.0, 1.0, 0.2], 0.9, 'leftWingInner', vel);
+        const vf = fwd(S.hdg, S.v * 0.9); vf[1] = 5;
+        ev('partDetached', [0, 0.9, 5.0], 0.8, 'vstab', vf);
+        Object.assign(fm.damage, { noseGear: 'collapsed', leftGear: 'collapsed', rightGear: 'damaged', prop: 'bent', engine: 'fire', leftWingInner: 'detached', vstab: 'detached', rightWingOuter: 'damaged', hstab: 'damaged', fuselage: 0.15, destroyed: true });
+        fm.crashed = 'Impact';
+      }
+      if (S.done.hit) {
+        S.vy = 0; S.y += (0.75 - S.y) * Math.min(1, dt * 5);
+        S.v = Math.max(0, S.v - 9 * dt); S.pitch += (-4 - S.pitch) * Math.min(1, dt * 4); S.roll += (-9 - S.roll) * Math.min(1, dt * 3);
+        S.hdg += 25 * dt * Math.min(1, S.v / 8);
+        if (S.v > 0.05) { contact('metal', [0, -0.62, -1.7], S.v); contact('metal', [-0.5, -0.6, 0.4], S.v * 0.9); }
+      }
+      fm.rpm = S.done.hit ? Math.max(0, fm.rpm - 3000 * dt) : fm.rpm;
+    },
+  },
+};
+SCEN.reset = { init() { SCEN.crash.init(); }, step(dt) { if (S.t < 3) SCEN.crash.step(dt); else if (once('rst')) { fm.damage = OK(); fm.crashed = null; Object.assign(S, { y: 1.28, pitch: 0, roll: 0, v: 0, vy: 0 }); } } };
+const REALS = {
+  'real-hard': () => { fm.reset([-2, 3, 300], 0, 29, false, 8, -5.5); fm.controls.throttle = 0; },
+  'real-crash': () => { fm.reset([-40, 14, 300], 8, 42, false, -12, -24); fm.controls.throttle = 0.9; },
+  'real-wing': () => { fm.reset([-2, 3.5, 300], 0, 30, false, 2, -5); fm.controls.throttle = 0; fm.q = [0, 0, -0.26, 0.966]; },
+  'real-ditch': () => { fm.reset([LAKE_X + 60, 3, 250], 0, 27, false, 6, -4); fm.controls.throttle = 0; },
+};
+if (REAL) { fm.enginePower = 0; fm.engineRunning = false; } // systems mode (tire slip model, touchdown events) like the real sim
+const scen = REAL ? { init: REALS[scenarioName] || REALS['real-hard'], step() {} } : SCEN[scenarioName] || SCEN.hard;
+scen.init();
+const ENV = { groundAt, wind: [0, 0, 0] };
+
+const dtFix = 1 / 60;
+function simStep(dt) {
+  if (REAL) {
+    for (let i = 0; i < 4; i++) fm.step(dt / 4, ENV);
+    if (P.has('dbg') && (fm.events.length || (fm.contacts.length && S.t < +P.get('dbg')))) console.log('t', S.t.toFixed(3), 'ev', fm.events.map((e) => e.type + ':' + e.part + ':' + e.severity.toFixed(2)).join(','), 'c', fm.contacts.map((c) => c.kind + ':' + c.slip.toFixed(1) + ':' + c.surface).join(','), 'boost', ac.fx.tdBoost.toFixed(2));
+    S.t += dt; S.v = Math.hypot(fm.vel[0], fm.vel[2]);
+    ac.update(dt, sys.readouts());
+    fm.events.length = 0;
+    return;
+  }
+  fm.contacts.length = 0;
+  scen.step(dt);
+  S.t += dt;
+  // integrate horizontal motion along the heading
+  const f = fwd(S.hdg, S.v);
+  S.x += f[0] * dt; S.z += f[2] * dt;
+  fm.vel[0] = f[0]; fm.vel[1] = S.vy || 0; fm.vel[2] = f[2];
+  setPose(S.x, S.y, S.z, S.hdg, S.pitch, S.roll);
+  fm.propAngle += (fm.rpm / 60) * Math.PI * 2 * dt;
+  fm.atRest = S.v < 0.05 && (S.vy || 0) === 0;
+  ac.update(dt, sys.readouts());
+  fm.events.length = 0; // main clears events after ac.update
+}
+
+// ---------- camera ----------
+const controls = new OrbitControls(camera, renderer.domElement);
+const acPos = new THREE.Vector3();
+function placeCamera(first) {
+  acPos.set(...fm.pos);
+  if (view === 'cockpit') {
+    ac.setInterior(true);
+    const q = _qa.set(...fm.q);
+    camera.position.copy(ac.eye).applyQuaternion(q).add(acPos);
+    const yaw = num('yaw', 0) * DEG, pitch = num('pitch', -5) * DEG;
+    _v.set(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)).applyQuaternion(q);
+    controls.target.copy(camera.position).add(_v.multiplyScalar(0.01));
+  } else if (view === 'fixed') {
+    camera.position.set(num('fx', 20), num('fy', 3), num('fz', fm.pos[2] - 20));
+    controls.target.set(num('lx', acPos.x), num('ly', acPos.y + num('ty', 0)), num('lz', acPos.z));
+  } else if (first || P.has('frames')) {
+    const az = num('az', 35) * DEG, el = num('el', 12) * DEG, d = num('dist', 16);
+    controls.target.set(acPos.x + num('tx', 0), acPos.y + num('ty', 0), acPos.z + num('tz', 0));
+    camera.position.set(Math.sin(az) * Math.cos(el) * d, Math.sin(el) * d, Math.cos(az) * Math.cos(el) * d).add(controls.target);
+  } else {
+    const dx = acPos.x - controls.target.x, dy = acPos.y - controls.target.y, dz = acPos.z - controls.target.z;
+    controls.target.add(_v.set(dx, dy, dz)); camera.position.add(_v);
+  }
+  sun.position.copy(acPos).addScaledVector(sunDir, 100);
+  sun.target.position.copy(acPos);
+  controls.update();
+}
+
+const T = num('t', 0);
+const t0 = performance.now();
+while (S.t < T - 1e-6) simStep(Math.min(dtFix, T - S.t));
+console.log(`scenario ${scenarioName} t ${S.t.toFixed(2)} sim ${Math.round(performance.now() - t0)} ms; damage ${JSON.stringify(fm.damage)}; bodies ${ac.fx?.debris.bodies.filter((b) => b.active).length} marks ${ac.fx?.marks.count} particles live until ${ac.fx?.particles.lastBirth.toFixed(1)} spheres ${ac.fx?.dmg.spheres.length}`);
+console.log('debris', ac.fx?.debris.bodies.filter((b) => b.active).map((b) => `${b.part?.node.name}@${b.obj.position.toArray().map((v) => v.toFixed(1)).join(',')}${b.sleep ? ' zz' : ''}`).join(' | '));
+if (P.has('prof')) console.log('prof', JSON.stringify(Object.fromEntries(Object.entries(PROF).map(([k, v]) => [k, Math.round(v)]))));
+placeCamera(true);
+const render = () => (composer ? composer.render() : renderer.render(scene, camera));
+
+if (P.has('frames')) {
+  const N = +P.get('frames');
+  let i = 0;
+  const go = () => {
+    if (i === 0) placeCamera(false);
+    render();
+    if (++i < N) return requestAnimationFrame(go);
+    console.log('rendered', i, 'frames; draw calls', renderer.info.render.calls, 'tris', renderer.info.render.triangles);
+    if (P.has('post')) renderer.domElement.toBlob((b) => fetch('/__shot', { method: 'POST', body: b }));
+  };
+  requestAnimationFrame(go);
+} else {
+  let last = performance.now();
+  const speed = num('speed', 1);
+  const loop = (now) => {
+    const dt = Math.min(0.05, (now - last) / 1000) * speed;
+    last = now;
+    try {
+      let rem = dt;
+      while (rem > 1e-6) { const h = Math.min(dtFix, rem); simStep(h); rem -= h; }
+      placeCamera(false);
+      render();
+      info.textContent = `${scenarioName}  t=${S.t.toFixed(2)} s  v=${S.v.toFixed(1)} m/s\n${Object.entries(fm.damage).filter(([k, v]) => v !== 'ok' && v !== 1 && v !== false).map(([k, v]) => k + ':' + v).join('  ')}`;
+    } catch (e) { console.log('LOOP ERROR', e.message, e.stack); return; }
+    requestAnimationFrame(loop);
+  };
+  requestAnimationFrame(loop);
+}
+addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); composer?.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
+window.onerror = (m, s, l, c, e) => console.log('ERROR', m, l, c, e?.stack);
+</script>
+</body>
+</html>
