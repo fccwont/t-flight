@@ -17,34 +17,45 @@ if (!File.Exists(Path.Combine(root, "flight.html")))
 }
 Discord.Init(root);
 var page = args.FirstOrDefault(a => !a.StartsWith('-')) ?? "flight.html";
+var data = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+// --no-browser: serve only (tests / opening the URL by hand); --profile=FOLDER --port=N: tests beside the real game
+var serveOnly = args.Contains("--no-browser");
+var testProfile = args.FirstOrDefault(a => a.StartsWith("--profile="))?[10..];
+var profile = testProfile ?? Path.Combine(data, "T-Flight", "browser");
+var port = int.TryParse(args.FirstOrDefault(a => a.StartsWith("--port="))?[7..], out var wanted) ? wanted : 47821;
+int game = 0; // process id of the browser this launcher has opened
 
-// the browser stores the settings per address, so the port must stay the same from start to start; any free one if it is taken
-var listener = new TcpListener(IPAddress.Loopback, 47821);
-try { listener.Start(); }
-catch (SocketException) { listener = new TcpListener(IPAddress.Loopback, 0); listener.Start(); }
-var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+// The browser stores the settings per address, so the port must stay the same from start to start. If it is taken, either the
+// game that was closed a moment ago is still ending: wait for it; or the game is already open: its server does for the new window too.
+var listener = Listen(port);
+for (var w = Stopwatch.StartNew(); listener == null; listener = Listen(port))
+{
+    var state = Ask(port, root);
+    if (state == "open" || (state == "busy" && w.Elapsed.TotalSeconds > 12)) break;
+    if (state == null && w.Elapsed.TotalSeconds > 6) port++; // another program has it
+    Thread.Sleep(100);
+}
 var url = $"http://127.0.0.1:{port}/{page}";
 _ = Task.Run(async () =>
 {
+    // (second window: in line to go on serving in case the first launcher ends)
+    while (listener == null) { await Task.Delay(100); listener = Listen(port); }
     while (true)
     {
         var client = await listener.AcceptTcpClientAsync();
-        _ = Task.Run(() => Serve(client, root));
+        _ = Task.Run(() => Serve(client, root, State));
     }
 });
 
 Console.WriteLine("T-Flight çalışıyor: " + url);
 Console.WriteLine("Oyun penceresi kapanınca bu pencere de kapanır.\n");
 
-// --no-browser: serve only (tests / opening the URL by hand)
-if (args.Contains("--no-browser")) { Console.WriteLine("Sunucu modu. Çıkmak için Enter."); Console.ReadLine(); return 0; }
+if (serveOnly) { Console.WriteLine("Sunucu modu. Çıkmak için Enter."); Console.ReadLine(); return 0; }
 var browser = FindBrowser();
 if (browser != null)
 {
-    var data = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-    var profile = Path.Combine(data, "T-Flight", "browser");
     var oldData = Path.Combine(data, "T-Engine"); // the game's name until December 2026
-    try { if (Directory.Exists(Path.Combine(oldData, "browser")) && !Directory.Exists(Path.Combine(data, "T-Flight"))) Directory.Move(oldData, Path.Combine(data, "T-Flight")); } catch { }
+    try { if (testProfile == null && Directory.Exists(Path.Combine(oldData, "browser")) && !Directory.Exists(Path.Combine(data, "T-Flight"))) Directory.Move(oldData, Path.Combine(data, "T-Flight")); } catch { }
     var psi = new ProcessStartInfo(browser) { UseShellExecute = false };
     foreach (var a in new[] { $"--app={url}", $"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check",
                               "--start-maximized", "--ignore-gpu-blocklist", "--autoplay-policy=no-user-gesture-required" })
@@ -52,11 +63,13 @@ if (browser != null)
     try
     {
         using var p = Process.Start(psi)!;
-        p.WaitForExit();
-        // if a window with this profile was already open, the new process hands over and quits at once: keep serving
-        // while the profile's lockfile is held (= any T-Flight browser window is still open)
+        game = p.Id;
+        // the browser lives as long as its window: end with it at once, so that the port is free for the next start
+        while (!p.WaitForExit(300)) if (HasWindow(p.Id) == true) { p.WaitForExit(); return 0; }
+        // it ended without a window of its own: a browser with this profile was already running and has opened the window.
+        // Go on serving while that one lives (its profile's lockfile is held), unless the first launcher does it
         Thread.Sleep(3000);
-        while (ProfileInUse(profile)) Thread.Sleep(1500);
+        while (listener != null && ProfileInUse(profile)) Thread.Sleep(1000);
         return 0;
     }
     catch (Exception e) { Console.WriteLine("Tarayıcı açılamadı: " + e.Message); }
@@ -67,6 +80,45 @@ Console.WriteLine("Tarayıcıda şu adresi aç: " + url);
 Console.WriteLine("Çıkmak için bu pencereyi kapat (veya Enter'a bas).");
 Console.ReadLine();
 return 0;
+
+static TcpListener? Listen(int port)
+{
+    var l = new TcpListener(IPAddress.Loopback, port);
+    try { l.Start(); return l; } catch (SocketException) { return null; }
+}
+
+// what this launcher tells a second one (GET /launcher): "open", or "busy" while the game window is not there yet or no longer
+string State() => (serveOnly || (game != 0 && (HasWindow(game) ?? ProfileInUse(profile))) ? "open " : "busy ") + Key(root);
+
+// the state of the launcher that has the port; null = another program, or another copy of the game
+static string? Ask(int port, string root)
+{
+    try
+    {
+        using var c = new TcpClient { ReceiveTimeout = 1000, SendTimeout = 1000 };
+        if (!c.ConnectAsync(IPAddress.Loopback, port).Wait(500)) return null;
+        var s = c.GetStream();
+        s.Write("GET /launcher HTTP/1.1\r\n\r\n"u8);
+        var t = new StreamReader(s).ReadToEnd();
+        return t.EndsWith("\r\n\r\nopen " + Key(root)) ? "open" : t.EndsWith("\r\n\r\nbusy " + Key(root)) ? "busy" : null;
+    }
+    catch { return null; }
+}
+
+// short mark of this copy of the game (its folder)
+static string Key(string root)
+{
+    uint h = 2166136261;
+    foreach (var c in root.ToLowerInvariant()) h = unchecked((h ^ c) * 16777619);
+    return "T-Flight " + h.ToString("x8");
+}
+
+// null = the process is gone
+static bool? HasWindow(int id)
+{
+    try { using var p = Process.GetProcessById(id); return p.MainWindowHandle != IntPtr.Zero; }
+    catch { return null; }
+}
 
 static bool ProfileInUse(string profile)
 {
@@ -91,7 +143,7 @@ static string? FindBrowser()
     return c.FirstOrDefault(File.Exists);
 }
 
-static void Serve(TcpClient client, string root)
+static void Serve(TcpClient client, string root, Func<string> state)
 {
     using var _ = client;
     try
@@ -112,6 +164,12 @@ static void Serve(TcpClient client, string root)
         if (line.Length < 2) return;
         var head = line[0] == "HEAD";
         if (line[1] == "/presence") { Presence(s, line[0], buf, n); return; }
+        if (line[1] == "/launcher")
+        {
+            var t = state();
+            s.Write(Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {t.Length}\r\nConnection: close\r\n\r\n{t}"));
+            return;
+        }
         var rel = Uri.UnescapeDataString(line[1].Split('?', '#')[0]).TrimStart('/');
         if (rel == "" || rel.EndsWith('/')) rel += "index.html";
         var full = Path.GetFullPath(Path.Combine(root, rel));

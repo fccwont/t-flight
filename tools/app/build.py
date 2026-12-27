@@ -4,20 +4,25 @@
 #   dist/T-Flight-Setup.exe        per-user installer (desktop + start-menu shortcut), payload = the portable folder
 # usage: python tools/app/build.py      (needs the .NET 10 SDK; Pillow for the icon)
 import os, shutil, subprocess, zipfile, fnmatch
+import zipw
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 HERE = os.path.join(ROOT, 'tools', 'app')
 DIST = os.path.join(ROOT, os.environ.get('DIST', 'dist'))  # DIST=dist_new builds beside the last package
 STAGE = os.path.join(DIST, 'T-Flight')
 
-# game files (relative to ROOT); the 146 MB source Learjet and the unused C172 glbs stay out
+# game files (relative to ROOT); the 146 MB source Learjet and the unused C172 glbs stay out, also the models that only a test
+# address opens (155 MB): b737pit.glb (?pit=hakai), b737.glb (?b737model=max), c172_interior.glb (?cockpit=model)
 INCLUDE = ['index.html', 'discord.json', 'flight.html', 'flight-classic.html', 'f22.html', 'editor.html', 'game.js',
            'engine', 'flight', 'sim', 'editor', 'downhill', 'vendor', 'assets/hdri', 'assets/textures', 'assets/ui', 'assets/sounds', 'assets/trees',
-           'assets/models/c172_interior.glb', 'assets/models/learjet35a_opt.glb', 'assets/models/tug_towbarless.glb', 'assets/models/f22.glb', 'assets/models/f22x_pit.glb', 'assets/models/f22x_tex.bin', 'assets/models/f22x_pilot.glb', 'assets/models/carrier_cvn78.glb', 'assets/models/b2.glb', 'assets/models/a400m.glb', 'assets/models/f117.glb', 'assets/models/b737.glb', 'assets/models/b737fg.glb', 'assets/liveries', 'assets/models/static', 'assets/models/sr71.glb', 'assets/models/c17.glb', 'assets/models/b737pit.glb', 'assets/models/b737_pit.glb', 'assets/models/b779_pit.glb', 'assets/models/b744_pit.glb', 'assets/models/an225.glb', 'assets/models/concorde.glb', 'assets/models/concorde_pit.glb', 'assets/models/an225_pit.glb', 'assets/models/c172_pit.glb', 'assets/models/pa18.glb', 'assets/models/pa18_pit.glb', 'assets/models/g115.glb', 'assets/models/g115_pit.glb', 'assets/models/sr22.glb', 'assets/models/sr22_pit.glb', 'assets/models/c402.glb', 'assets/models/c402_pit.glb', 'assets/models/b58.glb', 'assets/models/b58_pit.glb', 'assets/models/b350.glb', 'assets/models/b350_pit.glb', 'assets/models/sf50.glb', 'assets/models/sf50_pit.glb', 'assets/models/g120tp.glb', 'assets/models/g120tp_pit.glb', 'assets/models/c17_pit.glb', 'assets/models/c17x_pit.bin', 'assets/models/c17x_tex.bin', 'assets/models/sr71_pit.glb', 'assets/models/concorde_panels.json', 'assets/models/concorde_panels.webp', 'assets/models/b779.glb', 'assets/models/b77f.glb', 'assets/models/b744.glb', 'assets/models/a320.glb', 'assets/models/a320_pit.glb', 'assets/models/a380.glb', 'assets/models/a380_pit.glb', 'assets/models/cap10.glb', 'assets/models/cap10_pit.glb', 'assets/models/ea300.glb', 'assets/models/ea300_pit.glb', 'assets/models/a380x_pit.bin', 'assets/models/a380x_tex.bin', 'assets/models/an225fg.glb', 'assets/models/an225_deck.glb', 'assets/models/f22_pit.glb', 'assets/models/f16_parts.glb', 'assets/mmo/models/wooden_crate_01', 'assets/models/*LICENSE*',
+           'assets/models/learjet35a_opt.glb', 'assets/models/tug_towbarless.glb', 'assets/models/f22.glb', 'assets/models/f22x_pit.glb', 'assets/models/f22x_tex.bin', 'assets/models/f22x_pilot.glb', 'assets/models/carrier_cvn78.glb', 'assets/models/b2.glb', 'assets/models/a400m.glb', 'assets/models/f117.glb', 'assets/models/b737fg.glb', 'assets/liveries', 'assets/models/static', 'assets/models/sr71.glb', 'assets/models/c17.glb', 'assets/models/b737_pit.glb', 'assets/models/b779_pit.glb', 'assets/models/b744_pit.glb', 'assets/models/an225.glb', 'assets/models/concorde.glb', 'assets/models/concorde_pit.glb', 'assets/models/an225_pit.glb', 'assets/models/c172_pit.glb', 'assets/models/pa18.glb', 'assets/models/pa18_pit.glb', 'assets/models/g115.glb', 'assets/models/g115_pit.glb', 'assets/models/sr22.glb', 'assets/models/sr22_pit.glb', 'assets/models/c402.glb', 'assets/models/c402_pit.glb', 'assets/models/b58.glb', 'assets/models/b58_pit.glb', 'assets/models/b350.glb', 'assets/models/b350_pit.glb', 'assets/models/sf50.glb', 'assets/models/sf50_pit.glb', 'assets/models/g120tp.glb', 'assets/models/g120tp_pit.glb', 'assets/models/c17_pit.glb', 'assets/models/c17x_pit.bin', 'assets/models/c17x_tex.bin', 'assets/models/sr71_pit.glb', 'assets/models/concorde_panels.json', 'assets/models/concorde_panels.webp', 'assets/models/b779.glb', 'assets/models/b77f.glb', 'assets/models/b744.glb', 'assets/models/a320.glb', 'assets/models/a320_pit.glb', 'assets/models/a380.glb', 'assets/models/a380_pit.glb', 'assets/models/cap10.glb', 'assets/models/cap10_pit.glb', 'assets/models/ea300.glb', 'assets/models/ea300_pit.glb', 'assets/models/a380x_pit.bin', 'assets/models/a380x_tex.bin', 'assets/models/an225fg.glb', 'assets/models/an225_deck.glb', 'assets/models/f22_pit.glb', 'assets/models/f16_parts.glb', 'assets/mmo/models/wooden_crate_01', 'assets/models/*LICENSE*',
            'scenery/earth/packs.json', 'scenery/earth/overview.json', 'scenery/earth/overview.bin.gz', 'scenery/earth/airports', 'scenery/earth/landmarks', 'scenery/earth/far.jpg']  # earth world: pack manifest + airport layouts + landmark models; the tiles come as scenery packs (tools/earth/pack_regions.mjs)
 # fighters of the military page on the common base (sim/f22/roster.js): outside model + office, real paint schemes in assets/skins
 FIGHTERS = ['f15', 'f14', 'su35', 'mig29']
 INCLUDE += ['assets/skins'] + [p for i in FIGHTERS for p in (f'assets/models/{i}.glb', f'assets/models/{i}_pit.glb') if os.path.exists(os.path.join(ROOT, p))]
+INCLUDE += [f'assets/mmo/textures/{t}_{m}.jpg' for t in ('leather_black', 'steel_dark', 'wool') for m in ('diff', 'nor', 'arm')]  # seats, metal and carpet of the Learjet (sim/aircraft/jet/lj35Interior.js)
+OFFICES = [p for p in ('assets/models/f117_pit.glb', 'assets/models/sr71_office.glb', 'assets/models/b2_pit.glb', 'assets/models/b2_levers.glb', 'assets/models/brakechute.glb') if os.path.exists(os.path.join(ROOT, p))]  # cockpits of the F-117, SR-71 and B-2 (sim/f22/*office.js)
+INCLUDE += OFFICES
 INCLUDE += [p for p in ('assets/models/lj35_cabin.bin',) if os.path.exists(os.path.join(ROOT, p))]  # baked daylight of the Learjet's cabin
 EXCLUDE = ['sim/aircraft/jet/build', '*.py', '__pycache__']
 
@@ -41,6 +46,13 @@ MiG-29 (9-12) - modified from the FlightGear MiG-29 9-12 by Sergey Salov, Enriqu
 "Gerald R Ford aircraft Carrier" - waelXcm (Sketchfab, CC-BY-4.0);
 "Northrop Grumman B-2 Spirit - FREE" - bohmerang (Sketchfab, CC-BY-NC-SA-4.0);
 "Concorde 3D Model" - thomas333 (Sketchfab, CC-BY-4.0);
+"F-117A Nighthawk - Game-Ready Jet" - xFORTUNAx (Sketchfab, CC-BY-4.0); "Lockheed SR-71 Blackbird" - helijah (Sketchfab);
+"c17 Globemaster with animation" - pilotcandle5470 (Sketchfab, CC-BY-4.0); "Airbus A400M Atlas - ZM403" - mgg8 (Sketchfab, CC0);
+F-117A cockpit - made for T-Flight after the drawings of the flight manual and photographs; ejection seat, throttle and stick grip modified from the Grinnelli Designs F-22A (GPL-3.0-or-later);
+F-117A drag chute (app/assets/models/brakechute.glb) - from the FlightGear Lockheed-SR71 by Emmanuel Baranger (GPL-2.0-or-later);
+SR-71A cockpit - made for T-Flight after the declassified flight manual SR-71A-1; shell from the FlightGear Lockheed-SR71 by Emmanuel Baranger (GPL-2.0-or-later);
+B-2A flight deck - made for T-Flight after published photographs; seats from the Grinnelli Designs F-22A (GPL-3.0-or-later), consoles, pedals and stick grips from the FlightGear F-15 and F-16 (GPL-2.0-or-later),
+throttles from the C-17 by Delta Simulations (CC BY-NC 4.0, app/assets/models/b2_levers.glb);
 Cessna 402C - modified from the FlightGear Cessna 421 Golden Eagle by Emmanuel Baranger / helijah (GPL-2.0-or-later, sourceforge.net/p/flightgear/fgaddon), cockpit and cabin from the FlightGear Cessna 310 by magnetic-eagle, ysopflying, chad3006 and contributors (GPL-3.0);
 Piper PA-18 Super Cub - modified from the FlightGear J3Cub / PA-18 by David Megginson, Jim Wilson, Don Lavelle, Erik Hofman, Anders Gidenstam, Gilberto Agostinho, Wayne Bragg and the c172p team (GPL-3.0), paint schemes by Brett Harrison (GPL-2.0-or-later);
 Cirrus SR22 - modified from the FlightGear Cirrus SR22 by Emmanuel Baranger (GPL-2.0-or-later), cockpit from the FlightGear Cirrus SR22T by Benedikt Wolf (D-ECHO) and contributors (GPL-2.0);
@@ -58,6 +70,12 @@ C-17A flight deck: interior of the C-17 for MSFS by Delta Simulations, CC BY-NC 
 simplified and repacked for this simulator, not endorsed by Delta Simulations;
 Boeing 777-9 - Franck VMD, FlightGear Boeing 777 (GPL-2.0, github.com/franck-vmd/Boeing-777-Flightgear);
 Airbus A320-200 + flight deck - FlightGear A320-family authors (Josh Davidson / Octal450 et al.) (GPL-2.0, github.com/legoboyvdlp/A320-family);
+Cessna 172 cockpit and airframe - modified from the FlightGear c172p by the c172p team (GPL-2.0-or-later, github.com/c172p-team/c172p);
+Boeing 737-800 - modified from the FlightGear 737-800YV by YV3399 and the 737 authors (GPL-2.0, github.com/YV3399/737-800YV); "Boeing 737 MAX 8" - Dlourine (Sketchfab, CC-BY-4.0);
+Boeing 747-400 - modified from the FlightGear 747-400 by Gijs de Rooy and contributors (GPL-2.0, github.com/Gijsrooy/747-400); Boeing 777-200F - Franck VMD (GPL-2.0, see 777-9);
+Airbus A380-800 exterior - modified from the FlightGear A380-omega by Narendran Muraleedharan and contributors (GPL-2.0, github.com/LincolnWorks-FlightGear/A380-omega);
+"Antonov An-225 Mriya" - Giallovero (Sketchfab, CC-BY-4.0); An-225 cockpit - modified from the FlightGear AN-225-Mrija by Herbert Wagner (HerbyW), firefly and Lee Elliott (GPL-2.0-or-later, github.com/HerbyW/AN-225-Mrija);
+Concorde cockpit - modified from the FlightGear Concorde by Christian Le Moigne, BAWV12 and contributors (GPL-2.0-or-later, github.com/BAWV12/Concorde);
 dokular / HDRI - Poly Haven (CC0); Three.js (MIT). Ayrıntılar: app/assets/models/*LICENSE*.txt
 Havayolu boyaları: FlightGear livery yazarları (GPL-2.0, app/assets/liveries/CREDITS.txt).
 Kokpit sesleri: FlightGear A320-family / fgdata ve NikolaiVChr/f16 (GPL, app/assets/sounds/voice/CREDITS.txt). Ağaçlar: Poly Haven (CC0).
@@ -89,7 +107,7 @@ MILITARY = ['f22.html', 'f22.bat', 'assets/models/f22.glb', 'assets/models/carri
             'assets/models/a400m.glb', 'assets/models/f117.glb', 'assets/models/sr71.glb', 'assets/models/c17.glb',
             'assets/models/c17_pit.glb', 'assets/models/c17x_pit.bin', 'assets/models/c17x_tex.bin', 'assets/models/sr71_pit.glb', 'assets/models/f22_pit.glb', 'assets/models/f22x_pit.glb', 'assets/models/f22x_tex.bin', 'assets/models/f22x_pilot.glb', 'assets/models/f16_parts.glb']
 MIL_IDS = ['f22', 'b2', 'f117', 'a400', 'sr71', 'c17'] + FIGHTERS
-MILITARY += ['assets/skins'] + [f'assets/models/{i}{k}.glb' for i in FIGHTERS for k in ('', '_pit')]
+MILITARY += OFFICES + ['assets/skins'] + [f'assets/models/{i}{k}.glb' for i in FIGHTERS for k in ('', '_pit')]
 MILITARY += [f'assets/ui/{d}' for i in MIL_IDS for d in (f'show/{i}.glb', f'fly/{i}.glb', f'cards/{i}.webp', f'cards/{i}.jpg', f'load/{i}.jpg', f'{i}.png')]
 
 
@@ -133,9 +151,29 @@ def copy_app(dst):
                 if PUBLIC and rel.replace(os.sep, '/') in MILITARY: continue
                 os.makedirs(os.path.join(dst, os.path.dirname(rel)), exist_ok=True)
                 shutil.copy2(src, os.path.join(dst, rel))
+    overlay(dst)
     if PUBLIC: strip_military(dst)
     hide_aircraft(dst)
     copy_scenery(dst)
+
+
+# SNAP=<folder> (env): last good copies of files somebody is working on at the moment; they go in instead of the project's.
+# LEAVE=<regex>: new files that are not finished stay out
+def overlay(dst):
+    import re
+    snap, leave, have = os.environ.get('SNAP'), os.environ.get('LEAVE'), set()
+    for d, _, files in os.walk(snap) if snap else ():
+        for f in files:
+            r = os.path.relpath(os.path.join(d, f), snap)
+            have.add(r.replace(os.sep, '/'))
+            os.makedirs(os.path.join(dst, os.path.dirname(r)), exist_ok=True)
+            shutil.copy2(os.path.join(d, f), os.path.join(dst, r))
+    if leave:
+        for d, _, files in os.walk(dst):
+            for f in files:
+                r = os.path.relpath(os.path.join(d, f), dst).replace(os.sep, '/')
+                if re.search(leave, r) and r not in have: os.remove(os.path.join(d, f)); print('left out', r)
+    if have: print(len(have), 'files from', snap)
 
 
 # Earth-world scenery: the game ships only the region packs named in SCENERY_PACKS (default "marmara", comma list,
@@ -172,23 +210,19 @@ def publish(proj, out):
     subprocess.run(['dotnet', 'publish', os.path.join(HERE, proj), '-c', 'Release', '-o', out, '--nologo', '-v', 'q'], check=True)
 
 
-def zipdir(src, path, prefix=''):
-    store = ('.jpg', '.png', '.webp', '.zip', '.exe', '.gz')  # the models do shrink (by half)
-    with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as z:
-        for d, _, files in os.walk(src):
-            for f in files:
-                full = os.path.join(d, f)
-                arc = prefix + os.path.relpath(full, src).replace('\\', '/')
-                z.write(full, arc, zipfile.ZIP_STORED if f.lower().endswith(store) else zipfile.ZIP_DEFLATED)
+# the portable zip and the game zip inside the setup hold the same files: compressed once for both
+def zips(portable, payload):
+    L = []
+    for d, _, files in os.walk(STAGE):
+        for f in files: p = os.path.join(d, f); L.append(('T-Flight/' + os.path.relpath(p, STAGE).replace(os.sep, '/'), p, 0o644))
+    with open(portable, 'wb') as a, open(payload, 'wb') as b: zipw.write(a, L, twin=(b, 'T-Flight/'))
 
 
 # T-Flight-Setup.exe = the installer program + the game zip + every scenery pack that is not in the game zip, appended as
 # they are (nothing embedded: no 2 GB limit, little memory). End of the file: table (offset, length)*, its offset, count, magic.
-def make_setup():
+def make_setup(payload):
     import glob, struct
     publish('Setup', os.path.join(HERE, 'out', 'setup'))
-    payload = os.path.join(HERE, 'out', 'payload.zip')
-    zipdir(STAGE, payload)
     inside = os.environ.get('SCENERY_PACKS', 'marmara').split(',')
     packs = []
     for d in (os.path.join(ROOT, '_release', 'earth'), os.path.join(DIST, 'earth')):
@@ -223,9 +257,10 @@ if __name__ == '__main__':
     copy_app(os.path.join(STAGE, 'app'))
     with open(os.path.join(STAGE, 'OKU-BENI.txt'), 'w', encoding='utf-8-sig') as f: f.write(README)
     print('zips...')
-    zipdir(STAGE, os.path.join(DIST, 'T-Flight-Portable.zip'), 'T-Flight/')
+    payload = os.path.join(HERE, 'out', 'payload.zip')
+    zips(os.path.join(DIST, 'T-Flight-Portable.zip'), payload)
     print('setup...')
-    make_setup()
+    make_setup(payload)
     for f in sorted(os.listdir(DIST)):
         p = os.path.join(DIST, f)
         if os.path.isfile(p): print(f'{f}: {os.path.getsize(p) / 2**20:.1f} MB')
