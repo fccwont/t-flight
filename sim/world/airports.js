@@ -89,11 +89,11 @@ asph *= 1.0 - 0.12 * (1.0 - smoothstep(1.0, 4.0, abs(v)));
 if (vRw3.z > 0.5) {
   // concrete runway: lighter slabs (7.5 m x 5 m) with sealed joints, per-slab tone, rubber stays dark
   vec3 ct = texture(uConc, vec2(v, u) / 8.0).rgb, cm = textureLod(uConc, vec2(v, u) / 8.0, 12.0).rgb;
-  vec3 conc = cm * mix(1.0, dot(ct, vec3(0.33)) / max(dot(cm, vec3(0.33)), 1e-3), mix(0.8, 0.2, smoothstep(30.0, 300.0, dist)));
+  vec3 conc = cm * mix(1.0, dot(ct, vec3(0.33)) / max(dot(cm, vec3(0.33)), 1e-3), mix(0.25 + 0.55 * uRwTone.x, 0.2, smoothstep(30.0, 300.0, dist)));
   conc *= (0.86 + 0.2 * nz.r) * (0.93 + 0.12 * hash12(floor(vec2(u / 7.5, v / 5.0)) + 0.5));
   vec2 jj = abs(fract(vec2(u / 7.5, v / 5.0) + 0.5) - 0.5) * vec2(7.5, 5.0);
   conc *= 1.0 - 0.18 * (1.0 - smoothstep(0.03, 0.09, min(jj.x, jj.y))) * (1.0 - smoothstep(80.0, 260.0, dist));
-  conc *= uRwTone.z;
+  conc = mix(vec3(dot(conc, vec3(0.333))), conc, mix(0.25, 1.0, step(1.0, uRwTone.x))) * uRwTone.z; // (the photo is brown: weathered concrete is grey)
   conc *= 1.0 - 0.55 * rub;
   conc *= 1.0 - 0.1 * (1.0 - smoothstep(1.0, 5.0, abs(v)));
   asph = conc;
@@ -581,7 +581,7 @@ export class AirportBuilder {
         // approach lighting system (MALSR-like)
         if (spec.als && spec.als[e]) {
           for (let d = 60; d <= 720; d += 60) {
-            const gy = (x, z) => Math.max(gen.surface(x, z), 0) + 1.2;
+            const gy = (x, z) => Math.max(gen.surface(x, z), 0, elev - 0.02 * d) + 1.2; // (falling ground, sea: on masts, near the level of the runway)
             if (d <= 420) {
               for (let k = -2; k <= 2; k++) { const q = P(-d, k * 1.0, 0); q[1] = gy(q[0], q[2]); lights.add(q, [1, 0.95, 0.85], 0.45, 4, MODE.DIR, 0, 0.25, toApp); }
               if (d === 300) for (let k = 3; k <= 10; k++) for (const sgn of [-1, 1]) { const q = P(-d, sgn * k * 1.5, 0); q[1] = gy(q[0], q[2]); lights.add(q, [1, 0.95, 0.85], 0.45, 4, MODE.DIR, 0, 0.25, toApp); }
@@ -590,8 +590,8 @@ export class AirportBuilder {
               lights.add(q, [1, 1, 1], 0.6, 12, MODE.FLASH, (720 - d) / 60 * 0.08, 0.6, toApp);
             }
             // light bars on posts
-            const q = P(-d, 0, 0), y0 = Math.max(gen.surface(q[0], q[2]), 0);
-            batch.get('metalGrey').addGeometry(new THREE.BoxGeometry(0.15, 1.3, 0.15), new THREE.Matrix4().makeTranslation(q[0] - ox, y0 + 0.6, q[2] - oz));
+            const q = P(-d, 0, 0), y0 = Math.max(gen.surface(q[0], q[2]), 0) - 0.2, y1 = gy(q[0], q[2]), wide = y1 - y0 > 3 ? 0.4 : 0.15;
+            batch.get('metalGrey').addGeometry(new THREE.BoxGeometry(wide, y1 - y0, wide), new THREE.Matrix4().makeTranslation(q[0] - ox, (y0 + y1) / 2, q[2] - oz));
           }
         }
       }
@@ -681,6 +681,13 @@ export class AirportBuilder {
   _windsock(parent, x, y, z) {
     const g = new THREE.Group();
     g.position.set(x, y, z);
+    const sock = this._sock ? this._sock.clone() : (this._sock = this._sockMesh()), pivot = new THREE.Group(); // (all of one material: 194 of them in Türkiye)
+    pivot.add(sock);
+    g.add(pivot);
+    parent.add(g);
+    return { g, pivot, flutter: Math.random() * 10 };
+  }
+  _sockMesh() {
     const c = document.createElement('canvas'); c.width = 64; c.height = 8;
     const ctx = c.getContext('2d');
     for (let i = 0; i < 5; i++) { ctx.fillStyle = i % 2 ? '#f4f4f4' : '#ff5a12'; ctx.fillRect(i * 64 / 5, 0, 64 / 5 + 1, 8); }
@@ -695,11 +702,7 @@ export class AirportBuilder {
     const sock = new THREE.Mesh(geo, mat);
     sock.castShadow = true;
     sock.userData.noMerge = true; // animated
-    const pivot = new THREE.Group();
-    pivot.add(sock);
-    g.add(pivot);
-    parent.add(g);
-    return { g, pivot, flutter: Math.random() * 10 };
+    return sock;
   }
 
   update(dt, time, windDir, windKt, cam = null, detailDist = 0) {
@@ -712,6 +715,7 @@ export class AirportBuilder {
     const to = (windDir + 180) * DEG;
     const droop = Math.max(0, 1 - windKt / 15) * 1.25;
     for (const w of this.windsocks) {
+      if (!w.g.visible) continue; // (194 of them in Türkiye)
       const fl = Math.sin(time * 7 + w.flutter) * 0.05 * Math.min(1, windKt / 5);
       // local +x of sock -> direction (sin(to), -cos(to)) in world xz
       w.g.rotation.y = Math.atan2(Math.cos(to), Math.sin(to)) + fl;

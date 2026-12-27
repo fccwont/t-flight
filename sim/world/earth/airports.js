@@ -270,7 +270,7 @@ export function buildEarthAirports(metas, geo, details = null) {
       id: A.ident, name: A.name, x: main.cx, z: main.cz, elev, towerPos, type: A.type, city: A.city, town: A.town, kind: cat?.kind, lat: A.lat, lon: A.lon, freqs: A.freqs,
       runways: runways.map((r) => ({ heading: r.heading, length: r.length, width: r.width, ends: r.ends, surface: r.surface, cx: r.cx, cz: r.cz })),
       _spec: { heading: spec.heading, buildings: spec.buildings, parked: spec.parked, windsocks: spec.windsocks, beacon: spec.beacon, taxiways: [], aprons: [] },
-      _rw: runways, _paved: paved, _toW: spec.toW, _frame: spec.F, _flat: flat, _blend: big ? 600 : med ? 450 : 300,
+      _rw: runways, _paved: paved, _toW: spec.toW, _frame: spec.F, _flat: flat, _rings: [], _blend: big ? 600 : med ? 450 : 300,
     };
     let rad = 0;
     for (const p of paved) rad = Math.max(rad, Math.hypot(p.cx - a.x, p.cz - a.z) + Math.hypot(p.length, p.width) / 2);
@@ -279,17 +279,10 @@ export function buildEarthAirports(metas, geo, details = null) {
     if (det || xp) {
       a._det = det || null;
       // the whole aerodrome is graded to the field plane (the DEM predates LTFM's earthworks; piers / buildings
-      // would otherwise sit in pre-construction hills): 250 m cells inside the boundary
+      // would otherwise sit in pre-construction hills)
       for (const r of bnd) {
         const ring = []; for (let i = 0; i + 1 < r.length; i += 2) ring.push(geo.toXZ(r[i], r[i + 1]));
-        let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
-        for (const [x, z] of ring) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
-        if ((x1 - x0) * (z1 - z0) > 2.5e8) continue; // guard: absurd boundaries
-        for (let zz = z0; zz < z1; zz += 250) for (let xx = x0; xx < x1; xx += 250) {
-          const mx = xx + 125, mz = zz + 125;
-          if (!pip(ring, mx, mz) && !pip(ring, xx, zz) && !pip(ring, xx + 250, zz + 250) && !pip(ring, xx + 250, zz) && !pip(ring, xx, zz + 250)) continue;
-          flat.push(rectOf(mx, mz, 0, 270, 270));
-        }
+        a._rings.push(ring); for (const [x, z] of ring) rad = Math.max(rad, Math.hypot(x - a.x, z - a.z));
       }
     }
     if (osmA) {
@@ -334,15 +327,7 @@ function osmAirside(osm, geo) {
     if (Math.abs(ar) < 1) continue;
     cx /= 3 * ar; cz /= 3 * ar;
     aprons.push({ pts, cx, cz, area: Math.abs(ar / 2) });
-    // flatten under the apron: its bounding box in the main axes, in strips of <= 250 m
-    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
-    for (const [x, z] of pts) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
-    for (let zz = z0; zz < z1; zz += 250) for (let xx = x0; xx < x1; xx += 250) {
-      const xa = xx, xb = Math.min(x1, xx + 250), za = zz, zb = Math.min(z1, zz + 250);
-      const mx = (xa + xb) / 2, mz = (za + zb) / 2;
-      if (!pip(pts, mx, mz) && !pts.some(([x, z]) => x >= xa && x <= xb && z >= za && z <= zb)) continue;
-      flat.push(rectOf(mx, mz, 0, zb - za + 40, xb - xa + 40));
-    }
+    squares(pts, flat);
   }
   for (const t of osm.taxiways) {
     const pts = [];
@@ -355,11 +340,26 @@ function osmAirside(osm, geo) {
     for (let i = 0; i + 1 < rs.length; i++) {
       const [xa, za] = rs[i], [xb, zb] = rs[i + 1], L = Math.hypot(xb - xa, zb - za);
       if (L < 1) continue;
-      flat.push(rectOf((xa + xb) / 2, (za + zb) / 2, (Math.atan2(xb - xa, -(zb - za)) * 180 / Math.PI + 360) % 360, L + 20, t.w + 30));
+      flat.push(rectOf((xa + xb) / 2, (za + zb) / 2, (Math.atan2(xb - xa, -(zb - za)) * 180 / Math.PI + 360) % 360, L + 60, t.w + 110));
     }
   }
   const stands = (osm.stands || []).map(([la, lo, name]) => { const [x, z] = geo.toXZ(la, lo); return { x, z, name }; });
   return { aprons, taxi, flat, stands };
+}
+// levelled squares for a pavement (ring of points): 250 m inside it, down to 62 m along its edge, each one elevation cell wider
+function squares(ring, out) {
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+  for (const [x, z] of ring) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
+  if ((x1 - x0) * (z1 - z0) > 2.5e8) return; // guard: absurd boundaries
+  const rec = (x, z, s, edges) => {
+    const h = s / 2, mx = x + h, mz = z + h;
+    const on = edges.filter(([[ax, az], [bx, bz]]) => Math.max(ax, bx) >= x && Math.min(ax, bx) <= x + s && Math.max(az, bz) >= z && Math.min(az, bz) <= z + s
+      && Math.abs((bx - ax) * (mz - az) - (bz - az) * (mx - ax)) <= h * (Math.abs(bx - ax) + Math.abs(bz - az)));
+    if (on.length && s > 63) { for (let k = 0; k < 4; k++) rec(x + (k & 1) * h, z + (k >> 1) * h, h, on); return; }
+    if (on.length || pip(ring, mx, mz)) out.push(rectOf(mx, mz, 0, s + 110, s + 110));
+  };
+  const E = ring.map((p, i) => [p, ring[(i + 1) % ring.length]]);
+  for (let z = z0; z < z1; z += 250) for (let x = x0; x < x1; x += 250) rec(x, z, 250, E);
 }
 function pip(pts, x, z) {
   let c = false;

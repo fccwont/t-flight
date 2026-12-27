@@ -242,6 +242,13 @@ tile folders (`N41E028`, …) and `packs/` land directly in it. Restart the game
   night, height fade at the range edge, far cells draw only the biggest), extruded footprints, mosque domes +
   minarets, Galata tower; street lights (LightSet points) and road glow at night. Built per cell within a per-frame
   budget; trees (`Trees` from the island world, unbounded) on the tile tree fraction, kept off roads / buildings.
+* **Breakwaters and piers** (2026-12-27): `tools/earth/bake_moles.py` turns the OSM outlines (`man_made=breakwater / groyne / pier`,
+  query in `tools/earth/moles.overpassql`) into `sim/world/earth/molesData.js` (3500 parts, 190 KB, part of the game, not of the
+  region zips). `moles.js`: `moleCells()` takes the thin land cells below them out of a tile's land cover while it is loaded,
+  `Moles` builds rock slopes with a concrete crest, wooden piers on posts and concrete quays per road cell within 13 km.
+* **Shore** (2026-12-27): the ground mesh carries a mark `aSea` (points in the sea and up to two points inland), so water painted on
+  the last triangles before a steep shore is lit as sea, not as a lake. River lines end where the ground is water already
+  (`EarthTile.waterMix`), breaking waves need open sea around them.
 * **Airports**: OSM aprons + taxiways replace the generated airside (flattened to the field plane; 4 m paved mask for
   `groundAt`), ramp starts at OSM `aeroway=parking_position` stands (nose away from the taxiway).
 * **Streaming**: tiles within 60 km of the camera are loaded (start hint = `?start=` airport / Bosphorus), unloaded

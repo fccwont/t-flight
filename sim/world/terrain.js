@@ -584,6 +584,7 @@ export class TerrainLOD {
     m.matrixAutoUpdate = false;
     m.updateMatrix();
     m.receiveShadow = true;
+    m.renderOrder = 0.5; // after aircraft, buildings and trees (see earth/terrain.js)
     m.castShadow = this.castFar;
     if (this.castFar) m.customDepthMaterial = this.depthMat;
     m.visible = false;

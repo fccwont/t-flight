@@ -14,10 +14,20 @@ const fr = (x) => x - Math.floor(x);
 // material kinds: 0 painted, 1 bar railing (cut out), 2 glazing, 3 solar collector, 4 striped awning, 5 roof tiles
 const T = { PAINT: 0, RAIL: 1, GLASS: 2, SOLAR: 3, AWNING: 4, TILE: 5 };
 
+// (growing typed arrays, used again for the next block)
+const ROOM = { P: new Float32Array(12 * 4096), N: new Float32Array(12 * 4096), C: new Float32Array(16 * 4096), U: new Float32Array(8 * 4096) };
 class Buf {
-  constructor() { this.P = []; this.N = []; this.C = []; this.U = []; }
+  constructor() { this.n = 0; }
+  get full() { return { P: ROOM.P.slice(0, this.n * 12), N: ROOM.N.slice(0, this.n * 12), C: ROOM.C.slice(0, this.n * 16), U: ROOM.U.slice(0, this.n * 8) }; }
   // quad a b c d (counter-clockwise from outside), normal n, colour, kind, size in metres for the pattern coordinates
-  q(a, b, c, d, n, col, t = 0, w = 1, h = 1) { this.P.push(...a, ...b, ...c, ...d); for (let i = 0; i < 4; i++) { this.N.push(n[0], n[1], n[2]); this.C.push(col[0], col[1], col[2], t); } this.U.push(0, 0, w, 0, w, h, 0, h); }
+  q(a, b, c, d, n, col, t = 0, w = 1, h = 1) {
+    let p = this.n * 12, k = this.n * 16; const u = this.n++ * 8;
+    if (p + 12 > ROOM.P.length) for (const q in ROOM) { const o = ROOM[q]; ROOM[q] = new Float32Array(o.length * 2); ROOM[q].set(o); }
+    const { P, N, C, U } = ROOM;
+    P[p] = a[0]; P[p + 1] = a[1]; P[p + 2] = a[2]; P[p + 3] = b[0]; P[p + 4] = b[1]; P[p + 5] = b[2]; P[p + 6] = c[0]; P[p + 7] = c[1]; P[p + 8] = c[2]; P[p + 9] = d[0]; P[p + 10] = d[1]; P[p + 11] = d[2];
+    for (let i = 0; i < 4; i++, p += 3, k += 4) { N[p] = n[0]; N[p + 1] = n[1]; N[p + 2] = n[2]; C[k] = col[0]; C[k + 1] = col[1]; C[k + 2] = col[2]; C[k + 3] = t; }
+    U[u] = 0; U[u + 1] = 0; U[u + 2] = w; U[u + 3] = 0; U[u + 4] = w; U[u + 5] = h; U[u + 6] = 0; U[u + 7] = h;
+  }
 }
 
 export class NearFacades {
@@ -86,9 +96,9 @@ export class NearFacades {
         this._bld(B, [W(-w / 2, d / 2), W(w / 2, d / 2), W(w / 2, -d / 2), W(-w / 2, -d / 2)], y - oy, h, { wall: C[o], kind: C[o + 3], seed: C[o + 2], rt, w, d, W, rect: true, ca, sa });
       } else { if (oy == null) oy = it.y; const pts = it.pts.map((p) => [p.x - cx, p.y - cz]); this._bld(B, pts, it.y - oy, it.h, { wall: it.kind === 5 ? 5 : it.wall, kind: -1, seed: it.seed, rt: 0, rect: false }); }
     }
-    res.y = oy; if (!B.P.length) return res;
-    const g = new THREE.BufferGeometry(), nq = B.P.length / 12, I = new Uint32Array(nq * 6); for (let i = 0; i < nq; i++) I.set([i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3], i * 6);
-    g.setAttribute('position', new THREE.Float32BufferAttribute(B.P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(B.N, 3)); g.setAttribute('aC', new THREE.Float32BufferAttribute(B.C, 4)); g.setAttribute('aU', new THREE.Float32BufferAttribute(B.U, 2)); g.setIndex(new THREE.BufferAttribute(I, 1)); g.computeBoundingSphere();
+    res.y = oy; if (!B.n) return res;
+    const g = new THREE.BufferGeometry(), nq = B.n, V = B.full, I = new Uint32Array(nq * 6); for (let i = 0; i < nq; i++) { const a = i * 4, k = i * 6; I[k] = I[k + 3] = a; I[k + 1] = a + 1; I[k + 2] = I[k + 4] = a + 2; I[k + 5] = a + 3; }
+    g.setAttribute('position', new THREE.BufferAttribute(V.P, 3)); g.setAttribute('normal', new THREE.BufferAttribute(V.N, 3)); g.setAttribute('aC', new THREE.BufferAttribute(V.C, 4)); g.setAttribute('aU', new THREE.BufferAttribute(V.U, 2)); g.setIndex(new THREE.BufferAttribute(I, 1)); g.computeBoundingSphere();
     const m = res.mesh = new THREE.Mesh(g, this.mat); m.position.set(cx, oy, cz); m.matrixAutoUpdate = false; m.updateMatrix(); m.updateMatrixWorld(true); m.receiveShadow = true;
     return res;
   }

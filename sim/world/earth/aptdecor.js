@@ -192,18 +192,16 @@ function instanced(geo, mat, list, ox, oz, shadow = false) {
   m.computeBoundingSphere();
   return m;
 }
-// near-LOD meshes per 400 m cell: drawn only when the camera is within `near` m of the cell (count toggled in
-// onBeforeRender — no per-frame hook in the generator)
-function cellLod(group, geo, mat, list, ox, oz, near, shadow = false) {
-  const cells = new Map();
+// meshes per 400 m cell in two degrees of detail; aptgen.js _lod() shows the one that fits the distance of the camera (near metres),
+// none from 2.6 km on (a car is one pixel there; at a big airport 6000 of them were drawn all the time)
+function cellLod(group, geo, farGeo, mat, list, ox, oz, near) {
+  const cells = new Map(), out = (group.userData.cells ||= []);
   for (const q of list) { const k = Math.floor(q[0] / 400) + ',' + Math.floor(q[2] / 400); if (!cells.has(k)) cells.set(k, []); cells.get(k).push(q); }
-  const V = new THREE.Vector3();
   for (const L of cells.values()) {
-    const m = instanced(geo, mat, L, ox, oz, shadow), n = L.length;
-    let cx = 0, cz = 0; for (const q of L) { cx += q[0]; cz += q[2]; } cx = cx / n - ox; cz = cz / n - oz;
-    m.onBeforeRender = (r, s, cam) => { if (cam.isOrthographicCamera) return; V.setFromMatrixPosition(group.matrixWorld); const dx = cam.position.x - V.x - cx, dz = cam.position.z - V.z - cz, dy = cam.position.y - V.y; m.count = dx * dx + dz * dz + dy * dy < near * near ? n : 0; };
-    m.userData.shared = true;
-    group.add(m);
+    let x = 0, z = 0; for (const q of L) { x += q[0] / L.length; z += q[2] / L.length; }
+    const c = { x, z, near, a: instanced(geo, mat, L, ox, oz), b: instanced(farGeo, mat, L, ox, oz) };
+    for (const m of [c.a, c.b]) { m.userData.shared = true; m.visible = m === c.b; group.add(m); }
+    out.push(c);
   }
 }
 
@@ -215,10 +213,7 @@ export function carMeshes(gen, cars, ox, oz) {
   const g = new THREE.Group();
   const list = [];
   for (let i = 0; i < cars.length; i += 7) list.push([cars[i], cars[i + 1] - 0.12, cars[i + 2], cars[i + 3] + Math.PI / 2, cars[i + 4], cars[i + 5], cars[i + 6]]);
-  const far = instanced(carGeos[1], decoMaterial(gen), list, ox, oz);
-  far.userData.shared = true;
-  g.add(far);
-  cellLod(g, carGeos[0], decoMaterial(gen), list, ox, oz, 650);
+  cellLod(g, carGeos[0], carGeos[1], decoMaterial(gen), list, ox, oz, 650);
   return g;
 }
 // X-Plane parking facades (rows of cars along the line) and Row_of_Cars objects -> car list

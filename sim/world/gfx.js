@@ -77,14 +77,43 @@ export const PIT = { screenScale: 1 };
 // 2D canvases in software (CPU raster). Cockpit displays redraw a few canvases every frame; an accelerated canvas
 // handed to WebGL forces a cross-context GPU sync on each upload (measured on an Iris Xe: 737 flight deck 32 -> 13 ms
 // GPU per frame, F-22 ~55 ms), while the CPU raster of a display page costs well under a millisecond. Procedural
-// textures (getImageData / putImageData heavy) also build faster. ?gpucanvas restores the default.
+// textures (getImageData / putImageData heavy) also build faster. ?gpucanvas restores the default. A canvas that lies on the
+// page itself and never goes into WebGL (head-up display, target names) asks for { willReadFrequently: false }: painted by the
+// GPU process instead of the main thread (~10 ms per frame on an Iris Xe laptop).
 if (!/[?&]gpucanvas/.test(location.search)) {
   const f = HTMLCanvasElement.prototype.getContext;
   HTMLCanvasElement.prototype.getContext = function (type, opts) {
-    return f.call(this, type, type === '2d' ? { ...(opts || {}), willReadFrequently: true } : opts);
+    return f.call(this, type, type === '2d' ? { willReadFrequently: true, ...(opts || {}) } : opts);
   };
 }
 export const pitPx = (n) => Math.max(64, Math.round(n * PIT.screenScale));
+
+// Cockpit displays at the size they have on the screen. A page of 829 x 829 for a glass that covers 130 pixels took 9 ms of the
+// F-22's frame (drawing 6, upload 3) sixteen times a second. Now a display gets about 1.8 texels per pixel, in steps, and its full
+// size again as soon as the pilot looks closely.   j = { cv, ctx, tex, w, h }: w / h change, read them at every drawing.
+//   watchDisplay(j, mesh)   once: notes when the mesh was last drawn (j.seen) and how big (j.px, diagonal in pixels)
+//   fitDisplay(j)           right before drawing the page; true = the canvas has a new size (and is empty)
+//   coarse(j)               the glass has grown on the screen (zoom, head forward): this page should be drawn next
+const DSTEP = [1, 0.8, 0.62, 0.48, 0.38], _dc = new THREE.Vector3(), _dp = new THREE.Vector3(), _ds = new THREE.Vector2();
+export function watchDisplay(j, mesh) {
+  const prev = mesh.onBeforeRender; j.watch = true; j.seen ||= 0; // (prev: the first cockpit binds the sky light there)
+  mesh.onBeforeRender = function (r, sc, cam, ...a) {
+    prev.call(this, r, sc, cam, ...a); j.seen = performance.now(); if (!cam.isPerspectiveCamera) return;
+    const g = mesh.geometry; if (!g.boundingSphere) g.computeBoundingSphere();
+    const d = _dc.copy(g.boundingSphere.center).applyMatrix4(mesh.matrixWorld).distanceTo(_dp.setFromMatrixPosition(cam.matrixWorld)), H = r.getRenderTarget()?.height || r.getDrawingBufferSize(_ds).y;
+    j.px = (g.boundingSphere.radius * mesh.matrixWorld.getMaxScaleOnAxis() / Math.max(0.05, d)) * cam.projectionMatrix.elements[5] * H;
+  };
+}
+const _step = (j) => {
+  j.W ||= j.w; j.H ||= j.h; const now = j.k || 1, need = (j.px * 1.8) / Math.hypot(j.W, j.H); let s = 1;
+  for (const q of DSTEP) if (q >= need * (q < now ? 1.12 : 1)) s = q; // (smaller only with some margin: no going to and fro)
+  return s;
+};
+export const coarse = (j) => !!j.px && (j.k || 1) < 1 && _step(j) > j.k;
+export function fitDisplay(j) {
+  if (!j.px) return false; const s = _step(j); if (s === (j.k || 1)) return false;
+  j.k = s; j.w = j.cv.width = Math.round(j.W * s); j.h = j.cv.height = Math.round(j.H * s); j.tex.dispose(); return true;
+}
 
 export const PRESETS = ['auto', 'low', 'medium', 'high', 'ultra'];
 export const PRESET_NAMES = { auto: 'Otomatik', low: 'Düşük', medium: 'Orta', high: 'Yüksek', ultra: 'Ultra' };
@@ -138,6 +167,37 @@ export function resolveGfx(settings, gpu = detectGPU()) {
   return P;
 }
 
+// three looks up the shader of a material again (0.1 ms: some 250 values and a long text key) whenever something about it has changed
+// since the last draw. In an airliner that happened about 25 times in every frame without any need:
+// 1. see-through two-sided panes are drawn twice, back and front. One pass is enough for glass, propeller discs and trails; a
+//    material that does need two asks for it with userData.twoPass
+Object.defineProperty(THREE.Material.prototype, 'forceSinglePass', { configurable: true, get() { return !this.userData?.twoPass; }, set() {} });
+// 2. one material on objects of different kinds (fixed, moving, batched, instanced): every further kind gets a twin. That is an object
+//    which inherits all values of the material, so there is nothing to keep in step, but has its own place in three's cache
+function twinMaterials(renderer) {
+  const draw = renderer.renderBufferDirect; let id = -1;
+  const twin = (mat, K) => {
+    const t = Object.create(mat, { id: { value: id-- } }); t._listeners = undefined;
+    if (K.filter(Boolean).length === 1) mat.addEventListener('dispose', () => { for (const m of K) if (m && m !== mat) m.dispose(); });
+    return t;
+  };
+  renderer.renderBufferDirect = function (cam, scene, geo, mat, o, group) {
+    if (!mat.isShaderMaterial && !mat.isMeshDistanceMaterial) {
+      const A = geo.attributes, k = (o.isBatchedMesh ? 1 : o.isSkinnedMesh ? 2 : o.isInstancedMesh ? (o.instanceColor ? 4 : 3) : 0) + (A.color?.itemSize === 4 ? 8 : 0) + (A.tangent ? 16 : 0) + (geo.morphAttributes.position ? 32 : 0);
+      let K = mat.__kinds; if (K === undefined) { K = mat.__kinds = []; K[k] = mat; }
+      mat = K[k] || (K[k] = twin(mat, K));
+    }
+    return draw.call(this, cam, scene, geo, mat, o, group);
+  };
+}
+
+// A part of the world that is hidden (airfields far away, the carrier, a waiting tanker) rests: three goes through all objects in every
+// frame to bring their matrices up to date, 3 ms for 3800 of them, and more than half of them belonged to such parts
+export function restHidden(g) {
+  if (!g || g.userData.rests) return g; g.userData.rests = true; const f = g.updateMatrixWorld;
+  g.updateMatrixWorld = function (force) { if (this.visible || force) f.call(this, force); }; return g;
+}
+
 // Renderer: reversed float depth (keeps early-Z: the heavy terrain shader is not run for hidden pixels — the
 // logarithmic depth buffer wrote gl_FragDepth and cost ~2-3x GPU time on integrated GPUs). Falls back to log depth.
 export function createRenderer(canvas, P) {
@@ -170,6 +230,7 @@ export function createRenderer(canvas, P) {
   // opaque objects front-to-back (three's default sorts by material first): the cockpit is drawn before the terrain
   // behind it, so early-Z rejects the heavy terrain / world shading under the panel and canopy frame
   renderer.setOpaqueSort((a, b) => a.groupOrder - b.groupOrder || a.renderOrder - b.renderOrder || a.z - b.z || a.id - b.id);
+  if (!/[?&]twins=0/.test(location.search)) twinMaterials(renderer);
   return renderer;
 }
 

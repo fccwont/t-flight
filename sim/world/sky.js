@@ -73,7 +73,7 @@ export class Sky {
     this.domeUniforms = {
       uSkyTex: U.uSkyTex, uSunDir: U.uSunDir, uSunColor: U.uSunColor, uNight: U.uNight,
       uMoonDir: { value: new THREE.Vector3(0, 1, 0) },
-      uSunVis: { value: 1 }, uGrey: { value: 0 },
+      uSunVis: { value: 1 }, uGrey: { value: 0 }, uHzA: U.uHzA, uHzB: U.uHzB, uHzC: U.uHzC,
       uNoise: U.uNoise, uTime: U.uTime, uCloudB: U.uCloudB,
       uCirrus: { value: 0.5 }, uCiTex: { value: new THREE.DataTexture(new Uint8Array(4), 1, 1) }, // (empty until the picture is loaded)
       uAmbSky: { value: new THREE.Color() },
@@ -91,10 +91,16 @@ export class Sky {
         #include <logdepthbuf_pars_vertex>
         void main() { vDir = position; vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mv;
         #include <logdepthbuf_vertex>
+        #ifdef LAST
+          gl_Position.z = 0.0;
+        #endif
         }`,
       fragmentShader: `uniform sampler2D uSkyTex; uniform vec3 uSunDir; uniform vec3 uSunColor; uniform vec3 uMoonDir; uniform float uNight; uniform float uSunVis;
         uniform float uGrey; uniform float uCirrus; uniform vec3 uAmbSky; uniform vec3 uCiSun; uniform sampler2D uCiTex; uniform sampler2D uNoise; uniform float uTime; uniform vec4 uCloudB; uniform vec4 uCl;
         varying vec3 vDir;
+        #ifdef VIEW
+        uniform vec3 uHzA; uniform vec3 uHzB; uniform vec3 uHzC;
+        #endif
         #include <common>
         #include <logdepthbuf_pars_fragment>
         vec2 skyUv(vec3 d) { float u = atan(d.z, d.x) * 0.15915494 + 0.5; float e = asin(clamp(d.y, -1.0, 1.0)) / 1.5707963; return vec2(u, 0.5 + 0.5 * sign(e) * sqrt(abs(e))); }
@@ -130,15 +136,26 @@ export class Sky {
             float T = 0.69 - 0.4 * uCl.a, n = textureLod(uNoise, d.xz / (d.y + 0.25) * 0.13 + 0.62, 2.0).r;
             c = mix(c, uCl.rgb, smoothstep(T - 0.05, T + 0.05, n) * smoothstep(0.02, 0.2, d.y));
           }
-          gl_FragColor = vec4(mix(c, vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), uGrey), 1.0);
+          c = mix(c, vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), uGrey);
+          #ifdef VIEW
+          // from high up the drawn ground ends below the horizon: from there to the horizon the haze over it (hazeColor in shaderlib) passes into the sky, without a line
+          if (d.y < 0.0) {
+            float mh = dot(d.xz, uSunDir.xz) * inversesqrt(max(dot(d.xz, d.xz) * dot(uSunDir.xz, uSunDir.xz), 1e-9)), m2 = max(mh, 0.0); m2 *= m2;
+            c = mix(uHzA + uHzB * mh + uHzC * m2 * m2 * m2, c, smoothstep(-max(cameraPosition.y, 30.0) / 160000.0, 0.0, d.y));
+          }
+          #endif
+          gl_FragColor = vec4(c, 1.0);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
         }`,
       side: THREE.BackSide, depthWrite: false, depthTest: true,
     });
+    // drawn after everything solid, at the far plane (0 in the reversed depth buffer): only where sky is left over
+    const last = renderer.capabilities.reversedDepthBuffer === true;
+    domeMat.defines = last ? { LAST: '', VIEW: '' } : { VIEW: '' };
     this.dome = new THREE.Mesh(new THREE.SphereGeometry(90000, 48, 24), domeMat);
     this.dome.frustumCulled = false;
-    this.dome.renderOrder = -1000;
+    this.dome.renderOrder = last ? 800 : -1000;
     this.dome.name = 'skyDome';
 
     // stars

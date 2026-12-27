@@ -6,9 +6,11 @@ import * as THREE from 'three';
 import { World } from '../World.js';
 import { tileNoiseData } from '../noise.js';
 import { U } from '../shaderlib.js';
+import { restHidden } from '../gfx.js';
 import { loadTerrainArrays, loadTexture, dataTexture } from '../textures.js';
 import { Sky } from '../sky.js';
-import { createWaterMaterial, Water } from '../water.js';
+import { createSeaMaterial, SEA_DROP, Water } from '../water.js';
+import { SEA, WaveField } from '../sea.js';
 import { Clouds, preloadCloudNoise } from '../clouds.js';
 import { AirportBuilder } from '../airports.js';
 import { LightSet } from '../lights.js';
@@ -103,11 +105,10 @@ export class EarthWorld extends World {
     U.uNoise.value = this.noiseTex;
     P(0.4, 'Dokular');
     const tsize = q === 'high' ? 1024 : q === 'medium' ? 512 : 256;
-    const [terrainTex, asph, asphN, conc, concN, waterN] = await Promise.all([
+    const [terrainTex, asph, asphN, conc, concN] = await Promise.all([
       loadTerrainArrays(tsize, q !== 'low', (f) => P(0.4 + f * 0.15, 'Dokular')),
       loadTexture('asphalt_diff', tsize, true), loadTexture('asphalt_nor', tsize, false),
       loadTexture('concrete_diff', tsize, true), loadTexture('concrete_nor', tsize, false),
-      loadTexture('waternormals', q === 'low' ? 256 : 512, false),
     ]);
     this.tex = { terrain: terrainTex, asph, asphN, conc, concN, noise: this.noiseTex };
     P(0.56, 'Gökyüzü');
@@ -132,9 +133,9 @@ export class EarthWorld extends World {
     this._updateApts(this.camera.position);
 
     P(0.68, 'Deniz');
-    this.waterMat = this._earthWater(createWaterMaterial(waterN, this.regionTex, q));
-    this.water = new Water(this.waterMat, []);
-    this.riverMat = this.waterMat;
+    this.waves = new WaveField(this.renderer, q);
+    this.waterMat = createSeaMaterial(q); // open sea; coasts, lakes and rivers: earth/terrain.js
+    this.water = new Water(this.waterMat, [], -SEA_DROP);
     this.root.add(this.water.group);
 
     P(0.72, 'Havalimanları');
@@ -148,7 +149,7 @@ export class EarthWorld extends World {
     const gen = { surface: (x, z) => { const a = near(x, z); if (!this.tileSet.tileAt(x, z)) return a ? a.elev : 0; return this.terrainHeight(x, z) - (a ? fieldOffset(a, x, z) : 0); } };
     this.airportBuilder = new AirportBuilder({ gen, quality: q, tex: this.tex, materials: this.bmats, lights: this.lightSet });
     this.root.add(this.airportBuilder.build(this.airports));
-    this.airportBuilder.rwUniforms.uRwTone.value.set(0.45, 0.82, 1.12, 0); // grey asphalt, light concrete
+    this.airportBuilder.rwUniforms.uRwTone.value.set(0.45, 0.82, 1.5, 0); // grey asphalt, light concrete
     this._tiltAirports(near);
     { const h = this._startHint(); this.aptGen.buildNear({ x: h[0], y: 0, z: h[1] }); }
     this.navaids = buildEarthNavaids(metas, this.geo, this.airports, (x, z) => this.terrainHeight(x, z));
@@ -204,9 +205,12 @@ export class EarthWorld extends World {
   // 3D forests: the island tree system on the tile tree fractions (+ OSM forests folded in by the baker)
   _earthTrees(q) {
     const self = this;
-    const gen = { surface: (x, z) => self.terrainHeight(x, z), finalAt: (x, z) => self.terrainHeight(x, z), riverDist: () => 1e9, lakes: [] };
+    const gen = { surface: (x, z) => self.terrainHeight(x, z), finalAt: (x, z) => self.terrainHeight(x, z), riverDist: (x, z) => { const t = self.tileSet.tileAt(x, z); return t && t.waterAt(x, z) > 0.4 ? 0 : 1e9; }, lakes: [] };
     const lc = {
-      forest: (x, z) => { const t = self.tileSet.tileAt(x, z); return t && t.waterAt(x, z) < 0.35 && !self.aptGen.inside(x, z) ? t.treeAt(x, z) : 0; },
+      forTile: (x0, z0, T) => { // (looks only at the airports that reach into this square)
+        const apt = self.aptGen.near(x0 - 10, z0 - 10, T + 20);
+        return (x, z) => { const t = self.tileSet.tileAt(x, z), f = t ? t.treeAt(x, z) : 0; return f > 0 && t.waterAt(x, z) < 0.35 && !(apt.length && self.aptGen.inside(x, z, apt)) ? f : 0; };
+      },
       urban: () => 0, enclosed: () => 0, fields: { laneDist: () => 1e9 },
     };
     const roads = { dist: (x, z) => self.osm.clearAt(x, z) };
@@ -214,6 +218,7 @@ export class EarthWorld extends World {
     setupImpostorTrees(tr, q);
     tr.farFrac = 1; if (q === 'high') tr.spacing = 7.5; // (2 triangles per tree)
     tr.unbounded = true;
+    tr.lone = 0.0005; // single trees outside the mapped woods: about nine per km2 (the steppe is bare)
     tr.treeLine = 1750;
     return tr;
   }
@@ -316,7 +321,7 @@ export class EarthWorld extends World {
     this.root.add(this.hemi);
   }
 
-  // half-float height over the region bounds (water depth / shore foam, cloud ray stop): 512 px per tile
+  // half-float height over the region bounds (cloud ray stop): 512 px per tile
   _regionHeightTex() {
     const { la0, la1, lo0, lo1 } = this.region, PX = 512;
     const W = Math.min(6, lo1 - lo0) * PX, H = Math.min(5, la1 - la0) * PX, d = new Uint16Array(W * H);
@@ -327,15 +332,6 @@ export class EarthWorld extends World {
     const h = this._startHint();
     this._regionWindow(h[0], h[1], true);
     return tex;
-  }
-
-  _earthWater(mat) {
-    mat.uniforms.uEReg = this.regUniform;
-    mat.fragmentShader = mat.fragmentShader
-      .replace('uniform sampler2D uHeightTex;', 'uniform sampler2D uHeightTex; uniform vec4 uEReg;')
-      .replace('texture(uHeightTex, (wp.xz + 40960.0) / 81920.0).r', 'texture(uHeightTex, (wp.xz - uEReg.xy) / uEReg.zw).r')
-      .replace('step(abs(wp.x), 40900.0) * step(abs(wp.z), 40900.0)', 'step(uEReg.x, wp.x) * step(wp.x, uEReg.x + uEReg.z) * step(uEReg.y, wp.z) * step(wp.z, uEReg.y + uEReg.w)');
-    return mat;
   }
 
   _earthClouds() {
@@ -359,6 +355,14 @@ export class EarthWorld extends World {
       d[k] = t.coverAt(wx, wz, 0) * 255; d[k + 1] = t.coverAt(wx, wz, 1) * 255; d[k + 2] = t.coverAt(wx, wz, 2) * 255; d[k + 3] = 128;
     }
     return d;
+  }
+
+  // Airfields far away are not drawn: from a cockpit at LTBA sixty draw calls went into runways 100-900 km away. (The ground
+  // picture shows an airfield anyway; the runway with its markings comes in at 40 km, from high up at 70.)
+  _farApts(p) {
+    this._aptG ||= this.airports.map((a) => [a, restHidden(this.airportBuilder.group.children.find((c) => c.name === a.id || c.name === a.id + '-plane'))]).filter((q) => q[1]);
+    const R = 40000 + Math.max(0, p.y) * 3;
+    for (const [a, g] of this._aptG) g.visible = Math.hypot(a.x - p.x, a.z - p.z) < R + (a._radius || 0);
   }
 
   _updateApts(p) {
@@ -436,9 +440,20 @@ export class EarthWorld extends World {
     U.uHazeFar.value = 1 / 62000; // tiles are loaded within 60 km
   }
 
+  // colour of the deep water where the camera is: Aegean and Mediterranean clear blue, Marmara and Black Sea darker and greener
+  _seaColour(cp, k) {
+    const [lat, lon] = this.geo.toLatLon(cp.x, cp.z), S = THREE.MathUtils.smoothstep;
+    const bs = S(lat, 40.75, 41.25) * S(lon, 27.6, 28.4), mr = S(lat, 40.15, 40.45) * (1 - S(lat, 41.0, 41.2)) * S(lon, 26.5, 27.1) * (1 - S(lon, 29.8, 30.2)) * (1 - bs);
+    const c = (this._sc || (this._sc = new THREE.Vector3())).set(0.0030, 0.0190, 0.0500).multiplyScalar(1 - Math.min(1, bs + mr));
+    c.x += 0.0036 * bs + 0.0045 * mr; c.y += 0.0215 * bs + 0.0225 * mr; c.z += 0.0370 * bs + 0.0350 * mr;
+    SEA.uSeaDeep.value.lerp(c, k);
+  }
+
   update(dt, camera, focus) {
     if (!this._ready) return;
     const cp = (camera || this.camera).position;
+    this._farApts(cp);
+    if ((this._aptTick || 0) % 30 === 0) this._seaColour(cp, this._sc ? 0.25 : 1);
     if ((this._aptTick = (this._aptTick || 0) + 1) % 60 === 1) this._updateApts(cp);
     if (this._aptTick % 20 === 5) { this._stream(cp); this._regionWindow(cp.x, cp.z); }
     // the haze layer sits on the ground, not on sea level: over the Anatolian plateau (~900-1100 m) the far terrain
@@ -455,6 +470,7 @@ export class EarthWorld extends World {
       const A = U.uCloudA.value, b = (this.env.cloudBase || 1500) + this._hazeBase, d = b - A.x;
       if (Math.abs(d) > 0.5) { A.x += d; A.y += d; }
     }
+    this.terrain.pxK = this.renderer.getDrawingBufferSize(this._sz2 ||= new THREE.Vector2()).y / (2 * Math.tan(((camera || this.camera).fov || 60) * Math.PI / 360));
     super.update(dt, camera, focus);
     this.osm.update(cp);
     this.lmk.update(cp); this.aptm.update(cp);

@@ -12,25 +12,49 @@ uniform highp sampler2DArray uPhArr;
 uniform float uPhOn;
 uniform vec4 uPhGrade; // gain, saturation, contrast, warmth
 uniform vec3 uPhWB;    // per-tile white balance (PhotoLayer._balance)
+vec3 phRaw = vec3(0.35); // the photo as stored, before the grade: tells water from land
+float phRel = 1.0;       // its brightness against the 50 m around it: shrubs, trees and damp hollows are darker
+float phL(vec3 c) { return dot(c, vec3(0.3, 0.55, 0.15)); }
 vec3 photoAt(vec2 tuv) {
   vec2 cc = clamp(tuv, 0.0, 0.99999) * 16.0;
   vec2 g = cc * (510.0 / 512.0);
   vec2 gx = dFdx(g), gy = dFdy(g);
-  vec3 c = texture(uPhOv, tuv).rgb;
+  vec3 c = texture(uPhOv, tuv).rgb, o = c;
   ivec2 ci = ivec2(floor(cc));
   int k = ci.y * 16 + ci.x;
   float s = float((uPhInd[k >> 4][(k >> 2) & 3] >> uint((k & 3) * 8)) & 255u);
   if (s > 0.5) { // (the 54 m overview is a blurred copy of the detail: their difference sharpens fields, streets and roofs seen from afar)
-    vec3 d = textureGrad(uPhArr, vec3((cc - vec2(ci)) * (510.0 / 512.0) + 1.0 / 512.0, s - 1.0), gx, gy).rgb;
-    c = max(d + (d - c) * 0.8 * smoothstep(0.1, 0.6, max(length(gx), length(gy)) * 512.0), 0.0);
+    vec3 q = vec3((cc - vec2(ci)) * (510.0 / 512.0) + 1.0 / 512.0, s - 1.0), d;
+    float m = max(length(gx), length(gy)) * 512.0; // photo pixels per screen pixel
+#ifdef HQ
+    // Enlarged, a 10 m pixel turns into a soft blob. Real borders (fields, roads, roofs, shores) are sharp: step away from the
+    // nearest edge along the brightness gradient, which makes every edge about three times narrower and invents nothing.
+    float sh = 1.0 - smoothstep(0.5, 0.85, m);
+    if (sh > 0.0) {
+      const float e = 0.5 / 512.0;
+      float a = phL(textureLod(uPhArr, q + vec3(-e, -e, 0.0), 0.0).rgb), b = phL(textureLod(uPhArr, q + vec3(e, -e, 0.0), 0.0).rgb);
+      float f = phL(textureLod(uPhArr, q + vec3(-e, e, 0.0), 0.0).rgb), h = phL(textureLod(uPhArr, q + vec3(e, e, 0.0), 0.0).rgb);
+      vec2 gr = vec2(b + h - a - f, f + h - a - b) * 0.5;
+      float gl = length(gr) + 1e-5;
+      vec2 n = gr / gl, st = n / 512.0;
+      float cv = phL(textureLod(uPhArr, q + vec3(st, 0.0), 0.0).rgb) + phL(textureLod(uPhArr, q - vec3(st, 0.0), 0.0).rgb) - (a + b + f + h) * 0.5;
+      q.xy -= st * clamp(cv / (gl + 0.004) * 2.1, -0.9, 0.9) * smoothstep(0.006, 0.03, gl) * sh;
+    }
+#endif
+    d = textureGrad(uPhArr, q, gx, gy).rgb;
+    c = max(d + (d - o) * 0.8 * smoothstep(0.1, 0.6, m), 0.0);
+    phRel = phL(d) / max(phL(o), 0.02);
+    c.b = mix(c.b, min(c.b, max(c.r, c.g)), smoothstep(0.5, 0.66, phL(c))); // (the sharpening turned white rock blue)
   }
+  phRaw = c;
   c = pow(c, vec3(2.2)) * uPhWB;
   // the mosaic is not corrected for the air above the ground: roofs and bare soil come out magenta. Clay and grey instead.
   float rg = max(c.r - c.g, 0.0), w = smoothstep(0.02, 0.3, rg / max(c.g, 0.01));
   c = vec3(c.r - rg * 0.62, c.g + rg * 0.05, mix(c.b, min(c.b, c.g * 0.84), w));
   // woods and scrub come out nearly black and bluish for the same reason: leaf green, a little lighter
-  float vg = smoothstep(-0.02, 0.14, (c.g - c.r) / max(c.g, 0.004)) * (1.0 - smoothstep(1.05, 1.3, c.b / max(c.g, 0.004)));
-  c = mix(c, vec3(c.r * 1.12, c.g * 1.16, min(c.b, c.g * 0.6)) * (1.0 + 0.9 * (1.0 - smoothstep(0.02, 0.1, c.g))), vg);
+  float vg = smoothstep(-0.02, 0.14, (c.g - c.r) / max(c.g, 0.004)) * (1.0 - smoothstep(1.05, 1.3, c.b / max(c.g, 0.004))) , pale = smoothstep(0.26, 0.42, c.g);
+  c = mix(c, vec3(max(c.r * 1.12, c.g * 0.62), c.g * 1.12, min(c.b, c.g * 0.42)) * (1.0 + 0.9 * (1.0 - smoothstep(0.02, 0.1, c.g))), vg * (1.0 - pale)); // (meadows came out emerald)
+  c = mix(c, c.g * vec3(0.98, 0.95, 0.78), vg * pale); // light and mint coloured: dry grass, chalk, salt
   float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
   c = mix(vec3(l), c, uPhGrade.y);
   c = pow(c / 0.12, vec3(uPhGrade.z)) * 0.12;

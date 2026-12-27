@@ -10,6 +10,7 @@ import { Landcover } from './landcover.js';
 import { Sky } from './sky.js';
 import { createTerrainMaterial, TerrainLOD } from './terrain.js';
 import { createWaterMaterial, Water } from './water.js';
+import { SEA, WaveField } from './sea.js';
 import { Clouds, preloadCloudNoise } from './clouds.js';
 import { AirportBuilder } from './airports.js';
 import { LightSet, lightUniforms } from './lights.js';
@@ -72,11 +73,10 @@ export class World {
     this.lc = new Landcover(this.gen, this.towns, this.airports, this.lakes, noiseData, 256);
     P(0.32, 'Loading textures');
     const tsize = q === 'high' ? 1024 : q === 'medium' ? 512 : 256;
-    const [terrainTex, asph, asphN, conc, concN, waterN] = await Promise.all([
+    const [terrainTex, asph, asphN, conc, concN] = await Promise.all([
       loadTerrainArrays(this.skip.has('tex256') ? 256 : tsize, q !== 'low' && !this.skip.has('normals'), (f) => P(0.32 + f * 0.2, 'Loading textures')),
       loadTexture('asphalt_diff', tsize, true), loadTexture('asphalt_nor', tsize, false),
       loadTexture('concrete_diff', tsize, true), loadTexture('concrete_nor', tsize, false),
-      loadTexture('waternormals', q === 'low' ? 256 : 512, false),
     ]);
     this.tex = { terrain: terrainTex, asph, asphN, conc, concN, noise: this.noiseTex };
     P(0.55, 'Sky');
@@ -114,9 +114,10 @@ export class World {
     this.terrain.update(cp, cp, true);
 
     P(0.68, 'Water');
-    this.waterMat = createWaterMaterial(waterN, this.lc.heightTex, q);
+    this.waves = new WaveField(this.renderer, q);
+    this.waterMat = createWaterMaterial(this.lc.heightTex, q);
     this.water = new Water(this.waterMat, this.lakes);
-    this.riverMat = createWaterMaterial(waterN, this.lc.heightTex, q, true);
+    this.riverMat = createWaterMaterial(this.lc.heightTex, q, true);
     this.water.addRivers(this.gen.rivers, this.riverMat);
     this.root.add(this.water.group);
     this.water.group.visible = !this.skip.has('water');
@@ -433,10 +434,12 @@ export class World {
     this._windOff.x -= Math.sin(wd) * ws * dt;
     this._windOff.y += Math.cos(wd) * ws * dt;
     U.uCloudB.value.x = this._windOff.x; U.uCloudB.value.y = this._windOff.y;
-    this.waterMat.uniforms.uWind.value.set(-Math.sin(wd), Math.cos(wd));
-    this.waterMat.uniforms.uWindKt.value = e.windKt || 0;
-    this.riverMat.uniforms.uWind.value.copy(this.waterMat.uniforms.uWind.value);
-    this.riverMat.uniforms.uWindKt.value = Math.min(e.windKt || 0, 8);
+    this.waves.update(this.time, -Math.sin(wd), Math.cos(wd), (e.windKt || 0) * 0.514, camera.position.y);
+    { // what glitters on the water: the sun, after dusk the moon
+      const day = this.sunDirection.y > -0.02;
+      SEA.uSeaL.value.copy(this._lightDir || this.sunDirection);
+      if (day) SEA.uSeaLc.value.copy(U.uSunColor.value); else SEA.uSeaLc.value.copy(this.sun.color).multiplyScalar(this.sun.intensity);
+    }
     U.uCamPos.value.copy(camera.position);
 
     // sun & shadows (shadow box follows the focus, snapped to texels)
@@ -452,7 +455,15 @@ export class World {
     this.sun.target.updateMatrixWorld();
     // depth offset in metres for this box (main.js shrinks it to a few metres inside a cockpit): a little more than one texel
     // spans in depth on level ground, so shadows start at the foot of what casts them
-    this.sun.shadow.bias = -Math.min(2, (ext > 30 ? 0.04 : 0.006) + texel * 0.95 * Math.sqrt(Math.max(0, 1 - L.y * L.y)) / Math.max(L.y, 0.05)) / 7990;
+    // The box is a column along the light, and every house, tree tile and hill it touches is drawn into this map in every frame. So it
+    // is only as long as needed. Below the aircraft: a cockpit needs itself and the ground it stands on, the view from outside the
+    // aircraft's shadow on the ground; the ground beyond has its shadows from the world cascades (shaderlib FAR_SHADOW). Toward the
+    // sun: near the ground buildings may shade the aircraft, higher up nothing does
+    const sc = this.sun.shadow.camera, pit = ext < 30, high = focus.y - (this.groundAt(focus.x, focus.z)?.height ?? 0) > (this._shHigh ? 180 : 220);
+    this._shHigh = high;
+    const sn = 3000 - (high ? (pit ? 70 : 110) : pit ? 500 : 900), sf = 3000 + (pit ? 70 : 900);
+    if (sc.far !== sf || sc.near !== sn) { sc.near = sn; sc.far = sf; sc.updateProjectionMatrix(); }
+    this.sun.shadow.bias = -Math.min(2, (ext > 30 ? 0.04 : 0.006) + texel * 0.95 * Math.sqrt(Math.max(0, 1 - L.y * L.y)) / Math.max(L.y, 0.05)) / (sc.far - sc.near);
     // standing still, the near box is redrawn every other frame on the cheaper presets (a third of the calls at a big apron);
     // the world boxes take the frames in between
     const on = this.sun.castShadow && this.sun.shadow.intensity > 0, F = this._nearF || (this._nearF = new THREE.Vector4(1e9, 0, 0, 0));
@@ -482,7 +493,8 @@ export class World {
     lightUniforms.uLightsOn.value = Math.max(this.sky.night, 1 - THREE.MathUtils.smoothstep(e.visibility || 30000, 3000, 8000), U.uCloudB.value.w * 0.5);
     // daylight with the lights off: only chunks holding always-on lights (PAPI, beacons, obstruction) are drawn
     const lightsAct = lightUniforms.uLightsOn.value > 0.001 || this.sky.night > 0.001;
-    for (const p of this.lightPoints) p.visible = lightsAct || p.userData.day;
+    // (by day a PAPI or an approach light is lost in the haze after some 15 km; at night an airfield is a glimmer below the horizon after 150)
+    for (const p of this.lightPoints) p.visible = (lightsAct || p.userData.day) && Math.hypot(p.position.x - camera.position.x, p.position.z - camera.position.z) < (lightsAct ? 150000 : 18000);
     this.sky.starUniforms.uPix.value = this.renderer.getPixelRatio();
 
     // FogExp2 density for foreign materials (approximate the height-integrated haze at the camera altitude)

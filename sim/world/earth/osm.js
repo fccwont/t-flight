@@ -8,10 +8,13 @@ import * as THREE from 'three';
 import { extendStandard, U, GLSL_SKY } from '../shaderlib.js';
 import { LightSet, MODE } from '../lights.js';
 import { NearFacades } from './facades.js';
+import { Moles } from './moles.js';
 import { AERIAL_PARS } from './aerial.js';
 
 export const RC = { motorway: 1, trunk: 2, primary: 3, secondary: 4, tertiary: 5, residential: 6, service: 7, track: 8, rail: 10, tram: 11, river: 12, canal: 13, taxiway: 14 };
 const pipR = (r, x, z) => { let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) { const [xi, zi] = r[i], [xj, zj] = r[j]; if ((zi > z) !== (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi) c = !c; } return c; };
+// suspension bridges whose towers the maps do not hold: main span (m), tower tops above the sea, legs leaning together (A shape)
+const SPANS = [[/yavuz sultan selim/i, { span: 1408, top: 322, lean: 16, leg: 9 }]];
 const POI = { minaret: 1, tower: 2, lighthouse: 3, mast: 4, chimney: 5, stand: 6, windturbine: 7 };
 
 // ------------------------------------------------------------------ parsing
@@ -47,6 +50,7 @@ export function parseOsm(buf) {
 const ROAD_PARS = /* glsl */ `
 uniform sampler2D uNoise;
 varying vec4 vR; varying float vHwE; varying float vA;
+vec2 rRip = vec2(0.0); // ripples on rivers
 float rmark(float x, float c, float hw, float aa) { return clamp((hw - abs(x - c)) / aa + 0.5, 0.0, 1.0); }
 `;
 const ROAD_COLOR = /* glsl */ `
@@ -84,9 +88,14 @@ const ROAD_COLOR = /* glsl */ `
     col = mix(col, vec3(0.32, 0.31, 0.3), clamp(rl, 0.0, 1.0) * pk);
     rr = 0.9;
   } else if (cls == 12 || cls == 13) {
-    col = vec3(0.012, 0.03, 0.035) * (0.85 + 0.3 * n1.b);
-    cover *= smoothstep(0.0, 0.35, (hw - abs(xs)) / max(hw, 1.0) + 0.1);
-    rr = 0.08;
+    // the banks wander (a canal's hardly do), gravel and mud lie along them; shallow water is lighter
+    float ed = 1.0 - abs(xs) / max(hw, 0.5) + ((n1.r - 0.5) * 0.5 + (n0.g - 0.5) * 0.24) * (cls == 12 ? 1.0 : 0.25), sf = aa / max(hw, 0.5);
+    float wet = smoothstep(0.12 - sf, 0.16 + sf, ed);
+    col = mix(vec3(0.165, 0.15, 0.122) * (0.7 + 0.6 * n0.r), mix(vec3(0.058, 0.07, 0.048), vec3(0.017, 0.034, 0.030), smoothstep(0.12, 0.65, ed)) * (0.8 + 0.4 * n1.b), wet);
+    cover *= smoothstep(-sf, 0.07 + sf, ed) * (1.0 - clamp((vR.z - float(cls)) * 2.5, 0.0, 1.0)); // (fraction of the class: how far the line runs through open water)
+    rr = mix(0.95, 0.13, wet);
+    vec2 fl = vec2(along - uTime * 0.9, xs);
+    rRip = (vec2(texture(uNoise, fl / vec2(11.0, 6.0)).r, texture(uNoise, fl.yx / vec2(5.0, 9.0)).g) - 0.5) * 0.16 * wet * pk;
   } else if (cls == 14) {
     col = asph * 1.2;
     float m = rmark(xs, 0.0, 0.08, aa);
@@ -130,6 +139,7 @@ function roadMaterial(noiseTex) {
   const uniforms = { uPixAng: { value: 0.001 } };
   extendStandard(m, {
     uniforms, vertexPars: ROAD_VPARS, fragPars: ROAD_PARS, color: ROAD_COLOR, rough: 'roughnessFactor = rRough;',
+    normal: 'if (rRip.x != 0.0) normal = normalize(normal + (viewMatrix * vec4(rRip.x, 0.0, rRip.y, 0.0)).xyz);',
     emissive: 'totalEmissiveRadiance += rEmis;', depthBias: 0.998, depthBiasAbs: 0.05, key: 'earth-road',
     onShader: (sh) => { sh.vertexShader = sh.vertexShader.replace('#include <begin_vertex>', ROAD_BEGIN); },
   });
@@ -446,6 +456,7 @@ export class EarthOsm {
       return m;
     })();
     this.near = new NearFacades(this, igpu);
+    this.moles = new Moles(this); // breakwaters and piers
     this.unit = unitBuilding();
     this.minaretG = minaretGeometry();
     this.domeG = new THREE.SphereGeometry(1, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2);
@@ -477,6 +488,7 @@ export class EarthOsm {
     const kill = (o) => { if (!o) return; o.traverse?.((c) => { if (c.geometry && c.geometry !== this.unit && c.geometry !== this.minaretG && c.geometry !== this.domeG) c.geometry.dispose(); }); o.parent?.remove(o); };
     for (const r of e.roads.values()) { kill(r.major); kill(r.minor); kill(r.lights); }
     for (const b of e.blds.values()) kill(b.group);
+    this.moles.drop(e);
     kill(e.static);
     this.tiles.delete(tile.name);
   }
@@ -507,53 +519,94 @@ export class EarthOsm {
     }
     const r = t.rect;
     e.cw = r.w / 16; e.ch = r.h / 16; e.bw = r.w / 64; e.bh = r.h / 64;
+    // towers of the long suspension bridges: the maps hold their legs and cross beams as "houses" 56 to 320 m high. The legs give
+    // the towers their place and height (_bridges), and none of them is built as a house (_bldCell)
+    e.pyl = new Set(); e.legs = [];
+    const long = e.bridges.map((l) => this._path(t, l)).filter((q) => q.len > 900), rec = d.bld.rec;
+    if (long.length) for (let i = 0; i < d.bld.n; i++) {
+      const o = i * 12, hb = rec[o + 9];
+      if (hb < 112) continue;
+      const rd = (k) => rec[o + k] + rec[o + k + 1] * 256, w = rd(4) / 10, dd = rd(6) / 10;
+      if (Math.min(w, dd) > 11 || Math.max(w, dd) > 60) continue;
+      const [x, z] = this._w(t, rd(0), rd(2));
+      if (!long.some((q) => q.at(x, z).d < 45)) continue;
+      e.pyl.add(i);
+      const h = hb <= 200 ? hb / 2 : 100 + (hb - 200) * 4;
+      if (h >= 100 && Math.max(w, dd) < 14) e.legs.push({ x, z, h, w: (w + dd) / 2 });
+    }
+  }
+
+  // a line of the maps in world metres: its length, the point at a share f of it, the nearest place on it to a point (s along, d off)
+  _path(t, l) {
+    const pts = [], acc = [0];
+    for (let i = 0; i < l.n; i++) pts.push(this._w(t, l.uv[i * 2], l.uv[i * 2 + 1]));
+    for (let i = 1; i < pts.length; i++) acc.push(acc[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+    const len = acc[acc.length - 1];
+    return { pts, acc, len,
+      sample(f) { const d = f * len; let i = 1; while (i < acc.length - 1 && acc[i] < d) i++; const a = acc[i - 1], b = acc[i], s = (d - a) / Math.max(1e-6, b - a); return [pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * s, pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * s]; },
+      at(x, z) {
+        let best = { d: Infinity, s: 0 };
+        for (let i = 1; i < pts.length; i++) {
+          const [ax, az] = pts[i - 1], dx = pts[i][0] - ax, dz = pts[i][1] - az, l2 = dx * dx + dz * dz || 1, f = Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / l2)), dd = Math.hypot(x - ax - dx * f, z - az - dz * f);
+          if (dd < best.d) best = { d: dd, s: acc[i - 1] + f * Math.sqrt(l2) };
+        }
+        return best;
+      } };
   }
 
   // ---------------------------------------------------------------- roads
+  // (typed arrays that grow and are used again: with ordinary lists one cell of a town took up to 90 ms, a visible jerk)
   _ribbons(e, lines, origin, opts = {}) {
-    const t = e.tile, P = [], R = [], S = [], I = [], lmk = opts.heightFor ? null : this.world.lmk;
-    const step = opts.step || 30;
+    const t = e.tile, r = t.rect, mx = r.w / 65536, mz = r.h / 65536, lmk = opts.heightFor ? null : this.world.lmk;
+    const step = opts.step || 30, W = (this._rw ||= { X: new Float64Array(4096), Z: new Float64Array(4096), P: new Float32Array(98304), R: new Float32Array(131072), S: new Float32Array(65536), I: new Uint32Array(196608) });
+    const need = (k, n) => { if (W[k].length < n) { const a = new W[k].constructor(n * 2); a.set(W[k]); W[k] = a; } };
+    let nv = 0, ni = 0;
     for (const l of lines) {
-      const H = opts.heightFor ? opts.heightFor(l) : opts.height || ((x, z) => t.heightAt(x, z));
-      const pts = [];
+      const H = opts.heightFor ? opts.heightFor(l) : opts.height || ((x, z) => t.heightAt(x, z)), uv = l.uv;
+      let n = 0;
       for (let i = 0; i < l.n; i++) {
-        const [x, z] = this._w(t, l.uv[i * 2], l.uv[i * 2 + 1]);
-        if (pts.length) {
-          const [px, pz] = pts[pts.length - 1], L = Math.hypot(x - px, z - pz);
+        const x = r.x0 + uv[i * 2] * mx, z = r.z0 + uv[i * 2 + 1] * mz;
+        if (n) {
+          const px = W.X[n - 1], pz = W.Z[n - 1], L = Math.sqrt((x - px) * (x - px) + (z - pz) * (z - pz)); // (Math.hypot is ten times slower)
           if (L < 0.5) continue;
-          const ns = Math.ceil(L / step);
-          for (let k = 1; k < ns; k++) pts.push([px + (x - px) * k / ns, pz + (z - pz) * k / ns]);
+          const ns = Math.ceil(L / step); need('X', n + ns + 1); need('Z', n + ns + 1);
+          for (let k = 1; k < ns; k++) { W.X[n] = px + (x - px) * k / ns; W.Z[n++] = pz + (z - pz) * k / ns; }
         }
-        pts.push([x, z]);
+        W.X[n] = x; W.Z[n++] = z;
       }
-      if (pts.length < 2) continue;
-      const hw = l.w / 2, base = P.length / 3;
-      let along = 0;
-      for (let i = 0; i < pts.length; i++) {
-        const [x, z] = pts[i];
-        if (i) along += Math.hypot(x - pts[i - 1][0], z - pts[i - 1][1]);
-        const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)];
-        let dx = b[0] - a[0], dz = b[1] - a[1];
-        const dl = Math.hypot(dx, dz) || 1; dx /= dl; dz /= dl;
+      if (n < 2) continue;
+      need('P', (nv + n * 2) * 3); need('R', (nv + n * 2) * 4); need('S', (nv + n * 2) * 2); need('I', ni + n * 6);
+      const { X, Z, P, R, S, I } = W, hw = l.w / 2, base = nv;
+      // the maps carry a river on as a line through lakes, reservoirs and its own wide reaches, where the ground is water already
+      const flows = l.c === RC.river || l.c === RC.canal;
+      let along = 0, wet = 0;
+      for (let i = 0; i < n; i++) {
+        const x = X[i], z = Z[i], a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1);
+        if (i) { const qx = x - X[i - 1], qz = z - Z[i - 1]; along += Math.sqrt(qx * qx + qz * qz); }
+        let dx = X[b] - X[a], dz = Z[b] - Z[a];
+        const dl = Math.sqrt(dx * dx + dz * dz) || 1; dx /= dl; dz /= dl;
         // miter: average of the adjacent segment normals, limited
-        let nx = -dz, nz = dx, k = 1;
-        if (i > 0 && i < pts.length - 1) {
-          const ux = pts[i][0] - a[0], uz = pts[i][1] - a[1], ul = Math.hypot(ux, uz) || 1;
-          const n1x = -uz / ul, n1z = ux / ul;
-          k = 1 / Math.max(0.5, n1x * nx + n1z * nz);
+        const nx = -dz, nz = dx; let k = 1;
+        if (i > 0 && i < n - 1) {
+          const ux = x - X[a], uz = z - Z[a], ul = Math.sqrt(ux * ux + uz * uz) || 1;
+          k = 1 / Math.max(0.5, -uz / ul * nx + ux / ul * nz);
         }
-        const y = H(x, z, i / (pts.length - 1), along) - origin[1];
-        for (const sd of [-1, 1]) { P.push(x - origin[0], y, z - origin[2]); R.push(sd, along, l.c, hw); S.push(nx * k, nz * k); }
-        if (i && !(lmk && lmk.noRoad((x + pts[i - 1][0]) / 2, (z + pts[i - 1][1]) / 2))) { const q = base + (i - 1) * 2; I.push(q, q + 1, q + 2, q + 1, q + 3, q + 2); } // counter-clockwise from above
+        const y = H(x, z, i / (n - 1), along) - origin[1], wet0 = wet;
+        if (flows) wet = Math.min(1, Math.max(0, (t.waterMix(x, z) - 0.45) * 4));
+        for (let sd = -1; sd < 2; sd += 2, nv++) {
+          const p = nv * 3, q = nv * 4;
+          P[p] = x - origin[0]; P[p + 1] = y; P[p + 2] = z - origin[2]; R[q] = sd; R[q + 1] = along; R[q + 2] = l.c + wet * 0.4; R[q + 3] = hw; S[nv * 2] = nx * k; S[nv * 2 + 1] = nz * k;
+        }
+        if (i && !(wet === 1 && wet0 === 1) && !(lmk && lmk.noRoad((x + X[i - 1]) / 2, (z + Z[i - 1]) / 2))) { const q = base + (i - 1) * 2; I[ni] = q; I[ni + 1] = q + 1; I[ni + 2] = q + 2; I[ni + 3] = q + 1; I[ni + 4] = q + 3; I[ni + 5] = q + 2; ni += 6; } // counter-clockwise from above
       }
     }
-    if (!I.length) return null;
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(new Float32Array(P.length).map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
-    g.setAttribute('aR', new THREE.Float32BufferAttribute(R, 4));
-    g.setAttribute('aS', new THREE.Float32BufferAttribute(S, 2));
-    g.setIndex(P.length / 3 > 65535 ? new THREE.Uint32BufferAttribute(I, 1) : new THREE.Uint16BufferAttribute(I, 1));
+    if (!ni) return null;
+    const g = new THREE.BufferGeometry(), N = new Float32Array(nv * 3); for (let i = 1; i < N.length; i += 3) N[i] = 1;
+    g.setAttribute('position', new THREE.BufferAttribute(W.P.slice(0, nv * 3), 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(N, 3));
+    g.setAttribute('aR', new THREE.BufferAttribute(W.R.slice(0, nv * 4), 4));
+    g.setAttribute('aS', new THREE.BufferAttribute(W.S.slice(0, nv * 2), 2));
+    const ix = W.I.subarray(0, ni); g.setIndex(new THREE.BufferAttribute(nv > 65535 ? ix.slice() : new Uint16Array(ix), 1));
     g.computeBoundingSphere();
     g.boundingSphere.radius += 30;
     const m = new THREE.Mesh(g, this.roadMat);
@@ -590,6 +643,11 @@ export class EarthOsm {
     return pts;
   }
 
+  // the street lamps of a cell are made when it gets dark (by day they took a third of the time of the roads and were never seen)
+  _cellLamps(e, k, kind, rc) {
+    const lines = e.cells.get(k)[kind], p = (rc.lights = lines.length && this.q !== 'low' ? this._streetLights(e, lines, rc.origin, kind === 'major' ? 42 : 55) : null);
+    if (p) { p.userData.night = true; this.group.add(p); }
+  }
   _roadCell(e, k, kind) {
     const c = e.cells.get(k);
     const ix = k % 16, iz = (k / 16) | 0, r = e.tile.rect;
@@ -597,8 +655,7 @@ export class EarthOsm {
     const origin = [cx, Math.max(0, e.tile.heightAt(cx, cz)), cz];
     const lines = c[kind];
     const mesh = lines.length ? this._ribbons(e, lines, origin, { step: kind === 'major' ? 60 : 36 }) : null;
-    const lights = lines.length && this.q !== 'low' ? this._streetLights(e, lines, origin, kind === 'major' ? 42 : 55) : null;
-    return { mesh, lights };
+    return { mesh, origin, lights: undefined }; // (lamps: _cellLamps)
   }
 
   // ---------------------------------------------------------------- bridges, aprons, landmarks (per tile, built once)
@@ -648,33 +705,40 @@ export class EarthOsm {
     };
     const pier = (x, z, y0, y1, r) => box(x - r, y1, z, x + r, y1, z, r * 1.6, y1 - y0);
     for (const l of e.bridges) {
-      const pts = [];
-      for (let i = 0; i < l.n; i++) pts.push(W(l.uv[i * 2], l.uv[i * 2 + 1]));
-      let len = 0; const acc = [0];
-      for (let i = 1; i < pts.length; i++) { len += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); acc.push(len); }
+      const path = this._path(t, l), { pts, len, sample } = path;
       if (len < 8) continue;
       const hAt = (x, z) => this.world.terrainHeight(x, z);
       const h0 = Math.max(0, hAt(...pts[0])), h1 = Math.max(0, hAt(...pts[pts.length - 1]));
       // longest run over water (terrain below 0.5 m) -> clearance of the main span
       let run = 0, best = 0, bs = 0, be = 0, rs = 0;
       const NS = Math.max(8, Math.ceil(len / 15));
-      const sample = (f) => { const d = f * len; let i = 1; while (i < acc.length - 1 && acc[i] < d) i++; const a = acc[i - 1], b = acc[i], s = (d - a) / Math.max(1e-6, b - a); return [pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * s, pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * s]; };
       for (let k = 0; k <= NS; k++) {
         const [x, z] = sample(k / NS), wet = hAt(x, z) < 0.5;
         if (wet) { if (!run) rs = k; run++; if (run > best) { best = run; bs = rs; be = k; } } else run = 0;
       }
       const wetLen = best / NS * len;
       const big = wetLen > 700;
-      const clear = big ? (wetLen > 1300 ? 66 : 62) : wetLen > 150 ? 22 : wetLen > 20 ? 9 : 6.5;
+      const clear = big ? (wetLen > 1300 ? 66 : 62) : wetLen > 150 ? (l.c <= RC.trunk ? 22 : l.c === RC.rail ? 13 : 9) : wetLen > 20 ? 9 : 6.5; // (town bridges are low)
       const f0 = bs / NS, f1 = be / NS;
+      // suspension bridge: the towers stand where the maps show them, or by the known main span, else at the shore ends of the water
+      let fa = Math.max(0.02, f0 + 0.02), fb = Math.min(0.98, f1 - 0.02), known = null, legs = [];
+      if (big) {
+        legs = e.legs.map((g) => ({ ...g, ...path.at(g.x, g.z) })).filter((g) => g.d < 45).sort((a, b) => a.s - b.s);
+        if (legs.length > 1 && legs[legs.length - 1].s - legs[0].s > 500) { fa = legs[0].s / len; fb = legs[legs.length - 1].s / len; }
+        else { legs = []; known = SPANS.find(([re]) => re.test(l.name))?.[1]; if (known) { const m = (f0 + f1) / 2, q = known.span / 2 / len; fa = Math.max(0.02, m - q); fb = Math.min(0.98, m + q); } }
+      }
       const profile = (f) => {
+        if (big) { // level between the towers, a little higher in the middle; from there down to the roads on both shores
+          const end = f < 0.5 ? h0 : h1, r = f < fa ? f / fa : f > fb ? (1 - f) / (1 - fb) : 1, s = Math.max(0, Math.min(1, r));
+          const y = end + (clear - end) * s * s * (3 - 2 * s) + (r === 1 ? 3 * Math.sin(Math.PI * (f - fa) / (fb - fa)) : 0);
+          return Math.max(y, hAt(...sample(Math.min(1, Math.max(0, f)))) + 5.5 * s);
+        }
         const lin = h0 + (h1 - h0) * f;
         const hump = Math.sin(Math.PI * Math.min(1, Math.max(0, f))) * Math.min(clear, 0.12 * len);
         const ground = hAt(...sample(Math.min(1, Math.max(0, f))));
-        let y = Math.max(lin, lin + hump * (big ? 0 : 0.35));
-        if (best) { const s = Math.min(1, Math.max(0, Math.min((f - f0 + 0.08) / 0.12, (f1 + 0.08 - f) / 0.12))); y = Math.max(y, clear * s * (big ? 1 : 1)); }
-        if (big) { const s2 = Math.min(1, Math.max(0, Math.min(f / 0.25, (1 - f) / 0.25))); y = Math.max(y, lin + (clear - lin) * s2 * 1.0); }
-        return Math.max(y, ground + (l.layer > 0 || big ? 5.5 : 1.2) * Math.sin(Math.PI * Math.min(1, Math.max(0.05, f))));
+        let y = Math.max(lin, lin + hump * 0.35);
+        if (best) { const s = Math.min(1, Math.max(0, Math.min((f - f0 + 0.08) / 0.12, (f1 + 0.08 - f) / 0.12))); y = Math.max(y, clear * s); }
+        return Math.max(y, ground + (l.layer > 0 ? 5.5 : 1.2) * Math.sin(Math.PI * Math.min(1, Math.max(0.05, f))));
       };
       const deckY = (f) => profile(f);
       decks.push({ l, deckY, len });
@@ -691,9 +755,8 @@ export class EarthOsm {
           if (y - Math.max(gr, -15) > 3) pier(x, z, Math.max(gr, -20) - 2, y - 1.4, 1.3);
         }
       } else {
-        // suspension / cable-stayed main span: towers at the shore ends of the water run
-        const fa = Math.max(0.02, f0 + 0.02), fb = Math.min(0.98, f1 - 0.02);
-        towers.push({ a: sample(fa), b: sample(fb), ya: deckY(fa), yb: deckY(fb), dir: [pts[pts.length - 1][0] - pts[0][0], pts[pts.length - 1][1] - pts[0][1]], w: l.w, span: (fb - fa) * len, l, sample, deckY, fa, fb, len });
+        const a = sample(fa), b = sample(fb);
+        towers.push({ a, b, ya: deckY(fa), yb: deckY(fb), dir: [b[0] - a[0], b[1] - a[1]], w: l.w, span: (fb - fa) * len, l, sample, deckY, fa, fb, len, known, legs });
       }
     }
     // the road surfaces on the decks
@@ -704,45 +767,80 @@ export class EarthOsm {
     // all deck surfaces of the tile in one mesh (one draw call)
     const surf = this._ribbons(e, lines, origin, { step: 15, heightFor: (l) => { const d = byLine.get(l); return (x, z, f, along) => d.deckY(Math.min(1, along / d.len)) + 0.25; } });
     if (surf) g.add(surf);
-    // towers: cluster carriageways of the same bridge (within 70 m), one portal per cluster end
-    const clusters = [];
+    // towers: the carriageways of a bridge share them
+    const clusters = [], TP = [], TN = [], TC = [], TI = [];
     for (const tw of towers) {
-      const c = clusters.find((q) => Math.hypot(q.a[0] - tw.a[0], q.a[1] - tw.a[1]) < 90 || Math.hypot(q.a[0] - tw.b[0], q.a[1] - tw.b[1]) < 90);
-      if (c) c.list.push(tw); else clusters.push({ a: tw.a, list: [tw] });
+      const [mx, mz] = tw.sample((tw.fa + tw.fb) / 2), c = clusters.find((q) => Math.hypot(q.mx - mx, q.mz - mz) < 200);
+      if (c) c.list.push(tw); else clusters.push({ mx, mz, list: [tw] });
     }
+    // a beam from a to b (any direction), half widths ha at a and hb at b along the bridge direction (fx, fz) and across it
+    const beam = (a, b, fx, fz, ha, hb, wa, wb, col) => {
+      const d = new THREE.Vector3().subVectors(b, a).normalize(), u = new THREE.Vector3(fx, 0, fz), v = new THREE.Vector3().crossVectors(d, u).normalize();
+      const ring = (p, h, w) => [[1, 1], [-1, 1], [-1, -1], [1, -1]].map(([i, j]) => p.clone().addScaledVector(u, i * h).addScaledVector(v, j * w));
+      const A = ring(a, ha, wa), B = ring(b, hb, wb), mid = a.clone().add(b).multiplyScalar(0.5);
+      for (const q of [[A[0], A[1], B[1], B[0]], [A[1], A[2], B[2], B[1]], [A[2], A[3], B[3], B[2]], [A[3], A[0], B[0], B[3]], [B[0], B[1], B[2], B[3]], [A[0], A[1], A[2], A[3]]]) {
+        const n = new THREE.Vector3().subVectors(q[1], q[0]).cross(new THREE.Vector3().subVectors(q[2], q[0])).normalize();
+        if (n.dot(q[0].clone().add(q[2]).multiplyScalar(0.5).sub(mid)) < 0) { q.reverse(); n.negate(); }
+        const k = TP.length / 3; for (const p of q) { TP.push(p.x, p.y, p.z); TN.push(n.x, n.y, n.z); TC.push(...col); } TI.push(k, k + 1, k + 2, k, k + 2, k + 3);
+      }
+    };
     const lineP = [];
     for (const c of clusters) {
-      const t0 = c.list[0];
-      const ends = [[t0.a, t0.ya], [t0.b, t0.yb]];
+      const t0 = c.list[0], K = t0.known || {}, name = t0.l.name;
       const dx = t0.dir[0], dz = t0.dir[1], L = Math.hypot(dx, dz), fx = dx / L, fz = dz / L, nx = -fz, nz = fx;
       // total width across all carriageways of the cluster
       let wmin = -t0.w / 2 - 1, wmax = t0.w / 2 + 1;
-      for (const tw of c.list.slice(1)) { const o = (tw.a[0] - t0.a[0]) * nx + (tw.a[1] - t0.a[1]) * nz; const o2 = Math.abs(o) < 200 ? o : (tw.b[0] - t0.a[0]) * nx + (tw.b[1] - t0.a[1]) * nz; wmin = Math.min(wmin, o2 - tw.w / 2 - 1); wmax = Math.max(wmax, o2 + tw.w / 2 + 1); }
-      const span = t0.span, th = Math.max(60, span * 0.1);
-      const tops = [];
-      for (const [[x, z], y] of ends) {
-        const base = Math.max(-10, this.world.terrainHeight(x, z)) - 3, top = y + th;
-        for (const o of [wmin - 2, wmax + 2]) { const px = x + nx * o, pz = z + nz * o; box(px - fx * 3, top, pz - fz * 3, px + fx * 3, top, pz + fz * 3, 6, top - base); }
-        for (const yb of [y - 6, y + th * 0.55, top - 3]) { const ax = x + nx * (wmin - 2), az = z + nz * (wmin - 2), bx = x + nx * (wmax + 2), bz = z + nz * (wmax + 2); box(ax, yb, az, bx, yb, bz, 4, 4); }
-        tops.push([x, top, z]);
+      for (const tw of c.list.slice(1)) { const [px, pz] = tw.sample((tw.fa + tw.fb) / 2), o = (px - t0.a[0]) * nx + (pz - t0.a[1]) * nz; wmin = Math.min(wmin, o - tw.w / 2 - 1); wmax = Math.max(wmax, o + tw.w / 2 + 1); }
+      const steel = [0.44, 0.455, 0.46], red = /anakkale/i.test(name), col = red ? [0.50, 0.045, 0.04] : K.lean ? [0.52, 0.51, 0.49] : steel, cross = red ? [0.62, 0.62, 0.61] : col;
+      const V = (x, y, z) => new THREE.Vector3(x, y, z);
+      c.lamps = []; c.led = /temmuz|fatih sultan/i.test(name) ? [0.5, 0.32, 1] : [0.85, 0.92, 1];
+      const tops = c.tops = [];
+      for (const [[x, z], y, f] of [[t0.a, t0.ya, t0.fa], [t0.b, t0.yb, t0.fb]]) {
+        const own = t0.legs.filter((g) => Math.abs(g.s - f * t0.len) < 60), hw = K.leg ? K.leg / 2 : own.length ? Math.max(...own.map((g) => g.w)) / 2 : 3;
+        const top = own.length ? Math.max(...own.map((g) => g.h)) : K.top || y + Math.max(60, t0.span * 0.1);
+        // feet of the two legs, left and right of the deck
+        let o = own.map((g) => (g.x - x) * nx + (g.z - z) * nz).sort((a, b) => a - b);
+        o = o.length > 1 ? [o[0], o[o.length - 1]] : [wmin - 2, wmax + 2];
+        if (K.lean) o = [o[0] - 6, o[1] + 6];
+        const legAt = (i, yy) => o[i] + (K.lean ? (i ? -1 : 1) * K.lean * Math.max(0, (yy - y) / (top - y)) : 0);
+        for (const i of [0, 1]) {
+          const base = Math.max(-10, this.world.terrainHeight(x + nx * o[i], z + nz * o[i])) - 3, p = (yy) => V(x + nx * legAt(i, yy), yy, z + nz * legAt(i, yy));
+          beam(p(base), p(y), fx, fz, hw * 1.15, hw * 1.05, hw * 1.05, hw, col); beam(p(y), p(top), fx, fz, hw * 1.05, hw * 0.85, hw, hw * 0.85, col);
+        }
+        const bars = K.lean ? [y - 7, top - 12] : top - y > 180 ? [y - 7, y + (top - y) * 0.36, y + (top - y) * 0.69, top - 4] : [y - 7, y + (top - y) * 0.52, top - 4];
+        for (const yb of bars) beam(V(x + nx * legAt(0, yb), yb, z + nz * legAt(0, yb)), V(x + nx * legAt(1, yb), yb, z + nz * legAt(1, yb)), fx, fz, hw * 0.75, hw * 0.75, 2.5, 2.5, cross);
+        tops.push({ x, z, top, o: [legAt(0, top), legAt(1, top)] });
       }
-      // main cables (parabola between the tops, lowest at deck + 3) + hangers every 24 m, back stays to the deck ends
-      for (const o of [wmin - 2, wmax + 2]) {
-        const [ax, ay, az] = tops[0], [bx, by, bz] = tops[1];
-        const n = 40, low = (t0.ya + t0.yb) / 2 + 3;
+      // main cables: a parabola between the tower tops, lowest just above the deck, with hangers; behind the towers they run
+      // down to the anchorages (long side spans hang from them too)
+      const [A, B] = tops, low = t0.deckY((t0.fa + t0.fb) / 2) + 3, n = Math.max(24, Math.round(t0.span / 24));
+      for (const i of [0, 1]) {
         let prev = null;
         for (let k = 0; k <= n; k++) {
-          const f = k / n, x = ax + (bx - ax) * f + nx * o, z = az + (bz - az) * f + nz * o;
-          const y = ay + (by - ay) * f - (Math.max(ay, by) - low) * 4 * f * (1 - f);
+          const f = k / n, oo = (A.o[i] + (B.o[i] - A.o[i]) * f), x = A.x + (B.x - A.x) * f + nx * oo, z = A.z + (B.z - A.z) * f + nz * oo;
+          const y = A.top + (B.top - A.top) * f - ((A.top + B.top) / 2 - low) * 4 * f * (1 - f);
           if (prev) lineP.push(...prev, x, y, z);
-          prev = [x, y, z];
-          if (k > 0 && k < n && (k % 1 === 0)) { const dy = t0.deckY(t0.fa + (t0.fb - t0.fa) * f); lineP.push(x, y, z, x, dy + 1, z); }
+          prev = [x, y, z]; c.lamps.push(prev);
+          if (k > 0 && k < n) lineP.push(x, y, z, x, t0.deckY(t0.fa + (t0.fb - t0.fa) * f) + 1, z);
         }
-        for (const [[x, y, z], fend] of [[tops[0], 0], [tops[1], 1]]) {
-          const [ex, ez] = t0.sample(fend);
-          lineP.push(x + nx * o, y, z + nz * o, ex + nx * o, t0.deckY(fend) + 1, ez + nz * o);
+        for (const [q, f, sg] of [[A, t0.fa, -1], [B, t0.fb, 1]]) {
+          const side = Math.min((sg < 0 ? f : 1 - f) * t0.len, t0.span * 0.38), fend = f + sg * side / t0.len, sag = side > 400 ? 0.05 * side : 0, m = side > 400 ? Math.round(side / 24) : 1;
+          const at = (s) => { const [ex, ez] = t0.sample(f + (fend - f) * s), [cx, cz] = t0.sample(f); return [q.x + (ex - cx) + nx * q.o[i], q.top + (t0.deckY(fend) + 1 - q.top) * s - sag * 4 * s * (1 - s), q.z + (ez - cz) + nz * q.o[i]]; };
+          for (let k = 1; k <= m; k++) { const p = at(k / m); lineP.push(...at((k - 1) / m), ...p); if (k < m) lineP.push(...p, p[0], t0.deckY(f + (fend - f) * k / m) + 1, p[2]); }
         }
       }
+    }
+    if (TI.length) {
+      for (let i = 0; i < TP.length; i += 3) { TP[i] -= origin[0]; TP[i + 2] -= origin[2]; }
+      const tg = new THREE.BufferGeometry();
+      tg.setAttribute('position', new THREE.Float32BufferAttribute(TP, 3));
+      tg.setAttribute('normal', new THREE.Float32BufferAttribute(TN, 3));
+      tg.setAttribute('color', new THREE.Float32BufferAttribute(TC, 3));
+      tg.setIndex(TI);
+      tg.computeBoundingSphere();
+      const m = new THREE.Mesh(tg, this.stoneMat);
+      m.position.set(origin[0], 0, origin[2]); m.castShadow = true; m.receiveShadow = true;
+      g.add(m);
     }
     if (I.length) {
       for (let i = 0; i < P.length; i += 3) { P[i] -= origin[0]; P[i + 2] -= origin[2]; }
@@ -778,7 +876,10 @@ export class EarthOsm {
         }
       }
     }
-    for (const c of clusters) for (const tw of [c.list[0]]) for (const [[x, z], y] of [[tw.a, tw.ya], [tw.b, tw.yb]]) ls.add([x, y + Math.max(60, tw.span * 0.1) + 2, z], [1, 0.1, 0.05], 1.5, 4, MODE.BLINK, Math.random(), 0);
+    for (const c of clusters) {
+      for (const q of c.tops) ls.add([q.x, q.top + 2, q.z], [1, 0.1, 0.05], 1.5, 4, MODE.BLINK, Math.random(), 0);
+      for (const q of c.lamps) ls.add(q, c.led, 0.6, 2, MODE.STEADY, 0, 0); // the lit cables at night
+    }
     if (ls.count) { const p = ls.build([origin[0], 0, origin[2]]); p.userData.night = true; g.add(p); }
   }
 
@@ -793,39 +894,51 @@ export class EarthOsm {
     group.position.set(cx, oy, cz);
     const mx = r.w / 65536, mz = r.h / 65536;
     const rec = d.rec, dv = new DataView(rec.buffer, rec.byteOffset, rec.byteLength);
-    const n = i1 - i0;
+    const n = i1 - i0 + 4; // (+ 4: towers on blocks, see below)
     const A = new Float32Array(n * 4), B = new Float32Array(n * 4), C = new Float32Array(n * 4), area = new Float32Array(n);
     let m = 0;
     const domes = [], polys = [];
-    const aptm = this.world.aptm;
-    const ag = this.world.aptGen, lmk = this.world.lmk;
+    // airports, landmarks and terminal models are asked for every building: only those that reach into this cell
+    const reach = Math.hypot(e.bw, e.bh) / 2 + 20, S = Math.max(e.bw, e.bh) + 20, ag = this.world.aptGen, apt = ag ? ag.near(cx - S / 2, cz - S / 2, S) : [];
+    const aptm = this.world.aptm?.apt && [...this.world.aptm.apt.values()].some((q) => Math.hypot(q.it.x - cx, q.it.z - cz) < q.it.R + 60 + reach) ? this.world.aptm : null;
+    const lmk = this.world.lmk && this.world.lmk.items.some((q) => Math.hypot(q.x - cx, q.z - cz) < q.R + reach) ? this.world.lmk : null;
     let ymin = Infinity, ymax = -Infinity;
     for (let i = i0; i < i1; i++) {
       const o = i * 12;
       const u = dv.getUint16(o, true), v = dv.getUint16(o + 2, true);
       let w = dv.getUint16(o + 4, true) / 10, dd = dv.getUint16(o + 6, true) / 10;
       let ang = rec[o + 8] / 256 * Math.PI;
-      const hb = rec[o + 9], h = hb <= 200 ? hb / 2 : 100 + (hb - 200) * 4;
-      const f1 = rec[o + 10], f2 = rec[o + 11];
-      const roof = f1 & 3, rc = (f1 >> 2) & 3, poly = (f1 >> 5) & 1, wall = f2 & 7, kind = (f2 >> 3) & 7;
+      const hb = rec[o + 9], f1 = rec[o + 10], f2 = rec[o + 11];
+      let h = hb <= 200 ? hb / 2 : 100 + (hb - 200) * 4;
+      const roof = f1 & 3, rc = (f1 >> 2) & 3, poly = (f1 >> 5) & 1, kind = (f2 >> 3) & 7, sd = (u * 7919 + v * 104729) % 1000;
+      let wall = f2 & 7;
+      if (h > 60 && wall < 5) wall = h > 100 && sd % 10 < 6 ? 5 : sd & 1 ? 4 : 0; // high-rises: glass or pale concrete, no ochre and terracotta plaster
+      if (e.pyl.has(i)) continue; // the towers of a suspension bridge (_bridges)
       const x = r.x0 + u * mx, z = r.z0 + v * mz;
-      if (ag && ag.inside(x, z)) continue; // detailed airport buildings (sim/world/earth/aptgen.js)
+      if (apt.length && ag.inside(x, z, apt)) continue; // detailed airport buildings (sim/world/earth/aptgen.js)
       if (lmk && lmk.cleared(x, z)) continue; // replaced by a landmark model (landmarks.js)
       if (aptm && aptm.inApt(x, z, w, dd, ang)) continue; // terminal / tower models of airports whose boundary leaves them outside
+      // a whole block with the height of its tower (the maps give the outline of the complex the highest figure): a low block with a
+      // slim tower on it. Cooling towers and tanks (industry) are that wide
+      if (kind !== 2 && m < n - 2 && ((h > 90 && w * dd > 5500) || (h > 45 && w * dd > 9000))) {
+        const s = Math.min(38, 0.8 * Math.min(w, dd)), y = Math.max(0.3, t.heightAt(x, z)), k = m++;
+        A.set([x - cx, y - oy - 0.3, z - cz, ang], k * 4); B.set([s, s, h, 0], k * 4); C.set([wall, rc, sd / 1000, kind], k * 4);
+        area[k] = s * s * (1 + h / 30); ymax = Math.max(ymax, y + h); ymin = Math.min(ymin, y);
+        h = 18;
+      }
       if (poly && e.data.polys.has(i)) { polys.push({ ring: e.data.polys.get(i), h, wall, kind, roof }); continue; }
       if (w < dd) { const tmp = w; w = dd; dd = tmp; ang += Math.PI / 2; }
       // base: lowest terrain under the footprint
-      const ca = Math.cos(ang), sa = Math.sin(ang);
-      let y = Infinity;
-      for (const [a, b] of [[0, 0], [0.5, 0.5], [-0.5, 0.5], [0.5, -0.5], [-0.5, -0.5]]) {
-        const lx = a * w, lz = b * dd;
-        y = Math.min(y, t.heightAt(x + ca * lx + sa * lz, z - sa * lx + ca * lz));
+      const ca = Math.cos(ang), sa = Math.sin(ang), ex = ca * w / 2, ez = -sa * w / 2, fx = sa * dd / 2, fz = ca * dd / 2;
+      let y = Math.min(t.heightAt(x, z), t.heightAt(x + ex + fx, z + ez + fz), t.heightAt(x - ex + fx, z - ez + fz), t.heightAt(x + ex - fx, z + ez - fz), t.heightAt(x - ex - fx, z - ez - fz));
+      if (y < -1) { // in the sea: only small buildings on a pier (ferry terminals), they stand on its deck
+        if (w * dd > 2500 || w > 90 || !t.mole?.has(Math.floor((z - r.z0) / r.h * t.LN) * t.LN + Math.floor((x - r.x0) / r.w * t.LN))) continue;
+        y = 1.5; h = Math.min(h, 7);
       }
-      if (y < -1) continue;
       y = Math.max(y, 0.3);
       A[m * 4] = x - cx; A[m * 4 + 1] = y - oy - 0.3; A[m * 4 + 2] = z - cz; A[m * 4 + 3] = ang;
       B[m * 4] = w; B[m * 4 + 1] = dd; B[m * 4 + 2] = h; B[m * 4 + 3] = roof === 3 ? 0 : roof;
-      C[m * 4] = wall; C[m * 4 + 1] = rc; C[m * 4 + 2] = ((u * 7919 + v * 104729) % 1000) / 1000; C[m * 4 + 3] = kind;
+      C[m * 4] = wall; C[m * 4 + 1] = rc; C[m * 4 + 2] = sd / 1000; C[m * 4 + 3] = kind;
       area[m] = w * dd * (1 + h / 30);
       if (y + h > ymax) ymax = y + h; if (y < ymin) ymin = y;
       if (roof === 3) domes.push([x - cx, y - oy + h, z - cz, Math.min(w, dd) * 0.42, kind === 3 ? 0.9 : 0.35]);
@@ -833,7 +946,7 @@ export class EarthOsm {
     }
     // biggest first: far cells draw a prefix (instanceCount)
     const ord = [...Array(m).keys()].sort((a, b) => area[b] - area[a]);
-    const pick = (S) => { const o = new Float32Array(m * 4); ord.forEach((j, i) => o.set(S.subarray(j * 4, j * 4 + 4), i * 4)); return o; };
+    const pick = (S) => { const o = new Float32Array(m * 4); for (let i = 0; i < m; i++) { const j = ord[i] * 4, q = i * 4; o[q] = S[j]; o[q + 1] = S[j + 1]; o[q + 2] = S[j + 2]; o[q + 3] = S[j + 3]; } return o; };
     const res = { group, mesh: null, n: m, polys, o: [cx, oy, cz] };
     if (m) {
       const g = new THREE.InstancedBufferGeometry();
@@ -977,6 +1090,7 @@ export class EarthOsm {
       const r = e.tile.rect;
       const dTile = Math.hypot(Math.max(r.x0 - cam.x, 0, cam.x - r.x0 - r.w), Math.max(r.z0 - cam.z, 0, cam.z - r.z0 - r.h));
       if (dTile > this.rMajor + 2000) { this._hideAll(e); continue; }
+      this.moles.update(e, cam, want);
       // road cells
       for (const [k, c] of e.cells) {
         const ix = k % 16, iz = (k / 16) | 0;
@@ -987,10 +1101,11 @@ export class EarthOsm {
         for (const kind of ['major', 'minor']) {
           const R = kind === 'major' ? this.rMajor : this.rMinor;
           const on = d < R && c[kind].length > 0;
-          if (on && !rc[kind]) want.push({ d: d + (kind === 'minor' ? 0 : 500), fn: () => { const o = this._roadCell(e, k, kind); rc[kind] = o; if (o.mesh) this.group.add(o.mesh); if (o.lights) { o.lights.userData.night = true; this.group.add(o.lights); } } });
+          if (on && !rc[kind]) want.push({ d: d + (kind === 'minor' ? 0 : 500), fn: () => { const o = this._roadCell(e, k, kind); rc[kind] = o; if (o.mesh) this.group.add(o.mesh); } });
           if (rc[kind]) {
             if (rc[kind].mesh) rc[kind].mesh.visible = on || d < R * 1.15;
             if (rc[kind].lights) rc[kind].lights.visible = night > 0.02 && (on || d < R * 1.15);
+            else if (rc[kind].lights === undefined && on && night > 0.005) { const o = rc[kind]; want.push({ d: d + 1000, fn: () => this._cellLamps(e, k, kind, o) }); }
             if (d > R * 1.5) { this._dispose(rc[kind].mesh); this._dispose(rc[kind].lights); rc[kind] = null; }
           }
         }
@@ -1030,6 +1145,7 @@ export class EarthOsm {
   }
 
   _hideAll(e) {
+    this.moles.drop(e);
     for (const rc of e.roads.values()) for (const kind of ['major', 'minor']) if (rc[kind]) { this._dispose(rc[kind].mesh); this._dispose(rc[kind].lights); rc[kind] = null; }
     for (const [k, b] of e.blds) { this._dispose(b.group); e.blds.delete(k); }
   }
@@ -1053,6 +1169,20 @@ export class EarthOsm {
     const ix = Math.floor((x - Math.floor(x / 256) * 256) / 4), iz = Math.floor((z - Math.floor(z / 256) * 256) / 4);
     return m[iz * 64 + ix] ? 0 : 10;
   }
+  // pieces of road of a cell sorted into squares of 256 x 256 units (330 x 430 m), made once per cell for the raster below: a cell
+  // of a town holds tens of thousands of them, and going through all for each square of 256 m was the most expensive thing in a
+  // flight at low level
+  _roadGrid(c) {
+    if (c.grid) return c.grid; const G = (c.grid = new Map());
+    for (const list of [c.major, c.minor]) for (const l of list) {
+      if (l.c === RC.river || l.c === RC.canal) continue; const q = l.uv;
+      for (let i = 0, j = 0; i + 1 < l.n; i++, j += 2) {
+        const a0 = Math.min(q[j], q[j + 2]) >> 8, a1 = Math.max(q[j], q[j + 2]) >> 8, b0 = Math.min(q[j + 1], q[j + 3]) >> 8, b1 = Math.max(q[j + 1], q[j + 3]) >> 8;
+        for (let a = a0; a <= a1; a++) for (let b = b0; b <= b1; b++) { const k = a * 256 + b; let s = G.get(k); if (!s) G.set(k, (s = [])); s.push(l, j); }
+      }
+    }
+    return G;
+  }
   _rasterClear(x0, z0) {
     const m = new Uint8Array(64 * 64);
     const t = this.world.tileSet.tileAt(x0 + 128, z0 + 128);
@@ -1064,21 +1194,27 @@ export class EarthOsm {
     };
     const ix = Math.floor((x0 + 128 - r.x0) / e.cw), iz = Math.floor((z0 + 128 - r.z0) / e.ch);
     const c = e.cells.get(Math.min(15, Math.max(0, iz)) * 16 + Math.min(15, Math.max(0, ix)));
-    if (c) for (const l of [...c.major, ...c.minor]) {
-      if (l.c === RC.river || l.c === RC.canal) continue;
-      for (let i = 0; i + 1 < l.n; i++) {
-        const [xa, za] = this._w(t, l.uv[i * 2], l.uv[i * 2 + 1]), [xb, zb] = this._w(t, l.uv[i * 2 + 2], l.uv[i * 2 + 3]);
-        if (Math.max(xa, xb) < x0 - 20 || Math.min(xa, xb) > x0 + 276 || Math.max(za, zb) < z0 - 20 || Math.min(za, zb) > z0 + 276) continue;
-        const L = Math.hypot(xb - xa, zb - za), n = Math.ceil(L / 3);
-        for (let k = 0; k <= n; k++) mark(xa + (xb - xa) * k / n, za + (zb - za) * k / n, l.w / 2 + 2);
+    const U = 65536 / r.w, V = 65536 / r.h, u0 = (x0 - 20 - r.x0) * U, u1 = (x0 + 276 - r.x0) * U, v0 = (z0 - 20 - r.z0) * V, v1 = (z0 + 276 - r.z0) * V;
+    if (c) {
+      const G = this._roadGrid(c);
+      for (let a = Math.floor(u0 / 256); a <= u1 / 256; a++) for (let b = Math.floor(v0 / 256); b <= v1 / 256; b++) {
+        const s = G.get(a * 256 + b); if (!s) continue;
+        for (let k = 0; k < s.length; k += 2) {
+          const q = s[k].uv, j = s[k + 1], ua = q[j], va = q[j + 1], ub = q[j + 2], vb = q[j + 3];
+          if ((ua < u0 && ub < u0) || (ua > u1 && ub > u1) || (va < v0 && vb < v0) || (va > v1 && vb > v1)) continue;
+          const xa = r.x0 + ua / U, za = r.z0 + va / V, xb = r.x0 + ub / U, zb = r.z0 + vb / V, n = Math.ceil(Math.hypot(xb - xa, zb - za) / 3), rad = s[k].w / 2 + 2;
+          for (let p = 0; p <= n; p++) mark(xa + (xb - xa) * p / n, za + (zb - za) * p / n, rad);
+        }
       }
     }
-    const d = e.data.bld, bk = Math.min(63, Math.max(0, Math.floor((z0 + 128 - r.z0) / e.bh))) * 64 + Math.min(63, Math.max(0, Math.floor((x0 + 128 - r.x0) / e.bw)));
-    const dv = new DataView(d.rec.buffer, d.rec.byteOffset, d.rec.byteLength);
-    for (let i = d.off[bk]; i < d.off[bk + 1]; i++) {
-      const o = i * 12, x = r.x0 + dv.getUint16(o, true) / 65536 * r.w, z = r.z0 + dv.getUint16(o + 2, true) / 65536 * r.h;
-      if (x < x0 - 40 || x > x0 + 296 || z < z0 - 40 || z > z0 + 296) continue;
-      mark(x, z, Math.max(dv.getUint16(o + 4, true), dv.getUint16(o + 6, true)) / 20 + 2);
+    const d = e.data.bld, R = (this._u16 ||= new WeakMap()); let q = R.get(d.rec); if (!q) R.set(d.rec, (q = new Uint16Array(d.rec.buffer, d.rec.byteOffset, d.rec.byteLength >> 1)));
+    const lo = (v, s) => Math.max(0, Math.floor(v / s)), hi = (v, s) => Math.min(63, Math.floor(v / s)), bu0 = u0 - 20 * U, bu1 = u1 + 20 * U, bv0 = v0 - 20 * V, bv1 = v1 + 20 * V;
+    for (let bz = lo(v0, 1024); bz <= hi(v1, 1024); bz++) for (let bx = lo(u0, 1024); bx <= hi(u1, 1024); bx++) {
+      const bk = bz * 64 + bx;
+      for (let o = d.off[bk] * 6, end = d.off[bk + 1] * 6; o < end; o += 6) {
+        const u = q[o], v = q[o + 1]; if (u < bu0 || u > bu1 || v < bv0 || v > bv1) continue;
+        mark(r.x0 + u / U, r.z0 + v / V, Math.max(q[o + 2], q[o + 3]) / 20 + 2);
+      }
     }
     return m;
   }

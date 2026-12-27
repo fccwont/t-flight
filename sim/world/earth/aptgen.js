@@ -475,8 +475,9 @@ export class AirportGen {
     }
     a._bndR = { x0, z0, W, H, C, m };
   }
-  inside(x, z) {
-    for (const a of this.list) {
+  near(x0, z0, S) { return this.list.filter(({ _bndR: b }) => b && b.x0 < x0 + S && b.z0 < z0 + S && b.x0 + b.W * b.C > x0 && b.z0 + b.H * b.C > z0); }
+  inside(x, z, list = this.list) {
+    for (const a of list) {
       const b = a._bndR;
       const c = Math.floor((x - b.x0) / b.C), r = Math.floor((z - b.z0) / b.C);
       if (c >= 0 && r >= 0 && c < b.W && r < b.H && b.m[r * b.W + c]) return a;
@@ -1846,6 +1847,8 @@ export class AirportGen {
   _lod(cp) {
     for (const b of this.built.values()) {
       if (b.gse) gseLod(b.gse, cp);
+      if (!b.cells) { b.cells = []; b.group.traverse((o) => { if (o.userData.cells) b.cells.push(...o.userData.cells); }); } // (parked cars: aptdecor.js)
+      for (const c of b.cells) { const d = Math.hypot(c.x - cp.x, c.z - cp.z, cp.y - b.a.elev); c.a.visible = d < c.near; c.b.visible = d >= c.near && d < 2600; }
       if (!b.ac) continue;
       for (const k in b.ac) {
         const A = b.ac[k], [m0, m1, m2] = A.meshes;
@@ -1891,7 +1894,7 @@ vec3 agGround(sampler2D mk, vec4 r, vec4 o, vec2 P, vec3 col, float dist, vec4 n
       float v = n2.b * 0.55 + n3.r * 0.3 + n4.g * 0.15;
       vec3 t = mix(vec3(0.052, 0.072, 0.028), vec3(0.115, 0.112, 0.055), smoothstep(0.3, 0.55, v));
       t = mix(t, vec3(0.195, 0.165, 0.105), smoothstep(0.58, 0.8, v) * 0.75);
-      col = mix(col, t * (0.8 + 0.9 * min(l, 0.3)), site); tEmis *= 1.0 - site;
+      col = mix(col, t * (0.8 + 0.9 * min(l, 0.3)), site); tEmis *= 1.0 - site; eSite = max(eSite, site);
     }
   }
   if (q.x < 0.0 || q.y < 0.0 || q.x > 1.0 || q.y > 1.0) return col;

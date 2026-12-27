@@ -422,11 +422,11 @@ export class Trees {
     const r = rng(tx * 73856093 ^ tz * 19349663);
     const dec = [], con = [];
     const x0 = tx * T, z0 = tz * T;
-    const nAirports = this.airports.filter((a) => Math.hypot(a.x - (x0 + T / 2), a.z - (z0 + T / 2)) < a._radius + 800);
+    const nAirports = this.airports.filter((a) => Math.hypot(a.x - (x0 + T / 2), a.z - (z0 + T / 2)) < a._radius + 800), forest = lc.forTile?.(x0, z0, T) || lc.forest;
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), ps = new THREE.Vector3(), ax = new THREE.Vector3(0, 1, 0);
     for (let gz = 0; gz < T; gz += sp) { if (gz > 0) yield 0; for (let gx = 0; gx < T; gx += sp) {
       const x = x0 + gx + (r() - 0.5) * sp * 0.9, z = z0 + gz + (r() - 0.5) * sp * 0.9;
-      let f = lc.forest(x, z);
+      let f = forest(x, z);
       const u = lc.urban(x, z);
       const fm = lc.enclosed(x, z);
       let hedge = 0, sc0 = 1;
@@ -439,7 +439,7 @@ export class Trees {
       }
       const rd = gen.riverDist(x, z);
       if (rd < 3) continue;
-      let p = f * 0.95 + hedge * 0.6 + u * 0.1 + 0.004 + (rd < 28 ? 0.45 * (1 - u) : 0);
+      let p = f * 0.95 + hedge * 0.6 + u * 0.1 + (this.lone ?? 0.004) + (rd < 28 ? 0.45 * (1 - u) : 0);
       if (r() > p) continue;
       if (!this.unbounded && (Math.abs(x) > HALF - 50 || Math.abs(z) > HALF - 50)) continue; // earth world: unbounded
       const h = gen.surface(x, z);
@@ -459,8 +459,9 @@ export class Trees {
       ps.set(x - x0, h - 0.3, z - z0);
       m.compose(ps, q, sc);
       const k = 0.72 + r() * 0.5, hu = r();
-      (conifer ? con : dec).push(...m.elements, k * (0.88 + 0.28 * hu), k, k * (1.08 - 0.25 * hu));
+      const out = conifer ? con : dec, E = m.elements; for (let i = 0; i < 16; i++) out.push(E[i]); out.push(k * (0.88 + 0.28 * hu), k, k * (1.08 - 0.25 * hu));
     } }
+    yield 0;
     const mk = (arr, near, far) => {
       const n = arr.length / 19;
       if (!n) return null;
@@ -468,7 +469,7 @@ export class Trees {
       const idx = [...Array(n).keys()];
       for (let i = n - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [idx[i], idx[j]] = [idx[j], idx[i]]; }
       const mat = new Float32Array(n * 16), col = new Float32Array(n * 3);
-      idx.forEach((k, i) => { mat.set(arr.slice(k * 19, k * 19 + 16), i * 16); col.set(arr.slice(k * 19 + 16, k * 19 + 19), i * 3); });
+      for (let i = 0; i < n; i++) { const s = idx[i] * 19, a = i * 16, b = i * 3; for (let j = 0; j < 16; j++) mat[a + j] = arr[s + j]; for (let j = 0; j < 3; j++) col[b + j] = arr[s + 16 + j]; }
       const im = new THREE.InstancedBufferAttribute(mat, 16), ic = new THREE.InstancedBufferAttribute(col, 3);
       const nm = new THREE.InstancedMesh(near, this.mat, n), fm = new THREE.InstancedMesh(far, this.mat, n);
       for (const mm of [nm, fm]) {
@@ -491,7 +492,8 @@ export class Trees {
       fm.count = Math.max(1, Math.floor(n * this.farFrac));
       return { near: nm, far: fm, n };
     };
-    return { dec: mk(dec, this.geo.decNear, this.geo.decFar), con: mk(con, this.geo.conNear, this.geo.conFar) };
+    const D = mk(dec, this.geo.decNear, this.geo.decFar); yield 0;
+    return { dec: D, con: mk(con, this.geo.conNear, this.geo.conFar) };
   }
 
   update(cam, focus, budgetMs = 4) {

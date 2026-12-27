@@ -121,6 +121,9 @@ vec3 glassSky(vec3 wp, vec3 rd, vec2 id) {
 float boxAA(vec2 p, vec2 lo, vec2 hi) { return band(p.x, lo.x, hi.x) * band(p.y, lo.y, hi.y); }
 `;
 
+// with a reversed depth buffer three takes points beyond the far side of a shadow box for shaded
+THREE.ShaderChunk.shadowmap_pars_fragment = THREE.ShaderChunk.shadowmap_pars_fragment.replaceAll('inFrustum && shadowCoord.z <= 1.0;', 'inFrustum && shadowCoord.z <= 1.0 && shadowCoord.z >= 0.0;');
+
 const FAR_SHADOW_PARS = /* glsl */ `
 #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 1
   uniform vec4 uShTile; uniform vec3 uShMidS; uniform vec3 uShMidO;
@@ -136,7 +139,12 @@ const FAR_SHADOW = /* glsl */ `
 #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 1
   if ( receiveShadow ) {
     vec2 nc = abs( vDirectionalShadowCoord[ 0 ].xy - 0.5 );
-    float fade = smoothstep( 0.42, 0.48, max( nc.x, nc.y ) ) * directionalLightShadows[ 0 ].shadowIntensity; // (0 at night)
+    #ifdef USE_REVERSED_DEPTH_BUFFER
+      float below = step( vDirectionalShadowCoord[ 0 ].z, 0.0 );
+    #else
+      float below = step( 1.0, vDirectionalShadowCoord[ 0 ].z );
+    #endif
+    float fade = max( smoothstep( 0.42, 0.48, max( nc.x, nc.y ) ), below ) * directionalLightShadows[ 0 ].shadowIntensity; // (0 at night); beside or below the near box
     if ( fade > 0.0 ) {
       vec3 fcd = vDirectionalShadowCoord[ 1 ].xyz, mc = fcd * uShMidS + uShMidO;
       vec2 ma = abs( mc.xy - 0.5 ), fa = abs( fcd.xy - 0.5 );

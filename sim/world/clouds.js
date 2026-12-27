@@ -226,7 +226,8 @@ export class Clouds {
           float maxD = 70000.0;
           if (tt.y <= 0.0 || tt.x > maxD) return;
           float t0 = max(tt.x, 0.0), t1 = min(min(tt.y, t0 + 40000.0), maxD);
-          int N = uSteps * 2;
+          // steps a ray may take. Only those that run along the layer towards the horizon need many (with fewer they ended on the way and the clouds there were missing)
+          int N = ov > 0.5 ? uSteps * 2 : uSteps * 9 / 2;
           vec2 w0 = ro.xz + rd.xz * t0 + uCloudB.xy, w1 = ro.xz + rd.xz * t1 + uCloudB.xy, wm = 0.5 * (w0 + w1);
           float lo0 = cloudWide(w0), lo1 = cloudWide(wm), lo2 = cloudWide(w1); // (changes over tens of kilometres: read three times along the ray)
           float jit = fract(textureLod(uBlue, gl_FragCoord.xy / 64.0, 0.0).r + uFrame * 0.61803399);
@@ -237,9 +238,10 @@ export class Clouds {
           float phase = mix(HG(cosT, 0.72), HG(cosT, -0.2), 0.4) * 4.0 * 3.14159;
           float sigma = 0.055 * (1.0 + uCloudB.z * 1.2 + 0.25 * smoothstep(0.5, 0.95, uCloudA.z));
           float even = (t1 - t0) / float(uSteps); // stride that crosses the whole layer
-          float t = t0 + jit * min(even, 400.0);
+          float brief = max((t1 - t0) * 0.25, 10.0); // no step passes over more than a quarter of the way through the layer (just above its base that way is short)
+          float t = t0 + jit * (tt.x > 0.0 ? min(even, 400.0) : min(ov > 0.5 ? 100.0 : 40.0, brief)); // (from within the layer every ray has to see what is close)
           vec3 sunC = mix(vec3(dot(uSunL, vec3(0.2126, 0.7152, 0.0722))) * vec3(0.98, 1.0, 1.03), uSunL, 0.75 * (1.0 - ov));
-          for (int i = 0; i < 160; i++) {
+          for (int i = 0; i < 220; i++) {
             if (i >= N || t > t1 || Tr < 0.02) break;
             vec3 p = ro + rd * t;
             float alt = length(p - C) - RE;
@@ -249,11 +251,11 @@ export class Clouds {
             float hf = (alt - base) / H, kl = (t - t0) / max(t1 - t0, 1.0) * 2.0, wide = kl < 1.0 ? mix(lo0, lo1, kl) : mix(lo1, lo2, kl - 1.0), pot = cloudNear(p.xz + uCloudB.xy) + wide, left = (t1 - t) / float(N - i), foot = t * uPx;
             vec3 q = vec3(p.x + uCloudB.x, alt, p.z + uCloudB.y);
             float fine = max(foot * 1.3, mix(16.0, 9.0, 1.0 - smoothstep(300.0, 1500.0, t))), d = 0.0, e = 0.0, lod = log2(max(foot * 1.2, 8.0) / 8.0), near = t < 2600.0 ? 1.0 - smoothstep(900.0, 2600.0, t) : -0.45 * smoothstep(2600.0, 8000.0, t);
-            if (ov > 0.5) { d = deck(q, hf, pot); fine = max(fine, 60.0); if (d <= 0.001) { t += max(max(fine, 140.0), left); continue; } }
+            if (ov > 0.5) { d = deck(q, hf, pot); fine = min(max(fine, 60.0), brief); if (d <= 0.001) { t += min(max(max(fine, 140.0), min(left, 100.0 + t * 0.12)), brief); continue; } }
             else {
               e = field(q, hf, pot);
               if (e < -0.07) { // clear air: as far as the field allows, faster only well away from any cloud
-                t += clamp((-e - 0.045) * 1100.0, max(fine, min(left * 0.7, 40.0 + t * 0.07) * smoothstep(0.08, 0.28, -e)), 1500.0); continue;
+                t += clamp((-e - 0.045) * mix(1100.0, 2100.0, smoothstep(5000.0, 18000.0, t)), max(fine, min(left * 0.7, 40.0 + t * 0.07) * smoothstep(0.08, 0.28, -e)), 1500.0); continue;
               }
               d = dens(e + bump(q, hf, lod, near), hf);
             }
@@ -290,14 +292,14 @@ export class Clouds {
               acc += Tr * (Ls + La) * (1.0 - 0.25 * uCloudB.z) * (1.0 - a);
               tw += t * Tr * (1.0 - a); wsum += Tr * (1.0 - a);
               Tr *= a; t += ds;
-            } else t += max(fine, min(left, 40.0));
+            } else t += max(fine, min(left, mix(16.0, 40.0, smoothstep(300.0, 1800.0, t)) + max(t - 3000.0, 0.0) * 0.006));
           }
           float alpha = 1.0 - Tr;
           if (alpha < 0.002) return;
           float tAvg = wsum > 0.0 ? tw / wsum : t0;
           vec3 hd;
           float T = hazeT(ro + rd * tAvg, hd);
-          float k = 1.0 - smoothstep(mix(44000.0, 15000.0, ov), mix(68000.0, 34000.0, ov), tAvg); // (the layer thins out into the horizon haze instead of ending in a line)
+          float k = (1.0 - smoothstep(mix(44000.0, 15000.0, ov), mix(68000.0, 34000.0, ov), tAvg)) * (1.0 - smoothstep(27000.0, 38500.0, tAvg - t0)); // (the layer thins out into the horizon haze instead of ending in a line)
           acc *= k / 1.0; alpha *= k;
           acc = acc * T + hazeColor(rd) * alpha * (1.0 - T);
           oCol = vec4(acc, alpha); oDist = vec4(alpha * tAvg * 0.001, 0.0, 0.0, 1.0);
@@ -341,17 +343,29 @@ export class Clouds {
           }
           vec2 suv = vUv - uJit.xy * uJit.zw;
           if (best < 0.002 && uKeep <= 0.0) { oCol = vec4(0.0); oDist = vec4(0.0); return; }
-          float cT = texelFetch(uCurT, clamp(ip, ivec2(0), hi), 0).r, far = best > 0.002 ? texelFetch(uCurT, bj, 0).r / best : 20.0;
+          float far = best > 0.002 ? texelFetch(uCurT, bj, 0).r / best : 20.0, dc = c.a > 0.01 ? texelFetch(uCurT, clamp(ip, ivec2(0), hi), 0).r / c.a : far; // distance of the cloud (km)
           m /= 9.0; m2 = sqrt(max(m2 / 9.0 - m * m, 0.0));
+          // inside a cloud and right beside it (far: km) neighbours differ by chance only, and the frames before are of little use: too much moves.
+          // A soft round mean of the samples around takes the grain out (a plain mean of 3 x 3 left square spots)
+          float close = 1.0 - smoothstep(0.1, 0.45, far);
+          if (close > 0.0) {
+            vec4 sm = vec4(0.0); float sw = 0.0;
+            for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {
+              vec2 dk = vec2(x, y) - off; float w = max(1.0 - dot(dk, dk) / 6.25, 0.0); if (w <= 0.0) continue;
+              w *= w; vec4 s = texelFetch(uCur, clamp(ip + ivec2(x, y), ivec2(0), hi), 0); if (dot(s, vec4(1.0)) < 1e5) { sm += s * w; sw += w; }
+            }
+            sm /= max(sw, 1e-4); c = mix(c, sm, close); m = mix(m, sm, close); m2 *= 1.0 - 0.5 * close;
+          }
           vec4 vd = uInvProj * vec4(vUv * 2.0 - 1.0, 1.0, 1.0); vd /= vd.w;
           vec3 rel = normalize((uInvView * vec4(vd.xyz, 0.0)).xyz) * far * 1000.0 + uMove;
           vec4 q = uPrev * vec4(rel, 1.0); vec2 h = q.xy / q.w * 0.5 + 0.5;
           float keep = q.w > 0.0 && all(greaterThan(h, vec2(0.0))) && all(lessThan(h, vec2(1.0))) ? uKeep : 0.0;
           if (keep <= 0.0) { oCol = texture(uCur, suv); oDist = vec4(texture(uCurT, suv).r, 0.0, 0.0, 1.0); return; }
           vec4 o = clamp(sharp(h), m - m2 * 1.5 - 0.004, m + m2 * 1.5 + 0.004);
+          float ha = texture(uHist, h).a, dh = ha > 0.01 ? texture(uHistT, h).r / ha : dc; // (by itself: the opacity is corrected, and dividing by it later put small clouds behind the ground)
           vec2 e = off * uRes / uCurRes; // a sample counts most where it was taken
           float a = max((1.0 - keep) * (0.25 + 1.6 * exp(-1.4 * dot(e, e))), 0.02);
-          oCol = mix(o, c, min(a, 1.0)); oDist = vec4(mix(texture(uHistT, h).r, cT, min(a, 1.0)), 0.0, 0.0, 1.0);
+          a = min(a, 1.0); oCol = mix(o, c, a); oDist = vec4(mix(o.a * dh, c.a * dc, a), 0.0, 0.0, 1.0);
         }`,
     });
     this.rScene = quad(this.resolve);
