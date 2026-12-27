@@ -306,7 +306,7 @@ export class A380Aircraft {
     for (const k of ['logoL', 'logoR']) this._spr(this.spr[k], (this.cockpit && this.logoOn != null ? this.logoOn : nav) && this._night && out ? 1 : 0, 0.6);
     const sp = t % 1.2;
     const strobe = strobeOn && (sp < 0.05 || (sp > 0.11 && sp < 0.16)) ? 1 : 0;
-    for (const k of ['strobeL', 'strobeR', 'strobeT']) this._spr(this.spr[k], strobe, 2.5);
+    for (const k of ['strobeL', 'strobeR', 'strobeT']) this._spr(this.spr[k], strobe, this._night ? 2.5 : 0.9);
     const bp = t % 1;
     this._spr(this.spr.beaconT, beaconOn ? Math.max(0, Math.sin(bp * Math.PI * 2)) ** 6 : 0, 2.2);
     this._spr(this.spr.beaconB, beaconOn ? Math.max(0, Math.sin((bp + 0.5) * Math.PI * 2)) ** 6 : 0, 2.2);

@@ -13,6 +13,6 @@ def title(im, x, y, size, center=False):
     shade = layer.filter(ImageFilter.GaussianBlur(size * 0.12)).point(lambda v: int(v * 0.35))
     im.paste((10, 25, 40), mask=shade); im.paste((255, 255, 255), mask=layer)
 src = Image.open('assets/ui/cover.jpg').convert('RGB')
-w = src.copy(); title(w, 1019, 235, 104, True); w.save('_release/discord/cover_16x9.png')
-q = src.crop((420, 0, 1500, 1080)).resize((1024, 1024), Image.LANCZOS); title(q, 512, 215, 92, True); q.save('_release/discord/cover.png')
+w = src.copy(); title(w, 960, 892, 104, True); w.save('_release/discord/cover_16x9.png') # title over the dark water, the sky has clouds
+q = src.crop((470, 0, 1550, 1080)).resize((1024, 1024), Image.LANCZOS); title(q, 512, 872, 92, True); q.save('_release/discord/cover.png')
 s = Image.new('RGB', (1800, 700)); s.paste(w.resize((1067, 600)), (10, 50)); s.paste(q.resize((600, 600)), (1090, 50)); s.save('_shots/cv_t.jpg', quality=90)

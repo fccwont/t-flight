@@ -88,7 +88,7 @@ const FRAG_COAT = /* glsl */ `
 `;
 
 // baked AO: all indirect light (sky / env / hemisphere), most of the direct (the shadow map is too coarse for bays)
-const FRAG_AO = /* glsl */ `
+export const FRAG_AO = /* glsl */ `
   {
     float pAo = vPaintAo;
     reflectedLight.indirectDiffuse *= pAo;
@@ -166,8 +166,12 @@ function collect(root, skip) {
     const g = o.geometry, pos = g.attributes.position, nor = g.attributes.normal, n = pos.count;
     if (n < 3) return;
     const P = new Float32Array(n * 3), Nn = new Float32Array(n * 3);
-    let bm = null;
-    if (o.isSkinnedMesh && o.skeleton && g.attributes.skinIndex) {
+    let bm = null, hid = null;
+    if (o.isSkinnedMesh && o.skeleton && !o.skeleton.bones.length && o.skeleton.boneMatrices && g.attributes.skinIndex) {
+      // FGRig (sim/f22/fgrig.js): the parts' matrices are its own; a part that is not shown has scale 0: stays without shade
+      const B = o.skeleton.boneMatrices, nb = B.length / 16, W = new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld); bm = []; hid = new Uint8Array(n);
+      for (let b = 0; b < nb; b++) bm.push(new THREE.Matrix4().multiplyMatrices(W, new THREE.Matrix4().fromArray(B, b * 16)));
+    } else if (o.isSkinnedMesh && o.skeleton && g.attributes.skinIndex) {
       o.skeleton.update();
       const bones = o.skeleton.bones, bi = o.skeleton.boneInverses;
       bm = bones.map((b, i) => new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld).multiply(o.bindMatrixInverse).multiply(b.matrixWorld).multiply(bi[i]).multiply(o.bindMatrix));
@@ -180,13 +184,14 @@ function collect(root, skip) {
         let b = sI.getX(i), w = sW.getX(i);
         for (let c = 1; c < 4; c++) { const wc = sW.getComponent(i, c); if (wc > w) { w = wc; b = sI.getComponent(i, c); } }
         if (b !== lastB) { M.copy(bm[b] || bm[0]); N3.getNormalMatrix(M); lastB = b; }
+        if (hid && Math.abs(M.elements[0]) + Math.abs(M.elements[1]) + Math.abs(M.elements[2]) < 1e-6) hid[i] = 1;
       } else if (i === 0) N3.getNormalMatrix(M);
       p.fromBufferAttribute(pos, i).applyMatrix4(M);
       P[i * 3] = p.x; P[i * 3 + 1] = p.y; P[i * 3 + 2] = p.z;
       if (nor) { nv.fromBufferAttribute(nor, i).applyMatrix3(N3).normalize(); Nn[i * 3] = nv.x; Nn[i * 3 + 1] = nv.y; Nn[i * 3 + 2] = nv.z; }
     }
     const opaque = ![].concat(o.material).some((m) => m?.transparent && !m.alphaTest);
-    parts.push({ mesh: o, P, N: Nn, n, index: g.index, groups: g.groups, opaque, hasN: !!nor });
+    parts.push({ mesh: o, P, N: Nn, n, hid, index: g.index, groups: g.groups, opaque, hasN: !!nor });
   });
   return parts;
 }
@@ -324,7 +329,7 @@ export function bakeVertexAO(renderer, root, { skip = () => false, strength = 1 
     for (let i = 0; i < q.n; i++) {
       const v = px[(q.off + i) * 4] / 255;
       const ao = Math.min(1, v * 1.18);
-      a[i] = strength * (1 - ao * ao * (3 - 2 * ao)); // stored as occlusion: a missing attribute (0) = open
+      a[i] = q.hid?.[i] ? 0 : strength * (1 - ao * ao * (3 - 2 * ao)); // stored as occlusion: a missing attribute (0) = open
     }
     q.mesh.geometry.setAttribute('aoOcc', new THREE.BufferAttribute(a, 1));
   }
@@ -385,29 +390,33 @@ export function applyPaintLook(root, { renderer, kind = '', skip = () => false, 
     } else env.push([m, 0.7]);
     hookShader(m, mode);
   }
-  // bind scene.environment per material (honours envMapIntensity); checked once per frame by one exterior mesh
-  const anchor = meshes.find((o) => o.visible) || meshes[0];
-  if (anchor) {
-    let tex = null, kk = -1;
-    const prev = anchor.onBeforeRender;
-    anchor.onBeforeRender = function (r, scene, ...rest) {
-      prev?.call(this, r, scene, ...rest);
-      const e = scene.environment, k = scene.environmentIntensity ?? 1;
-      if (e === tex && k === kk) return;
-      const first = !tex;
-      tex = e; kk = k;
-      for (const [m, base] of env) {
-        m.envMap = e; m.envMapIntensity = base * k;
-        if (first) m.needsUpdate = true;
-      }
-    };
-    // bind right away too (warm-up compiles with the env)
-    if (renderer && root.parent) {
-      let sc = root; while (sc.parent) sc = sc.parent;
-      if (sc.isScene && sc.environment) anchor.onBeforeRender(renderer, sc);
-    }
-  }
+  bindSky(env, meshes, root, renderer);
   const ms = performance.now() - t0;
   console.log(`paintLook ${kind}: ${n} materials, ${meshes.length} meshes, AO bake ${bakeMs.toFixed(0)} ms, total ${ms.toFixed(0)} ms`);
   return { materials: n, meshes: meshes.length, bakeMs };
+}
+
+// scene.environment for every material of env ([material, strength], honours envMapIntensity). Whichever of the meshes is drawn first in
+// a frame looks after it: a single one can be hidden or out of sight, and then the paint kept a sky that no longer exists and went black
+export function bindSky(env, meshes, root, renderer) {
+  let tex = null, kk = -1;
+  const bind = (scene) => {
+    const e = scene.environment, k = scene.environmentIntensity ?? 1;
+    if (e === tex && k === kk) return;
+    const first = !tex;
+    tex = e; kk = k;
+    for (const [m, base] of env) {
+      m.envMap = e; m.envMapIntensity = base * k;
+      if (first) m.needsUpdate = true;
+    }
+  };
+  for (const o of meshes) {
+    const prev = o.onBeforeRender;
+    o.onBeforeRender = function (r, scene, ...rest) { prev?.call(this, r, scene, ...rest); bind(scene); };
+  }
+  // bind right away too (warm-up compiles with the env)
+  if (renderer && root.parent) {
+    let sc = root; while (sc.parent) sc = sc.parent;
+    if (sc.isScene && sc.environment) bind(sc);
+  }
 }

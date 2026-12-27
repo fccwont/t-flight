@@ -11,11 +11,7 @@
 // the glareshield lip (body z -29.45), its arched top under the coaming (y 2.01) -> FG origin at body (0, 1.74, -29.45).
 // FG animations are evaluated by SR71FGPit (shared FG loader) from the property getter below; every FG pick is mapped
 // onto the cockpit's existing systems (stop-cocks, starts, generators, gear, AP / ABSU, lights, brakes, trims).
-// Rebuild (sources in _dbg/fgan225: codeload tarball, Models/ only; SGI textures -> png first):
-//   node tools/gltf/sgi2png.mjs _dbg/fgan225/Models/Interior
-//   node tools/gltf/ac2glb.mjs --src _dbg/fgan225 --entry Models/Interior/Panel/panel.xml --acdir AN-225-Mrija
-//     --out assets/models/an225_pit.glb --drop '\|(Engineer|overhead|seat|seatblock|sides)$|^throttlebox\|'
-//     --noatlas '^panel\.png$' --keepbox -1.3,-1.2,-0.6,1.3,0.45,0.9 --license "GPL-2.0-or-later, HerbyW ..."
+// Rebuild: node tools/gltf/pack_an225deck.mjs
 // Tests: _shots/an225pit/clicktest.js, coldstart.js, fgpicktest.js (FG picks -> systems, FG needles live).
 import * as THREE from 'three';
 import { SR71FGPit } from '../../f22/sr71fgpit.js';

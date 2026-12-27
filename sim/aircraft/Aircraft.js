@@ -312,8 +312,8 @@ export class Aircraft {
     // strobes: double flash every 1.25 s
     const sp = t % 1.25;
     const strobe = strobeOn && (sp < 0.05 || (sp > 0.13 && sp < 0.18)) ? 1 : 0;
-    this._spr(this.spr.strobeL, goneL ? 0 : strobe, 2.5);
-    this._spr(this.spr.strobeR, goneR ? 0 : strobe, 2.5);
+    this._spr(this.spr.strobeL, goneL ? 0 : strobe, night ? 2.5 : 0.4);
+    this._spr(this.spr.strobeR, goneR ? 0 : strobe, night ? 2.5 : 0.4);
     // beacon: rotating-ish pulse ~1 Hz
     const bp = (t * 1.1) % 1;
     const beacon = beaconOn && !goneV ? Math.max(0, Math.sin(bp * Math.PI * 2)) ** 6 : 0;

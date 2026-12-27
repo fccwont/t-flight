@@ -98,7 +98,7 @@ export class FGSingleAircraft extends A320Aircraft {
     for (const n in this.spr) {
       const s = this.spr[n];
       if (/^nav|^tail/.test(n)) this._spr(s, on && lt.nav ? 1 : 0, k);
-      else if (/^strobe/.test(n)) this._spr(s, on && lt.strobe ? flash : 0, this._night ? 2.5 : 0.8);
+      else if (/^strobe/.test(n)) this._spr(s, on && lt.strobe ? flash : 0, this._night ? 2.5 : 0.4);
       else if (/^beacon/.test(n)) this._spr(s, on && lt.beacon ? Math.max(0, Math.sin(t * 5.6)) ** 6 : 0, 2.2);
       else this._spr(s, on && out && (lt.landing || lt.taxi) ? 1 : 0, lt.landing ? 1.3 : 0.9);
     }

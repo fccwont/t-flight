@@ -69,7 +69,7 @@ async function model(dir, room, ac, skin, renderer) {
   });
   if (ac === 'an225') (await import('../aircraft/an225/An225Aircraft.js')).paintShowroom(o, renderer);
   if (liveryList(ac).length) await applyLivery(o, ac, skin, renderer).catch(() => applyLivery(o, ac, 'default', renderer));
-  if (room === 'mil') paintSkin(o, ac, skin);
+  if (room === 'mil') paintSkin(o, ac, skin, dir !== 'show');
   return o;
 }
 function dotTex() {

@@ -126,7 +126,7 @@ export class B350Aircraft extends A320Aircraft {
     this._night = this.world?.isNight ? 1 : 0;
     const k = this._night ? 1 : 0.35, sp = t % 1.2, flash = sp < 0.05 || (sp > 0.12 && sp < 0.17) ? 1 : 0, rot = Math.max(0, Math.sin(t * 5.4)) ** 6;
     for (const n of ['navL', 'navR', 'tail']) this._spr(S[n], on && lt.nav ? 1 : 0, k);
-    for (const n of ['strobeL', 'strobeR']) this._spr(S[n], on && lt.strobe ? flash : 0, this._night ? 2.5 : 1);
+    for (const n of ['strobeL', 'strobeR']) this._spr(S[n], on && lt.strobe ? flash : 0, this._night ? 2.5 : 0.45);
     this._spr(S.beacon, on && lt.beacon ? rot : 0, 2.2); this._spr(S.beaconB, on && lt.beacon ? rot : 0, 2);
     // landing and taxi lights sit on the nose leg: dark with the gear up
     this._spr(S.landL, on && lt.landingL && gear && out ? 1 : 0, 1.3); this._spr(S.landR, on && lt.landingR && gear && out ? 1 : 0, 1.3);

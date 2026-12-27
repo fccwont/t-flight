@@ -15,11 +15,25 @@ const KIND = {
   lcd: [0.35, 0.0, 0, 0, 0.5],
   fabric: [0.95, 0.0, 0.05, 0.25, 0.35],
 };
+// the colour patches of the knob and button caps in the two atlases [u0, v0, u1, v1]: near-white in the FG art (made for its khaki
+// panels), a mid grey on ours, otherwise the caps are the brightest thing on the whole panel
+const CAPS = { atlas0: [3086 / 4096, -1, 3137 / 4096, 50 / 2048], atlas1a: [457 / 4096, 457 / 1024, 529 / 4096, 529 / 1024] };
 const kindOf = (name) =>
   /digits|chronometer/.test(name) ? 'lcd'
     : /seat/.test(name) ? 'fabric'
     : /glareshield|stby-|pedals|screen/.test(name) ? 'dark'
     : 'panel';
+
+const CARD = [
+  ['PREFLIGHT', ['Oxygen', 'Tested, 100%'], ['Flight instruments', 'Heading, Altimeter ____'], ['Parking brake', 'Set'], ['Fuel control switches', 'CUTOFF']],
+  ['BEFORE START', ['Flight deck door', 'Closed and locked'], ['Passenger signs', 'ON'], ['MCP', 'V2 ____  HDG ____  ALT ____'], ['Takeoff speeds', 'V1 ____  VR ____  V2 ____'], ['Trim', '____ Units, 0, 0'], ['Beacon', 'ON']],
+  ['BEFORE TAXI', ['Anti-ice', '____'], ['Recall', 'Checked'], ['Autobrake', 'RTO'], ['Flight controls', 'Checked'], ['Ground equipment', 'Clear']],
+  ['BEFORE TAKEOFF', ['Flaps', '____']],
+  ['AFTER TAKEOFF', ['Landing gear', 'UP'], ['Flaps', 'UP']],
+  ['DESCENT', ['Recall', 'Checked'], ['Autobrake', '____'], ['Landing data', 'VREF ____  Minimums ____'], ['Approach briefing', 'Completed']],
+  ['APPROACH', ['Altimeters', '____']],
+  ['LANDING', ['Speedbrake', 'ARMED'], ['Landing gear', 'DOWN'], ['Flaps', '____']],
+];
 
 export class B744Look {
   constructor({ world } = {}) {
@@ -63,7 +77,7 @@ export class B744Look {
         else m.userData.noWorld = true;
         // the FG 744 panel art (light grey) pulled a touch darker / neutral: the Boeing grey of the real deck; white
         // legends (panel art, MCP lettering) get the night backlighting
-        if (kind === 'panel') { this._grey(m, /overhead/.test(name) ? 1.6 : /cockpit/.test(name) ? 0.98 : 1.0); if (!/atlas/.test(name)) this._integral(m); } // (atlas: knob caps / fittings, no legends)
+        if (kind === 'panel') { this._grey(m, /overhead/.test(name) ? 1.6 : /cockpit/.test(name) ? 0.98 : 1.0, CAPS[name]); if (!/atlas/.test(name)) this._integral(m); } // (atlas: knob caps / fittings, no legends)
         else if (/lettering/.test(name)) this._integral(m);
         this.world?.setupMaterial?.(m);
       }
@@ -113,6 +127,32 @@ export class B744Look {
     apply(glass, glassM);
   }
 
+  // the card on each yoke (blank in the FG model): the normal checklist, as on the real 747-400
+  yokeCards(nodes) {
+    const c = document.createElement('canvas'); c.width = 576; c.height = 891; const g = c.getContext('2d');
+    g.fillStyle = '#ebe8de'; g.fillRect(0, 0, 576, 891); g.fillStyle = '#3a3c40'; g.fillRect(138, 0, 300, 64); // (the clip on top of the card)
+    g.fillStyle = '#17181a'; g.fillRect(14, 76, 548, 40);
+    g.fillStyle = '#f4f2ea'; g.font = '700 25px Arial, sans-serif'; g.textAlign = 'center'; g.fillText('747-400  NORMAL CHECKLIST', 288, 105);
+    let y = 142; const F = 'px "Arial Narrow", Arial, sans-serif';
+    for (const [title, ...items] of CARD) {
+      g.fillStyle = '#17181a'; g.textAlign = 'center'; g.font = `700 18${F}`; g.fillText(title, 288, y); y += 20; g.font = `17${F}`;
+      for (const [a, b] of items) {
+        g.textAlign = 'left'; g.fillText(a, 28, y); g.textAlign = 'right'; g.fillText(b, 548, y);
+        const x0 = 34 + g.measureText(a).width, x1 = 542 - g.measureText(b).width; for (let x = x0; x < x1; x += 7) g.fillRect(x, y - 2, 1.6, 1.6);
+        y += 18.5;
+      }
+      y += 10;
+    }
+    const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 8;
+    const m = new THREE.MeshStandardMaterial({ name: 'b744:card', map, color: 0x9e9e9e, roughness: 0.9, metalness: 0 }); m.userData.role = 'card'; this.world?.setupMaterial?.(m);
+    for (const n of nodes) n.traverse((o) => {
+      if (!o.isMesh) return;
+      const q = (o.geometry = o.geometry.clone()), P = q.attributes.position; q.computeBoundingBox(); const { min, max } = q.boundingBox, uv = new Float32Array(P.count * 2);
+      for (let i = 0; i < P.count; i++) { uv[i * 2] = (P.getX(i) - min.x) / (max.x - min.x); uv[i * 2 + 1] = (P.getY(i) - min.y) / (max.y - min.y); }
+      q.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); if (q.attributes.color) q.deleteAttribute('color'); o.material = m;
+    });
+  }
+
   // crew seats: the FG seat art reads as fur; dark charcoal fabric / leather like the real (and MSFS) deck
   seats(nodes) {
     const m = new THREE.MeshStandardMaterial({ name: 'b744:seat', color: new THREE.Color('#2c2d30'), roughness: 0.78, metalness: 0 });
@@ -124,7 +164,7 @@ export class B744Look {
   // integral panel lighting: the bright (white legend) texels of the panel art glow warm at night
   // FG 747-400 panel art is brown / khaki (classic 747 colours): the brown-ish texels go to a neutral Boeing grey
   // (luminance x gain, a hint cool); strongly coloured legends (amber / red / green lamps, EVAC) keep their colour
-  _grey(m, gain) {
+  _grey(m, gain, caps) {
     const prev = m.onBeforeCompile, key = m.customProgramCacheKey?.() || '';
     m.onBeforeCompile = (sh, r) => {
       prev?.call(m, sh, r);
@@ -137,9 +177,10 @@ export class B744Look {
     float l = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
     vec3 grey = min(vec3(l * ${gain.toFixed(2)}), vec3(0.92)) * vec3(0.96, 0.99, 1.03);
     diffuseColor.rgb = mix(grey, diffuseColor.rgb, keep);
+    ${caps ? `if (all(greaterThan(vMapUv, vec2(${caps[0].toFixed(5)}, ${caps[1].toFixed(5)}))) && all(lessThan(vMapUv, vec2(${caps[2].toFixed(5)}, ${caps[3].toFixed(5)})))) diffuseColor.rgb *= 0.34;` : ''}
   }`);
     };
-    m.customProgramCacheKey = () => key + '|b744grey' + gain;
+    m.customProgramCacheKey = () => key + '|b744grey' + gain + (caps ? 'c' + caps[0].toFixed(4) : '');
     m.needsUpdate = true;
   }
 

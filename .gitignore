@@ -36,3 +36,8 @@ node_modules/
 !/assets/mmo/models/
 /assets/mmo/models/*
 !/assets/mmo/models/wooden_crate_01/
+!/assets/mmo/textures/
+/assets/mmo/textures/*
+!/assets/mmo/textures/leather_black_*.jpg
+!/assets/mmo/textures/steel_dark_*.jpg
+!/assets/mmo/textures/wool_*.jpg

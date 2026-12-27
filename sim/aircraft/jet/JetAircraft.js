@@ -679,8 +679,8 @@ export class JetAircraft {
     this._spr(this.spr.tail, nav ? 1 : 0, day);
     const sp = t % 1.2;
     const strobe = strobeOn && (sp < 0.05 || (sp > 0.12 && sp < 0.17)) ? 1 : 0;
-    this._spr(this.spr.strobeL, strobe, 2.5);
-    this._spr(this.spr.strobeR, strobe, 2.5);
+    this._spr(this.spr.strobeL, strobe, this._night ? 2.5 : 0.6);
+    this._spr(this.spr.strobeR, strobe, this._night ? 2.5 : 0.6);
     const bp = (t * 1.1) % 1;
     const beacon = beaconOn ? Math.max(0, Math.sin(bp * Math.PI * 2)) ** 6 : 0;
     this._spr(this.spr.beaconT, beacon, 2.2);

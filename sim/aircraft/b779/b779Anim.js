@@ -8,8 +8,11 @@ import * as THREE from 'three';
 const DEG = Math.PI / 180;
 const _q = new THREE.Quaternion(), _a = new THREE.Vector3(), _T = new THREE.Matrix4(), _R = new THREE.Matrix4(), _Ti = new THREE.Matrix4();
 
+// (FlightGear sorts these tables itself; in some of its files they run downward)
+const sorted = (t) => { if (t.some((e, i) => i && e[0] < t[i - 1][0])) t.sort((a, b) => a[0] - b[0]); t.up = true; };
 export function interp(tab, v) {
   if (!tab?.length) return v;
+  if (!tab.up) sorted(tab);
   if (v <= tab[0][0]) return tab[0][1];
   for (let i = 1; i < tab.length; i++) {
     if (v <= tab[i][0]) { const [a, b] = tab[i - 1], [c, d] = tab[i]; return b + ((d - b) * (v - a)) / (c - a || 1); }

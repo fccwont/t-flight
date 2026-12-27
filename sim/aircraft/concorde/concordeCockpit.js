@@ -96,6 +96,8 @@ export class ConcordeCockpit {
       this.mwsMats.push({ m: mt, key: mwsKey[mt.name], base: mt.color.clone(), on: -1 });
       if (mt.emissive) mt.emissive.setRGB(0, 0, 0);
     });
+    // plates behind the round TCAS / IVSI faces: black colour with full emission in the file, which made them white squares
+    m.traverse((o) => { if (o.isMesh && o.material?.name === 'black') o.material.emissive?.setRGB(0, 0, 0); });
     // every property a control writes animates live (switch bats, knobs, levers)
     m.traverse((o) => { for (const a of o.userData?.fg || []) if (a.t === 'pick') for (const ac of a.act || []) for (const b of ac.b || []) if (b.p && b.cmd !== 'nasal') this.props.markLive(b.p); });
     for (const p of ['controls/flight/flaps', 'controls/gear/brake-pos-norm', 'controls/gear/gear-down', ...[0, 1, 2, 3].map((k) => `controls/engines/engine[${k}]/throttle-manual`)]) this.props.markLive(p);

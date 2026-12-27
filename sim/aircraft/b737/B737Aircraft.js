@@ -603,9 +603,9 @@ uniform sampler2D uTitles; uniform sampler2D uLogo; uniform vec3 uNavy; uniform 
     for (const k of ['navL', 'navR', 'tailL', 'tailR']) this._spr(this.spr[k], nav ? 1 : 0, day);
     const sp = t % 1.0;
     const strobe = strobeOn && (sp < 0.05 || (sp > 0.11 && sp < 0.16)) ? 1 : 0;
-    this._spr(this.spr.strobeL, strobe, 2.5);
-    this._spr(this.spr.strobeR, strobe, 2.5);
-    this._spr(this.spr.strobeT, strobeOn && sp > 0.5 && sp < 0.55 ? 1 : 0, 2.5);
+    this._spr(this.spr.strobeL, strobe, this._night ? 2.5 : 0.9);
+    this._spr(this.spr.strobeR, strobe, this._night ? 2.5 : 0.9);
+    this._spr(this.spr.strobeT, strobeOn && sp > 0.5 && sp < 0.55 ? 1 : 0, this._night ? 2.5 : 0.9);
     const bp = (t * 1.0) % 1;
     this._spr(this.spr.beaconT, beaconOn ? Math.max(0, Math.sin(bp * Math.PI * 2)) ** 6 : 0, 2.2);
     this._spr(this.spr.beaconB, beaconOn ? Math.max(0, Math.sin((bp + 0.5) * Math.PI * 2)) ** 6 : 0, 2.2);

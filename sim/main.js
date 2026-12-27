@@ -547,7 +547,7 @@ async function main() {
       sys.reset('air');
       if (isJet) {
         // FL250 (737: FL300), 280 KIAS, clean; Concorde: FL550 Mach 2.0 mid-cruise (fuel 60 t -> ~150 t, visor up)
-        const altFt = s.altFt ?? spec.air?.alt ?? (isTwin ? 9000 : isConcorde ? 55000 : isB77F ? 35000 : isB779 || isA380 || isA320 ? 37000 : isB744 ? 35000 : isHeavy ? 30000 : 25000), alt = altFt / FT, v = spec.air ? tasFor(spec.air.ias, alt) : isTwin ? tasFor(160, alt) : isConcorde ? 2.0 * FS.speedOfSound(alt) : isA320 ? 0.78 * FS.speedOfSound(alt) : isB77F ? 0.84 * FS.speedOfSound(alt) : isB779 || isB744 || isA380 ? 0.85 * FS.speedOfSound(alt) : tasFor(280, alt);
+        const altFt = s.altFt ?? spec.air?.alt ?? (isTwin ? 9000 : isConcorde ? 55000 : isB77F ? 35000 : isB779 || isA380 || isA320 ? 37000 : isB744 ? 35000 : isHeavy ? 30000 : 25000), alt = altFt / FT, v = spec.air ? tasFor(altFt < 12000 ? Math.min(250, spec.air.ias) : spec.air.ias, alt) : isTwin ? tasFor(160, alt) : altFt < 20000 ? tasFor(isConcorde ? 330 : 250, alt) /* (over the Bosphorus at 3000 ft: not at cruise speed) */ : isConcorde ? 2.0 * FS.speedOfSound(alt) : isA320 ? 0.78 * FS.speedOfSound(alt) : isB77F ? 0.84 * FS.speedOfSound(alt) : isB779 || isB744 || isA380 ? 0.85 * FS.speedOfSound(alt) : tasFor(280, alt);
         if (isConcorde) { try { sys.set('fuel.totalLbs', 60000 / 0.45359237); } catch (e) { void e; } }
         airPlace = (p) => fm.reset([a.x - 6000, alt, a.z + 9000], 20, v, false, p, 0);
         airPlace(2);
@@ -1141,7 +1141,7 @@ async function main() {
       hud ||= isSingle ? new FlightHud($('hud'), { jet: false }) : isTwin ? new TwinHud($('hud')) : new FlightHud($('hud'), { jet: isJet, engLabel: isTprop ? 'TORK' : 'N1' });
       const w = isJet ? jetWarnings(r) : {};
       const sb = isJet ? r.speedbrake ?? fm.speedbrakePos ?? c.speedbrake ?? 0 : 0;
-      hud.update(r, {
+      hud.update(r, { n1: Array.isArray(fm.n1) ? fm.n1 : null,
         c, near: r.gps && r.gps.dist != null ? { id: r.gps.id, dist: r.gps.dist, brg: r.gps.brg } : null,
         retract: isJet && !isSingle, gearPos: fm.gearPos ?? r.gear?.pos ?? 1, flapFrac: fm.flap || 0, flapDeg: ac.noseState ? ac.noseState().nose : (fm.flap || 0) * flapMaxDeg, sb,
         flapLabel: ac.noseState ? ac.noseLabel?.() ?? null : null,

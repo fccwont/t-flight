@@ -97,7 +97,7 @@ export class SF50Aircraft {
     this._night = this.world?.isNight ? 1 : 0;
     const k = this._night ? 1 : 0.35, sp = t % 1.2, flash = sp < 0.05 || (sp > 0.12 && sp < 0.17) ? 1 : 0;
     for (const n of ['navL', 'navR', 'tailL', 'tailR']) this._spr(S[n], on && lt.nav ? 1 : 0, k);
-    for (const n of ['strobeL', 'strobeR']) this._spr(S[n], on && lt.strobe ? flash : 0, 2.5);
+    for (const n of ['strobeL', 'strobeR']) this._spr(S[n], on && lt.strobe ? flash : 0, this._night ? 2.5 : 0.45);
     this._spr(S.beacon, on && lt.beacon ? Math.max(0, Math.sin(t * 5.6)) ** 6 : 0, 2.2);
     this._spr(S.land, on && (lt.landing || lt.taxi) && gear && out ? 1 : 0, lt.landing ? 1.4 : 0.9); // both lamps sit on the nose leg
     this.landingLight.intensity = on && lt.landing && gear ? 3800 : 0; this.taxiLight.intensity = on && lt.taxi && gear ? 1300 : 0;

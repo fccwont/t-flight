@@ -358,7 +358,7 @@ body:has(> #home:not(.hidden)) :is(#checkwin, #apwin, #mapwin, #lessonwin, #svcw
 .fc-wait { position: absolute; right: 20px; top: 18px; font-size: 13px; color: #fff; }
 .fc-skins { display: flex; align-items: center; gap: 14px; min-height: 48px; padding: 0 20px; background: var(--bg1); border-bottom: 1px solid var(--line2); }
 .fc-skins > span { flex: none; font-size: 13px; color: var(--dim); }
-#fc-livs { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; max-height: 82px; padding: 8px 0; overflow-y: auto; scrollbar-width: thin; }
+#fc-livs { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; max-height: 82px; padding: 8px 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line3) transparent; }
 #fc-livs button { flex: none; height: 30px; padding: 0 12px; font: 13px var(--ui); color: var(--txt2); background: var(--bg2); border: 1px solid var(--line2); border-radius: var(--r); cursor: pointer; }
 #fc-livs button:hover { background: var(--bg3); }
 #fc-livs button.on { color: #fff; background: var(--acc-bg); border-color: var(--acc); }

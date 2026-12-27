@@ -47,6 +47,17 @@ export class FlightHud {
     this.PX = PX;
   }
 
+  // four or six engines: a row for each wing, a bar for each engine
+  _engines(v) {
+    const h = v.length >> 1;
+    if (this._ne !== v.length) {
+      this._ne = v.length;
+      [...this.el.querySelectorAll('.t-eng .hrow')].forEach((row, w) => { row.innerHTML = `<em style="min-width:20px">${w ? h + 1 : 1}-${w ? v.length : h}</em>` + '<div class="bar wide"><i></i></div>'.repeat(h); });
+      this._eb = [...this.el.querySelectorAll('.t-eng .bar i')];
+    }
+    v.forEach((n, i) => { if (this._eb[i]) this._eb[i].style.width = clamp(n, 0, 105) / 1.05 + '%'; });
+  }
+
   update(r, x) {
     const q = this.q, c = x.c;
     const set = (k, v) => { const e = q[k]; if (e && e.textContent !== v) e.textContent = v; };
@@ -68,8 +79,9 @@ export class FlightHud {
     // engines
     if (this.jet) {
       const n1 = r.twinTurboprop ? r.torqueEach : r.turboprop ? [r.torque || 0, 0] : r.n1 || [0, 0]; // turboprop: torque bar
-      q['h-n1a'].style.width = clamp(n1[0], 0, 105) / 1.05 + '%';
-      q['h-n1b'].style.width = clamp(n1[1], 0, 105) / 1.05 + '%';
+      const all = x.n1?.length > 2 ? x.n1 : r.engines?.length > 2 ? r.engines.map((e) => e.n1) : null; // (x.n1: civil page, one value per engine)
+      if (all) this._engines([...all].map((v) => +v || 0));
+      else { q['h-n1a'].style.width = clamp(n1[0], 0, 105) / 1.05 + '%'; q['h-n1b'].style.width = clamp(n1[1], 0, 105) / 1.05 + '%'; }
       if (r.singleEngine) q['h-n1b'].closest('.hrow').style.display = 'none';
       set('h-engtxt', `${r.singleEngine ? fmt(n1[0]) : `${fmt(n1[0])} / ${fmt(n1[1])}`} %${r.twinTurboprop ? ` · ${fmt(r.np)} rpm` : ''} · GAZ ${Math.round((c.throttle || 0) * 100)}%${x.rev ? ' · REV' : ''}`);
     } else {

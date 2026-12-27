@@ -93,8 +93,7 @@ export class B744Cockpit extends B779Cockpit {
       glass: by('interior', /^cockpit\.windows$/),
     });
     this.look.seats(by('interior', /seat/));
-    // yoke checklist cards: paper, not a light source
-    for (const n of by('interior', /_chart$/)) n.traverse((o) => { if (o.isMesh) { o.material = o.material.clone(); o.material.color.multiplyScalar(0.62); o.material.roughness = 0.9; } });
+    this.look.yokeCards(by('interior', /_chart$/));
     this._carpet(by('interior', /^cockpitshell$/));
     this._skinPatch();
     this.keep = [];

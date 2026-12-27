@@ -100,6 +100,14 @@ export class B350Cockpit extends C172FGCockpit {
         this.grip[ud.obj] = { c, p: b.getCenter(new THREE.Vector3()), w: b.max.x - b.min.x };
       }
     });
+    // the unlit fields of the warning panel are painted in dull red and amber, in sunlight they look lit: nearly black while they are off
+    const off = new Set(); model.traverse((o) => { if (o.isMesh && /^caution-panel/.test(o.material.name)) off.add(o.material); });
+    for (const m of off) {
+      const f = m.onBeforeCompile, k = m.customProgramCacheKey?.() || '';
+      m.onBeforeCompile = (s, r) => { f?.call(m, s, r); s.fragmentShader = s.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+  { float mx = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)), mn = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b)); diffuseColor.rgb *= mix(1.0, 0.24, smoothstep(0.35, 0.65, (mx - mn) / max(mx, 1e-3))); }`); };
+      m.customProgramCacheKey = () => k + '|unlit';
+    }
     this.lit = [...lit.values()];
   }
 

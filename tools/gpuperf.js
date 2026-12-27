@@ -55,11 +55,14 @@ const server = http.createServer((req, res) => {
   const ws = new WebSocket(t.webSocketDebuggerUrl);
   let id = 0;
   const pending = new Map();
+  let trace = [], traceDone = null; // { ..., "trace": "out.json" }: a Chrome trace of the sample (all processes; chrome://tracing)
   const send = (method, params = {}) => new Promise((res) => { const i = ++id; pending.set(i, res); ws.send(JSON.stringify({ id: i, method, params })); });
   const ev = async (expr) => { const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true }); if (r?.exceptionDetails) console.log('eval error:', r.exceptionDetails.exception?.description || r.exceptionDetails.text); return r?.result?.value; };
   ws.onmessage = (m) => {
     const d = JSON.parse(m.data);
     if (d.id && pending.has(d.id)) { pending.get(d.id)(d.result || d.error); pending.delete(d.id); }
+    if (d.method === 'Tracing.dataCollected') trace.push(...d.params.value);
+    if (d.method === 'Tracing.tracingComplete') traceDone?.();
     if (d.method === 'Runtime.consoleAPICalled' && process.env.LOG) console.log('console:', d.params.args.map((a) => a.value ?? a.description).join(' '));
     if (d.method === 'Runtime.exceptionThrown') console.log('exception:', d.params.exceptionDetails?.exception?.description || d.params.exceptionDetails?.text);
   };
@@ -80,10 +83,12 @@ const server = http.createServer((req, res) => {
       if (s.js || s.file) await ev(s.file ? fs.readFileSync(s.file, 'utf8') : s.js);
       await new Promise((r) => setTimeout(r, s.settle ?? 3000));
       if (s.profile) { await send('Profiler.enable'); await send('Profiler.setSamplingInterval', { interval: 200 }); await send('Profiler.start'); }
+      if (s.trace) { trace = []; await send('Tracing.start', { transferMode: 'ReportEvents', traceConfig: { recordMode: 'recordUntilFull', includedCategories: s.cats || ['toplevel', 'gpu', 'cc', 'viz', 'blink', 'v8', 'devtools.timeline', 'disabled-by-default-gpu.service', 'benchmark', 'ipc', 'mojom', 'base'] } }); }
       await ev('__perf.start()');
       await new Promise((r) => setTimeout(r, s.sample ?? 6000));
       if (s.profile) {
         const { profile } = await send('Profiler.stop');
+        if (s.raw) fs.writeFileSync(s.raw, JSON.stringify(profile)); // for a top-down tree
         const self = new Map(), byId = new Map(profile.nodes.map((n) => [n.id, n]));
         const dt = profile.timeDeltas, smp = profile.samples;
         for (let i = 0; i < smp.length; i++) { const n = byId.get(smp[i]); const cf = n.callFrame; const k = `${cf.functionName || '(anon)'} ${cf.url.split('/').slice(-2).join('/')}:${cf.lineNumber + 1}`; self.set(k, (self.get(k) || 0) + (dt[i] || 0)); }
@@ -110,6 +115,7 @@ const server = http.createServer((req, res) => {
           }
         }
       }
+      if (s.trace) { await new Promise((r) => { traceDone = r; send('Tracing.end'); }); fs.writeFileSync(s.trace, JSON.stringify({ traceEvents: trace })); console.log('trace:', s.trace, trace.length); }
       const res = await ev('JSON.stringify(__perf.stop())');
       console.log(`RESULT ${s.name} ${res}`);
       if (s.shot) {

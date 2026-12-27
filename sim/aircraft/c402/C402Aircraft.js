@@ -110,7 +110,7 @@ export class C402Aircraft extends A320Aircraft {
     this._night = this.world?.isNight ? 1 : 0;
     const k = this._night ? 1 : 0.35, sp = t % 1.25, flash = sp < 0.05 || (sp > 0.12 && sp < 0.17) ? 1 : 0;
     for (const n of ['navL', 'navR', 'tail']) this._spr(S[n], on && lt.nav ? 1 : 0, k);
-    for (const n of ['strobeL', 'strobeR']) this._spr(S[n], on && lt.strobe ? flash : 0, this._night ? 2.5 : 1);
+    for (const n of ['strobeL', 'strobeR']) this._spr(S[n], on && lt.strobe ? flash : 0, this._night ? 2.5 : 0.45);
     this._spr(S.beacon, on && lt.beacon ? Math.max(0, Math.sin(t * 5.6)) ** 6 : 0, 2.2);
     for (const n of ['landL', 'landR']) this._spr(S[n], on && lt.landing && out ? 1 : 0, 1.3);
     this._spr(S.taxi, on && lt.taxi && gear && out ? 1 : 0, 1.2);
