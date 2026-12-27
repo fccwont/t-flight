@@ -8,16 +8,14 @@
 //   - two weapons bay doors (one bomb each side), canopy on its rear hinge
 // Effects: nav / anti-collision lights, landing light, contrails above ~30 000 ft, fireball + smoke when destroyed.
 // Model space = body frame (nose -Z, right +X, up +Y, metres) offset by the CG (0, 0.5, 0.2).
-import { loadF16Parts } from './f16parts.js';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { F117Cockpit } from './f117cockpit.js';
 
 const DEG = Math.PI / 180;
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const ease = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
 export const F117MODEL = { url: 'assets/models/f117.glb', cg: [0, 0.5, 0.2] };
-export const F117CREDITS = '3D model (CC-BY-4.0): "F-117A Nighthawk - Game-Ready Jet" — xFORTUNAx (sketchfab.com/xFORTUNAx), https://sketchfab.com/3d-models/f-117a-nighthawk-game-ready-jet-f14948348c2f4489aa91f72ce6756b54';
+export const F117CREDITS = '3D model (CC-BY-4.0): "F-117A Nighthawk - Game-Ready Jet" — xFORTUNAx (sketchfab.com/xFORTUNAx), https://sketchfab.com/3d-models/f-117a-nighthawk-game-ready-jet-f14948348c2f4489aa91f72ce6756b54 · Cockpit: T-Flight, with the ejection seat, throttle and stick grip of the F-22A Raptor by Grinnelli Designs (github.com/grinnellidesigns/f-22a, GPL-3.0-or-later)';
 
 // hinge axes (model space, measured on the geometry: elevon leading edges, V-tail root shafts)
 const AX = {
@@ -36,9 +34,17 @@ function dotTex(soft = 0.5) {
   return t;
 }
 
+// panes as the pilot sees them: they meet at the edges of the inner canopy frame (f117_tub.mjs), without the post that the outside
+// model has in the middle of the windscreen. Points of the right half in the body frame, geometry in the frame of the canopy hinge.
+function innerGlass() {
+  const F0 = [0, 0.621, -6.85], A = [0.42, 0.701, -6.2], B = [0.881, 0.621, -5.1], C = [0.62, 0.801, -3.2], P = [0, 1.451, -5.2], v = [];
+  for (const m of [1, -1]) for (const t of [[F0, A, P], [A, B, P], [B, C, P]]) for (const q of t) v.push(q[0] * m, q[1] - 1, q[2] + 3.14);
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); g.computeVertexNormals(); return g;
+}
+
 export class F117Aircraft {
-  constructor({ scene, renderer, world, fm, quality }) {
-    Object.assign(this, { scene, renderer, world, fm, quality });
+  constructor({ scene, renderer, world, fm, quality, nopit }) {
+    Object.assign(this, { scene, renderer, world, fm, quality, nopit });
     this.root = new THREE.Group();
     this.root.name = 'f117';
     this.body = new THREE.Group();
@@ -54,8 +60,26 @@ export class F117Aircraft {
     this.bombBay = { x: 0.45, y: -0.85, z0: -0.9, dz: 0, rows: 1, max: 2 };
   }
 
+  // drag chute, out of its box between the tails: open while the brake control is out on the runway with the power back (the same rule as the
+  // drag in update()), left behind on the runway below walking pace or when the handle is pushed back in
+  _chute(dt, s) {
+    const C = this.chute, fm = this.fm; if (!C || s.paused) return;
+    const sp = Math.hypot(fm.vel[0], fm.vel[2]), want = fm.onGround && fm.controls.throttle < 0.5 && (s.sb || 0) > 0.05 && !fm.damage.destroyed, g = C.g, S = 4.2;
+    if (!want) C.gone = false;
+    if (want && !C.out && !C.gone && sp > 8) { C.out = true; C.t = C.lay = 0; this.body.add(g); g.position.set(0, 0.05, 5.2); g.visible = true; }
+    if (C.out && (!want || sp < 5)) { C.out = false; C.gone = want; C.lay = 1e-3; this.scene.attach(g); C.y = g.position.y; }
+    if (!g.visible) return;
+    if (C.out) { // a rope first, then the canopy fills in three quarters of a second and swings a little
+      C.t += dt; const t = C.t, k = 0.14 + 0.86 * clamp((t - 0.35) / 0.75, 0, 1) ** 0.7; g.scale.set(S * k, S * k, S * clamp(0.2 + t * 1.6, 0, 1));
+      g.rotation.set(-0.02 + 0.02 * Math.sin(t * 5.1), 0.03 * Math.sin(t * 3.3), 0.05 * Math.sin(t * 2.1));
+    } else { C.lay += dt; const k = clamp(C.lay / 1.6, 0, 1); g.scale.set(S, S * (1 - 0.88 * k), S * (1 - 0.25 * k)); g.position.y = C.y - 1.7 * k; if (C.lay > 40) g.visible = false; }
+  }
+
   async load(progress = () => {}) {
-    const gltf = await new GLTFLoader().loadAsync(F117MODEL.url, (e) => e.total && progress(e.loaded / e.total, 'F-117 modeli yükleniyor…'));
+    const oldPit = new URLSearchParams(globalThis.location?.search || '').get('pit') === 'old', part = [0, 0], step = (i, k) => { part[i] = k; progress(part[0] * 0.5 + part[1] * 0.5, 'F-117 modeli yükleniyor…'); };
+    // the office (f117office.js) comes along with the outside; ?pit=old: the former one, drawn in the page
+    const office = this.nopit || oldPit ? null : import('./f117office.js').then(({ F117Office }) => new F117Office({ fm: this.fm, body: this.body, eye: this.eye, world: this.world, renderer: this.renderer, scene: this.scene }).load(this.renderer, (k) => step(1, k))).catch((e) => { console.error('F-117 cockpit', e); return null; });
+    const gltf = await new GLTFLoader().loadAsync(F117MODEL.url, (e) => e.total && step(0, e.loaded / e.total));
     const model = gltf.scene;
     const [cx, cy, cz] = F117MODEL.cg;
     const wrap = new THREE.Group();
@@ -80,11 +104,15 @@ export class F117Aircraft {
       }
       this.world.setupMaterial?.(m);
     });
+    if (!this.nopit) new GLTFLoader().loadAsync('assets/models/brakechute.glb').then(({ scene: c }) => {
+      const g = new THREE.Group(); g.add(c); g.visible = false; this.chute = { g, out: false, gone: false, t: 0, lay: 0, y: 0 };
+      c.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.material.color.setRGB(0.1, 0.1, 0.105); this.world.setupMaterial?.(o.material); } });
+    }).catch((e) => console.warn('drag chute', e));
     model.updateMatrixWorld(true);
     const N = (name) => model.getObjectByName(name);
     this.n = {};
     for (const k of ['antenna_0', 'bay_l_1', 'bay_r_2', 'canopy_3', 'canopy_glass_4', 'door_m_l_15', 'door_m_r_16', 'door_n_17', 'elevon_i_l_18', 'elevon_i_r_19', 'elevon_o_l_20', 'elevon_o_r_21',
-      'gear_m_brace_l_23', 'gear_m_brace_r_24', 'gear_m_l_25', 'gear_m_r_26', 'gear_n_27', 'gear_n_brace_28', 'gear_w_l_29', 'gear_w_r_30', 'refuel_door_31', 'tail_l_32', 'tail_r_33']) this.n[k] = N(k);
+      'gear_m_brace_l_23', 'gear_m_brace_r_24', 'gear_m_l_25', 'gear_m_r_26', 'gear_n_27', 'gear_n_brace_28', 'gear_w_l_29', 'gear_w_r_30', 'refuel_door_31', 'tail_l_32', 'tail_r_33', 'cockpit_int_5']) this.n[k] = N(k);
     // control surfaces: axis + sign so that + = trailing edge down (centre of the piece moves down)
     const cen = new THREE.Vector3();
     for (const [k, a] of Object.entries(AX)) {
@@ -107,10 +135,11 @@ export class F117Aircraft {
     nose.add(this.noseSteer);
     for (const c of [...nose.children]) if (c !== this.noseSteer) this.noseSteer.attach(c);
     this._buildFx();
-    await loadF16Parts();
-    this.cockpit = new F117Cockpit({ fm: this.fm, body: this.body, eye: this.eye, world: this.world, renderer: this.renderer, scene: this.scene });
-    this.cockpit.build();
-    this.cockpit.group.visible = false;
+    if (oldPit && !this.nopit) {
+      const [{ loadF16Parts }, { F117Cockpit }] = await Promise.all([import('./f16parts.js'), import('./f117cockpit.js')]); await loadF16Parts();
+      this.cockpit = new F117Cockpit({ fm: this.fm, body: this.body, eye: this.eye, world: this.world, renderer: this.renderer, scene: this.scene }); this.cockpit.build();
+    } else if (office) { this.cockpit = await office; if (this.cockpit) { this.newPit = true; this.body.add(this.cockpit.group); } }
+    if (this.cockpit) this.cockpit.group.visible = false;
     this.scene.add(this.root);
     progress(1, 'F-117 hazır');
   }
@@ -141,10 +170,15 @@ export class F117Aircraft {
     this.boom = false;
     for (const t of this.trails) t.list = [];
     this.model.visible = true;
+    if (this.chute) { this.chute.g.visible = this.chute.out = this.chute.gone = false; }
   }
 
   setInterior(inside) {
-    if (this.inside !== inside) for (const o of this.canopyGlass || []) o.material = inside ? o.userData.inMat : o.userData.outMat;
+    if (this.inside !== inside) for (const o of this.canopyGlass || []) {
+      o.material = inside ? o.userData.inMat : o.userData.outMat;
+      if (this.newPit && o.parent === this.n?.canopy_glass_4) { o.userData.outGeo ||= o.geometry; o.geometry = inside ? (o.userData.inGeo ||= innerGlass()) : o.userData.outGeo; }
+    }
+    if (this.newPit && this.n?.canopy_3) this.n.canopy_3.visible = !inside; // the office brings the inner canopy frame along
     // canopy frame seen from the seat: the inner faces are dark (black / dark grey in the cockpit photos), not the
     // exterior gull grey that the shared paint atlas gives them -> a darker copy of the paint while inside
     if (this.inside !== inside) this.n?.canopy_3?.traverse((o) => {
@@ -153,7 +187,7 @@ export class F117Aircraft {
       if (!o.userData.inMat) { const im = o.userData.inMat = o.material.clone(); im.color.setScalar(0.1); im.metalness = 0; im.metalnessMap = null; im.roughness = 0.8; im.roughnessMap = null; this.world.setupMaterial?.(o.userData.inMat); }
       o.material = inside ? o.userData.inMat : o.userData.outMat;
     });
-    this.inside = inside;
+    this.inside = inside; this.cockpit?.setInside?.(inside);
   }
 
   _set(name, deg) { const h = this.surf[name]; if (h) h.o.quaternion.setFromAxisAngle(h.axis, deg * DEG * h.sign); }
@@ -169,6 +203,9 @@ export class F117Aircraft {
     this._set('elevon_i_l_18', el + ai * 0.6 + droop); this._set('elevon_i_r_19', el - ai * 0.6 + droop);
     this._set('elevon_o_l_20', el + ai + droop); this._set('elevon_o_r_21', el - ai + droop);
     // ruddervators: both TE up for nose up; yaw right = right tail TE down, left tail TE up; speed brake splays them
+    // the same control does two things: in the air the ruddervators split, on the runway with the power back the drag chute brakes (about
+    // 5.5 m across; with the gear down the control travels to 43/60 only). From 145 kt with wheel brakes below 95 kt: 1340 m, without it 3770 m
+    const SB = this.fm?.spec?.speedbrake; if (SB) SB.cd = this.fm.onGround && this.fm.controls.throttle < 0.5 ? 3.3 : 0.18;
     const tp = -sf.elevator * 18, ty = (sf.rudder || 0) * 18, sb = (s.sb || 0) * 20;
     this._set('tail_l_32', tp - ty - sb); this._set('tail_r_33', tp + ty - sb);
     // weapons bays (~2 s)
@@ -226,8 +263,9 @@ export class F117Aircraft {
       tr.pts.material.opacity += ((con * 0.6) - tr.pts.material.opacity) * Math.min(1, dt * 2);
       tr.pts.visible = tr.list.length > 1;
     }
+    this._chute(dt, s);
     if (this.cockpit) {
-      this.cockpit.group.visible = this.inside || (s.camDist ?? 1e9) < 10;
+      this.cockpit.group.visible = this.inside || (s.camDist ?? 1e9) < 10; if (this.newPit && n.cockpit_int_5) n.cockpit_int_5.visible = !this.cockpit.group.visible; // (the simple office of the outside model, seen from far away)
       if (this.cockpit.group.visible) this.cockpit.update(dt, s);
     }
     if (fm.damage.destroyed && !this.boom && !this.noExplode && !s.paused) { this.boom = true; this._explode(); }

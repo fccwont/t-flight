@@ -11,6 +11,7 @@ import { EnemyBases } from './bases.js';
 import { DropZones, DZ_GOOD } from './airdrop.js';
 import { ReconSites } from './recon.js';
 import { FIGHTERS } from './roster.js';
+import { tag, tagAt } from './tags.js';
 
 const G = 9.81, DEG = Math.PI / 180;
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -199,7 +200,7 @@ export class Combat {
     this.order = recon ? ['cam'] : airlift ? ['cargo'] : bomber ? ['bomb'] : ORDER;
     this.bombs = [];
     this.cv = canvas;
-    this.g = canvas.getContext('2d');
+    this.g = canvas.getContext('2d', { willReadFrequently: false });
     this.smoke = new Particles(scene, 14000, false, puffTex());
     this.hot = new Particles(scene, 5000, true, glowTex());
     this.glowTex = this.hot.mat.uniforms.map.value;
@@ -1396,7 +1397,7 @@ export class Combat {
 
   // B-2: bases (far) / single targets (near), the bomb impact point
   _drawTargets(proj, W, H, u, font, shadowed, RED, WHITE) {
-    const g = this.g, me = this.me, c = new THREE.Vector3(), shown = [];
+    const g = this.g, me = this.me, c = new THREE.Vector3(), shown = [], rows = [];
     for (const base of this.bases.bases) {
       const alive = base.targets.filter((t) => t.alive);
       if (!alive.length) continue;
@@ -1413,7 +1414,7 @@ export class Combat {
           g.beginPath(); g.moveTo(11 * u, 0); g.lineTo(-6 * u, -7 * u); g.lineTo(-3 * u, 0); g.lineTo(-6 * u, 7 * u); g.closePath(); g.fill();
           g.restore();
           font(11); g.textAlign = 'center'; g.textBaseline = 'middle';
-          g.fillText(`${base.name} ${(d / 1000).toFixed(0)} km`, x - Math.cos(a) * 34 * u, y - Math.sin(a) * 20 * u);
+          tagAt(g, rows, `${base.name} ${(d / 1000).toFixed(0)} km`, x, y, a, u);
           return;
         }
         if (d > 6000) {
@@ -1421,7 +1422,7 @@ export class Combat {
           g.strokeRect(s.x - r, s.y - r, r * 2, r * 2);
           g.beginPath(); g.moveTo(s.x - 4 * u, s.y); g.lineTo(s.x + 4 * u, s.y); g.moveTo(s.x, s.y - 4 * u); g.lineTo(s.x, s.y + 4 * u); g.stroke();
           font(12); g.textAlign = 'center'; g.textBaseline = 'top';
-          g.fillText(`${base.name} · ${(d / 1000).toFixed(1)} km · ${alive.length}/${base.targets.length} hedef`, s.x, s.y + r + 4 * u);
+          tag(g, rows, `${base.name} · ${(d / 1000).toFixed(1)} km · ${alive.length}/${base.targets.length} hedef`, s.x, s.y + r + 4 * u, u, true);
         } else for (const t of alive) {
           const p = proj(t.pos);
           if (p.behind) continue;
@@ -1456,7 +1457,7 @@ export class Combat {
 
   // A400M: drop zones (green), the pallet impact point for a release now (CARP ring)
   _drawZones(proj, W, H, u, font, shadowed, WHITE) {
-    const g = this.g, me = this.me, c = new THREE.Vector3(), GREEN = '#5dff7a';
+    const g = this.g, me = this.me, c = new THREE.Vector3(), rows = [], GREEN = '#5dff7a';
     for (const base of this.bases.bases) {
       c.set(base.x, base.y + 10, base.z);
       const d = c.distanceTo(me.pos), s = proj(c), done = base.dz.done;
@@ -1473,7 +1474,7 @@ export class Combat {
           g.beginPath(); g.moveTo(11 * u, 0); g.lineTo(-6 * u, -7 * u); g.lineTo(-3 * u, 0); g.lineTo(-6 * u, 7 * u); g.closePath(); g.fill();
           g.restore();
           font(11); g.textAlign = 'center'; g.textBaseline = 'middle';
-          g.fillText(`${base.name} ${(d / 1000).toFixed(0)} km`, x - Math.cos(a) * 34 * u, y - Math.sin(a) * 20 * u);
+          tagAt(g, rows, `${base.name} ${(d / 1000).toFixed(0)} km`, x, y, a, u);
           return;
         }
         // the 150 m zone ring on the ground when close, a diamond when far
@@ -1492,7 +1493,7 @@ export class Combat {
         }
         font(12); g.textAlign = 'center'; g.textBaseline = 'top';
         const txt = `${base.name} ${done ? 'TAMAM' : `${base.dz.got}/2`} · ${(d / 1000).toFixed(1)} km`, hw = g.measureText(txt).width / 2 + 4 * u, b = this.hudBox;
-        if (!b || s.x + hw < b[0] * W || s.x - hw > b[2] * W || s.y + 28 * u < b[1] * H || s.y + 14 * u > b[3] * H) g.fillText(txt, s.x, s.y + 14 * u); // (not across the head-up display, which names the next zone itself)
+        if (!b || s.x + hw < b[0] * W || s.x - hw > b[2] * W || s.y + 28 * u < b[1] * H || s.y + 14 * u > b[3] * H) tag(g, rows, txt, s.x, s.y + 14 * u, u, true); // (not across the head-up display, which names the next zone itself)
       });
     }
     const k = this.carp;

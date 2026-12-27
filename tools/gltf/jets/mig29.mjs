@@ -42,6 +42,22 @@ function handles(doc, at = [0, 0.35, -3.668], tilt = -0.52) {
 }
 
 // Inside of the canopy: frame in cockpit paint, a smooth bow with bolts and a rubber seal over the faceted one, mirrors that reflect in black cases
+// triangles that can be seen from behind through the open nozzles: Map primitive -> set of index offsets
+function throughNozzles(R) {
+  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], T = [], seen = new Map();
+  for (const n of R.listNodes()) { const m = n.getMesh(); if (!m) continue; const M = n.getWorldMatrix(); for (const p of m.listPrimitives()) {
+    const a = p.getAttribute('POSITION'), I = p.getIndices(), w = []; for (let i = 0; i < a.getCount(); i++) { const v = a.getElement(i, []); w.push([0, 1, 2].map((c) => M[c] * v[0] + M[4 + c] * v[1] + M[8 + c] * v[2] + M[12 + c])); }
+    for (let i = 0; i + 2 < (I ? I.getCount() : a.getCount()); i += 3) { const t = [0, 1, 2].map((j) => w[I ? I.getScalar(i + j) : i + j]); if (Math.max(...t.map((v) => v[2])) < 5.4 || Math.min(...t.map((v) => Math.abs(v[0]))) > 1.5 || Math.max(...t.map((v) => v[1])) < -1 || Math.min(...t.map((v) => v[1])) > 0.4) continue; T.push({ p, i, fg: !!n.getExtras().fg, a: t[0], e: sub(t[1], t[0]), f: sub(t[2], t[0]) }); }
+  } }
+  for (const s of [-1, 1]) for (let ax = -48; ax <= 48; ax += 16) for (let ay = -48; ay <= 48; ay += 16) {
+    const d = [Math.tan((ax * Math.PI) / 180), Math.tan((ay * Math.PI) / 180), -1];
+    for (let i = -12; i <= 12; i++) for (let j = -12; j <= 12; j++) { if (Math.hypot(i, j) > 12) continue;
+      const o = [s * 0.843 + i * 0.033, -0.405 + j * 0.033, 7.12]; let k0 = 9, hit = null;
+      for (const t of T) { if (t.a[0] * s < 0) continue; const h = cross(d, t.f), A = dot(t.e, h); if (A < 1e-9) continue; const q = sub(o, t.a), u = dot(q, h) / A; if (u < 0 || u > 1) continue; const r = cross(q, t.e), v = dot(d, r) / A; if (v < 0 || u + v > 1) continue; const k = dot(t.f, r) / A; if (k > 1e-4 && k < k0) { k0 = k; hit = t; } }
+      if (hit && !hit.fg && k0 < 1.75) { if (!seen.has(hit.p)) seen.set(hit.p, new Set()); seen.get(hit.p).add(hit.i); } }
+  }
+  return seen;
+}
 const BOW = { // right half of the edge lines of the original bow, from the middle down to the rail
   A: [[0, 1.217, -3.984], [0.103, 1.212, -3.981], [0.199, 1.185, -3.971], [0.275, 1.137, -3.951], [0.342, 1.059, -3.922], [0.384, 0.966, -3.889], [0.413, 0.849, -3.841]],
   B: [[0, 1.177, -3.969], [0.092, 1.173, -3.965], [0.178, 1.148, -3.957], [0.245, 1.106, -3.939], [0.305, 1.036, -3.914], [0.342, 0.953, -3.884], [0.378, 0.849, -3.841]],
@@ -69,22 +85,23 @@ function canopyIn(doc, by) {
     // rubber seal between the bow and the windscreen
     const o = go(S.b, [S.r, 0.002], [S.s, -0.001]), e1 = S.r, e2 = unit(cross(T, e1)); for (let j = 0; j < 8; j++) { const g = (j / 8) * 2 * Math.PI, n = V((x, y) => x * Math.cos(g) + y * Math.sin(g), e1, e2); ring.push(put(parts.black, go(o, [n, 0.0055]), n)); } if (prevT) for (let j = 0; j < 8; j++) { const k = (j + 1) % 8; tri(parts.black, prevT[j], ring[j], ring[k]); tri(parts.black, prevT[j], ring[k], prevT[k]); } prevT = ring;
     // bolts on the slope
-    if (i % 4 === 2) { const c = mean([q[2], q[3]]), n = out[4][1], x = T, y = unit(cross(n, x)), top = [], low = []; for (let j = 0; j < 10; j++) { const g = (j / 10) * 2 * Math.PI, d = V((a, b) => a * Math.cos(g) + b * Math.sin(g), x, y); top.push(put(parts.steel, go(c, [d, 0.0036], [n, 0.0018]), unit(go(n, [d, 0.35])))); low.push(put(parts.steel, go(c, [d, 0.0044]), d)); } for (let j = 1; j < 9; j++) tri(parts.steel, top[0], top[j], top[j + 1]); for (let j = 0; j < 10; j++) { const k = (j + 1) % 10; tri(parts.steel, low[j], low[k], top[k]); tri(parts.steel, low[j], top[k], top[j]); } }
+    if (i % 4 === 2) { const c = mean([q[2], q[3]]), n = out[4][1], x = T, y = unit(cross(n, x)), top = [], low = []; for (let j = 0; j < 10; j++) { const g = (j / 10) * 2 * Math.PI, d = V((a, b) => a * Math.cos(g) + b * Math.sin(g), x, y); top.push(put(parts.steel, go(c, [d, 0.0028], [n, 0.0014]), unit(go(n, [d, 0.35])))); low.push(put(parts.steel, go(c, [d, 0.0034]), d)); } for (let j = 1; j < 9; j++) tri(parts.steel, top[0], top[j], top[j + 1]); for (let j = 0; j < 10; j++) { const k = (j + 1) % 10; tri(parts.steel, low[j], low[k], top[k]); tri(parts.steel, low[j], top[k], top[j]); } }
   }
   // side rails: two rows of bolts, a stiffener, dark lock slots and the seal at the lower edge
   const TOP = [[0.368, 0.893, -3.701], [0.369, 0.918, -3.263], [0.326, 0.952, -2.788], [0.278, 0.975, -2.385]], LOW = [[0.378, 0.78, -3.71], [0.378, 0.805, -3.246], [0.349, 0.849, -2.663], [0.321, 0.862, -2.385]];
   for (const side of [-1, 1]) {
     const m = (p) => [side * p[0], p[1], p[2]], P = (u, v) => { const i = Math.min(2, Math.floor(u)), t = u - i, l = (L) => V((x, y) => x + (y - x) * t, L[i], L[i + 1]), a = l(TOP), b = l(LOW); return m(V((x, y) => x + (y - x) * v, a, b)); };
     const frame = (u, v) => { const c = P(u, v), T = unit(V((x, y) => x - y, P(Math.min(2.98, u + 0.02), v), P(Math.max(0.02, u - 0.02), v))), D = unit(V((x, y) => x - y, P(u, Math.min(1, v + 0.05)), P(u, Math.max(0, v - 0.05)))); let n = unit(cross(T, D)); if (n[0] * side > 0) n = n.map((x) => -x); return { c, T, D: unit(cross(n, T)), n }; };
-    const bolt = ({ c, n, T, D }, r = 0.0036) => { const top = [], low = []; for (let j = 0; j < 10; j++) { const g = (j / 10) * 2 * Math.PI, d = V((a, b) => a * Math.cos(g) + b * Math.sin(g), T, D); top.push(put(parts.steel, go(c, [d, r], [n, 0.0034]), unit(go(n, [d, 0.35])))); low.push(put(parts.steel, go(c, [d, r + 0.0008], [n, 0.001]), d)); } for (let j = 1; j < 9; j++) tri(parts.steel, top[0], top[j], top[j + 1]); for (let j = 0; j < 10; j++) { const k = (j + 1) % 10; tri(parts.steel, low[j], low[k], top[k]); tri(parts.steel, low[j], top[k], top[j]); } };
-    for (let i = 0; i < 21; i++) { const u = 0.06 + i * 0.14; if (u < 2.95) { bolt(frame(u, 0.13)); bolt(frame(u, 0.84)); } }
+    const bolt = ({ c, n, T, D }, r = 0.0025) => { const top = [], low = []; for (let j = 0; j < 10; j++) { const g = (j / 10) * 2 * Math.PI, d = V((a, b) => a * Math.cos(g) + b * Math.sin(g), T, D); top.push(put(parts.steel, go(c, [d, r], [n, 0.0021]), unit(go(n, [d, 0.35])))); low.push(put(parts.steel, go(c, [d, r + 0.0006], [n, 0.0007]), d)); } for (let j = 1; j < 9; j++) tri(parts.steel, top[0], top[j], top[j + 1]); for (let j = 0; j < 10; j++) { const k = (j + 1) % 10; tri(parts.steel, low[j], low[k], top[k]); tri(parts.steel, low[j], top[k], top[j]); } };
+    for (let i = 0; i < 26; i++) { const u = 0.06 + i * 0.115; if (u < 2.95) { bolt(frame(u, 0.13)); bolt(frame(u, 0.84)); } }
     // flat strips on the face: [part, from, to, upper and lower edge, height]
     const strip = (g, u0, u1, v0, v1, h, seg) => { let old = null; for (let i = 0; i <= seg; i++) { const u = u0 + ((u1 - u0) * i) / seg, A = frame(u, v0), B = frame(u, v1), up = A.D.map((x) => -x), r = [put(g, go(A.c, [A.n, 0.0002]), up), put(g, go(A.c, [A.n, h]), up), put(g, go(A.c, [A.n, h]), A.n), put(g, go(B.c, [B.n, h]), B.n), put(g, go(B.c, [B.n, h]), B.D), put(g, go(B.c, [B.n, 0.0002]), B.D)]; if (old) for (const k of [0, 2, 4]) { tri(g, old[k], r[k], r[k + 1]); tri(g, old[k], r[k + 1], old[k + 1]); } if (i === 0 || i === seg) { const e = A.T.map((x) => (i ? x : -x)), q = [go(A.c, [A.n, 0.0002]), go(A.c, [A.n, h]), go(B.c, [B.n, h]), go(B.c, [B.n, 0.0002])].map((p) => put(g, p, e)); tri(g, q[0], q[1], q[2]); tri(g, q[0], q[2], q[3]); } old = r; } };
     strip(parts.paint, 0.03, 2.95, 0.44, 0.53, 0.004, 40); strip(parts.black, 0.02, 2.96, 0.95, 1.0, 0.006, 40); strip(parts.black, 0.02, 2.96, 0.0, 0.025, 0.004, 40);
-    for (const u of [0.42, 1.18, 1.95, 2.62]) { strip(parts.paint, u - 0.075, u + 0.075, 0.58, 0.8, 0.0045, 2); strip(parts.black, u - 0.055, u + 0.055, 0.625, 0.755, 0.0055, 2); for (const [x, y] of [[-0.064, 0.61], [0.064, 0.61], [-0.064, 0.77], [0.064, 0.77]]) { const f = frame(u + x, y); bolt({ ...f, c: go(f.c, [f.n, 0.0035]) }, 0.0022); } }
+    for (const u of [0.42, 1.18, 1.95, 2.62]) { strip(parts.paint, u - 0.075, u + 0.075, 0.58, 0.8, 0.0045, 2); strip(parts.black, u - 0.055, u + 0.055, 0.625, 0.755, 0.0055, 2); for (const [x, y] of [[-0.064, 0.61], [0.064, 0.61], [-0.064, 0.77], [0.064, 0.77]]) { const f = frame(u + x, y); bolt({ ...f, c: go(f.c, [f.n, 0.0037]) }, 0.0016); } }
   }
   const mesh = doc.createMesh('Canopy.bow'); let count = 0; for (const [k, m] of [['paint', paint], ['black', black], ['steel', steel]]) { const [P, N, I] = parts[k]; count += I.length / 3; mesh.addPrimitive(doc.createPrimitive().setMaterial(m).setIndices(acc(new Uint32Array(I), 'SCALAR')).setAttribute('POSITION', acc(new Float32Array(P), 'VEC3')).setAttribute('NORMAL', acc(new Float32Array(N), 'VEC3'))); }
   const e = can.getExtras(); can.getParentNode().addChild(doc.createNode('Canopy.bow').setTranslation(can.getTranslation()).setExtras({ ...e, obj: 'Canopy.bow', fg: JSON.parse(JSON.stringify(e.fg)) }).setMesh(mesh));
+  for (const p of by('Antena')?.getMesh().listPrimitives() || []) p.setMaterial(paint); // (its corner of the picture carries a warning sign)
   // mirrors: black case with a visible rim, slightly domed glass
   for (const s of ['C', 'L', 'R']) {
     for (const o of ['Case', 'K']) for (const p of by(`Mirror${s}.${o}`).getMesh().listPrimitives()) p.setMaterial(black);
@@ -100,6 +117,8 @@ export default {
   fixed: { ...Object.fromEntries(Object.entries(T).map(([k, v]) => [`mig29/weapons/podv/${k}`, v])), '/sim/current-view/internal': 0, 'sim/current-view/internal': 0, '/position/altitude-ft': 3500, 'position/altitude-ft': 3500, 'fdm/jsbsim/fcs/canopy-emerg-cmd': 0, 'mig29/o/sv1': 0 },
   async edit(doc) {
     const R = doc.getRoot(), anim = R.listNodes().find((n) => n.getName() === 'animated'), by = (o) => anim.listChildren().find((n) => n.getExtras().obj === o);
+    // value tables from low to high: FlightGear sorts them itself, those of the intake doors and louvres are written the other way round
+    for (const n of R.listNodes()) { const e = n.getExtras(); if (e.fg?.some((q) => q.interp)) n.setExtras({ ...e, fg: e.fg.map((q) => (q.interp ? { ...q, interp: [...q.interp].sort((u, v) => u[0] - v[0]) } : q)) }); }
     // pictures: Soviet scheme of tools/gltf/jets/mig29_liv.py
     for (const x of R.listTextures()) { const k = /(MiG-29_1|MiG-29_2|Insignia)(?!\d)/.exec(`${x.getName()} ${x.getURI()}`), f = k && `_dbg/mig29w/skin/su_${{ 'MiG-29_1': 1, 'MiG-29_2': 2, Insignia: 'i' }[k[1]]}.png`; if (f && fs.existsSync(f)) x.setImage(new Uint8Array(fs.readFileSync(f))).setMimeType('image/png'); }
     // materials by what they are: skin parts as they are (white), tyres, hubs, nozzle petals, radome
@@ -111,13 +130,17 @@ export default {
       m.setBaseColorFactor(W); if (rough < 0.3 && /_2$/.test(n)) m.setName(n + '_strut').setMetallicFactor(0.5).setRoughnessFactor(0.3); else m.setRoughnessFactor(0.52); // hubs: the green is in the picture (mig29_liv.py)
     }
     // inside of the nozzles (flame holders, turbine disc, liner): soot instead of the grey of the skin picture
-    const soot = doc.createMaterial('nozzle_in').setBaseColorFactor([0.03, 0.028, 0.027, 1]).setRoughnessFactor(0.85).setMetallicFactor(0.1); let dark = 0;
+    const seen = throughNozzles(R), soot = doc.createMaterial('nozzle_in').setBaseColorFactor([0.03, 0.028, 0.027, 1]).setRoughnessFactor(0.85).setMetallicFactor(0.1); let dark = 0;
     for (const n of R.listNodes()) { if (n.getExtras().fg || !n.getMesh()) continue; for (const p of n.getMesh().listPrimitives()) {
-      const a = p.getAttribute('POSITION'), I = p.getIndices(), M = n.getWorldMatrix(), g = (i) => { const v = a.getElement(i, []); return [0, 1, 2].map((c) => M[c] * v[0] + M[4 + c] * v[1] + M[8 + c] * v[2] + M[12 + c]); }, T = I ? I.getCount() : a.getCount(), keep = [], sel = [];
-      for (let i = 0; i + 2 < T; i += 3) { const q = [0, 1, 2].map((j) => (I ? I.getScalar(i + j) : i + j)), P = q.map(g), z = (P[0][2] + P[1][2] + P[2][2]) / 3, far = Math.max(...P.map((v) => Math.hypot(Math.abs(v[0]) - 0.843, v[1] + 0.255))); (z > 5.4 && z < 6.5 && far < 0.425 ? sel : keep).push(...q); }
+      const S = seen.get(p); if (!S) continue; const a = p.getAttribute('POSITION'), I = p.getIndices(), M = n.getWorldMatrix(), g = (i) => { const v = a.getElement(i, []); return [0, 1, 2].map((c) => M[c] * v[0] + M[4 + c] * v[1] + M[8 + c] * v[2] + M[12 + c]); }, T = I ? I.getCount() : a.getCount(), keep = [], sel = [];
+      for (let i = 0; i + 2 < T; i += 3) { const q = [0, 1, 2].map((j) => (I ? I.getScalar(i + j) : i + j)), P = q.map(g), z = mean(P)[2]; (S.has(i) || (z > 5.4 && z < 6.3 && Math.max(...P.map((v) => Math.hypot(Math.abs(v[0]) - 0.843, v[1] + 0.255 + 0.094 * (v[2] - 5.5)))) < (z < 5.75 ? 0.5 : 0.42)) ? sel : keep).push(...q); }
       if (!sel.length) continue; dark += sel.length / 3; const buf = R.listBuffers()[0], acc = (l) => doc.createAccessor().setBuffer(buf).setType('SCALAR').setArray(new Uint32Array(l)); const q = p.clone().setIndices(acc(sel)).setMaterial(soot); n.getMesh().addPrimitive(q); if (keep.length) p.setIndices(acc(keep)); else p.dispose();
     } }
     console.log('nozzle inside:', dark, 'triangles');
+    { let petal = null; for (const n of anim.listChildren()) if (/^Nozzle[LR]I\d+$/.test(n.getExtras().obj)) for (const p of n.getMesh().listPrimitives()) { petal ||= p.getMaterial().clone().setName('nozzle_petal').setBaseColorFactor([0.3, 0.28, 0.27, 1]).setMetallicFactor(0.4).setRoughnessFactor(0.6); p.setMaterial(petal); } }
+    // the tubes are open in the original: a dark turbine face behind the flame holders
+    { const P = [], N = [], I = [], buf = R.listBuffers()[0], acc = (v, k) => doc.createAccessor().setBuffer(buf).setType(k).setArray(v); for (const s of [-1, 1]) { const b = P.length / 3; P.push(s * 0.843, -0.255, 5.5); N.push(0, 0, 1); for (let i = 0; i < 24; i++) { const g = (i / 24) * 2 * Math.PI; P.push(s * 0.843 + 0.41 * Math.cos(g), -0.255 + 0.41 * Math.sin(g), 5.5); N.push(0, 0, 1); I.push(b, b + 1 + i, b + 1 + ((i + 1) % 24)); } }
+      R.listScenes()[0].addChild(doc.createNode('turbine').setMesh(doc.createMesh('turbine').addPrimitive(doc.createPrimitive().setMaterial(soot).setIndices(acc(new Uint32Array(I), 'SCALAR')).setAttribute('POSITION', acc(new Float32Array(P), 'VEC3')).setAttribute('NORMAL', acc(new Float32Array(N), 'VEC3'))))); }
     console.log('canopy:', canopyIn(doc, by));
     // wheels turn, main legs give way, torque links fold; the legs reach a little deeper when they hang free
     for (const n of anim.listChildren()) {

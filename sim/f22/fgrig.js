@@ -32,7 +32,9 @@ export class FGRig {
   async load(url, { offset = [0, 0, 0], drop = null, keep = null, own = null, prep = null, onProgress = null } = {}) {
     this.own = own; this.keepRe = keep; this.kept = [];
     await MeshoptDecoder.ready;
-    const gltf = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(url, onProgress ? (e) => e.total && onProgress(e.loaded / e.total) : undefined), m = gltf.scene;
+    // url: one file or several (parts under another licence keep a file of their own): the further ones join the first
+    const ld = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder), [gltf, ...more] = await Promise.all([].concat(url).map((u, i) => ld.loadAsync(u, onProgress && !i ? (e) => e.total && onProgress(e.loaded / e.total) : undefined))), m = gltf.scene;
+    for (const x of more) { const a = m.getObjectByName('animated'), b = x.scene.getObjectByName('animated'); if (a && b) for (const c of [...b.children]) a.add(c); for (const c of [...x.scene.children]) m.add(c); }
     this.info = { ...gltf.userData, ...m.userData }; this.group.position.set(...offset); m.updateMatrixWorld(true); prep?.(m, this);
     this._build(m, drop); return this;
   }

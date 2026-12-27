@@ -49,10 +49,10 @@
     ref: { area: 84.8, chord: 7.0, span: 13.21 },
     rateDamp: [-3.2, -0.15, -0.08],
     groundEffect: { h: 1.6, span: 12 },
-    steer: { deg: 50, v0: 4, v1: 35 },
+    steer: { deg: 50, v0: 4, v1: 35, g: 0.35 }, // (g: without it 0.4 s of full pedal at 145 kt turned the nose by 10 degrees, now 0.8)
     vSpeeds: { vs: 135, vref: 160, vr: 165, vlo: 260, vle: 260, vmo: 600, mmo: 0.92 },
     restHeight: 2.12,
-    pilotEye: [0, 0.88, -4.72],
+    pilotEye: [0, typeof location !== 'undefined' && /[?&]pit=old(&|$)/.test(location.search) ? 0.88 : 1.1, -4.72], // (the former office, ?pit=old, was drawn for a lower seat)
     surfaces: [
       // [0] and [2] = inner wing (fm.alpha). Faceted lifting body: low lift slope, high stall AoA
       { name: 'wingLI', part: 'leftWingInner', pos: [-2.0, 0.0, -0.6], side: -1, area: 30, chord: 9.5, AR: 2.06, cl0: 0.03, cm0: -0.005, cd0: 0.0075, stall: 30, incidence: 0, dihedral: 0, sweep: 67.5 },

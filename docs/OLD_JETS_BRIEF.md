@@ -43,3 +43,15 @@ together from real parts of related aircraft, laid out after photographs of the 
 - **While the user plays** (`curl -s http://127.0.0.1:47821/discord.json` answers) no pictures, no light calculation: `sh _dbg/wait_user.sh`.
 - At most 250 000 triangles, about 120 draw calls together with the outside; frame time not above the F-15's.
 - Report in at most 200 words: what is new, sources and licences, numbers, picture paths, what is weak or unchecked.
+
+## New since the fighters (26 Dec, evening)
+- **Every picture and test of the game with `&noaerial`** in the query: this PC has a private map key; its imagery must never get into a shipped picture. Use `_dbg/g22p.sh` instead of
+  `_dbg/g22.sh` (same arguments) and add `&noaerial` to the query string.
+- `tools/gltf/jets/kit.mjs`: panels in millimetres (lettering, keys, knobs, toggles, gauges, needles, drums, screens, lamps) drawn into one 4096² atlas with height map → colour, normal,
+  roughness, plus real bevelled geometry. Written for the F-117 front panel (`f117_front.mjs`), never run yet. Usable for all three.
+- How the Su-35 agent did the same job: `tools/gltf/jets/su35.mjs`, `su35_front.mjs`, `su35_atlas.mjs` (atlas repack), `sim/f22/su35cockpit.js`, `su35pages.js`. `shadowSide = BackSide` on materials
+  removes weave-like self shadows.
+- Animation tables with descending input are sorted now (`interp()`); drums follow the FlightGear rule.
+- An opaque material with `depthWrite: false` gets painted over by the sky (the sky dome is drawn last now): make such a material `transparent`.
+- The loading picture `assets/ui/load/<id>.jpg`, menu, card and fly models stay as they are (outside does not change).
+- Finished cockpits to measure yours against: `_dbg/su35_cockpit.png`, `_dbg/mig29_cockpit.png`, and the F-15 in the game.

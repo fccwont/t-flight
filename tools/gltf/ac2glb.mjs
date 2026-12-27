@@ -113,7 +113,7 @@ function addAC(file, M, instName, effects, scope) {
     const myIds = [];
     // FG axis objects (<axis><object-name>X.axis</object-name>: a 2-vertex line, A320 deck): pit-frame end points
     if (o.name && o.verts?.length >= 2 && /axis/i.test(o.name)) axisPts.set(o.name, (o.surfs[0]?.refs?.length >= 2 ? o.surfs[0].refs.slice(0, 2).map((r) => o.verts[r[0]]) : o.verts.slice(0, 2)).map((v) => ap(M, [v[0] + L[0], -(v[2] + L[2]), v[1] + L[1]])));
-    if (o.type === 'poly' && o.surfs.length) {
+    if ((o.type === 'poly' || o.type === 'group') && o.surfs.length) { // (some exporters put the geometry on a group: An-225 speed / flap / fuel / rpm dials)
       const id = instSeq++;
       const it = { id, name: o.name, inst: instName, geo: {}, anims: [], chain: [o.name, ...groupPath, instName], file: path.relative(SRC, file).replace(/\\/g, '/') };
       const tex = findTexture(o.texture, dir);

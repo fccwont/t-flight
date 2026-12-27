@@ -1,0 +1,3 @@
+F-117A cockpit: panels, consoles, tub and canopy frame modelled for T-Flight after the drawings of the flight manual TO 1F-117A-1A and photographs. ACES II seat, throttle and stick grip: F-22A Raptor of Grinnelli Designs (https://github.com/grinnellidesigns/f-22a, GPL-3.0-or-later)
+GPL-3.0-or-later
+Converted and changed for T-Flight (tools/gltf/ac2glb.mjs, tools/gltf/pack_jetpit.mjs, tools/gltf/jets/f117.mjs).

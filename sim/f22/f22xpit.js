@@ -13,7 +13,7 @@ import { ZSTDDecoder } from 'three/addons/libs/zstddec.module.js';
 import { Cockpit } from './cockpit.js';
 import { glassOutline } from './hud.js';
 import { CabinLight } from '../aircraft/cabinLight.js';
-import { PIT } from '../world/gfx.js';
+import { PIT, watchDisplay } from '../world/gfx.js';
 
 export const EYE = new THREE.Vector3(0, -0.048, -0.19); // pilot's eye in the frame of the files
 const URL_PIT = new URL('../../assets/models/f22x_pit.glb', import.meta.url).href, URL_TEX = new URL('../../assets/models/f22x_tex.bin', import.meta.url).href;
@@ -134,7 +134,7 @@ export class F22XCockpit extends Cockpit {
       const tx = new THREE.CanvasTexture(cv); tx.colorSpace = THREE.SRGBColorSpace; tx.flipY = false; tx.anisotropy = 8; tx.minFilter = THREE.LinearMipmapLinearFilter;
       face.material = new THREE.MeshBasicMaterial({ map: tx, toneMapped: false }); face.receiveShadow = false;
       const cover = new THREE.Mesh(face.geometry, glass); cover.position.copy(face.position); cover.quaternion.copy(face.quaternion); cover.scale.copy(face.scale); cover.position.z += 0.0012; cover.renderOrder = 3; cover.userData.noLOD = true; cover.raycast = () => {}; face.parent.add(cover);
-      this.screens[name] = { cv, ctx, tex: tx, w, h, mesh: face };
+      watchDisplay((this.screens[name] = { cv, ctx, tex: tx, w, h, mesh: face }), face);
       if (name !== 'icp') this.clickables.push({ obj: face, label: 'Ekran: tıkla = sonraki sayfa', screen: name });
     }
 

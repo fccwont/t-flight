@@ -19,7 +19,7 @@ import { FGState } from './fgstate.js';
 import { lamps } from './xlamps.js';
 import { CabinLight } from '../aircraft/cabinLight.js';
 import { glassOutline } from './hud.js';
-import { pitPx } from '../world/gfx.js';
+import { pitPx, watchDisplay, fitDisplay, coarse } from '../world/gfx.js';
 
 const N = 8, clamp = (x, a, b) => Math.max(a, Math.min(b, x)), _m = new THREE.Matrix4(), _v = new THREE.Vector3(), _o = new THREE.Vector3(), _d = new THREE.Vector3(), _r = new THREE.Ray();
 const num = (x, d) => (x === undefined || x === '' || isNaN(+x) ? d : +x);
@@ -34,7 +34,7 @@ export class JetCockpit {
 
   async load(renderer, progress = () => {}) {
     const C = this.cfg, scr = Object.values(C.screens || {}), keep = [...scr.map((s) => s.obj), ...(C.hud ? [C.hud.obj] : [])], keepRe = keep.length ? new RegExp(keep.map((r) => r.source).join('|')) : null, noDraw = keepRe;
-    const hook = (m, name, rig, obj) => { if (noDraw?.test(obj)) return null; let r = C.paint?.(m, name, rig, obj, this); if (r === null) return null; r ||= m; if (r.map && !r.userData.pit) { r.map.anisotropy = 8; } if (!r.userData.pit) { r.userData.pit = 1; r.userData.noWorld = true; if (r.isMeshStandardMaterial) { const prev = r.onBeforeCompile, own = prev !== THREE.Material.prototype.onBeforeCompile ? prev : null; r.onBeforeCompile = (sh, q) => { own?.call(r, sh, q); lamps(sh, this.lu); }; r.customProgramCacheKey = () => 'jetpit'; } } return r; };
+    const hook = (m, name, rig, obj) => { if (noDraw?.test(obj)) return null; let r = C.paint?.(m, name, rig, obj, this); if (r === null) return null; r ||= m; if (r.map && !r.userData.pit) { r.map.anisotropy = 8; } if (!r.userData.pit) { r.userData.pit = 1; r.userData.noWorld = true; if (r.isMeshStandardMaterial) { const prev = r.onBeforeCompile, own = prev !== THREE.Material.prototype.onBeforeCompile ? prev : null; r.onBeforeCompile = (sh, q) => { own?.call(r, sh, q); lamps(sh, this.lu); }; r.customProgramCacheKey = () => 'jetpit' + (own ? ':' + r.name : ''); } } return r; };
     const rig = (this.rig = new FGRig({ name: C.id + '_pit', bind: (n) => this.fg.bind(n), shadows: true, hook })); rig.hookObj = (key) => (noDraw?.test(key) ? '#hid' : '') + (C.back?.(key) || ''); // (the answer of hook() depends on the object)
     await rig.load(C.url, { drop: C.hide, keep: keepRe, onProgress: progress }); this.group.add(rig.group);
     this.cab = CabinLight.of(rig.group, { gain: 2.2, soft: 0.5, sun: 0.35, floor: 0.03, ...(C.light || {}) }); if (this.cab) this.cab.dress(rig.group, C.surfaces || []);
@@ -57,7 +57,7 @@ export class JetCockpit {
     const f = this._face(s.obj, s.lift); if (!f) return; const cv = document.createElement('canvas'), w = pitPx(s.px[0]), h = pitPx(s.px[1]); cv.width = w; cv.height = h; const ctx = cv.getContext('2d'), tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.flipY = false; tex.anisotropy = 4;
     // the glass of a tube: the picture glows, the sky shows a little in it
     const mat = new THREE.MeshStandardMaterial({ name: 'screen_' + name, color: s.tube ?? 0x040605, roughness: s.rough ?? 0.22, metalness: 0, emissiveMap: tex, emissive: 0xffffff, emissiveIntensity: 1, envMapIntensity: s.env ?? 0.35 }); mat.userData.noWorld = true; const me = new THREE.Mesh(f.g, mat); me.name = 'screen:' + name; me.receiveShadow = true; me.userData.noLOD = true;
-    const j = { name, cv, ctx, tex, mat, w, h, sx: w / s.px[0], sy: h / s.px[1], s, last: -1e9, seen: 0, face: f, every: 1 / (s.hz || 10) }; me.onBeforeRender = () => { j.seen = performance.now(); }; j.mesh = me; this.group.add(me); this.jobs.push(j); this.screens[name] = j;
+    const j = { name, cv, ctx, tex, mat, w, h, sx: w / s.px[0], sy: h / s.px[1], s, last: -1e9, seen: 0, face: f, every: 1 / (s.hz || 10) }; watchDisplay(j, me); j.mesh = me; this.group.add(me); this.jobs.push(j); this.screens[name] = j;
   }
   // combiner glass of the head-up display: outline for the symbology (hud.js), faint reflection
   _hud(h) {
@@ -67,9 +67,9 @@ export class JetCockpit {
     try { this.hudOutline = glassOutline(me, this.body, this.eye); if (h.trim) { const k = Math.tan((h.trim * Math.PI) / 180); for (const p of this.hudOutline) p.x = Math.max(k * p.z, Math.min(-k * p.z, p.x)); } } catch (e) { console.warn('HUD outline', e); }
   }
   _displays(now) {
-    const on = !!this.c.power, draw = (j) => { const t = performance.now(), x = j.ctx; x.setTransform(1, 0, 0, 1, 0, 0); x.globalAlpha = 1; x.setLineDash([]); if (on && j.s.on?.(this.c, this) !== false) { x.setTransform(j.sx, 0, 0, j.sy, 0, 0); try { j.s.draw(x, j.s.px[0], j.s.px[1], this.c, this); } catch (e) { if (!this._err) console.error(this.cfg.id, 'display', j.name, (this._err = e)); } } else { x.fillStyle = '#000'; x.fillRect(0, 0, j.w, j.h); } j.tex.needsUpdate = true; j.last = now; return performance.now() - t; };
+    const on = !!this.c.power, draw = (j) => { const t = performance.now(), x = j.ctx; if (fitDisplay(j)) { j.sx = j.w / j.s.px[0]; j.sy = j.h / j.s.px[1]; } x.setTransform(1, 0, 0, 1, 0, 0); x.globalAlpha = 1; x.setLineDash([]); if (on && j.s.on?.(this.c, this) !== false) { x.setTransform(j.sx, 0, 0, j.sy, 0, 0); try { j.s.draw(x, j.s.px[0], j.s.px[1], this.c, this); } catch (e) { if (!this._err) console.error(this.cfg.id, 'display', j.name, (this._err = e)); } } else { x.fillStyle = '#000'; x.fillRect(0, 0, j.w, j.h); } x.getImageData(0, 0, 1, 1); j.tex.needsUpdate = true; j.last = now; return performance.now() - t; }; // (getImageData: the browser really draws now, so the time is the true one)
     if (on !== this._on || this.redrawAll) { this._on = on; this.redrawAll = false; for (const j of this.jobs) draw(j); return; } if (now < (this._cool || 0)) return; let best = null, m = 1;
-    for (const j of this.jobs) { if (now - j.seen > 400) continue; const q = (now - j.last) / 1000 / j.every; if (q >= m) { m = q; best = j; } } if (best) this._cool = now + 5 * draw(best);
+    for (const j of this.jobs) { if (now - j.seen > 400) continue; const q = coarse(j) ? 1e5 : (now - j.last) / 1000 / j.every; if (q >= m) { m = q; best = j; } } if (best) this._cool = now + 5 * draw(best);
   }
 
   // ------------------------------------------------------------------------------------------------------ switches

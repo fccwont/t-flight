@@ -91,7 +91,7 @@ export class F117Cockpit {
     this.litPanels = []; // panel materials with backlit legends
     this.t = 0; this.k = 0; this.gk = 0;
     this.ctl = {};
-    this.state = { masterArm: false, panelLights: 0.6, pages: {} };
+    this.state = { masterArm: true, panelLights: 0.6, pages: {} };
     this.reach = 1.4;
     this.irT = 0;
     this.irBlack = 0;

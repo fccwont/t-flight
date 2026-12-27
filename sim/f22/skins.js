@@ -3,8 +3,10 @@
 // Colours are laid over the skin material in the aircraft's own space (metres: x right, y up, z aft), so panel lines and
 // dirt of the original texture stay visible; insignia, flags and titles come from one small canvas drawn here.
 //   SKINS[ac]                             [{ id, name }] (first = the paint of the model)
-//   paintSkin(root, ac, id)               first call prepares the materials (aircraft in its rest pose, before the first
-//                                         render), later calls only change uniforms
+//   paintSkin(root, ac, id, cg)           first call prepares the materials (aircraft in its rest pose, before the first
+//                                         render), later calls only change uniforms. cg: the origin of root is the centre
+//                                         of gravity (game, multiplayer); without: wheels at y = 0, middle of the
+//                                         length at z = 0 (menu models), the frame of the schemes below
 import * as THREE from 'three';
 
 
@@ -170,7 +172,11 @@ function atlas(u, list = []) {
   const t = (u.uSkT.value = new THREE.CanvasTexture(cv)); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.minFilter = THREE.LinearMipmapLinearFilter;
 }
 
-function prepare(root, ac) {
+// centre of gravity -> frame of the schemes (difference of assets/ui/show and assets/ui/fly)
+const CG = { a400: [3.749, -5.4], c17: [4.195, -6.184], sr71: [2.129, 4.967], f117: [2.024, 0.488] };
+
+function prepare(root, ac, cg) {
+  const [cy, cz] = (cg && CG[ac]) || [0, 0];
   const V4 = () => ({ value: Array.from({ length: 12 }, () => new THREE.Vector4()) });
   const uni = { uSkM: { value: 0 }, uSkS: { value: 0 }, uSkY: { value: ac === 'f117' ? 1.15 : -99 }, // (F-117: the wheels share the skin material)
     uSkC: { value: [0, 1, 2, 3].map(() => new THREE.Color()) }, uSkQ: { value: new THREE.Vector4(1, 0.7, 0, 0.5) }, uSkT: { value: null }, uSkK: { value: 0 }, uSkA: V4(), uSkB: V4(), uSkD: V4() };
@@ -184,7 +190,7 @@ function prepare(root, ac) {
     seen.add(g);
     M.multiplyMatrices(inv, o.matrixWorld); N.getNormalMatrix(M);
     const P = g.attributes.position, Q = g.attributes.normal, a = new Float32Array(P.count * 3), b = new Float32Array(P.count * 3);
-    for (let i = 0; i < P.count; i++) { v.fromBufferAttribute(P, i).applyMatrix4(M).toArray(a, i * 3); v.fromBufferAttribute(Q, i).applyMatrix3(N).normalize().toArray(b, i * 3); }
+    for (let i = 0; i < P.count; i++) { v.fromBufferAttribute(P, i).applyMatrix4(M); v.y += cy; v.z += cz; v.toArray(a, i * 3); v.fromBufferAttribute(Q, i).applyMatrix3(N).normalize().toArray(b, i * 3); }
     g.setAttribute('aSkP', new THREE.BufferAttribute(a, 3)); g.setAttribute('aSkN', new THREE.BufferAttribute(b, 3));
     const m = o.material;
     if (done.has(m)) return;
@@ -212,14 +218,14 @@ function pictures(root, ac, s) {
     const f = PIC[ac][m.name]; if (f === undefined || !m.map || seen.has(m)) continue; seen.add(m); m.userData.mapDefault ||= m.map; if (s.id === 'default') { m.map = m.userData.mapDefault; continue; }
     L.push(pic(new URL(`../../assets/skins/${ac}/${s.id}${f}.webp`, import.meta.url).href).then((t) => { if (root.userData.skinId === s.id) m.map = t; }, (e) => console.warn('paint scheme', ac, s.id, e)));
   } });
-  root.userData.skinReady = Promise.all(L);
+  root.userData.skinReady = Promise.all(L).then(() => { if (root.userData.skinId === s.id) root.userData.onSkin?.(); }); // (jetLook.js: relief of the new pictures)
 }
 
-export function paintSkin(root, ac, id = 'default') {
+export function paintSkin(root, ac, id = 'default', cg = false) {
   const list = SKINS[ac] || [], s = list.find((q) => q.id === id) || list[0];
   if (!s) return { id: 'default', name: '' }; if (PIC[ac]) { pictures(root, ac, s); return s; }
   if (list.length < 2) return s;
-  const u = (root.userData.skin ||= prepare(root, ac));
+  const u = (root.userData.skin ||= prepare(root, ac, cg));
   if (root.userData.skinId !== s.id) atlas(u, s.d);
   root.userData.skinId = s.id; u.uSkM.value = s.mode;
   if (s.mode) {

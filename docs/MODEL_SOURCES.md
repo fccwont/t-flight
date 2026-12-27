@@ -203,8 +203,10 @@ https://github.com/ShFsn/MiG-29_9-12, **GPL-3.0-or-later**. Settings `tools/gltf
 `mig29cockpit.js`, `flight/mig29.js`.
 
 ## B-2A Spirit
-Current: bohmerang Sketchfab (CC-BY-NC-SA, 62k faces). The cockpit was researched and rebuilt
-procedurally (docs/B2_COCKPIT.md).
+Current: bohmerang Sketchfab (CC-BY-NC-SA, 62k faces). **Flight deck since 2026-12-27** (`sim/f22/b2office.js`, `tools/gltf/jets/b2*.mjs`,
+notes docs/B2_COCKPIT.md): panels, pedestal and cabin own work after photographs; ACES II seats Grinnelli Designs F-22A (GPL-3.0-or-later);
+console panels, pedals, stick masts FlightGear F-15 and grips FlightGear F-16 (GPL-2.0-or-later): `b2_pit.glb`. Throttles of the C-17 by
+Delta Simulations (CC BY-NC 4.0) in a file of their own: `b2_levers.glb` (`b2_split.mjs`; GPL and NC parts do not go into one file).
 
 | Role | Source | Licence | Quality |
 |---|---|---|---|
@@ -216,8 +218,12 @@ Compared with what we have: **keep both.** The only reason to switch the exterio
 rid of the NC licence.
 
 ## F-117A Nighthawk
-Current: xFORTUNAx "Game-Ready Jet" (CC-BY, 62k faces, per-part nodes, its own office) plus our live
-screens and IRADS.
+Current: xFORTUNAx "Game-Ready Jet" (CC-BY, 62k faces, per-part nodes). **Cockpit since 2026-12-26** (`sim/f22/f117office.js`,
+`tools/gltf/jets/f117*.mjs`, `f117_pit.glb`): own work after the drawings of TO 1F-117A-1A and photographs; ACES II seat, throttle and stick
+grip from the Grinnelli Designs F-22A (GPL-3.0-or-later, so the file as a whole).
+
+Drag chute (`assets/models/brakechute.glb`, `tools/gltf/jets/brakechute.mjs`): object "parachute" of the FGAddon `Lockheed-SR71/Models/sr71.ac`
+(E. Baranger, GPL-2.0-or-later), scaled to 4.2 m across and coloured black.
 
 | Role | Source | Licence | Quality |
 |---|---|---|---|
@@ -229,7 +235,10 @@ Compared with what we have: **keep.** Any gain has to come from a procedural det
 existing office.
 
 ## SR-71A Blackbird
-Current: helijah Sketchfab (Sketchfab Standard, 69k faces) with a procedural sr71cockpit. **2026-12-15: the FG
+**Front cockpit since 2026-12-26** (`sim/f22/sr71office.js`, `tools/gltf/jets/sr71*.mjs`, `sr71_office.glb`, notes docs/SR71_COCKPIT.md): own
+work after the declassified flight manual SR-71A-1 and photographs; skin of the tub, windshield and canopy from the FlightGear
+Lockheed-SR71 (GPL-2.0-or-later). Older state (`?pit=old`):
+Current outside: helijah Sketchfab (Sketchfab Standard, 69k faces) with a procedural sr71cockpit. **2026-12-15: the FG
 `Lockheed-SR71/Models/Interior/Panel` instruments are imported** (assets/models/sr71_pit.glb, GPL, E. Baranger; SVN
 r21914 fetched over HTTP into _dbg/fgsr71; `node tools/gltf/ac2glb.mjs --src _dbg/fgsr71 --entry
 Models/Interior/interior.xml --drop '^(interior|panel|seat|radar|handle\d|scrollwheel\w*)\|' --out

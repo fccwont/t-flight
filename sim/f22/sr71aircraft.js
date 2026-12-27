@@ -15,12 +15,14 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { splitRegions, components, pickTris } from './meshsplit.js';
 import { SR71Cockpit } from './sr71cockpit.js';
+import { SR71Office } from './sr71office.js';
 
 const DEG = Math.PI / 180, KT = 1.943844;
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const _eye = new THREE.Vector3();
 const ease = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
 export const SR71MODEL = { url: 'assets/models/sr71.glb' };
-export const SR71CREDITS = '3D model (Sketchfab Standard): "Lockheed SR-71 Blackbird" — helijah (sketchfab.com/helijah), https://sketchfab.com/3d-models/lockheed-sr-71-blackbird-1850c7bb7ac54902bd9868381ff8b652 · Cockpit instruments: FlightGear FGAddon "Lockheed-SR71" — Emmanuel Baranger (helijah), GPL-2.0-or-later, https://sourceforge.net/p/flightgear/fgaddon/HEAD/tree/trunk/Aircraft/Lockheed-SR71/';
+export const SR71CREDITS = '3D model (Sketchfab Standard): "Lockheed SR-71 Blackbird" — helijah (sketchfab.com/helijah), https://sketchfab.com/3d-models/lockheed-sr-71-blackbird-1850c7bb7ac54902bd9868381ff8b652 · Cockpit: own model after the declassified flight manual SR-71A-1; shell of the tub and the instruments of the older cockpit: FlightGear FGAddon "Lockheed-SR71" — Emmanuel Baranger (helijah), GPL-2.0-or-later, https://sourceforge.net/p/flightgear/fgaddon/HEAD/tree/trunk/Aircraft/Lockheed-SR71/';
 
 // body-frame layout (metres)
 const MAIN = { pivotY: -0.12, pivotZ: 1.15, x: 2.24, wheelY: -1.795, wheelZ: 1.24 };
@@ -181,6 +183,7 @@ export class SR71Aircraft {
         }
         if (name === 'Object_29' && n < 80 && n > 40 && cen.y < 0.5 && Math.abs(cen.z + 3.1) < 1.4 && ax > 3.2 && ax < 5.3) { add('spike' + sd, c.tris); continue; }
         if (name === 'Object_29' && n < 80 && n > 40 && cen.y > 2.0 && ax > 3.2) { add('fin' + sd, c.tris); continue; }
+        if (name === 'Object_31' && n > 60 && n < 90 && ax < 0.1 && Math.abs(cen.z + 15.48) < 0.2) { add('canopy', c.tris); continue; }
         if (name === 'Object_31' && n === 84 && ax > 4.8) { add('elevO' + sd, c.tris); continue; }
         if (name === 'Object_31' && n === 60 && Math.abs(cen.z + 11.98) < 0.6 && ax > 0.3 && ax < 0.6) { add('ndoor' + sd, c.tris); continue; }
         if (isNose) { add(cen.y < -1.0 ? 'N.oleo' : 'N.leg', c.tris); continue; }
@@ -197,6 +200,7 @@ export class SR71Aircraft {
           this.spikes.push(me);
         } else if (key.startsWith('fin')) this.finPieces.push({ geo, mat: b.mat, side: key.endsWith('L') ? -1 : 1 });
         else if (key.startsWith('elevO')) this.elevPieces[key.slice(-1)] = { geo, mat: b.mat };
+        else if (key === 'canopy') this._canopyPart(mk(geo, b.mat));
         else if (key.startsWith('ndoor')) this.noseDoors.push({ geo, mat: b.mat, s: key.endsWith('L') ? -1 : 1 });
       }
       if (name === 'Object_29') {
@@ -257,7 +261,7 @@ export class SR71Aircraft {
       chute.geo.computeBoundingBox();
       const bb = chute.geo.boundingBox;
       const anchor = new THREE.Vector3(0, 1.1, 4.76);
-      const g = new THREE.Group(); g.position.copy(anchor); M.add(g);
+      const g = new THREE.Group(); g.position.copy(anchor); M.add(g); this.chuteHome = M; this.chuteAt = anchor;
       const m = chute.mat; m.transparent = true; m.opacity = 0.96; m.side = THREE.DoubleSide; m.depthWrite = true;
       m.color?.setRGB(0.85, 0.82, 0.74);
       const me = mk(chute.geo, m, g); me.position.copy(anchor).negate(); me.castShadow = true;
@@ -279,14 +283,32 @@ export class SR71Aircraft {
       }
     }
     this._buildFx();
-    await loadF16Parts();
-    this.cockpit = new SR71Cockpit({ fm: this.fm, body: this.body, eye: this.eye, world: this.world, renderer: this.renderer, scene: this.scene, ac: this });
-    this.cockpit.build();
-    // FlightGear front-panel instruments (GPL, helijah): gauge-for-gauge over the procedural office
-    try { await this.cockpit.loadFG(); } catch (e) { console.warn('SR-71 FG instruments unavailable, keeping the canvas dials', e); }
+    // front office after the flight manual (sr71office.js); ?pit=old: the cockpit before December 2026, also taken when the new one fails to load
+    const P = { fm: this.fm, body: this.body, eye: this.eye, world: this.world, renderer: this.renderer, scene: this.scene, ac: this };
+    if (new URLSearchParams(location.search).get('pit') !== 'old') try { const o = new SR71Office(P); await o.load(this.renderer, (e) => progress(0.5 + 0.5 * e, 'SR-71 kokpiti yükleniyor…')); this.body.add(o.group); this.cockpit = this.office = o; } catch (e) { console.error('SR-71 office', e); }
+    // the mesh of the canopy glass also holds the glasses of the model's old dials (they would float in front of the new panel) and the
+    // panes of the windshield: only the side panes open with the canopy
+    if (this.office) for (const me of [...(this.canopyGlass || [])]) {
+      const L = components(me.geometry, 1e-3).filter((c) => c.box.getSize(size).length() > 0.3), side = L.filter((c) => c.box.getCenter(cen).z > -16), g = me.geometry;
+      const p = me.clone(); p.userData = me.userData; p.geometry = pickTris(g, side.flatMap((c) => c.tris)); this._canopyPart(p); this.canopyGlass.push(p); this.pitMeshes.push(p);
+      me.geometry = pickTris(g, L.filter((c) => !side.includes(c)).flatMap((c) => c.tris));
+    }
+    if (!this.cockpit) {
+      await loadF16Parts();
+      this.cockpit = new SR71Cockpit(P);
+      this.cockpit.build();
+      // FlightGear front-panel instruments (GPL, helijah): gauge-for-gauge over the procedural office
+      try { await this.cockpit.loadFG(); } catch (e) { console.warn('SR-71 FG instruments unavailable, keeping the canvas dials', e); }
+    }
     this.cockpit.group.visible = false;
     this.scene.add(this.root);
     progress(1, 'SR-71 hazır');
+  }
+
+  // part of the opening canopy: hinge at its rear upper edge (same as in sr71office.js); it stays shut with the older cockpit
+  _canopyPart(me) {
+    const H = [0, 1.069, -14.866]; if (!this.canopyPiv) { this.canopyPiv = new THREE.Group(); this.canopyPiv.position.set(...H); this.model.add(this.canopyPiv); }
+    me.position.set(-H[0], -H[1], -H[2]); this.canopyPiv.add(me);
   }
 
   // a surface clipped / picked out of the skin, hinged on the line a -> b given in the (x, z) plane (y = mid-thickness)
@@ -357,13 +379,14 @@ export class SR71Aircraft {
     for (const t of this.trails) t.list = [];
     this.model.visible = true;
     this.chute = { state: 'stowed', t: 0, bloom: 0 };
-    if (this.chuteG) this.chuteG.visible = false;
+    this._packChute();
   }
 
   setInterior(inside) {
-    if (this.inside !== inside) for (const o of this.canopyGlass || []) o.material = inside ? o.userData.inMat : o.userData.outMat;
-    this.inside = inside;
+    this.inside = inside; this._glass();
   }
+  // clear panes from the seat and for somebody who looks into the open cockpit
+  _glass() { const on = this.inside || !!this.lookIn; if (on !== !!this._clear) { this._clear = on; for (const o of this.canopyGlass || []) o.material = on ? o.userData.inMat : o.userData.outMat; } }
 
   _set(name, deg) { const h = this.surf[name]; if (h) h.pivot.quaternion.setFromAxisAngle(h.axis, deg * DEG * h.sign); }
 
@@ -443,11 +466,14 @@ export class SR71Aircraft {
       tr.pts.material.opacity += ((con * 0.55) - tr.pts.material.opacity) * Math.min(1, dt * 2);
       tr.pts.visible = tr.list.length > 1;
     }
+    if (this.office && this.canopyPiv) this.canopyPiv.rotation.x = (s.canopy || 0) * 38 * DEG;
     // cockpit furniture only near / inside (the dark canopy hides it from afar)
     const near = this.inside || (s.camDist ?? 1e9) < 14;
-    if (near !== this._pitShown) { this._pitShown = near; for (const m of this.pitMeshes) if (m.material?.name !== 'Transparent') m.visible = near; }
+    if (near !== this._pitShown) { this._pitShown = near; for (const m of this.pitMeshes) if (m.material?.name !== 'Transparent' && !this.canopyGlass?.includes(m)) m.visible = near && !this.office; }
     if (this.cockpit) {
-      this.cockpit.group.visible = this.inside || (s.camDist ?? 1e9) < 10;
+      // from outside too while the canopy is open and the camera is near (camDist counts from the middle of the aircraft, 15 m behind the seat)
+      const cam = globalThis.sim?.camera; this.lookIn = !this.inside && !!this.office && !!s.cockpit && (s.canopy || 0) > 0.02 && !!cam && cam.position.distanceTo(this.body.localToWorld(_eye.copy(this.eye))) < 30; this._glass();
+      this.cockpit.group.visible = this.inside || this.lookIn || (s.camDist ?? 1e9) < 10;
       if (this.cockpit.group.visible) this.cockpit.update(dt, s);
     }
     if (fm.damage.destroyed && !this.boom && !this.noExplode && !s.paused) { this.boom = true; this._explode(); }
@@ -459,16 +485,25 @@ export class SR71Aircraft {
     if (!g) return;
     const ias = Math.hypot(fm.vel[0], fm.vel[1], fm.vel[2]) * Math.sqrt(window.FS.airDensity(fm.pos[1]) / 1.225) * KT;
     const gs = Math.hypot(fm.vel[0], fm.vel[2]) * KT;
-    const want = (fm.speedbrakePos || 0) > 0.05;
+    const want = (fm.speedbrakePos || 0) > 0.05, held = (fm.controls.speedbrake || 0) > 0.05;
+    const drop = () => { Object.assign(c, { state: 'drop', t: 0, b0: g.scale.x }); this.scene.attach(g); c.y0 = g.position.y; fm.speedbrakePos = 0; };
     if (c.state === 'stowed' && want) {
       if (ias > 220) { fm.controls.speedbrake = 0; } // would shear off at once: the handle is locked out
       else { c.state = 'deploy'; c.t = 0; }
     }
-    if ((c.state === 'deploy' || c.state === 'open') && (ias > 230)) { c.state = 'gone'; c.t = 0; fm.controls.speedbrake = 0; } // shear pin
+    if ((c.state === 'deploy' || c.state === 'open') && (ias > 230)) { fm.controls.speedbrake = 0; drop(); } // shear pin
     if ((c.state === 'deploy' || c.state === 'open') && fm.onGround && gs < 30) { c.state = 'collapse'; c.t = 0; }
-    if ((c.state === 'deploy' || c.state === 'open') && !want) { c.state = 'gone'; c.t = 0; } // jettisoned
+    if ((c.state === 'deploy' || c.state === 'open') && !held) drop(); // released by the pilot
+    if (c.state === 'gone' && held) { fm.controls.speedbrake = 0; fm.speedbrakePos = 0; } // nothing left to pull: the handle goes back
     if (c.state === 'collapse') { fm.controls.speedbrake = 0; if (gs < 2) { c.state = 'gone'; c.t = 0; } }
     c.t += dt;
+    if (c.state === 'drop') { // it stays behind, sinks to the ground and folds up
+      const k = ease(c.t / 1.4), y = fm.onGround ? fm.pos[1] - fm.spec.restHeight + 0.1 : c.y0 - c.t * 7;
+      g.position.y = fm.onGround ? c.y0 + (y - c.y0) * k : y;
+      g.scale.set(Math.max(0.1, c.b0 * (1 - c.t / 2.6)), Math.max(0.05, c.b0 * (1 - c.t / 1.8)), 1 - 0.3 * k);
+      if (c.t > 8) { this._packChute(); c.state = 'gone'; c.t = 0; }
+      return;
+    }
     let len = 0, bloom = 0;
     if (c.state === 'deploy') { len = ease(c.t / 0.8); bloom = ease((c.t - 0.6) / 1.1); if (c.t > 1.8) c.state = 'open'; }
     else if (c.state === 'open') { len = 1; bloom = 1 + 0.04 * Math.sin(c.t * 9) + 0.03 * Math.sin(c.t * 13.7); }
@@ -482,8 +517,10 @@ export class SR71Aircraft {
       g.rotation.y = Math.sin(c.t * 1.7) * 0.02;
     }
     // reset for the next landing once on the ramp / airborne again with the handle stowed
-    if (c.state === 'gone' && !want && !fm.onGround) c.state = 'stowed';
+    if (c.state === 'gone' && !want && !held && (!fm.onGround || (gs < 1 && c.t > 5))) c.state = 'stowed';
   }
+  // back into its compartment
+  _packChute() { const g = this.chuteG; if (!g) return; this.chuteHome.add(g); g.position.copy(this.chuteAt); g.rotation.set(0, 0, 0); g.visible = false; }
 
   _explode() {
     const p = new THREE.Vector3(...this.fm.pos), inWater = this.fm.pos[1] < 3;

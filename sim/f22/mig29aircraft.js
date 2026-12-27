@@ -52,6 +52,12 @@ export const MIG29 = {
   },
 };
 
+// a lamp seen from outside: small bright middle in a wide faint halo
+let halo; const haloTex = () => {
+  if (halo) return halo; const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'), k = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  for (const [t, a] of [[0, 1], [0.09, 0.95], [0.15, 0.24], [0.27, 0.045], [0.5, 0.008], [1, 0]]) k.addColorStop(t, `rgba(255,255,255,${a})`); g.fillStyle = k; g.fillRect(0, 0, 64, 64); return (halo = new THREE.CanvasTexture(c));
+};
+
 export class MIG29Aircraft extends FighterAircraft {
   constructor(o) { super(o, { ...MIG29, pit: o.nopit ? null : (ac, prog) => import('./mig29cockpit.js').then((M) => new M.MIG29Cockpit({ fm: ac.fm, body: ac.body, eye: ac.eye, world: ac.world, cg: MIG29.cg }).load(ac.renderer, prog)) }); }
 
@@ -66,7 +72,7 @@ export class MIG29Aircraft extends FighterAircraft {
   }
   // the lamps themselves: landing lights on the main gear doors, taxi light on the nose leg
   _lamps(s) {
-    if (!this.lampDots) this.lampDots = [[-0.1, -0.54, -1.9, 0.5], [-1.19, -1.16, 0.4, 0.75], [1.19, -1.16, 0.4, 0.75]].map(([x, y, z, k]) => { const q = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.dot, color: 0xfff2dc, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false })); q.position.copy(this.at([x, y, z])); q.scale.setScalar(k); this.body.add(q); return q; });
+    if (!this.lampDots) this.lampDots = [[-0.1, -0.54, -1.9, 0.9], [-1.19, -1.16, 0.4, 1.25], [1.19, -1.16, 0.4, 1.25]].map(([x, y, z, k]) => { const q = new THREE.Sprite(new THREE.SpriteMaterial({ map: haloTex(), color: 0xfff2dc, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false })); q.position.copy(this.at([x, y, z])); q.scale.setScalar(k); this.body.add(q); return q; });
     const on = !!s.landLight && s.gearPos > 0.9 && !this.inside; for (const q of this.lampDots) { q.visible = on; q.material.opacity = s.night ? 1 : 0.7; }
   }
   reset() { super.reset(); if (this.fm.chute) Object.assign(this.fm.chute, { x: 0, out: false }); if (this.chute) this.chute.visible = false; this.lay = null; this.chuteGone = false; this.chuteCover = 0; }

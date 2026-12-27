@@ -36,7 +36,12 @@ def number(im, x, y, h, S=8):
     g.polygon([(0, flag + int(0.02 * H)), (flag, 0), (flag + b, 0), (flag + b, H), (flag, H), (flag, flag + b // 2), (0, flag + b)], fill=OUT); g.polygon([(e, flag + e // 2 + int(0.02 * H)), (flag + e // 3, e), (flag + b - e, e), (flag + b - e, H - e), (flag + e, H - e), (flag + e, flag + b // 2 - e), (e, flag + b - int(1.7 * e))], fill=IN)
     x0 = flag + b + gap; octa(x0, 0, W, H, c, OUT); octa(x0 + e, e, W - e, H - e, int(c * 0.85), IN); octa(x0 + b - e, b - e, W - b + e, H - b + e, int(c * 0.5), OUT); octa(x0 + b, b, W - b, H - b, int(c * 0.35), (0, 0, 0, 0))
     d = D.resize((W // S, h), Image.LANCZOS); im.paste(d, (x - W // S // 2, y - h // 2), d)
-su = [Image.open(f'{K}/base_{n}.png').convert('RGB') for n in (1, 2)]; number(su[0], 1256, 356, 62); number(su[0], 1210, 730, 62)
+su = [Image.open(f'{K}/base_{n}.png').convert('RGB') for n in (1, 2)]
+c = arr(su[0]).copy(); q = c[1960:, 1985:]; w = q[..., 0] - q[..., 2] > 42; q[w] = np.array([156, 149, 138.]) + np.random.default_rng(1).normal(0, 5, (int(w.sum()), 1)); su[0] = Image.fromarray(np.uint8(np.clip(c, 0, 255)))  # strip above the gun port: bare steel, not the orange of the paint kit
+def red(im):                                                   # red service marks printed over blue ones came out pink: plain red
+    a = arr(im).copy(); r, g, b = a[..., 0], a[..., 1], a[..., 2]; k = np.clip((np.minimum(r, b) - g - 10) / 20, 0, 1); a[..., 2] = b - k * (b - g) * 0.95; return Image.fromarray(np.uint8(np.clip(a, 0, 255)))
+su = [red(x) for x in su]
+number(su[0], 1256, 356, 62); number(su[0], 1210, 730, 62)
 for n in (1, 2): hubs(su[n - 1], n).save(f'{K}/su_{n}.png')
 s = arr(Image.open(f'{L}/Insignia.png').convert('RGBA')).copy(); t = s[..., 1:2] / 255; s[..., :3] = np.array([190, 26, 30.]) * (1 - t) + np.array([232, 232, 228.]) * t; Image.fromarray(np.uint8(s)).resize((308, 563)).save(f'{K}/su_i.png')
 for i, d in {'de10': 'Germany_[29+10]', 'de20': 'Germany_[20]', 'pl': 'Poland_[111]_feric', 'sk': 'SlovakiaAF_[0921]'}.items():

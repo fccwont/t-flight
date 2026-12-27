@@ -1,6 +1,6 @@
 // Daylight of the Learjet 35A's cabin. Its flight deck is put together in the page (the model's dash and seats plus
 // sim/aircraft/jet/lj35Interior.js), so the finished cabin is taken from there, lit by cabinlight.mjs and stored part by part.
-//   node tools/gltf/lj35_cabin.mjs [--quick] [--nodump]      (repo root; needs the test page _dbg/small/pit.mjs)
+//   node tools/gltf/lj35_cabin.mjs [--quick] [--nodump] [--nobake]      (repo root; needs the test page _dbg/small/pit.mjs)
 // Result: assets/models/lj35_cabin.bin, read by sim/aircraft/jet/lj35Cabin.js:
 //   u32 length of the JSON, JSON { parts: [{ k: 'mesh name#its vertex count', n: vertices, lit, pos, nor, uv, idx, big, tris }] },
 //   then the numbers (offsets from the first multiple of 4 after the JSON). Parts that needed no extra vertices carry only lit.
@@ -9,6 +9,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { NodeIO, Document } from '@gltf-transform/core';
+import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..'), has = (f) => process.argv.includes(f);
 const W = path.join(ROOT, '_dbg/lj35'), DUMP = path.join(ROOT, '_dbg/small/out/lj35_dump.bin'), RAW = path.join(W, 'raw.glb'), LIT = path.join(W, 'lit.glb'), OUT = path.join(ROOT, 'assets/models/lj35_cabin.bin');
@@ -67,11 +68,11 @@ if (!has('--nodump')) {
   await new NodeIO().write(RAW, doc); console.log(`${parts.filter((p) => p.cabin).length} cabin parts with ${Math.round(tri[0])} triangles, ${parts.filter((p) => !p.cabin).length} parts of the skin with ${Math.round(tri[1])}`);
 }
 
-execFileSync(process.execPath, [path.join(ROOT, 'tools/gltf/cabinlight.mjs'), RAW, LIT, '--eye', '-9.72,2.72,0.27', '--eye', '-9.72,2.72,-0.27', '--eye', '-7.55,2.62,0.32', '--eye', '-5.75,2.6,0', '--outside', '^skin', '--split', '0.12', '--fine', '0.03', '--max', '190000', '--low', '1', ...(has('--quick') ? ['--rays', '32', '--bounces', '3'] : [])], { cwd: ROOT, stdio: 'inherit' });
+if (!has('--nobake')) execFileSync(process.execPath, [path.join(ROOT, 'tools/gltf/cabinlight.mjs'), RAW, LIT, '--eye', '-9.72,2.72,0.27', '--eye', '-9.72,2.72,-0.27', '--eye', '-7.55,2.62,0.32', '--eye', '-5.75,2.6,0', '--outside', '^skin', '--split', '0.12', '--fine', '0.03', '--max', '190000', '--low', '1', ...(has('--quick') ? ['--rays', '32', '--bounces', '3'] : [])], { cwd: ROOT, stdio: 'inherit' });
 
 // ---- back into parts
 {
-  const { parts } = readParts(DUMP), was = new Map(parts.filter((p) => p.cabin).map((p) => [p.k, p])), doc = await new NodeIO().read(LIT), list = [], out = []; let off = 0, split = 0, verts = 0;
+  const { parts } = readParts(DUMP), was = new Map(parts.filter((p) => p.cabin).map((p) => [p.k, p])), doc = await new NodeIO().registerExtensions(ALL_EXTENSIONS).read(LIT), list = [], out = []; let off = 0, split = 0, verts = 0;
   const put = (a) => { const o = off, b = Buffer.from(a.buffer, a.byteOffset, a.byteLength); out.push(b); off += b.length; if (off % 4) { const n = 4 - off % 4; out.push(Buffer.alloc(n)); off += n; } return o; };
   const f = (a) => { const s = a.getElementSize(), n = a.getCount(), o = new Float32Array(n * s), e = []; for (let i = 0; i < n; i++) { a.getElement(i, e); for (let k = 0; k < s; k++) o[i * s + k] = e[k]; } return o; };
   for (const node of doc.getRoot().listNodes()) {

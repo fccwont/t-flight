@@ -107,6 +107,7 @@ export class JetCrash {
     const fm = this.fm;
     dt = Math.min(Math.max(dt || 0, 0), 0.1);
     if (ctx.paused) dt = 0;
+    this.inside = !!ctx.inside;
     this.time += dt;
     this._rebase(fm.pos);
     const w = ctx.wind;
@@ -339,6 +340,12 @@ export class JetCrash {
   _fires(dt) {
     const F = this.particles, fm = this.fm, k = this.k;
     let glow = 0;
+    // something that left the aircraft (at _p, give or take j) at a moment of the last frame. The particles are moved on by a whole frame right
+    // after this: without taking that back, the flames of the engines burned in front of the cockpit at a low frame rate
+    const off = (type, j, vx, vy, vz, ...how) => {
+      const v = fm.vel, t = Math.random() * dt, u = dt - t;
+      F.emit(type, _p.x + rnd(-j, j) - v[0] * t - vx * u, _p.y + rnd(-j, j) - v[1] * t - vy * u, _p.z + rnd(-j, j) - v[2] * t - vz * u, vx, vy, vz, ...how);
+    };
     // in-flight engine fire: flames + smoke from the engines
     if (this.engineFire && !this.destroyed) {
       for (const e of fm.spec.engines || []) {
@@ -347,9 +354,9 @@ export class JetCrash {
         this.acc[40] += 60 * k * dt;
         while (this.acc[40] >= 1) {
           this.acc[40] -= 1;
-          F.emit(PT.FIRE, _p.x + rnd(-0.4, 0.4), _p.y + rnd(-0.3, 0.3), _p.z + rnd(-0.4, 0.4), v[0] * 0.85 + rnd(-1, 1), v[1] * 0.85 + rnd(0, 2), v[2] * 0.85 + rnd(-1, 1), rnd(0.3, 0.7), rnd(0.5, 1), rnd(2, 4) * this.size, 1, 1, 1, rnd(0.5, 0.9), 2, -0.3, -1e6, 1);
+          off(PT.FIRE, 0.35, v[0] * 0.85 + rnd(-1, 1), v[1] * 0.85 + rnd(0, 2), v[2] * 0.85 + rnd(-1, 1), rnd(0.3, 0.7), rnd(0.5, 1), rnd(2, 4) * this.size, 1, 1, 1, rnd(0.5, 0.9), 2, -0.3, -1e6, 1);
           const c = rnd(0.04, 0.1);
-          F.emit(PT.SMOKE, _p.x, _p.y, _p.z, v[0] * 0.6 + rnd(-1, 1), v[1] * 0.6 + rnd(0, 1), v[2] * 0.6 + rnd(-1, 1), rnd(5, 9), rnd(1, 2), rnd(6, 12) * this.size, c, c, c, rnd(0.3, 0.55), 0.9, -0.05, -1e6, 1);
+          off(PT.SMOKE, 0, v[0] * 0.6 + rnd(-1, 1), v[1] * 0.6 + rnd(0, 1), v[2] * 0.6 + rnd(-1, 1), rnd(5, 9), rnd(1, 2), rnd(6, 12) * this.size, c, c, c, rnd(0.3, 0.55), 0.9, -0.05, -1e6, 1);
         }
       }
       glow = Math.max(glow, 0.6);
@@ -364,9 +371,9 @@ export class JetCrash {
       this.acc[41] += (tr.fire ? 70 : 40) * k * dt;
       while (this.acc[41] >= 1) {
         this.acc[41] -= 1;
-        if (tr.fire) F.emit(PT.FIRE, _p.x, _p.y, _p.z, v[0] * 0.8 + rnd(-1.5, 1.5), v[1] * 0.8 + rnd(-1, 1), v[2] * 0.8 + rnd(-1.5, 1.5), rnd(0.4, 0.9), rnd(0.6, 1.2), rnd(3, 6) * this.size, 1, 1, 1, rnd(0.5, 0.85), 1.8, -0.25, -1e6, 1);
+        if (tr.fire) off(PT.FIRE, 0, v[0] * 0.8 + rnd(-1.5, 1.5), v[1] * 0.8 + rnd(-1, 1), v[2] * 0.8 + rnd(-1.5, 1.5), rnd(0.4, 0.9), rnd(0.6, 1.2), rnd(3, 6) * this.size, 1, 1, 1, rnd(0.5, 0.85), 1.8, -0.25, -1e6, 1);
         const c = tr.fire ? rnd(0.04, 0.1) : rnd(0.8, 0.92); // burning: black smoke; not burning: white fuel vapour
-        F.emit(PT.SMOKE, _p.x, _p.y, _p.z, v[0] * 0.7 + rnd(-1, 1), v[1] * 0.7, v[2] * 0.7 + rnd(-1, 1), rnd(3, 7), rnd(0.8, 1.5), rnd(4, 9) * this.size, c, c, c, rnd(0.2, 0.45), 1, -0.02, -1e6, 1);
+        off(PT.SMOKE, 0, v[0] * 0.7 + rnd(-1, 1), v[1] * 0.7, v[2] * 0.7 + rnd(-1, 1), rnd(3, 7), rnd(0.8, 1.5), rnd(4, 9) * this.size, c, c, c, rnd(0.2, 0.45), 1, -0.02, -1e6, 1);
       }
       if (tr.fire) glow = Math.max(glow, 0.5);
     }
@@ -410,7 +417,8 @@ export class JetCrash {
     }
     // flash of the explosion, then the flicker of whatever burns
     this.flash = Math.max(0, (this.flash || 0) - dt * 2.5);
-    this.light.intensity = (this.world?.isNight ? 1.6 : 0.7) * (glow * (2200 + 900 * Math.sin(this.time * 21) * Math.sin(this.time * 6.7) + 500 * Math.random()) + this.flash * 60000);
+    // (this lamp has no shadows: in the cockpit the walls would let all of it through, so only a faint flicker and flash are left there)
+    this.light.intensity = (this.world?.isNight ? 1.6 : 0.7) * (glow * (this.inside ? 0.004 : 1) * (2200 + 900 * Math.sin(this.time * 21) * Math.sin(this.time * 6.7) + 500 * Math.random()) + this.flash * (this.inside ? 600 : 60000));
   }
   _lightAt(p, up = 1.5) { this.light.position.set(p[0], p[1] + up, p[2]); }
 

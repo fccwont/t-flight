@@ -196,7 +196,7 @@ export class MfdRenderer {
     const P = (x, z) => { const dx = x - ox, dz = z - oz; return [cx + (dx * ch + dz * sh) * k, cy + (-dx * sh + dz * ch) * k]; };
     c.save();
     c.beginPath(); c.rect(w * 0.075, h * 0.08, w * 0.85, h * 0.84); c.clip();
-    const mw = this.world.mapWindow?.(ox, oz), map = mw?.canvas || this.mapImg(), b = mw || this.world.bounds; // Türkiye: sharp local chart
+    const mw = this.world.mapWindow?.(ox, oz), map = this.world.mapWindow ? mw?.canvas : this.mapImg(), b = mw || this.world.bounds; // Türkiye: sharp local chart
     if (map && b) {
       c.save(); c.globalAlpha = 0.2; c.translate(cx, cy); c.rotate(-hr); c.scale(k, k); // faint: the real TSD is black
       c.drawImage(map, b.minX - ox, b.minZ - oz, b.maxX - b.minX, b.maxZ - b.minZ);

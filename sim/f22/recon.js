@@ -8,6 +8,7 @@
 // - Score: 1000 per site (+ altitude / speed bonus), mission complete after all three -> land at a friendly base.
 import * as THREE from 'three';
 import { EnemyBases } from './bases.js';
+import { tag, tagAt } from './tags.js';
 
 const DEG = Math.PI / 180, FT = 3.28084, G = 9.81;
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -84,7 +85,7 @@ export class ReconSites extends EnemyBases {
         const s = b.sam;
         if ((s.cool -= dt) > 0) continue;
         const d = Math.hypot(me.pos.x - b.x, me.pos.z - b.z);
-        if (d > SAM.range || me.pos.y > SAM.ceiling + 4000) continue;
+        if (d > SAM.range || me.pos.y > SAM.ceiling + 4000 || C.fm.gearPos > 0.5) continue; // (wheels down: on the way in to the own runway, they let it land)
         if (this.sams.some((m) => m.base === b && !m.dead)) continue;
         s.cool = SAM.cool * rnd(0.8, 1.2);
         const p = new THREE.Vector3(b.x + rnd(-150, 150), b.y + 4, b.z + rnd(-150, 150));
@@ -148,7 +149,7 @@ export class ReconSites extends EnemyBases {
 
   // HUD overlay: target markers with photo state, camera swath status, incoming SAMs
   draw(proj, W, H, u, font, shadowed) {
-    const C = this.combat, g = C.g, me = C.me, c = new THREE.Vector3();
+    const C = this.combat, g = C.g, me = C.me, c = new THREE.Vector3(), rows = [];
     const CYAN = '#7fe8ff', RED = '#ff5040', DONE = 'rgba(240,240,240,0.5)';
     for (const b of this.bases) {
       c.set(b.x, b.y + 10, b.z);
@@ -167,14 +168,14 @@ export class ReconSites extends EnemyBases {
           g.beginPath(); g.moveTo(11 * u, 0); g.lineTo(-6 * u, -7 * u); g.lineTo(-3 * u, 0); g.lineTo(-6 * u, 7 * u); g.closePath(); g.fill();
           g.restore();
           font(11); g.textAlign = 'center'; g.textBaseline = 'middle';
-          g.fillText(`${b.name} ${(d / 1000).toFixed(0)} km`, x - Math.cos(a) * 34 * u, y - Math.sin(a) * 20 * u);
+          tagAt(g, rows, `${b.name} ${(d / 1000).toFixed(0)} km`, x, y, a, u);
           return;
         }
         const r = 10 * u;
         g.strokeRect(s.x - r, s.y - r, 2 * r, 2 * r);
         if (done) { g.beginPath(); g.moveTo(s.x - r, s.y); g.lineTo(s.x - 2 * u, s.y + r - 2 * u); g.lineTo(s.x + r, s.y - r); g.stroke(); }
         font(12); g.textAlign = 'center'; g.textBaseline = 'top';
-        g.fillText(`${b.name} · ${done ? 'FOTOĞRAFLANDI' : inSwath ? (this.cameras ? 'ÇEKİLİYOR…' : 'KAMERA KAPALI!') : (d / 1000).toFixed(1) + ' km'}`, s.x, s.y + 14 * u);
+        tag(g, rows, `${b.name} · ${done ? 'FOTOĞRAFLANDI' : inSwath ? (this.cameras ? 'ÇEKİLİYOR…' : 'KAMERA KAPALI!') : (d / 1000).toFixed(1) + ' km'}`, s.x, s.y + 14 * u, u, true);
       });
     }
     for (const m of this.sams) {

@@ -207,7 +207,7 @@ export class B2Cockpit extends Cockpit {
           const tgt = side < 0 ? 'pH' : 'mH';
           this.clickables.push({ obj: ks.mesh, label: 'Ekran seçici — alt MFD sayfası', grid: ks, onKey: (i) => {
             const lab = ks.labels[i];
-            if (lab === 'RNG+' || lab === 'RNG-') this.mfd?.key('HSD', 'L', lab === 'RNG+' ? 0 : 2);
+            if (lab === 'RNG+' || lab === 'RNG-') this.mfd?.key('HSD', 'L', lab === 'RNG+' ? 1 : 3);
             else { this.state.pages[tgt] = lab; }
             this.redraw = tgt;
           } });

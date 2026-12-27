@@ -173,6 +173,8 @@ export class F22Aircraft {
         o.userData.inMat = im;
         (this.cabinSkin ||= []).push(o);
       }
+      // the paint ships glossy (roughness 0.28-0.38): a fin in the sun became a white mirror with spots. The real coat is half matt
+      const matt = { tail: 2.25, body: 1.55, body_1: 1.55, 'body.001': 1.75, body_cabin: 1.55, gray: 2 }[m.name.toLowerCase()]; if (matt && !m.userData.matt) { m.userData.matt = 1; m.roughness *= matt; }
       if (/^cabin_black$/i.test(m.name)) { m.metalness = 0.1; m.roughness = 0.82; m.color?.setScalar(0.55); }
       if (/^grid$/i.test(m.name)) { m.transparent = true; m.depthWrite = false; m.polygonOffset = true; m.polygonOffsetFactor = -2; }
       this.world.setupMaterial?.(m);

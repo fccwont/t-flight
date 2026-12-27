@@ -14,11 +14,13 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { splitRegions, components, pickTris, dropTris, hinge } from './meshsplit.js';
 import { B2Cockpit } from './b2cockpit.js';
+import { B2Office } from './b2office.js';
 
 const DEG = Math.PI / 180;
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 export const B2MODEL = { url: 'assets/models/b2.glb', scale: 0.1, cg: [-2, 1] };
-export const B2CREDITS = '3D model (CC-BY-NC-SA-4.0): "Northrop Grumman B-2 Spirit - FREE" — bohmerang (sketchfab.com/bohmerang), https://sketchfab.com/3d-models/northrop-grumman-b-2-spirit-free-9cd6b00813c04401a5427ae71b7a0cdc';
+export const B2CREDITS = '3D model (CC-BY-NC-SA-4.0): "Northrop Grumman B-2 Spirit - FREE" — bohmerang (sketchfab.com/bohmerang), https://sketchfab.com/3d-models/northrop-grumman-b-2-spirit-free-9cd6b00813c04401a5427ae71b7a0cdc' +
+  ' · Kokpit parçaları (T-Flight için değiştirildi): gaz kolları C-17 — Delta Simulations (CC BY-NC 4.0); ACES II koltuklar "Grinnelli Designs F-22A Raptor" — Joseph Grinnelli, https://github.com/grinnellidesigns/f-22a (GPL-3.0 veya sonrası); yan konsollar, lövye ayakları ve pedallar FlightGear F-15 — Richard Harrison, Enrique Laso ("Flying toaster"), Nikolai V. Chr., Joshua Davidson, https://sourceforge.net/p/flightgear/fgaddon/HEAD/tree/trunk/Aircraft/F-15/ (GPL-2.0 veya sonrası); lövye başları FlightGear F-16 — Nikolai V. Chr. ve katılımcılar (GPL-2.0 veya sonrası)';
 
 // planform regions (model x, z), right side; the left side is mirrored (z -> -z)
 const INNER_ELEVON = [[-87, 63], [-43.2, 121.4], [-61.6, 135.2], [-105.4, 76.8]];
@@ -138,8 +140,13 @@ export class B2Aircraft {
     // the model's own crude crew-station interior (low-res panel / consoles textured with the airframe atlas) is
     // replaced by b2cockpit.js: in the crew station box, drop every triangle that has more skin above it - the outer
     // skin (and the window frames, which only have glass above them) is the only surface with nothing over it
+    // (its glareshield under the panes has only glass above it: with the new crew station it is kept as a part of its own,
+    // seen from afar only)
+    const office = new URLSearchParams(location.search).get('pit') !== 'old';
     {
-      const pa = air.attributes.position, drop = [];
+      const pa = air.attributes.position, drop = [], under = [], lid = new THREE.Group();
+      if (office) for (const [n, list] of Object.entries(baked)) if (/canopy/i.test(n)) for (const { geo } of list) lid.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })));
+      lid.updateMatrixWorld(true);
       const probe = new THREE.Group();
       probe.add(new THREE.Mesh(air, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })));
       probe.updateMatrixWorld(true);
@@ -152,8 +159,10 @@ export class B2Aircraft {
         rc.set(o.set(x, y + 0.05, z), up);
         rc.far = 40;
         if (rc.intersectObject(probe, true).some((h) => h.faceIndex !== t || h.object.geometry !== air)) drop.push(t);
+        else if (office && rc.intersectObject(lid, true).length) under.push(t);
       }
-      air = dropTris(air, drop);
+      if (under.length) this.crude = mk(pickTris(air, under), airMat);
+      air = dropTris(air, [...drop, ...under]);
     }
     const regions = [
       { name: 'elevonIR', poly: INNER_ELEVON }, { name: 'elevonIL', poly: mirrorPoly(INNER_ELEVON) },
@@ -268,9 +277,15 @@ export class B2Aircraft {
     }
     M.updateMatrixWorld(true);
     this._buildFx();
-    await loadF16Parts();
-    this.cockpit = new B2Cockpit({ fm: this.fm, body: this.body, eye: this.eye, world: this.world });
-    this.cockpit.build();
+    // crew station put together from real parts (b2office.js); ?pit=old: the former one, drawn in the page
+    if (office) {
+      try {
+        const C = new B2Office({ fm: this.fm, body: this.body, eye: this.eye, world: this.world });
+        await C.load(this.renderer, (k) => progress(0.5 + 0.5 * k, 'B-2 kokpiti yükleniyor…'));
+        this.body.add(C.group); this.cockpit = C;
+      } catch (e) { console.error('B-2 cockpit', e); }
+    }
+    if (!this.cockpit) { await loadF16Parts(); this.cockpit = new B2Cockpit({ fm: this.fm, body: this.body, eye: this.eye, world: this.world }); this.cockpit.build(); }
     this.cockpit.group.visible = false;
     this.scene.add(this.root);
     progress(1, 'B-2 hazır');
@@ -307,7 +322,7 @@ export class B2Aircraft {
 
   setInterior(inside) {
     if (this.inside !== inside) for (const o of this.canopyGlass || []) o.material = inside ? o.userData.inMat : o.userData.outMat;
-    this.inside = inside;
+    this.inside = inside; this.cockpit?.setInside?.(inside);
   }
 
   _set(name, deg) { const h = this.surf[name]; if (h) h.set(deg * DEG * h.sign); }
@@ -374,6 +389,7 @@ export class B2Aircraft {
     }
     if (this.cockpit) {
       this.cockpit.group.visible = this.inside || (s.camDist ?? 1e9) < 18;
+      if (this.crude) this.crude.visible = !(this.cockpit.group.visible && this.cockpit instanceof B2Office);
       if (this.cockpit.group.visible) this.cockpit.update(dt, s);
     }
     if (fm.damage.destroyed && !this.boom && !this.noExplode && !s.paused) { this.boom = true; this._explode(); }

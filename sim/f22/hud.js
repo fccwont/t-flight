@@ -27,7 +27,7 @@ export function glassOutline(mesh, group, eye) {
 
 export class JetHud {
   constructor(canvas) {
-    this.cv = canvas; this.g = canvas.getContext('2d'); this.vcam = new THREE.PerspectiveCamera(46, 1, 1, 100000);
+    this.cv = canvas; this.g = canvas.getContext('2d', { willReadFrequently: false }); this.vcam = new THREE.PerspectiveCamera(46, 1, 1, 100000);
     this.blink = 0; this.brightness = 1; this.q = new THREE.Quaternion(); this.X = this.Y = 0; this.x0 = this.y0 = 0;
     Object.assign(canvas.style, { position: 'fixed', left: '0', top: '0', right: 'auto', bottom: 'auto', width: 'auto', height: 'auto', pointerEvents: 'none', transformOrigin: '0 0' });
   }
@@ -172,7 +172,10 @@ export class JetHud {
 
     // ---------- status, messages, warnings ----------
     if (s.info) this.text(N, B, s.info.split('·')[0].trim(), 0, Math.max(bot + 0.6 + t, -13), t * 0.92, 'center');
-    if (s.warn?.length && this.blink < 0.65) s.warn.slice(0, 2).forEach((m, i) => this.text(Bo, B, m, 0, (top > 6 ? -6.2 : -4.2) - i * lh * 1.35, t * 1.3, 'center'));
+    if (this.blink < dt) this.turn = (this.turn || 0) + 1; // once a second
+    if (s.warn?.length && this.blink < 0.65) { // low glass (F-117): one warning at a time, between the lines on the left and the fuel at the bottom
+      const y0 = top > 6 ? -6.2 : -4.2, yb = bot + 0.75 + t * 0.5 + lh * 1.2, low = s.style && y0 < yb, w = low ? [s.warn[this.turn % s.warn.length]] : s.warn.slice(0, 2), y = low ? yb : y0; w.forEach((m, i) => this.text(Bo, B, m, 0, y - i * lh * 1.35, t * (low ? 1.1 : 1.3), 'center'));
+    }
     if (s.breakX && this.blink < 0.5) { this.poly(Bo, B, -5, -8, 5, 2); this.poly(Bo, B, -5, 2, 5, -8); }
 
     // ---------- paint: a faint wide stroke (night: glow of the tube, day: edge), then the line itself ----------

@@ -11,7 +11,7 @@
 import * as THREE from 'three';
 import { panelTextures, panelMaterial, panelMesh, mats as baseMats, toggleSwitch, knob, pushButton, rbox, guard, roundRectShape, wallTextures, crinkleNormal, FONT } from './cockpitParts.js';
 import { microSurface } from '../aircraft/pitLook.js';
-import { pitPx } from '../world/gfx.js';
+import { pitPx, fitDisplay, coarse } from '../world/gfx.js';
 import { acesSeat, sideStick, throttleGrip, pedal, canopyFrame, hudBracket } from './f22parts.js';
 
 const DEG = Math.PI / 180;
@@ -113,8 +113,9 @@ export class Cockpit {
         this._envMats.push([mt, mt.envMapIntensity]);
       }
     });
-    this.envScale ??= 1;
-    anchor.onBeforeRender = (r, scene) => {
+    this.envScale ??= 1; const prev = anchor.onBeforeRender;
+    anchor.onBeforeRender = (r, scene, ...a) => {
+      prev.call(anchor, r, scene, ...a); // (a display notes there that it was seen)
       const env = scene.environment, k = scene.environmentIntensity * this.envScale;
       if (env === this._envTex && k === this._envK) return;
       const swap = env !== this._envTex;
@@ -723,6 +724,7 @@ export class Cockpit {
     if (this.redraw) { this._draw(this.redraw, d); this.redraw = null; }
     if (this.t < (this.drawDt ?? 1 / 30)) return; // 2x-resolution pages: one screen every ~33 ms (each still ~4 Hz)
     this.t = 0;
+    for (const n of names) if (this.screens[n].watch && coarse(this.screens[n])) return void this._draw(n, d); // (the pilot zooms in)
     const order = this.drawOrder || names; // subclasses may list fast screens (attitude) more than once
     this._draw(order[this.k++ % order.length], d);
   }
@@ -731,6 +733,7 @@ export class Cockpit {
     const sc = this.screens[name];
     const page = this.state.pages[name];
     if (!page) return;
+    if (sc.watch) { if (sc.seen && performance.now() - sc.seen > 400 && !this.redrawAll) return; fitDisplay(sc); } // out of sight: nothing to draw
     if (this.state.osbAct?.screen === name) { d = { ...d, osb: this.state.osbAct.act }; this.state.osbAct = null; }
     try { this.mfd.draw(sc.ctx, sc.w, sc.h, page, d); } catch (e) { if (!this._mfdErr) console.error('MFD', name, page, (this._mfdErr = e)); }
     sc.tex.needsUpdate = true;

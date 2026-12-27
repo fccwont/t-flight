@@ -92,7 +92,7 @@ export class JetEarthWorld extends EarthWorld {
       const m = new THREE.Mesh(geo, mat);
       m.position.set(t.rect.x0, 0, t.rect.z0);
       m.matrixAutoUpdate = false; m.updateMatrix(); m.updateMatrixWorld();
-      m.userData.tile = t; m.userData.noLOD = true;
+      m.userData.tile = t; m.userData.noLOD = true; m.renderOrder = 0.6;
       m.visible = true; // until _updateBackdrop()
       this.backdrop.add(m);
     }
@@ -165,22 +165,22 @@ export class JetEarthWorld extends EarthWorld {
       this._mwJob = { c, g, x, z, y: 0, img: g.createImageData(S, S) };
       this._mwP ||= this.overview.painter(this);
     }
-    const J = this._mwJob;
-    if (J) {
-      const px = 2 * R / S, t0 = performance.now();
-      while (J.y < S && performance.now() - t0 < 2) { for (let i = 0; i < S; i++) this._mwP.paint(J.x - R + (i + 0.5) * px, J.z - R + (J.y + 0.5) * px, J.img.data, (J.y * S + i) * 4, 0); J.y++; }
-      if (J.y >= S) {
-        J.g.putImageData(J.img, 0, 0);
-        J.g.globalCompositeOperation = 'saturation'; J.g.fillStyle = 'hsl(0,0%,50%)'; J.g.globalAlpha = 0.55; J.g.fillRect(0, 0, S, S);
-        this._mw = { canvas: J.c, x: J.x, z: J.z, minX: J.x - R, maxX: J.x + R, minZ: J.z - R, maxZ: J.z + R };
-        this._mwJob = null;
-      }
-    }
     return this._mw || null;
+  }
+  // a slice of the ordered chart, every frame (a display out of sight is not drawn and could not carry it on)
+  _mwStep(ms = 2) {
+    const J = this._mwJob, S = J.c.width, R = 160000, px = 2 * R / S, t0 = performance.now();
+    while (J.y < S && performance.now() - t0 < ms) { for (let i = 0; i < S; i++) this._mwP.paint(J.x - R + (i + 0.5) * px, J.z - R + (J.y + 0.5) * px, J.img.data, (J.y * S + i) * 4, 0); J.y++; }
+    if (J.y < S) return;
+    J.g.putImageData(J.img, 0, 0);
+    J.g.globalCompositeOperation = 'saturation'; J.g.fillStyle = 'hsl(0,0%,50%)'; J.g.globalAlpha = 0.55; J.g.fillRect(0, 0, S, S);
+    this._mw = { canvas: J.c, x: J.x, z: J.z, minX: J.x - R, maxX: J.x + R, minZ: J.z - R, maxZ: J.z + R };
+    this._mwJob = null;
   }
 
   update(dt, camera, focus) {
     super.update(dt, camera, focus);
+    if (this._mwJob) this._mwStep();
     if (this._ready && this._aptTick % 5 === 0) this._updateBackdrop((camera || this.camera).position);
   }
 }

@@ -47,7 +47,7 @@
     // flap handle of the cockpit (null = with the wheels); blown back above 285 kt
     if (fm.gearPos !== w.gp0) { if (fm.gearPos === 0 || fm.gearPos === 1) fm.flapMan = null; w.gp0 = fm.gearPos; } if (fm.flapMan != null) fm.controls.flaps = fm.flapMan && v * Math.sqrt(Math.exp(-h / 34000)) < 146 ? 1 : 0;
     let to = program(M, h); if (fm.sweepMan != null && air) to = Math.max(to, clamp(fm.sweepMan, 20, 68)); if (fm.flap > 0.05 || fm.gearPos > 0.05) to = 20;
-    const park = !air && v < 1 && fm.engineRunning === false; if (park) to = 75; if (w.force != null) to = w.force;
+    const park = !air && v < 1 && fm.engineRunning === false; if (air || v > 3) w.fold = undefined; if (w.fold ?? park) to = 75; if (w.force != null) to = w.force;
     if (w.snap) { w.sweep = to; w.snap = false; } else if (fm.hydraulics !== false || !air) w.sweep += clamp(to - w.sweep, -9 * dt, 9 * dt);
     const L = (fm.sweep = w.sweep), LA = Math.min(L, 68); fm.sweepCmd = to;
     // manoeuvre flaps and slats: out with the angle of attack below about M 0.85, wing forward of 50 deg
@@ -73,7 +73,14 @@
   function attach(fm) {
     if (fm.f14) return fm; const S = fm.surfaces; for (const s of S) s.pos = [...s.pos];
     fm.f14 = { sweep: 20, man: 0, snap: true, force: null, tail: FS.F14.tailLift, P: S.filter((s) => s.f14 === 'panel'), B: S.filter((s) => s.f14 === 'body') }; fm.sweep = 20; fm.sweepMan = null; fm.flapMan = null; fm.manFlap = 0;
-    const step = fm.step, reset = fm.reset; fm.step = function (dt, env) { wing(this, dt); return step.call(this, dt, env); }; fm.reset = function (...a) { const r = reset.apply(this, a); this.f14.snap = true; this.f14.man = 0; this.flapMan = null; this.sweepMan = null; return r; };
+    const step = fm.step, reset = fm.reset; fm.step = function (dt, env) { wing(this, dt); return step.call(this, dt, env); }; fm.reset = function (...a) { const r = reset.apply(this, a); this.f14.snap = true; this.f14.man = 0; this.f14.fold = undefined; this.flapMan = null; this.sweepMan = null; return r; };
+    // Shift+W: in the air swept back / automatic, standing still folded for the hangar deck (75 deg) / open. Returns the message
+    fm.wingKey = function () {
+      const w = this.f14, v = Math.hypot(this.vel[0], this.vel[1], this.vel[2]);
+      if (this.onGround) { if (v > 2) return 'Kanatlar yerde yalnız dururken katlanır'; w.fold = !(w.fold ?? this.engineRunning === false); return w.fold ? 'Kanatlar katlanıyor (75°, park)' : 'Kanatlar açılıyor (20°)'; }
+      if (this.flap > 0.05 || this.gearPos > 0.05) return 'Takım veya flap açıkken kanatlar açık kalır';
+      this.sweepMan = this.sweepMan == null ? 68 : null; return this.sweepMan == null ? 'Kanat açısı OTOMATİK' : 'Kanatlar GERİDE (68°)';
+    };
     return fm;
   }
 

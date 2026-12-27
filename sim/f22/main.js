@@ -162,7 +162,8 @@ async function main() {
   const ac = new AC({ scene, renderer, world, fm, quality: q });
   progress(0.8, NEWAC ? `${NEWAC.name} yükleniyor…` : isF117 ? 'F-117 Nighthawk yükleniyor…' : isA400 ? 'A400M Atlas yükleniyor…' : isB2 ? 'B-2 Spirit yükleniyor…' : 'F-22 yükleniyor…');
   await ac.load((f, t) => progress(0.8 + f * 0.19, t));
-  try { paintSkin(ac.root, settings.aircraft, params.get('skin') || settings.skins[settings.aircraft]); } catch (e) { console.warn('paint scheme', e); }
+  try { paintSkin(ac.root, settings.aircraft, params.get('skin') || settings.skins[settings.aircraft], true); } catch (e) { console.warn('paint scheme', e); }
+  try { (await import('./jetLook.js')).applyJetLook(ac, settings.aircraft, { renderer, quality: q }); } catch (e) { console.warn('surfaces', e); }
   $('credits').textContent = (NEWAC ? (newMod[NEWAC.credits] || '') + ' · ' : isF117 ? F117CREDITS + ' · ' : isA400 ? A400CREDITS + ' · ' : isB2 ? B2CREDITS + ' · ' : '') + CREDITS;
   const ACNAME = NEWAC ? NEWAC.name : isF117 ? 'F-117A Nighthawk' : isA400 ? 'A400M Atlas' : isB2 ? 'B-2A Spirit' : 'F-22A Raptor';
   const noBay = !!FTR; // missiles on rails and pylons
@@ -232,9 +233,10 @@ async function main() {
       message(`Flap ${['UP', '1/2', '3/4', 'FULL'][i]}`, 1); sound.click();
     },
   };
-  // B-2 weapon release (J / pickle button): the MASTER ARM switch has to be ARM
+  // bombers: nothing leaves the bay while the MASTER ARM switch is on SAFE (both aircraft start on ARM)
+  const safe = () => bomber && !!ac.cockpit && !ac.cockpit.state.masterArm;
   function releaseKey() {
-    if (isB2 && ac.cockpit && !ac.cockpit.state.masterArm) return 'MASTER ARM SAFE — orta paneldeki WEAPONS bölümünde MASTER ARM şalterini ARM yap';
+    if (safe()) return `MASTER ARM SAFE — ${isB2 ? 'orta paneldeki WEAPONS bölümünde' : 'sol ekranın altındaki'} MASTER ARM şalterini ARM yap`;
     return combat.fire();
   }
   const hud = new JetHud($('jhud'));
@@ -642,7 +644,7 @@ async function main() {
   $('fc-livs').addEventListener('click', (e) => {
     const b = e.target.closest('button'); if (!b) return;
     settings.skins[settings.aircraft] = b.dataset.v; save();
-    if (settings.aircraft === loadedAc) paintSkin(ac.root, loadedAc, b.dataset.v);
+    if (settings.aircraft === loadedAc) paintSkin(ac.root, loadedAc, b.dataset.v, true);
   });
   function syncMenu() {
     const skins = SKINS[settings.aircraft], skin = skins.some((k) => k.id === settings.skins[settings.aircraft]) ? settings.skins[settings.aircraft] : 'default';
@@ -753,6 +755,7 @@ async function main() {
     else if (k === 'Space') { mouseStick = !mouseStick; $('stick').classList.toggle('hidden', !mouseStick); message(mouseStick ? 'Fare lövye AÇIK' : 'Fare lövye KAPALI', 1); }
     else if (k === 'KeyG') toggleGear();
     else if (k === 'KeyK') toggleHook();
+    else if (k === 'KeyW' && shift && fm.wingKey) { keys.delete(k); message(fm.wingKey(), 1.8); sound.click(); } // F-14: swing wing
     else if ((k === 'KeyN' || k === 'Slash') && isSR71) chuteKey();
     else if (k === 'KeyN' || k === 'Slash') { sbHandle = sbHandle ? 0 : 1; message(`Hava freni ${sbHandle ? 'AÇIK' : 'KAPALI'}`, 1); sound.click(); }
     else if ((k === 'KeyV' && !ctrl) || (k === 'Period' && ctrl)) { fm.controls.parkingBrake = !fm.controls.parkingBrake; message(fm.controls.parkingBrake ? 'Park freni ÇEKİLDİ' : 'Park freni bırakıldı', 1.2); sound.click(); }
@@ -776,7 +779,7 @@ async function main() {
     else if (k === 'KeyA' && shift && acls) { message(acls.active ? acls.disengage('ACLS ayrıldı') : acls.engage(), 2); sound.click(); }
     else if (k === 'KeyT' && shift && aar && !isA400) { message(aar.call(), 6); sound.click(); }
     else if (k === 'Tab' && combat) { const t = shift ? combat.nextTarget() : combat.cycle(); message(t, 1.2); }
-    else if (k === 'KeyJ' && combat) { const t = releaseKey(); if (!(isB2 && ac.cockpit && !ac.cockpit.state.masterArm)) combat.trigger = true; if (t) message(t, 1.5); }
+    else if (k === 'KeyJ' && combat) { const t = releaseKey(); if (!safe()) combat.trigger = true; if (t) message(t, 1.5); }
     else if ((k === 'Backquote' || k === 'Digit6') && combat) combat.countermeasures();
     else if (k === 'Enter' && land) message(`${ACNAME} katapulttan kalkamaz — kara pistini kullan`, 2, 'bad');
     else if (k === 'Enter') { const r = carrier.catKey(fm); if (r) message(r.msg, 3, r.bad ? 'bad' : ''); sound.click(); }
@@ -838,7 +841,7 @@ async function main() {
   };
   canvas.addEventListener('mousedown', (e) => {
     sound.start();
-    if (e.button === 0 && mouseStick && combat && flying && !paused) { combat.trigger = true; const t = combat.fire(); if (t) message(t, 1.5); return; }
+    if (e.button === 0 && mouseStick && combat && flying && !paused) { combat.trigger = !safe(); const t = releaseKey(); if (t) message(t, 1.5); return; }
     if (e.button === 0) { const r = pointerEvent('down', e); if (r.consumed) { sound.click(); if (ac.cockpit.dragging) drag = { b: 0, x: e.clientX, y: e.clientY, cockpit: true }; return; } }
     drag = { b: e.button, x: e.clientX, y: e.clientY };
   });
@@ -918,7 +921,7 @@ async function main() {
       edge(1, () => { const r = carrier.catKey(fm); if (r) message(r.msg, 3, r.bad ? 'bad' : ''); });
       edge(9, openMenu);
       edge(5, toggleGear);
-      if (combat) { edge(4, () => { const t = combat.fire(); if (t) message(t, 1.5); }); combat.padTrigger = !!pad.buttons[4]?.pressed; }
+      if (combat) { edge(4, () => { const t = releaseKey(); if (t) message(t, 1.5); }); combat.padTrigger = !!pad.buttons[4]?.pressed && !safe(); }
       if (b(7) > 0.95 && !padPrev.t7) abGate = c.throttle >= MIL - 0.002;
       padPrev.t7 = b(7) > 0.95;
     }
@@ -1213,7 +1216,7 @@ async function main() {
       if (sbHandle && fm.controls.speedbrake === 0) sbHandle = 0; // chute shed / jettisoned by the aircraft
       if (ac.cockpit) { const w = waypoint(); ac.cockpit.target = w.tx != null ? { x: w.tx, z: w.tz } : null; }
     } else if (FTR && ac.cockpit) { const w = goTo.dest || (navy ? { x: carrier.pos[0], z: carrier.pos[1] } : null); if (w) ac.cockpit.target = { x: w.x, z: w.z }; else { const q = waypoint(); ac.cockpit.target = { x: q.tx, z: q.tz }; } } // TACAN
-    crash.update(dt, { paused, wind: env.wind });
+    crash.update(dt, { paused, wind: env.wind, inside: view === 'cockpit' });
     fm.events.length = 0; // consumed (crash effects keep their own seen-set)
     updateCamera(dt);
     // impact shake (stronger in the cockpit)
@@ -1268,7 +1271,7 @@ async function main() {
       camera, inside, q: fm.q, pos: fm.pos, eye: ac.eye, glass: ac.cockpit?.hudOutline, off: ac.cockpit?.hudOff, glassLow: ac.cockpit?.hudLow, style: ac.cockpit?.hudStyle, scale: ac.cockpit?.hudScale, fpm: ac.cockpit?.hudFpm, night: world.isNight, airBody: [air.x, air.y, air.z], velWorld: fm.vel,
       ap: ap.on || ap.at ? { on: ap.on, at: ap.at, alt: ap.alt, spd: ap.spd } : null, wpn: fighter && combat?.active ? { name: { ir: 'SRM', rdr: 'MRM', gun: 'GUN' }[combat.sel] || '', n: combat.ammo[combat.sel] ?? 0 } : null,
       cas, mach: r.mach, alt: fm.pos[1] * FT, ralt: agl * FT < 5000 ? Math.max(0, agl * FT) : null, vs: r.vsi, heading: r.heading, pitch: r.pitch, bank: r.bank,
-      g: fcs.nzF, maxG, alpha: fcs.alpha, onSpeed, n2: eng.n2, ab: eng.ab, fuel: eng.fuel * 2.20462,
+      g: fcs.nzF, maxG, alpha: fcs.alpha * clamp((cas - 25) / 20, 0, 1), onSpeed, n2: eng.n2, ab: eng.ab, fuel: eng.fuel * 2.20462,
       gearDown: gearHandle > 0.5, gearTransit: fm.gearPos > 0.02 && fm.gearPos < 0.98, hook: st.hookPos > 0.5, speedbrake: fm.speedbrakePos || 0,
       parking: fm.controls.parkingBrake, onGround: fm.onGround,
       carrier: land ? waypoint() : { brg: cv.brg, dist: cv.dist, icls: cv.icls, ball: cv.ball, bar: !!carrier.state.cat },
@@ -1320,7 +1323,7 @@ async function main() {
           flightHud ||= new FlightHud($('hud'), { jet: true, engLabel: 'Motor' });
           const n = eng.e.map((e) => e.n2 ?? eng.n2), h2 = n.length >> 1, avg = (a) => a.reduce((q, v) => q + v, 0) / (a.length || 1);
           fuelCap = Math.max(fuelCap, eng.fuel * 2.20462);
-          flightHud.update({ ...r, ias: cas, agl: agl * FT, n1: n.length > 1 ? [avg(n.slice(0, h2)), avg(n.slice(h2))] : [n[0], n[0]], fuelTotalLbs: eng.fuel * 2.20462, engineRunning: eng.running, stallWarning: !fm.onGround && fcs.alpha > 26,
+          flightHud.update({ ...r, ias: cas, agl: agl * FT, n1: n.length > 1 ? [avg(n.slice(0, h2)), avg(n.slice(h2))] : [n[0], n[0]], engines: n.map((v) => ({ n1: v })), fuelTotalLbs: eng.fuel * 2.20462, engineRunning: eng.running, stallWarning: !fm.onGround && fcs.alpha > 26,
             ap: { on: ap.on || !!acls?.active || !!aar?.apOn, lateral: ap.on ? (goTo.dest ? 'HEDEF' : 'YÖN') : 'OTO', vertical: ap.on ? 'İRTİFA' : '' } }, {
             c: fm.controls, near: na ? { id: na.id, dist: nb.distance / NM, brg: (Math.atan2(na.x - fm.pos[0], -(na.z - fm.pos[2])) / DEG + 360) % 360 } : null,
             retract: true, gearPos: fm.gearPos ?? 1, flapFrac: fm.flap || 0, flapDeg: 0, flapLabel: spec.hook ? ['Kanca', hookHandle ? 'aşağı' : 'yukarı'] : ['Fren', `${Math.round((fm.speedbrakePos || 0) * 100)}%`],

@@ -10,6 +10,7 @@
 // canvas (guidance numbers, basket markers, fuel).
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { restHidden } from '../world/gfx.js';
 import { A400Aircraft } from './a400aircraft.js';
 import { MODEL as F22M, PROBE, probeMesh } from './aircraft.js';
 
@@ -50,7 +51,7 @@ export class Refuel {
     if (this.mode === 'receiver') {
       const tk = new A400Aircraft({ scene: this.scene, renderer: this.renderer, world: this.world, fm: this.tfm, quality: this.quality, ai: true });
       await tk.load();
-      tk.root.visible = true;
+      tk.root.visible = true; restHidden(tk.root);
       tk.setCargo(0);
       this.tanker = tk; // only once it is complete (update() uses it)
     } else {
@@ -410,6 +411,11 @@ export class Refuel {
     this._tankerFly(dt, ctx);
     const tk = this.tanker, fm = this.fm, st = this.tk;
     if (!tk) return;
+    // not called yet in the Türkiye world: it waits under the ground (185 000 triangles per frame for nothing). The first frames are
+    // drawn all the same, so that its materials are ready when it comes.
+    const T = this.tfm.pos, away = this.remote && st.phase === 'parked' && (this._warm = (this._warm || 0) + 1) > 4;
+    tk.root.visible = !away && Math.hypot(T[0] - fm.pos[0], T[1] - fm.pos[1], T[2] - fm.pos[2]) < 40000;
+    if (away) { this.conn = -1; this.guide = null; this._tkT = 0; return; }
     const onStation = st.phase === 'track';
     if (!onStation) {
       this.conn = -1; this.guide = null; this._tkT = 0;

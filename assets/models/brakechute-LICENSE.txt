@@ -1,0 +1,7 @@
+brakechute.glb - drag chute of the F-117A in T-Flight
+
+Taken from the FlightGear aircraft "Lockheed-SR71" (FGAddon, Models/sr71.ac, object "parachute"; texture.png)
+Author: Emmanuel Baranger
+Licence: GNU General Public License, version 2 or (at your option) any later version - https://www.gnu.org/licenses/gpl-2.0.html
+Changes by T-Flight: converted to glTF, moved to the origin, scaled, part of the picture cut out
+Source: https://sourceforge.net/p/flightgear/fgaddon/ (trunk/Aircraft/Lockheed-SR71); script: tools/gltf/jets/brakechute.mjs

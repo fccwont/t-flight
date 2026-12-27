@@ -5,6 +5,7 @@
 //   _hit(part, { label, act | turn | drag | step })   click zone; knobs turn by dragging, by the mouse wheel or by clicks on
 //   their left / right half; follow: rides on a moving part, at: only a piece of the part, first: wins against what lies under it (a number: by how much)
 import * as THREE from 'three';
+import { watchDisplay, fitDisplay, coarse } from '../world/gfx.js';
 
 const UNIT = new THREE.BoxGeometry(1, 1, 1), ZONE = new THREE.MeshBasicMaterial(), TURN = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);
 const _v = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _m = new THREE.Matrix4();
@@ -28,7 +29,7 @@ export const xdeck = (Base) => class extends Base {
     const mat = new THREE.MeshBasicMaterial({ map: tex, toneMapped: false, side: THREE.DoubleSide, ...o }); mat.userData.noWorld = true; if (!o.transparent) { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, w, h); } return { cv, ctx, tex, mat, w, h };
   }
   _job(name, s, every, draw, o = {}) {
-    const { g, b } = this._face(s), px = o.px(b), c = this._canvas(px[0], px[1], o.mat), me = new THREE.Mesh(g, c.mat), j = { name, ...c, mesh: me, every, draw, last: -1e9, seen: 0, b }; me.name = 'xdeck-scr:' + name; me.renderOrder = o.order ?? 0; me.onBeforeRender = () => { j.seen = performance.now(); };
+    const { g, b } = this._face(s), px = o.px(b), c = this._canvas(px[0], px[1], o.mat), me = new THREE.Mesh(g, c.mat), j = { name, ...c, mesh: me, every, draw, last: -1e9, seen: 0, b }; me.name = 'xdeck-scr:' + name; me.renderOrder = o.order ?? 0; watchDisplay(j, me);
     this.pit.group.add(me); this.jobs.push(j); this.screens[name] = j; if (s.part) this._follow(me, s.part); return j;
   }
   // object that moves with a part of the model
@@ -36,10 +37,10 @@ export const xdeck = (Base) => class extends Base {
 
   _displays(d, on, now) {
     if (!on) { if (!this._dark) { this._dark = true; for (const j of this.jobs) { j.ctx.setTransform(1, 0, 0, 1, 0, 0); if (j.name === 'hud2') j.ctx.clearRect(0, 0, j.w, j.h); else { j.ctx.fillStyle = '#010101'; j.ctx.fillRect(0, 0, j.w, j.h); } j.tex.needsUpdate = true; } } return; }
-    const draw = (j) => { const t = performance.now(); try { j.draw(j, d); } catch (e) { if (!this._err) console.error(this.group.name, 'display', j.name, (this._err = e)); } j.tex.needsUpdate = true; j.last = now; return performance.now() - t; };
+    const draw = (j) => { const t = performance.now(); if (j.W || j.w * j.h > 90000) fitDisplay(j); try { j.draw(j, d); } catch (e) { if (!this._err) console.error(this.group.name, 'display', j.name, (this._err = e)); } j.ctx.getImageData(0, 0, 1, 1); j.tex.needsUpdate = true; j.last = now; return performance.now() - t; }; // (getImageData: the browser really draws now, so the time is the true one)
     if (this._dark || this.redrawAll) { this._dark = this.redrawAll = false; for (const j of this.jobs) draw(j); return; }
     if (now < (this._cool || 0) && !this.redraw) return; let best = null, m = 1; // one screen a frame, the most overdue of those in sight; drawing takes a sixth of the time at most
-    for (const j of this.jobs) { if (now - j.seen > 400 && !(this.redraw === j.name)) continue; const x = this.redraw === j.name ? 1e6 : (now - j.last) / 1000 / j.every(); if (x >= m) { m = x; best = j; } }
+    for (const j of this.jobs) { if (now - j.seen > 400 && !(this.redraw === j.name)) continue; const x = this.redraw === j.name ? 1e6 : j.W && coarse(j) ? 1e5 : (now - j.last) / 1000 / j.every(); if (x >= m) { m = x; best = j; } }
     this.redraw = null; if (best) this._cool = now + 6 * draw(best);
   }
 

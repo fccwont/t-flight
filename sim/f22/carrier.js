@@ -13,6 +13,7 @@
 // crossing a wire near deck level engages it; the purchase cable stops the jet in ~95 m.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { restHidden } from '../world/gfx.js';
 
 const DEG = Math.PI / 180, KT = 1.94384, G = 9.81;
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -64,7 +65,7 @@ export class Carrier {
   constructor({ scene, renderer, world, quality, url = 'assets/models/carrier_cvn78.glb' }) {
     Object.assign(this, { scene, renderer, world, quality, url });
     this.root = new THREE.Group();
-    this.root.name = 'carrier';
+    this.root.name = 'carrier'; restHidden(this.root);
     this.L = LAYOUT;
     this.heading = 0; // deg, ship's bow
     this.pos = [0, 0];
@@ -506,6 +507,7 @@ export class Carrier {
   update(dt, fm, eyeWorld, camPos) {
     const out = { ball: null, icls: null, lineup: 0, dist: 0, brg: 0 };
     if (!this.map) return out;
+    if (camPos) this.root.visible = Math.hypot(camPos.x - this.root.position.x, camPos.z - this.root.position.z) < 80000 + camPos.y * 3; // (from there on it is four pixels wide)
     if (!this._lensPlaced) { this._placeLens(); this._lensPlaced = true; }
     // ship collisions (structures above the deck, hull below it)
     if (!fm.crashed) {

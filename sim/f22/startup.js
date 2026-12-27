@@ -7,6 +7,8 @@
 const DECKS = {
   a400: { park: 'V tuşu veya orta konsoldaki PARK BRK kolu', batt: 'Tavan paneli, ELEC bölümü: BAT 1, BAT 2 ya da BAT ESS düğmesi', apu: 'Tavan paneli, ön sırada APU bölümü: MASTER SW düğmesi (~8 sn)', eng: [1, 2, 3, 4].map((i) => `Orta konsol, gaz kollarının altı: ENG MASTER ${i}`), lights: 'L tuşu veya tavan panelinin ön sırasındaki EXT LT düğmeleri' },
   c17: { park: 'V tuşu veya orta konsoldaki PARK BRAKE kolu', batt: 'Tavan paneli, ELECTRICAL bölümünün önü: BATT düğmesi', apu: 'Tavan paneli, arka sol: APU START şalteri (~8 sn)', eng: [1, 2, 3, 4].map((i) => `Tavan paneli, ön kenar: ENG START ${i} şalteri`), lights: 'L tuşu veya tavan panelinin ön kenarındaki EXT LT şalterleri' },
+  sr71: { park: 'V tuşu', batt: 'Sağ yan panel: BAT şalteri', apu: 'Sağ konsol, INTER paneli: CALL düğmesi, yer ekibinin marş arabası (~8 sn)', eng: ['Sol gaz koluna tıkla', 'Sağ gaz koluna tıkla'], lights: 'L tuşu veya sol konsol EXTERIOR LIGHTS: ANTI COLLISION şalteri' },
+  f117: { park: 'V tuşu', batt: 'Sağ konsolun önü, ELEC paneli: BATTERY şalteri', apu: 'Sol konsolun önü: JFS START şalteri (~8 sn)', eng: ['Sol konsolun önü, JFS START şalterinin yanı: L ENG şalteri, RUN', 'Sol konsolun önü, JFS START şalterinin yanı: R ENG şalteri, RUN'], canopy: 'O tuşu veya sağ yan duvar: CANOPY şalteri', lights: 'L tuşu veya sol yan duvar: NAV LTS şalteri' },
 };
 function lists(kind, eng, h) {
   const n = eng.n, apu = eng.apuName, ab = kind === 'f22' || !!h; h ||= DECKS[kind];
@@ -26,7 +28,7 @@ function lists(kind, eng, h) {
     [apu, 'KAPALI', ({ eng: e }) => e.allRunning && e.apu === 'off', `${apu} şalterini kapat`],
   ];
   const taxi = [
-    ...(ab ? [['Kanopi', 'KAPALI, KİLİTLİ', ({ st }) => !st.canopy, h ? h.canopy || 'O tuşu' : 'O tuşu veya sağ konsol CANOPY şalteri']] : []),
+    ...(ab || h?.canopy ? [['Kanopi', 'KAPALI, KİLİTLİ', ({ st }) => !st.canopy, h ? h.canopy || 'O tuşu' : 'O tuşu veya sağ konsol CANOPY şalteri']] : []),
     ...(kind === 'a400' || kind === 'c17' ? [['Kargo rampası', 'KAPALI', ({ st }) => !st.bay, 'M tuşu']] : []),
     ['Dış ışıklar', 'AÇIK', ({ st, eng: e }) => st.lights && e.power, h?.lights || 'L tuşu veya EXT LIGHTS şalteri'],
     ['Ekranlar / HUD', 'KONTROL', ({ eng: e }) => e.power && e.allRunning],

@@ -1,0 +1,3 @@
+B-2A throttles: levers and quadrants of the C-17 cockpit by Delta Simulations, reshaped for T-Flight
+CC BY-NC 4.0 (https://creativecommons.org/licenses/by-nc/4.0/): not for sale
+Converted and changed for T-Flight (tools/gltf/jets/b2_parts.mjs, b2.mjs, b2_split.mjs).
