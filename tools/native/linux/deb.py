@@ -24,10 +24,15 @@ base += [('native/data/packed/' + f, SHARE + 'native/data/packed/' + f) for f in
 base += [(p, SHARE + p) for p in ('discord.json', 'assets/models/static/gse.bin')] + tree('assets/sounds/voice')
 tile = re.compile(r'^[NS]\d\d[EW](\d\d\d)$')
 base += tree('scenery/earth', lambda p: not tile.match(p.split('/')[2]))
-lic = [p for p in ('assets/models', ) for p in []]
+# pictures outside native/data that a list there names: paints of the parked airliners, paints of the player's aircraft
+def named(p):
+    names = sorted(set(re.findall(r'assets/[\w/.+-]+', open(p, encoding='utf-8').read()))); gone = [n for n in names if not os.path.exists(n)]
+    if gone or not names: sys.exit('%s names files that are not there: %s' % (p, gone[:5]))
+    return [(n, SHARE + n) for n in names]
+base += named('native/data/fields/list.txt')
 for f in sorted(os.listdir('assets/models')):
     if f.endswith('-LICENSE.txt'): base.append(('assets/models/' + f, 'usr/share/doc/t-flight/models/' + f))
-aircraft = tree('native/data/packed', lambda p: os.path.basename(p).startswith('ac_'))
+aircraft = tree('native/data/packed', lambda p: os.path.basename(p).startswith('ac_')) + named('native/data/paints/list.txt')
 tiles = sorted(d for d in os.listdir('scenery/earth') if tile.match(d))
 def map_(want): return [x for d in tiles if want(int(tile.match(d).group(1))) for x in tree('scenery/earth/' + d)]
 PACKAGES = {
