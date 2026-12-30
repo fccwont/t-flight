@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=T-Flight
+Comment=Uçuş simülatörü
+Exec=t-flight
+Icon=t-flight
+Terminal=false
+Categories=Game;Simulation;
+StartupWMClass=t-flight
