@@ -1,6 +1,7 @@
 // F/A-18C Hornet: FlightGear F/A-18C of the FGUK group (StuartC, Mathias Froehlich and contributors), GPL-2.0, in the paint of the
 // U.S. Navy's Blue Angels. Its legs, ailerons and wheels get the movements that are missing in the source (f18_gear.mjs).
 import { gear, rims } from './f18_gear.mjs';
+import { pit } from './f18_pit.mjs';
 export const PAINT = ['fuselage', 'wing-stab', 'rudder'], BA = '_dbg/f18/src/Models/Liveries/BA/';
 // the paint as on photographs: the blue a little more towards violet, the yellow golden
 export function real(r, g, b) {
@@ -40,4 +41,10 @@ export default {
   },
   title: 'F/A-18C Hornet (outside model): FlightGear F/A-18C by the FGUK group (StuartC, Mathias Froehlich and contributors); Blue Angels paint by Gary Brown',
   license: 'GPL-2.0, https://github.com/FGMEMBERS/F-18C',
+  // the office: a file of its own with a licence of its own.  node tools/gltf/jets/f18_src.mjs && node tools/gltf/pack_jetpit.mjs f18
+  pit: {
+    entry: '', fixed: {}, eyes: [[0, 1.255, -3.52], [0, 1.12, -3.75], [0, 0.95, -3.62]], bake: ['--split', '0.13', '--fine', '0.045', '--max', '200000'], noBlock: /pilot|glass|canopyglas|mirror/i, sharpTex: /^f18_/, edit: pit,
+    title: 'F/A-18C cockpit: parts of the OpenHornet project in real size (OpenHornet \u00a9 2015-2023 by OpenHornet, https://www.OpenHornet.com), lettering of the panels from hornet-vr-trainer (https://github.com/bpdbdc/hornet-vr-trainer), both CC BY-NC-SA 4.0; reduced, painted, completed and made movable for T-Flight',
+    license: 'CC-BY-NC-SA-4.0, https://creativecommons.org/licenses/by-nc-sa/4.0/',
+  },
 };
