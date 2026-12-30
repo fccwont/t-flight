@@ -34,7 +34,8 @@
     maxRPM: 2700,
     // manoeuvre flaps in front (20 deg) and plain flaps (25 deg) come with the gear handle
     flapNotches: [0, 1], flapMaxDeg: 25, flapTime: 2.5,
-    flapEffect: { cl: 0.34, stall: 0, cm: 0.02, cd: 0.055 },
+    // cm: flap lift sits far back on the wing; with less the nose comes up by itself on the wheels (see su35.js)
+    flapEffect: { cl: 0.34, stall: 0, cm: 0.07, cd: 0.055 },
     // plates above and below between the engines; with the wheels on the ground the same lever lets out the brake chute (sim/f22/mig29aircraft.js)
     speedbrake: { cd: 0.16, liftDump: 0, cm: 0, time: 1.2 },
     gearTransit: 5.5, gearRetractRise: 0.7,
@@ -45,7 +46,7 @@
     munk: [11, 13],
     ref: { area: 38, chord: 3.77, span: 11.36 },
     rateDamp: [-3.4, -0.13, -0.06],
-    groundEffect: { h: 1.7, span: 11 },
+    groundEffect: { h: 1.7, span: 11, k: 0.3 }, // k: see f15.js
     steer: { deg: 31, v0: 4, v1: 40, g: 0.25 },
     vSpeeds: { vs: 116, vref: 138, vr: 120, vlo: 270, vle: 270, vmo: 810, mmo: 2.25 },
     restHeight: 1.89,

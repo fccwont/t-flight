@@ -5,12 +5,14 @@
 //   - no sensor ball in the middle, a bigger one ahead of the windscreen on the right, camera on the left; shorter, thicker tail
 //     sting (21.9 m over all); longer nozzles behind a ring that swings with them; no tall aerials, four air data probes
 //   - curved surfaces made finer (su35_mesh.mjs)
+//   - landing gear, its doors and bays: su35_gear.mjs
 import { readFile } from 'node:fs/promises';
 import * as THREE from '../../../vendor/three/build/three.module.js';
 import { put, refine, shape, arcs } from './su35_mesh.mjs';
 import { box, circle, lathe, move, rounded, solid } from './su35_kit.mjs';
 import { repack } from './su35_atlas.mjs';
 import { carve, face, topAt, wall } from './su35_cut.mjs';
+import { gear } from './su35_gear.mjs';
 const S = [[0, 'R-27R', 0, 11.93], [1, 'R-27R', 0, 16.4], [2, 'R-27R', -4.836, 14.4], [3, 'R-27R', 4.836, 14.4], [4, 'R-73', -6.49, 15.3], [5, 'R-73', 6.49, 15.3], [6, 'R-73', -7.57, 15.9], [7, 'R-73', 7.57, 15.9], [8, 'R-27R', -1.235, 13.9], [9, 'R-27R', 1.235, 13.9]];
 const cent = (n) => { const b = [1e9, 1e9, 1e9, -1e9, -1e9, -1e9], v = []; for (const p of n.getMesh().listPrimitives()) { const a = p.getAttribute('POSITION'); for (let i = 0; i < a.getCount(); i++) { a.getElement(i, v); for (let k = 0; k < 3; k++) { b[k] = Math.min(b[k], v[k]); b[k + 3] = Math.max(b[k + 3], v[k]); } } } return [0, 1, 2].map((k) => (b[k] + b[k + 3]) / 2); };
 // nozzle: one hinge line, canted 32 deg, so that the jet swings in a plane that leans outwards (up and out, down and in)
@@ -60,6 +62,7 @@ export async function ext(doc, { sharp } = {}) {
   const blade = (x, y, z, h, l, th = 0.022, sw = 0.55) => { const s1 = Math.sign(h), Q = [[z, y - s1 * 0.03], [z + l, y - s1 * 0.03], [z + l * 0.92, y + h], [z + l * sw, y + h]], P = s1 > 0 ? Q : Q.slice().reverse(), g = solid(rounded(P, 0.012, 2), null, 0, th / 2, 0.006, 1), M1 = new THREE.Matrix4().set(0, 0, 1, x, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1), M2 = new THREE.Matrix4().set(0, 0, -1, x, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1); return join(move(g, M1), move(g, M2)); };
   add('interior', 'aerials', join(blade(0, 1.262, 8.35, 0.16, 0.24), blade(0, 1.06, 10.9, 0.2, 0.26), blade(0, -0.265, 4.6, -0.15, 0.2), blade(0, -0.33, 2.95, -0.09, 0.16)), grey);
   { const L = []; for (const sx of [-1, 1]) for (const [x, y, z, o] of [[0.505, 0.02, 2.45, -0.02], [0.548, 0.3, 2.3, 0.02]]) { const X = sx * (x + 0.062), Y = y + o; L.push(move(lz([[0.0001, -0.2], [0.006, -0.19], [0.0105, -0.12], [0.0115, 0.02], [0.008, 0.04], [0.0001, 0.045]], 10, 40), T(X, Y, z)), move(lz([[0.012, 0], [0.0095, 0.075]], 10), new THREE.Matrix4().makeRotationY(sx * Math.PI / 2).setPosition(sx * (x - 0.01), Y, z))); } add('interior', 'probes', join(...L), metal); }
-  // small parts (gear, weapons, seat): one picture
+  if (sharp) await gear(doc, { sharp, anim, hull }); // new legs, wheels, doors and bays
+  // small parts (weapons, seat): one picture
   if (sharp) await repack(doc, sharp, { tex: /^atlas/, name: 'parts', width: 2048 });
 }

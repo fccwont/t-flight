@@ -196,6 +196,11 @@ No free Su-35S was found with a usable licence. Outside, cockpit tub, consoles, 
 FGUK team, Sidi Liang and contributors), https://github.com/yanes19/SU-27SK, **GPL-2.0**, changed to the Su-35S after photographs (no canards,
 short tail boom, vectoring nozzles, new front panel with two wide displays); settings `tools/gltf/jets/su35.mjs`, `su35_ext.mjs`,
 `su35_front.mjs`; wiring `sim/f22/su35aircraft.js`, `su35cockpit.js`, `su35pages.js`, `flight/su35.js`.
+**Landing gear since 2026-12-27**: own work after photographs (legs, wheels, brakes, lamps, walls of the bays, insides of the doors, all
+textures), `tools/gltf/jets/su35_gear.mjs` + `su35_shape.mjs`; the source had posts and wedges, wheels that came out on top of the wing
+while folding and doors whose red insides stayed in place. Photographs only looked at, nothing taken from them: Wikimedia Commons "Sukhoi
+Su-35S 07 RED PAS 2013" (among them "10 front landing gear"; Julian Herzog, CC BY 4.0) and a take-off picture (CC BY-SA 4.0). Trial build without touching the game:
+`OUT=<file> node tools/gltf/pack_jet.mjs su35`.
 
 ## MiG-29 9-12 (2026-12-26)
 Outside and cockpit: FlightGear MiG-29 9-12 (Sergey Salov, Enrique Laso Leon, Oleg Ard, FGUK team and contributors),

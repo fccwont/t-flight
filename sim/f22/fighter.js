@@ -7,7 +7,7 @@
 //                        degrees with + = trailing edge down (rudders: to the right). law(set, sf, s, fm): set(role, deg)
 //   gear [{ wheel: /object/, r }]      nose, left, right: spin and stroke are measured too (gear/gear[i]/...)
 //   nozzles [{ pos, r }], nozzleProp [..]   burner plumes (model frame)
-//   nav [left, right, tail], strobes [], land [x, y, z], vapor { x, y, z }, tips [x, y, z]
+//   nav [left, right, tail], strobes [], land [x, y, z] (noseZ: tip of the nose; the beam starts there, else it floods the belly and the nose gear doors), vapor { x, y, z }, tips [x, y, z]
 //   glass /material/, pilot /object/, stores { ir: [/object/ ...], rdr: [...] } in the order they are fired, gun [x, y, z]
 //   paint(m, name, rig, obj)  material tuning / replacement (null: not drawn)
 //   pit(ac, opts, progress)   the office (jetpit.js)
@@ -114,7 +114,7 @@ export class FighterAircraft {
     this.plumes = C.nozzles.map((n) => { const p = add(makePlume(n.r)), u = p.userData; p.position.copy(this.at(n.pos)); p.rotation.set(-(n.pitch || 0) * DEG, (n.yaw || 0) * DEG, 0); u.home = p.rotation.clone(); u.r = n.r; add(u.disc).position.copy(this.at([n.pos[0], n.pos[1], n.pos[2] - (n.deep ?? 1.1)])); u.disc.scale.setScalar(n.r * (n.disc ?? 0.86)); u.glow = L(0xff9a50, [n.pos[0], n.pos[1], n.pos[2] + 0.25]); return p; });
     this.abLight = add(new THREE.PointLight(0xff8a3a, 0, 50, 2)); this.abLight.position.copy(this.at([0, C.nozzles[0].pos[1], C.nozzles[0].pos[2] + 3]));
     this.lightsNav = C.nav.map((p, i) => L([0xff2a1a, 0x22ff55, 0xffffff][i], p, i === 2 ? 0.4 : 0.5)); this.strobes = (C.strobes || []).map((p) => L(C.strobeColor ?? 0xffffff, p, 1.1));
-    this.landSpot = add(new THREE.SpotLight(0xfff4e0, 0, 300, 0.3, 0.5, 1.5)); this.landSpot.position.copy(this.at(C.land)); add(this.landSpot.target).position.copy(this.landSpot.position).add(_v.set(0, -7, -65));
+    this.landSpot = add(new THREE.SpotLight(0xfff4e0, 0, 300, 0.3, 0.7, 1)); this.landSpot.position.copy(this.at(C.land)); if (C.noseZ != null) this.landSpot.position.z = this.at([0, 0, C.noseZ]).z + 0.6; add(this.landSpot.target).position.copy(this.landSpot.position).add(_v.set(0, -7, -65));
     // vapour over the strakes, wing tip trails
     const V = C.vapor || { x: 1.2, y: 0.5, z: -3, dx: 0.35, dz: 0.95 };
     this.vapor = [-1, 1].map((sx) => { const g = add(new THREE.Group()); for (let i = 0; i < 8; i++) { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.smokeTex, color: 0xffffff, transparent: true, opacity: 0, depthWrite: false })); s.position.copy(this.at([sx * (V.x + i * (V.dx ?? 0.35)), V.y, V.z + i * (V.dz ?? 0.95)])); s.scale.setScalar(0.8 + i * 0.3); g.add(s); } return g; });
@@ -156,7 +156,7 @@ export class FighterAircraft {
     this.abLight.intensity = ab * (s.night ? 90 : 25) * (0.9 + 0.1 * Math.random());
     // ---- lights
     for (const l of this.lightsNav) { l.visible = !!s.lights; l.material.opacity = s.night ? 1 : 0.55; } const flash = t % 1.2 < 0.06; for (const l of this.strobes) l.visible = !!s.lights && flash;
-    this.landSpot.intensity = s.landLight ? (s.night ? 1200 : 350) : 0;
+    this.landSpot.intensity = s.landLight ? (s.night ? 160 : 47) : 0; // (decay 1: the main beam lies far ahead, the runway right in front of the nose is not burnt out)
     // ---- vapour, tip trails
     const a = s.fcs?.alpha ?? 0, nz = s.fcs?.nzF ?? 1, sp = Math.hypot(fm.vel[0], fm.vel[1], fm.vel[2]), vap = fm.onGround ? 0 : clamp((a - 12) / 9, 0, 1) * clamp((sp - 70) / 60, 0, 1) * clamp(1.3 - fm.pos[1] / 6000, 0, 1);
     for (const g of this.vapor) g.children.forEach((q, i) => { q.material.opacity = vap * (0.3 - i * 0.025) * (0.85 + 0.15 * Math.sin(t * 30 + i)); q.material.rotation = t * 0.5 + i; });

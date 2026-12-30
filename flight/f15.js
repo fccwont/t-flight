@@ -33,7 +33,8 @@
     fcs: { alphaMax: 30, onSpeed: 11, gMax: 9, gMin: -3, pMax: 230, lift: 3.8, gainPitch: 0.62 }, // (more gain overshoots to 11 g)
     maxRPM: 2700,
     flapNotches: [0, 1], flapMaxDeg: 30, flapTime: 2.2,
-    flapEffect: { cl: 0.34, stall: 0, cm: 0.02, cd: 0.03 },
+    // cm: flap lift sits far back on the wing; with less the nose comes up by itself on the wheels (see su35.js)
+    flapEffect: { cl: 0.34, stall: 0, cm: 0.06, cd: 0.03 },
     // the big plate on the back
     speedbrake: { cd: 0.19, liftDump: 0, cm: 0, time: 1.6 },
     gearTransit: 5, gearRetractRise: 0.7,
@@ -44,7 +45,7 @@
     munk: [15, 17],
     ref: { area: 56.5, chord: 4.86, span: 13.05 },
     rateDamp: [-3.4, -0.13, -0.06],
-    groundEffect: { h: 1.9, span: 12.5 },
+    groundEffect: { h: 1.9, span: 12.5, k: 0.3 }, // k: +0.05 .. 0.1 lift coefficient at touchdown, measured in flight (NASA TM-4604)
     steer: { deg: 30, v0: 4, v1: 42, g: 0.25 },
     vSpeeds: { vs: 118, vref: 142, vr: 140, vlo: 250, vle: 250, vmo: 800, mmo: 2.5 },
     restHeight: 2.14,

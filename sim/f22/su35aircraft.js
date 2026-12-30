@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { FighterAircraft } from './fighter.js';
 
 const DEG = Math.PI / 180, clamp = (x, a, b) => Math.max(a, Math.min(b, x)), smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
-export const SU35CREDITS = 'Su-35S, dış model ve kokpit (GPL-2.0, T-Flight için Su-35S\'e çevrildi): FlightGear Su-27SK — Yanes Bechir, FGUK ekibi, Sidi Liang ve katılımcılar, https://github.com/yanes19/SU-27SK; ön panel ve ekranlar T-Flight, fotoğraflardan';
+export const SU35CREDITS = 'Su-35S, dış model ve kokpit (GPL-2.0, T-Flight için Su-35S\'e çevrildi): FlightGear Su-27SK — Yanes Bechir, FGUK ekibi, Sidi Liang ve katılımcılar, https://github.com/yanes19/SU-27SK; ön panel, ekranlar ve iniş takımı T-Flight, fotoğraflardan';
 const CANT = 32 * DEG, S = Math.sin(CANT), K = Math.cos(CANT), NOZ = 15, HZ = 19.0, LEN = 0.98, NX = [-1.277, 1.263], NY = -0.196; // nozzles: cant, limit (deg), hinge line, length behind it
 
 // ---- vectoring in roll and yaw: both nozzles against each other. d (deg): left nozzle up and out, right one down and in = nose and roll to the left
@@ -37,23 +37,23 @@ export const SU35 = {
     const b = ac.ease('brk', s.sb || 0, 1.6) * 27; set('rudL', r * 25 - b); set('rudR', r * 25 + b); // air brake: trailing edges outwards
   },
   gear: [{ wheel: /\|UC_Nose_Tyres$/ }, { wheel: /\|UC_Main_Left_Tyre$/ }, { wheel: /\|UC_Main_Right_Tyre$/ }],
-  props: ['su35/petal', 'su35/nozL', 'su35/nozR', 'surface-positions/left-rudder-pos-norm'],
+  props: ['su35/petal', 'su35/nozL', 'su35/nozR', 'su35/landlight', 'surface-positions/left-rudder-pos-norm'],
   values(v, s, fm, dt, ac) {
     if (fm.su35) fm.su35.stick = s.stick;
-    v['surface-positions/left-rudder-pos-norm'] = s.onGround ? clamp((fm._steer || 0) / (53 * DEG), -1, 1) : 0; v['su35/petal'] = clamp(s.nozzle ?? 0, 0, 1);
+    v['surface-positions/left-rudder-pos-norm'] = s.onGround ? clamp((fm._steer || 0) / (53 * DEG), -1, 1) : 0; v['su35/petal'] = clamp(s.nozzle ?? 0, 0, 1); v['su35/landlight'] = s.landLight ? 1 : 0; // lamps on the nose leg
     // nozzles: + = down and in. At rest without hydraulics they hang down
     const tv = clamp((s.fcs?.tvc || 0) / DEG / K, -NOZ, NOZ), d = fm.su35?.d || 0, off = s.n2 > 25 ? 0 : 9, stick = s.onGround && s.n2 > 25 ? s.stick : null, chk = stick ? -(stick.pitch || 0) * 9 : 0, cd = stick ? -((stick.yaw || 0) * 8 + (stick.roll || 0) * 6) : 0;
     const L = ac.ease('nzL', clamp(-tv - d + off + chk - cd, -NOZ, NOZ), 60), R = ac.ease('nzR', clamp(-tv + d + off + chk + cd, -NOZ, NOZ), 60); v['su35/nozL'] = L; v['su35/nozR'] = R;
     ac.plumes?.forEach((p, i) => { const g = (i ? R : L) * DEG, sx = i ? 1 : -1, u = p.userData, dx = -sx * S * Math.sin(g), dy = -K * Math.sin(g); u.home.x = -dy; p.rotation.y = dx; p.position.copy(ac.at([NX[i] + dx * LEN, NY + dy * LEN, HZ + LEN])); u.disc.position.copy(ac.at([NX[i], NY, HZ - 0.15])); u.glow.position.copy(ac.at([NX[i] + dx * LEN, NY + dy * LEN, HZ + LEN + 0.2])); });
   },
   nozzles: [{ pos: [NX[0], NY, HZ + LEN], r: 0.42 }, { pos: [NX[1], NY, HZ + LEN], r: 0.42 }],
-  nav: [[-7.5, 0.3, 15.6], [7.5, 0.3, 15.6], [0, 0.12, 21.9]], strobes: [[-2.2, 3.7, 18.3], [2.2, 3.7, 18.3]], strobeColor: 0xff3020, land: [0, -0.55, 7.6],
+  nav: [[-7.5, 0.3, 15.6], [7.5, 0.3, 15.6], [0, 0.12, 21.9]], strobes: [[-2.2, 3.7, 18.3], [2.2, 3.7, 18.3]], strobeColor: 0xff3020, land: [0, -0.55, 7.6], noseZ: 0,
   vapor: { x: 1.1, y: 0.8, z: 8.2, dx: 0.5, dz: 0.75 }, tips: [7.65, 0.2, 17.0],
   glass: /su35_glass/, pilot: /^pilot\|/, pitDist: 18, tintOut: [0.6, 0.62, 0.6], glassColor: 0x0a0806,
   stores: { ir: [/^S7\|/, /^S6\|/, /^S5\|/, /^S4\|/], rdr: [/^S3\|/, /^S2\|/, /^S9\|/, /^S8\|/, /^S1\|/, /^S0\|/] }, gun: [1.05, 0.75, 7.2],
   paint(m, name) {
     if (/^Su-27_Flanker/.test(name)) { const C = (this.skinMats ||= {}), k = m.side === THREE.DoubleSide ? 'd' : 's'; if (!C[k]) C[k] = new THREE.MeshStandardMaterial({ name: 'su35_paint', map: m.map, side: m.side, roughness: 0.5, metalness: 0.12, alphaTest: m.alphaTest }); return C[k]; }
-    if (/^su35_(metal|lens|black|aerial)/.test(name)) return m; m.roughness = 0.55; m.metalness = 0.15; return m;
+    if (/^su35_(metal|lens|black|aerial|gear)/.test(name)) return m; m.roughness = 0.55; m.metalness = 0.15; return m;
   },
 };
 

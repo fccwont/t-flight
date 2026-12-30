@@ -39,7 +39,7 @@ export const MIG29 = {
     v['controls/engines/engine/throttle'] = s.throttle ?? 0; ac._chute(dt, s, sp); v['fdm/jsbsim/fcs/parachute_reef_pos_norm'] = ac.chuteCover || 0; ac._lamps(s);
   },
   nozzles: [{ pos: [-0.843, -0.405, 7.1], r: 0.42, deep: 1.0, disc: 0.95 }, { pos: [0.843, -0.405, 7.1], r: 0.42, deep: 1.0, disc: 0.95 }],
-  nav: [[-5.76, -0.26, 4.3], [5.76, -0.26, 4.3], [-1.81, 2.16, 7.34]], strobes: [], land: [-0.1, -0.54, -1.95],
+  nav: [[-5.76, -0.26, 4.3], [5.76, -0.26, 4.3], [-1.81, 2.16, 7.34]], strobes: [], land: [-0.1, -0.54, -1.95], noseZ: -8.92,
   vapor: { x: 1.0, y: 0.4, z: -2.6, dx: 0.33, dz: 0.62 }, tips: [5.7, -0.2, 4.9],
   glass: /_glass$/, tintOut: [0.62, 0.67, 0.66], pilot: /^Pilot\|/, pitDist: 18,
   stores: { ir: [/^R-73_5\|/, /^R-73_6\|/, /^R-73_3\|/, /^R-73_4\|/], rdr: [/^R-27R_L\|/, /^R-27R_R\|/], chute: [/^Drag_Parachute\|/] }, gun: [-0.68, 0.1, -4.2], gunRounds: 150,

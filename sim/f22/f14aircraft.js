@@ -40,7 +40,7 @@ export const F14 = {
   },
   tipPos: (T, v, ac) => { const p = swept([T.sx * TIP[0], TIP[1], TIP[2]], ac.sweep ?? 20); return _w.set(p[0], p[1] - F14.cg[1], p[2] - F14.cg[2]); },
   nozzles: [{ pos: [-1.485, -1.255, 8.4], r: 0.53 }, { pos: [1.485, -1.255, 8.4], r: 0.53 }], plumeLen: 8.5,
-  nav: [[-NAV[0], NAV[1], NAV[2]], [NAV[0], NAV[1], NAV[2]], [-1.6, 1.75, 9.05]], strobes: [[0, 0.62, -1.0], [0, -1.55, -3.9]], strobeColor: 0xff3020, land: [0, -2.35, -4.95],
+  nav: [[-NAV[0], NAV[1], NAV[2]], [NAV[0], NAV[1], NAV[2]], [-1.6, 1.75, 9.05]], strobes: [[0, 0.62, -1.0], [0, -1.55, -3.9]], strobeColor: 0xff3020, land: [0, -2.35, -4.95], noseZ: -9.96,
   vapor: { x: 1.9, y: -0.3, z: -2.6, dx: 0.3, dz: 0.75 }, tips: TIP,
   glass: /glass|^tranbg$/, tintOut: [0.66, 0.68, 0.66], pilot: /^crew\|pilot$/,
   stores: { ir: [/\|aim-9-0$/, /\|aim-9-9$/], rdr: [/\|aim-54-3$/, /\|aim-54-5$/, /\|aim-54-4$/, /\|aim-54-6$/, /\|aim-7-1$/, /\|aim-7-8$/] }, gun: [-0.62, -1.18, -7.6],

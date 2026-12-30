@@ -21,7 +21,7 @@ import { weld, dedup, prune, meshopt } from '@gltf-transform/functions';
 import { MeshoptEncoder } from 'meshoptimizer';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..'), id = process.argv[2], flag = (k) => process.argv.includes(k);
-const C = (await import(pathToFileURL(path.join(ROOT, `tools/gltf/jets/${id}.mjs`)).href)).default, WORK = path.join(ROOT, '_dbg/jets/work'), RAW = path.join(WORK, `${id}_ext0.glb`), OUT = path.join(ROOT, `assets/models/${id}.glb`);
+const C = (await import(pathToFileURL(path.join(ROOT, `tools/gltf/jets/${id}.mjs`)).href)).default, WORK = path.join(ROOT, '_dbg/jets/work'), RAW = path.join(WORK, `${id}_ext0.glb`), OUT = process.env.OUT ? path.resolve(process.env.OUT) : path.join(ROOT, `assets/models/${id}.glb`); // OUT=file: a trial that leaves the game's model alone
 fs.mkdirSync(WORK, { recursive: true });
 if (flag('--conv') || !fs.existsSync(RAW)) {
   const a = ['tools/gltf/ac2glb.mjs', '--src', C.src, '--acdir', C.acdir, '--entry', C.entry, '--out', path.relative(ROOT, RAW), '--license', C.license, '--fgtree', ...(C.args || [])]; if (C.drop) a.push('--drop', C.drop.source);

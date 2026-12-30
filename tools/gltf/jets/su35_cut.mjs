@@ -25,3 +25,5 @@ export function wall(T, g, n) {
 }
 // highest point of the part on plane g next to |x|
 export const topAt = (T, g, x) => on(T, g).filter((v) => Math.abs(Math.abs(v.p[0]) - x) < 0.05).reduce((a, v) => (a && a.p[1] > v.p[1] ? a : v), null)?.p;
+// triangles divided at plane f(point) = 0 -> [side where f > 0, the other side]
+export function divide(T, f) { const a = [], b = []; for (const t of T) { const [i, o] = clip(t, f); if (i) a.push(...fan(i)); if (o) b.push(...fan(o)); } return [a, b]; }

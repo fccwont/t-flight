@@ -36,7 +36,9 @@
     maxRPM: 2700,
     // flaperons over most of the trailing edge and the leading-edge flaps come with the gear handle
     flapNotches: [0, 1], flapMaxDeg: 35, flapTime: 2.0,
-    flapEffect: { cl: 0.42, stall: 0, cm: 0.02, cd: 0.03 },
+    // cm: the lift of the lowered flaperons sits far back on the wing. With less, the stabilators have to hold the nose down in
+    // the air; on the wheels, where the stick moves them directly, the nose then comes up by itself and the jet hops off again.
+    flapEffect: { cl: 0.42, stall: 0, cm: 0.12, cd: 0.03 },
     // no plate on the back as the Su-27 has: both rudders move apart
     speedbrake: { cd: 0.17, liftDump: 0, cm: 0, time: 1.0 },
     gearTransit: 6, gearRetractRise: 0.7,
@@ -47,7 +49,7 @@
     munk: [17, 19],
     ref: { area: 62, chord: 4.69, span: 14.75 },
     rateDamp: [-3.5, -0.13, -0.06],
-    groundEffect: { h: 2.1, span: 14.4 },
+    groundEffect: { h: 2.1, span: 14.4, k: 0.3 }, // k: about +0.1 lift coefficient at touchdown, as measured on the F-15 (NASA TM-4604)
     steer: { deg: 30, v0: 4, v1: 42, g: 0.25 },
     vSpeeds: { vs: 115, vref: 140, vr: 125, vlo: 270, vle: 270, vmo: 756, mmo: 2.25 }, // vmo: 1400 km/h
     restHeight: 2.25,

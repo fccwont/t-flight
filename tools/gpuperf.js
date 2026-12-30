@@ -2,7 +2,7 @@
 // the fps shows true headroom), loads a page, injects tools/perfprobe.js and samples each scenario.
 // Usage: node tools/gpuperf.js "<page?query>" <scenarios.json> [loadWaitMs=20000] [W=1920] [H=1080]
 //   scenarios.json: [{ "name": "runway", "js": "<run before sampling>", "settle": 3000, "sample": 6000, "shot": "out.png" }]
-// Env: VSYNC=1 keeps vsync (60 Hz cap), HEADFUL=1 opens a real window instead of headless.
+// Env: VSYNC=1 keeps vsync (60 Hz cap), HEADFUL=1 opens a real window instead of headless, MINFREE=1500 stops when less memory (MB) is left.
 const http = require('http'), fs = require('fs'), path = require('path'), { spawn } = require('child_process'), killTree = require('./killtree.js');
 const root = process.env.ROOT ? path.resolve(process.env.ROOT) : path.join(__dirname, '..'); // ROOT=dist/T-Flight/app tests the packaged game
 const [page, scFile, wait = 20000, W = 1920, H = 1080] = process.argv.slice(2);
@@ -18,6 +18,7 @@ const server = http.createServer((req, res) => {
   const file = path.join(process.env.SCENERY && req.url.startsWith('/scenery/') ? path.resolve(process.env.SCENERY) : root, decodeURIComponent(req.url.split('?')[0])); // SCENERY=<folder>: regions from there (ROOT = the installed game has none of its own)
   fs.readFile(file, (err, data) => {
     if (err) { if (process.env.ROOT) console.log('404 ' + req.url); return res.writeHead(404).end(); }
+    for (const [f, a, b] of JSON.parse(process.env.SUBST || '[]')) if (file.replace(/\\/g, '/').endsWith(f)) { const t = data.toString('utf8'); if (!t.includes(a)) console.log('SUBST: not found in ' + f); data = Buffer.from(t.replace(a, b)); } // SUBST='[["file.js","old","new"]]': served with a change, the file itself stays
     res.writeHead(200, { 'Content-Type': types[path.extname(file)] || 'application/octet-stream' });
     res.end(data);
   });
@@ -34,7 +35,15 @@ const server = http.createServer((req, res) => {
   if (process.env.CHROMELOG) flags.push('--enable-logging=stderr', '--log-level=0'); // GPU process messages (context loss reasons)
   const proc = spawn(chrome, [...flags, 'about:blank']);
   if (process.env.CHROMELOG) proc.stderr.on('data', (d) => fs.appendFileSync(process.env.CHROMELOG, d));
+  // the page can need as much memory as the game itself: it is stopped before the user's own programs run short (MINFREE in MB, 0 = off)
+  const spare = +(process.env.MINFREE ?? 1500); let least = Infinity, watch = null;
+  if (spare) {
+    watch = spawn('powershell', ['-NoProfile', '-Command', 'while(1){[int]((Get-CimInstance Win32_OperatingSystem).FreeVirtualMemory/1024); Start-Sleep 2}']);
+    watch.stdout.on('data', (d) => { const n = parseInt(String(d).trim().split(/\s+/).pop()); if (!(n >= 0)) return; least = Math.min(least, n); if (n < spare) { console.log(`LOW MEMORY: only ${n} MB left, stopped`); done(3); } });
+  }
+  let ended = false;
   const done = (code) => {
+    if (ended) return; ended = true; watch?.kill(); if (least < Infinity) console.log(`memory left at the tightest moment: ${least} MB`);
     killTree(proc);
     server.close();
     // Chrome keeps the profile locked for a moment after the kill: retry the removal (left-over tcdp-* dirs filled the disk once)

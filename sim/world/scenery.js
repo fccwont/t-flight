@@ -422,7 +422,7 @@ export class Trees {
     const r = rng(tx * 73856093 ^ tz * 19349663);
     const dec = [], con = [];
     const x0 = tx * T, z0 = tz * T;
-    const nAirports = this.airports.filter((a) => Math.hypot(a.x - (x0 + T / 2), a.z - (z0 + T / 2)) < a._radius + 800), forest = lc.forTile?.(x0, z0, T) || lc.forest;
+    const nAirports = this.airports.filter((a) => Math.hypot(a.x - (x0 + T / 2), a.z - (z0 + T / 2)) < a._radius + 800), forest = lc.forTile?.(x0, z0, T) || ((x, z) => lc.forest(x, z));
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), ps = new THREE.Vector3(), ax = new THREE.Vector3(0, 1, 0);
     for (let gz = 0; gz < T; gz += sp) { if (gz > 0) yield 0; for (let gx = 0; gx < T; gx += sp) {
       const x = x0 + gx + (r() - 0.5) * sp * 0.9, z = z0 + gz + (r() - 0.5) * sp * 0.9;
