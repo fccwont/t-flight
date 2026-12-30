@@ -27,7 +27,8 @@ class Pilot {
     drogue.Drogue drag;                                                   // the F-117 and the SR-71
     String name;
     // levers and switches
-    double probe;                                   // the refuelling probe of the F-22
+    double probe; double probegoal;                 // the refuelling probe
+    double fold; double foldgoal; bool folds;       // the outer wings of the F/A-18 stand up on the deck
     double gear = 1; double slow; double trim; double canopy; double canopygoal; double hook; double hookgoal; double bay; double baygoal;
     bool lights = true; bool landinglight; bool stickonmouse; bool paused;
     double pitch; double roll; double yaw;          // what the stick does now
@@ -56,6 +57,7 @@ class Pilot {
         if (s.id == "mig29") sail = new chute.Chute(f);
         if (s.id == "f117" || s.id == "sr71") drag = new drogue.Drogue(f, s);
         if (s.id == "su35") nozzles = new vectoring.Vectoring(f, s);
+        folds = s.id == "f18";
     }
     // On the ground with the engines running, or in the air with this speed (m/s).
     fun begin(double x, double y, double z, double heading, double speed, bool ground, double fuel) {
@@ -74,6 +76,9 @@ class Pilot {
         f.parking = ground;
         slow = 0;
         probe = 0;
+        probegoal = 0;
+        fold = 0;
+        foldgoal = 0;
         notch = -1;
         canopygoal = 0;
         canopy = 0;
@@ -164,6 +169,12 @@ class Pilot {
                 canopygoal = 1 - canopygoal;
                 say(canopygoal > 0 ? "Kanopi AÇILIYOR" : "Kanopi KAPANIYOR");
             }
+        } else if (what == "fold") {
+            if (foldgoal == 0 && (!f.onground || tied || mx.hypot2(f.vel[0], f.vel[2]) > 8)) say("Kanatlar yalnız yerde, yavaşken katlanır", 2);
+            else {
+                foldgoal = 1 - foldgoal;
+                say(foldgoal > 0 ? "Kanatlar KATLANIYOR" : "Kanatlar AÇILIYOR", 1.5);
+            }
         } else if (what == "battery") say(e.setbattery(!e.battery), 1.5);
         else if (what == "apu") say(e.toggleapu(), 1.5);
         else if (what.startswith("engine")) say(e.toggleengine(what.charat(6).toint()), 1.5);
@@ -190,6 +201,7 @@ class Pilot {
         if (!shift && (opengl.pressed("r") || opengl.pressed("pageup") || opengl.pressed("f3"))) pastmil = !e.burner || f.throttle >= MIL - 0.002;
         if (opengl.pressed("p")) paused = !paused;
         if (wing != null && shift && opengl.pressed("w")) say(wing.key(), 1.5);
+        if (folds && shift && opengl.pressed("w")) act("fold");
         if (opengl.pressed("g")) act("gear");
         if (opengl.pressed("n")) act("slow");
         if (opengl.pressed("v") && !ctrl) act("park");
@@ -284,6 +296,11 @@ class Pilot {
         hook = mx.approach(hook, hookgoal, dt / (hookgoal > 0 ? 0.8 : 2.5));
         canopy = mx.approach(canopy, canopygoal, dt / 6);
         bay = mx.approach(bay, baygoal, dt / baytime);
+        if (folds) fold = mx.approach(fold, foldgoal, dt / 9);
+        if (fold > 0 && foldgoal > 0 && f.throttle > 0.6) {               // nobody takes off like this
+            f.throttle = 0.6;
+            say("Kanatlar katlı: önce Shift+W ile aç", 2);
+        }
         if (hauls) {
             double fast = mx.hypot2(f.vel[0], f.vel[2]);
             bool back = f.onground && f.throttle < 0.05 && f.brakepos > 0.5 && fast > 8;

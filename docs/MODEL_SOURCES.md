@@ -191,6 +191,16 @@ Outside and front cockpit: FlightGear F-14 (Alexis Bory, Enrique Laso, Anders Gi
 https://github.com/Zaretto/f-14b, **GPL-2.0-or-later**. Build: `node tools/gltf/pack_jet.mjs f14`, `node tools/gltf/pack_jetpit.mjs f14`
 (light: `bash _dbg/f14/bake.sh 128`), settings `tools/gltf/jets/f14.mjs`; wiring `sim/f22/f14aircraft.js`, `f14cockpit.js`, `flight/f14.js`.
 
+## F/A-18C Hornet, Blue Angels (2026-12-30)
+Outside: FlightGear F/A-18C of the FGUK group (StuartC, Mathias Froehlich and contributors; paint of the Blue Angels, number 5, 161959, by Gary Brown),
+https://github.com/FGMEMBERS/F-18C, **GPL-2.0**; the pilot is the figure of the FlightGear F-14 (GPL-2.0-or-later). Seat, wheels and lamps repainted, pylons
+taken off (the team flies without them). Cockpit: parts of OpenHornet in real size (https://www.OpenHornet.com, "OpenHornet (c) 2015-2023 by OpenHornet"), lettering
+from https://github.com/bpdbdc/hornet-vr-trainer, both **CC BY-NC-SA 4.0**: a file and a licence of its own, `assets/models/f18_pit.glb`; displays, keys and gauges
+made for T-Flight after the pages of the real aircraft. GPL and CC BY-NC parts must not get into one file.
+Build: `node tools/gltf/pack_jet.mjs f18`, `node tools/gltf/jets/f18_src.mjs`, `node tools/gltf/pack_jetpit.mjs f18`; settings `tools/gltf/jets/f18.mjs`,
+`f18_pit.mjs` (kit `f18_kit.mjs`; the lettering is marked in the alpha of the picture and shines at night); wiring `sim/f22/f18aircraft.js`, `f18cockpit.js`,
+`flight/f18.js`, native `native/src/f18.rpp`, `f18pages.rpp`.
+
 ## Su-35S (2026-12-26)
 No free Su-35S was found with a usable licence. Outside, cockpit tub, consoles, seat, stick and throttles: FlightGear Su-27SK (Yanes Bechir,
 FGUK team, Sidi Liang and contributors), https://github.com/yanes19/SU-27SK, **GPL-2.0**, changed to the Su-35S after photographs (no canards,

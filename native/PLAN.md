@@ -73,6 +73,15 @@ released one until this one has a setup of its own.
   edited by hand.
 - The first line of every file in `native/src` says what it is.
 
+## A new military aircraft, step by step
+1. Browser side (`docs/FIGHTER_BRIEF.md`): model, cockpit, flight data `flight/<id>.js`, office `sim/f22/<id>cockpit.js`.
+2. `node tools/native/specs.mjs` (flight data), recording (`tools/native/capture.js`, on the laptop `bash _dbg/tw/air.sh <id>`), `pack.rpp`
+   (`native/data/frames` → `native/data/packed`). The glass of the HUD is recorded as seen from `pilotEye`: record again after moving the eye.
+3. `jets.rpp` (entry), `<id>.rpp` (body and office) and its display pages, `warlist.rpp` (start check list), `room.rpp`, `loose.mjs` (single classes).
+4. Copies for others and for the pages, in this order after every change of the model: `tools/showbake.mjs <id>` (once more with `FLY=1`),
+   `tools/cardthumb.mjs <id>`, `fly.mjs mates <id>`, `show.mjs <id>`, `paints.mjs`, `matecoats.mjs <id>`, `stands.mjs`.
+5. Vulkan: run it once with the aircraft, `spirv.mjs`, run it again.
+
 ## The language, as far as this program needs it
 - Statically typed; classes are references (counted), `struct`s are values. `float`, `i8`, `u16` … only as fields of a `struct`, behind
   pointers and in lists of whole numbers; lists of decimals are `double[]`.
@@ -86,4 +95,5 @@ released one until this one has a setup of its own.
 ## Open
 - A setup of its own (now it needs the project folder), then the browser game can retire.
 - Passenger bridges that dock, garage of Esenboğa, loaders at the belt; wheels and struts of F-22, B-2, F-117, SR-71.
-- Next aircraft: Blue Angels F/A-18.
+- Blue Angels F/A-18C (`f18.rpp`, `f18pages.rpp`, since 31 December): formation flight with the other numbers of the team; the paints of Navy and
+  Marine squadrons need pylons and missiles.

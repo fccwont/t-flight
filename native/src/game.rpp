@@ -361,6 +361,11 @@ class Game {
             fight.radarmost = type.radar;
             fight.shellmost = type.shells;
             fight.gunat = type.gun;
+            if (type.display) {                         // an air show: no weapons and no opponents, smoke instead
+                fight.quiet = true;
+                over.task = "Gösteri uçuşu";
+                over.peace = true;
+            }
             if (jet != null) fight.station = (kind, left) -> jet.station(kind, left);
             fight.ground = (x, z) -> ground(x, z);
             fight.sure = given("sure");
@@ -387,7 +392,7 @@ class Game {
                 over.task = "Yük atma: ikmal bölgeleri";
                 over.guns = true;
             }
-            else for (id : fight.foes) fleet.ready(id);
+            else if (!type.display) for (id : fight.foes) fleet.ready(id);
             if (type.ships && p.s.bar.length == 3) {
                 ship = new carrier.Ship(p, fleet, fight, sound, root);
                 if (!ship.good) ship = null;
@@ -442,6 +447,7 @@ class Game {
         }
         worn = new wear.Wear(f, p.f, p.s.mass, fight == null ? null : fight.smoke, fight == null ? null : fight.fire);
         worn.dense = id == "ea300";
+        if (type.display) worn.jet({-0.52, 0.015, 6.2});
         if (id == "ea300") worn.exhaust = {0, -0.72, -0.55};
         if (id == "cap10") worn.exhaust = {0.16, -0.56, -1.05};
         aids = new aids.Aids(g, earth, root, p, cap);
@@ -838,6 +844,8 @@ class Game {
     // A new flight: on the runway or a parking place (runway, stand), ready to land on it (final) or in the air above it (air).
     fun begin(String how) {
         aids.fresh();
+        if (type.display && how == "fight") how = "show";
+        smoking = how == "show";
         // on a parking place: parked aircraft and vehicles that would be in the way are not there
         if (fields != null) fields.keep(startx, startz, startheading, from != null && !from.ship && from.title.startswith("Park") && {"stand", "cold"}.indexof(how) >= 0 ? from.size : {});
         if (worn != null) worn.clear();
@@ -875,7 +883,7 @@ class Game {
             p.gear = 0;
             p.f.throttle = 0.856;
             refuel.work();
-        } else if (sea && how != "air" && how != "fight") aboard(how);
+        } else if (sea && how != "air" && how != "fight" && how != "show") aboard(how);
         else if (runway) p.begin(startx, top + p.s.restheight, startz, startheading, 0, true, p.s.fuelref);
         else if (how == "roll") {                       // for tests: just touched down
             p.begin(startx, top + p.s.restheight, startz, startheading, 75, true, p.s.fuelref * 0.4);
@@ -890,6 +898,12 @@ class Game {
             double low = strike.bases.length > 0 ? max(0.0, earth.height(strike.bases[0].x, strike.bases[0].z)) : 0.0;
             double h = strike.photos ? 23775 : type.hauls ? max(low + 457, strike.highest(startx, startz) + 150) : max(3658.0, strike.highest(startx, startz) + 1500);
             p.begin(startx, h, startz, startheading, strike.photos ? 3.0 * flight.speedofsound(h) : type.hauls ? 92.6 * (1 + h * 4.8e-5) : 205.0, false, p.s.fuelref * 0.75);
+            p.gear = 0;
+            p.f.throttle = type.task;
+        } else if (how == "show") {                     // low and fast towards the airport, along its runway
+            double low = top + 150;
+            for (i : 0..50) low = max(low, ground(startx - sin(k) * 100 * i, startz + cos(k) * 100 * i) + 120);
+            p.begin(startx - sin(k) * 5000, low, startz + cos(k) * 5000, startheading, 205, false, p.s.fuelref * 0.6);
             p.gear = 0;
             p.f.throttle = type.task;
         } else {
@@ -921,6 +935,7 @@ class Game {
         else if (how == "tanker") p.say("Tanker görevi: Shift+M ile hortumları aç\nSabit uç, F-22'ler gelip yakıt alır", 9);
         else if (how == "strike" && type.hauls) p.say("Havadan ikmal: DZ A 14 km önde\nM kargo rampası · J palet at · halka yeşil olunca bırak", 8);
         else if (how == "strike") p.say(strike.photos ? "Keşif uçuşu: üç hedefi fotoğrafla\nJ kamera · Shift+O otopilot" : "Bombardıman: eğitim hedefleri önde\nM bomba yuvaları · J bırak · Shift+O otopilot", 7);
+        else if (how == "show") p.say((sea ? "Gösteri uçuşu: gemi önünde" : "Gösteri uçuşu: pist önünde") + "\nF8 duman · Shift+R tam kuru güç · R basılı: art yakıcı", 7);
         else if (sea && how == "stand") p.say("Güvertedesin: V park freni, R gaz\nMancınığın üstünde dur, Enter ile bağlan", 7);
         else if (sea && how == "cat") p.say("Mancınık {from.spot + 1} bağlı\nR ile tam gaz, sonra Enter (selam)", 7);
         else if (sea && how != "air" && how != "fight") p.say("Uçak gemisine iniş: kanca ve takım aşağıda\nTopu ortada tut, güvertede tam gaz ver", 7);
@@ -1055,6 +1070,35 @@ class Game {
         if (opengl.pressed("m") && opengl.key("shift")) act("hoses");
         if (opengl.pressed("j")) act("fire");
         if (opengl.pressed("6")) act("cm");
+        if (type.display && opengl.pressed("f8")) act("smoke");
+    }
+    bool smoking;                                       // the smoke of an air show is on
+    // The display aircraft: smoke instead of weapons.
+    priv fun showing(String what) {
+        switch (what) {
+            case "smoke": {
+                smoking = !smoking;
+                p.say(smoking ? "Duman AÇIK" : "Duman KAPALI", 1.2);
+            }
+            case "fire": p.say("Gösteri uçağı silah taşımaz · F8 duman", 2);
+            case "cycle": p.say("Gösteri uçağı silah taşımaz · F8 duman", 2);
+            case "next": { }
+            case "cm": { }
+            case "hold": { }
+            case "loose": { }
+            def: p.act(what);
+        }
+    }
+    // The next destination of the displays, by its distance from the start.
+    priv fun another(int step) {
+        numbers.Airport[] l = {};
+        for (a : d.fields) if (a.kind != "small_airport") l.add(a);
+        if (l.length == 0) return;
+        l.sortby((a, b) -> mx.hypot2(a.x - startx, a.z - startz) < mx.hypot2(b.x - startx, b.z - startz));
+        int at = -1;
+        for (i : 0..l.length - 1) if (d.goal != null && l[i].code == d.goal.code) at = i;
+        field = l[((at + step) % l.length + l.length) % l.length];
+        d.goal = field;
     }
     // What the pilot does with the weapons (also for tests, --do=).
     fun act(String what) {
@@ -1083,6 +1127,15 @@ class Game {
             if (w[1] == "engine.throttle") cap.f.throttle = w[2].todouble();
             return;
         }
+        if (office != null && what.startswith("set=")) {        // for tests: a switch or knob of a military cockpit, set=f18/n/flood=1
+            var w = what.split("=");
+            office.c.store[w[1]] = w[2].todouble();
+            return;
+        }
+        if (office != null && what.startswith("key=")) {        // for tests: a key of it is pressed, key=f18/k/ddil_18
+            office.hook(what.substring(4, what.length), 1, 1);
+            return;
+        }
         if (cap == null && what.startswith("thrust=")) {        // for tests: thrust=1 = full burner
             p.f.throttle = what.substring(7, what.length).todouble();
             return;
@@ -1106,6 +1159,14 @@ class Game {
         if (what == "cat") {
             if (ship != null) ship.key();
             else p.say("{type.name} mancınıktan kalkamaz, kara pistini kullan", 2);
+            return;
+        }
+        if (what == "goal+" || what == "goal-") {
+            another(what == "goal+" ? 1 : -1);
+            return;
+        }
+        if (type.display) {
+            showing(what);
             return;
         }
         if (fight == null) {
@@ -1270,7 +1331,7 @@ class Game {
             opened = false;
             p.baygoal = before;
         }
-        d.weapon = fight.chosen;
+        d.weapon = type.display ? "" : fight.chosen;
         d.heatseekers = fight.heat;
         d.radarguided = fight.radar;
         d.gun = fight.shells;
@@ -1579,7 +1640,7 @@ class Game {
         }
         fighting(dt, alone);
         if (worn != null) {
-            worn.oil = cap != null && (cap.sys.flagged("smoke.on") || cap.sys.flagged("smoke") && cap.sys.r.running) ? 1 : 0;
+            worn.oil = cap != null ? (cap.sys.flagged("smoke.on") || cap.sys.flagged("smoke") && cap.sys.r.running ? 1 : 0) : smoking && p.e.n2() > 40 && p.f.crashed == "" ? 1 : 0;
             worn.update(p.paused || over.menu || resting ? 0 : dt, sky != null && sky.light.good() ? 1 - 0.91 * sky.light.night : 1.0, v.angle);
         }
         shipping(dt);

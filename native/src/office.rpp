@@ -521,7 +521,7 @@ abstract class Office {
                 for (i : 0..2) lampcolour.data[n * 3 + i] = l.c[i] * l.v;
                 n++;
             }
-            ((int*) lampcount.data)[0] = n;
+            lampcount.data[0] = n;         // (frame.send() reads a number, not the pattern of a whole one)
         }
         lampplace.stamp++;
         lampway.stamp++;

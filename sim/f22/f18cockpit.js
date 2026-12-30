@@ -28,7 +28,7 @@ const LAMP = {
   ...CAUT, mcaution: (c) => c.master, fire_l: () => 0, fire_r: () => 0, apufire: () => 0, extgh: () => 0, go: () => 0, nogo: () => 0, lbleed: () => 0, rbleed: () => 0, spdbrk: (c) => c.sb > 0.02, stby: (c) => sw(c, `${N}ecm`) === 1, lbar_r: () => 0, lbar_g: (c) => c.bar, rec: (c) => sw(c, `${N}ecm`) === 3 && hot(c, 60000), xmit: (c) => sw(c, `${N}ecm`) === 4, aspj: () => 0, disp: () => 0, rcdr: (c) => sw(c, `${S}recmode`) === 2,
   sam: () => 0, aaa: () => 0, ai: (c) => hot(c, 40000), cw: (c) => aim(c).msl?.some((m) => m.in), aa: (c) => c.arm && c.mode === 'aa', ag: (c) => c.arm && c.mode === 'ag', emergjett: () => 0, ecmjett: () => 0,
   st_nose: (c) => c.gear > 0.98, st_left: (c) => c.gear > 0.98, st_right: (c) => c.gear > 0.98, st_half: (c) => flapsel(c) === 1, st_full: (c) => flapsel(c) === 2, st_flaps: (c) => c.flap > 0.1 && c.ias > 250, gearhandle: (c) => Math.abs(c.gear - (c.gearHandle ? 1 : 0)) > 0.02 || (c.gear < 0.02 && !c.wow && c.ias < 175 && c.alt < 7500 && c.vs < -250), st_ctr: () => 0, st_li: () => 0, st_ri: () => 0, st_lo: () => 0, st_ro: () => 0,
-  rwr_power: rwr, rwr_display: (c) => rwr(c), rwr_special: () => 0, rwr_offset: () => 0, rwr_bit: () => 0, aoa_slow: (c) => onspeed(c) && c.alpha > 8.6, aoa_on: (c) => onspeed(c) && Math.abs(c.alpha - 8.1) < 0.85, aoa_fast: (c) => onspeed(c) && c.alpha < 7.6,
+  hook: (c) => Math.abs((c.ctl.hookHandle ? 1 : 0) - c.hook) > 0.03, rwr_power: rwr, rwr_display: (c) => rwr(c), rwr_special: () => 0, rwr_offset: () => 0, rwr_bit: () => 0, aoa_slow: (c) => onspeed(c) && c.alpha > 8.6, aoa_on: (c) => onspeed(c) && Math.abs(c.alpha - 8.1) < 0.85, aoa_fast: (c) => onspeed(c) && c.alpha < 7.6,
 };
 const live = {
   [`${I}ias`]: (c) => c.ias, [`${I}alt100`]: (c) => ((c.alt % 1000) + 1000) % 1000, [`${I}alt1k`]: (c) => roll(c.alt, 1000), [`${I}alt10k`]: (c) => roll(c.alt, 10000), [`${I}vsi`]: (c) => clamp(c.vs, -6000, 6000), [`${I}pitch`]: (c) => clamp(c.pitch, -80, 80), [`${I}roll`]: (c) => c.roll, [`${I}slip`]: (c) => c.ball * 6, [`${I}radalt`]: (c) => (c.agl > 5000 ? 5200 : c.agl), [`${I}radbug`]: (c) => sw(c, `${N}radbug`) * 1000,
@@ -58,12 +58,16 @@ const KEY = { menu: { 5: 'stores', 4: 'attack', 3: 'ew', 2: 'hsi', 1: 'adi', 11:
 const FIRST = { ddil: 'fcs', ddir: 'attack', mpcd: 'hsi' };
 const show = (n) => (x, w, h, c, C) => (PAGE[C.fg.s['page_' + n] || FIRST[n]] || PAGE.menu)(x, w, h, c, C);
 // engine and fuel display: three windows (engines | fuel, time)
+// (three windows in 560 x 346 points: engines x 0-254, fuel x 387-560 above, time below)
 function ifei(x, w, h, c) {
-  wipe(x, w, h); x.fillStyle = '#dfe8e2'; font(x, 23, 600); const X = w * 0.27; [['RPM', c.n2, 1], ['TEMP', c.egt, 1], ['FF X100', c.ff, 0.01], ['OIL', c.oil, 1]].forEach(([n, v, k], i) => { const y = 22 + i * 40 + (i === 3 ? 34 : 0); font(x, 13, 600); text(x, n, X, y, 'center'); font(x, 27, 600); text(x, Math.round(v[0] * k), X - 38, y, 'right'); text(x, Math.round(v[1] * k), X + 82, y, 'right'); });
-  font(x, 29, 600); text(x, `${Math.round(c.fuel / 10) * 10}T`, w - 12, h * 0.16, 'right'); text(x, `${Math.round(c.fuel / 10) * 10}I`, w - 12, h * 0.31, 'right'); font(x, 13, 600); text(x, 'BINGO', w - 70, h * 0.41, 'center'); font(x, 25, 600); text(x, sw(c, 'bingo') || 2500, w - 24, h * 0.5, 'right'); const t = c.clock; text(x, `${pad(Math.floor(t / 3600), 2)}:${pad(Math.floor(t / 60) % 60, 2)}:${pad(Math.floor(t) % 60, 2)}`, w - 14, h * 0.74, 'right');
+  const hms = (t) => `${pad(Math.floor(t / 3600), 2)}:${pad(Math.floor(t / 60) % 60, 2)}:${pad(Math.floor(t) % 60, 2)}`, lb = (v) => Math.round(v / 10) * 10;
+  wipe(x, w, h); x.fillStyle = '#ecfff2'; [['RPM', c.n2, 1, 30], ['TEMP', c.egt, 1, 76], ['FF X100', c.ff, 0.01, 122], ['OIL', c.oil, 1, 308]].forEach(([n, v, k, y]) => { font(x, 14, 600); text(x, n, 127, y, 'center'); font(x, 34, 600); text(x, Math.round(v[0] * k), 92, y, 'right'); text(x, Math.round(v[1] * k), 236, y, 'right'); });
+  x.strokeStyle = '#ecfff2'; for (const s of [0, 1]) { const X = s ? 228 : 26, d = s ? -1 : 1, Y = 176; x.lineWidth = 1.6; for (let i = 0; i < 6; i++) { const a = i * 18 * DEG; line(x, X + d * Math.cos(a) * 58, Y + Math.sin(a) * 58, X + d * Math.cos(a) * 66, Y + Math.sin(a) * 66); } const a = clamp(c.nozzle, 0, 1) * 90 * DEG; x.lineWidth = 4; line(x, X, Y, X + d * Math.cos(a) * 54, Y + Math.sin(a) * 54); }
+  font(x, 14, 600); text(x, 'NOZ', 127, 196, 'center'); text(x, 'BINGO', 474, 128, 'center'); font(x, 35, 600); text(x, lb(c.fuel), 526, 36, 'right'); text(x, lb(Math.min(c.fuel, 10810)), 526, 88, 'right'); text(x, sw(c, 'bingo') || 2500, 526, 162, 'right'); font(x, 18, 600); text(x, 'T', 546, 36, 'center'); text(x, 'I', 546, 88, 'center'); font(x, 29, 600); text(x, hms(c.clock), 544, 260, 'right');
 }
+// (640 x 380 points: scratch pad above, five options on the right, the channels of both radios in the lower corners)
 function ufc(x, w, h, c) {
-  wipe(x, w, h); x.fillStyle = '#58ff7a'; font(x, 34, 700); const o = c.ufc || {}, ch = (k) => { const v = Math.round(sw(c, N + k) * 24); return v < 20 ? v + 1 : 'GMCS '[v - 20]; }; text(x, o.pad || '', w * 0.42, h * 0.12, 'right'); (o.opt || ['', '', '', '', '']).forEach((s, i) => text(x, s, w * 0.6, h * (0.12 + i * 0.19))); text(x, ch('comm1'), w * 0.05, h * 0.9, 'center'); text(x, ch('comm2'), w * 0.95, h * 0.9, 'center');
+  wipe(x, w, h); x.fillStyle = '#5cff7a'; font(x, 38, 600); const o = c.ufc || {}, ch = (k) => { const v = Math.round(sw(c, N + k) * 24); return v < 20 ? v + 1 : 'GMCS '[v - 20]; }; text(x, o.pad || '', 296, 26, 'right'); [26, 108, 190, 272, 355].forEach((y, i) => text(x, o.opt?.[i] || '', 410, y)); text(x, ch('comm1'), 22, 355, 'center'); text(x, ch('comm2'), 618, 355, 'center');
 }
 
 // ---------------------------------------------------------------------------------------------------- switches
@@ -110,12 +114,12 @@ export const PIT = {
   id: 'f18', url: 'assets/models/f18_pit.glb', live, liveRe, defaults: D, hooks, labels,
   light: { gain: 2.4, soft: 0.5, floor: 0.03 }, surfaces: [[/f18_pit/, 'plastic', { bump: 0.05, rough: 0.62 }]],
   // lettering lit from behind in the green of the night filters, green floods over the consoles
-  glow: { hex: 0x9dffb4, day: 0, night: 0.75 }, dimmer: (C) => lamp(C.c, 'instlt') + 0.03, paint(m) { m.userData.glowFrom = 0.55; m.userData.glowTo = 0.85; return m; },
-  lamps: [-1, 1].map((s) => ({ p: [s * 0.42, 1.0, -3.95], range: 1.1, hex: 0xbfffd0, dir: [s * -0.25, -0.85, 0.35], cone: 0.2, night: 0.26, level: (C) => lamp(C.c, 'flood') })).concat([{ p: [0, 1.16, -3.95], range: 1.2, hex: 0xbfffd0, dir: [0, -0.6, -0.8], cone: 0.4, night: 0.2, level: (C) => lamp(C.c, 'flood') }]),
+  glow: { hex: 0x9dffb4, day: 0, night: 0.55 }, dimmer: (C) => lamp(C.c, 'instlt') + 0.03, paint(m) { if (m.map) { m.userData.glowMask = true; m.userData.back = 1; } return m; },
+  lamps: [-1, 1].map((s) => ({ p: [s * 0.42, 1.0, -3.95], range: 1.1, hex: 0xbfffd0, dir: [s * -0.25, -0.85, 0.35], cone: 0.2, night: 0.16, level: (C) => lamp(C.c, 'flood') })).concat([{ p: [0, 1.16, -3.95], range: 1.2, hex: 0xbfffd0, dir: [0, -0.6, -0.8], cone: 0.4, night: 0.12, level: (C) => lamp(C.c, 'flood') }]),
   hud: { obj: /\|hud-pane$/, style: 'navy', scale: 1, tint: [0.94, 0.985, 0.955], hex: 0x010503, env: 0.25 },
   screens: {
     ddil: { obj: /\|f18_ddil$/, px: [480, 480], hz: 12, tube: 0x020403, on: (c) => sw(c, `${N}ddil_mode`) > 0, draw: show('ddil') }, ddir: { obj: /\|f18_ddir$/, px: [480, 480], hz: 15, tube: 0x020403, on: (c) => sw(c, `${N}ddir_mode`) > 0, draw: show('ddir') }, mpcd: { obj: /\|f18_mpcd$/, px: [480, 476], hz: 12, tube: 0x020403, draw: show('mpcd') },
-    ifei: { obj: /\|f18_ifei$/, px: [420, 290], hz: 5, tube: 0x040504, on: (c) => sw(c, `${N}ifeibrt`) > 0.02, draw: ifei }, ufc: { obj: /\|f18_ufc$/, px: [640, 400], hz: 6, tube: 0x020302, on: (c) => sw(c, `${N}ufcbrt`) > 0.02, draw: ufc }, rwr: { obj: /\|f18_rwr$/, px: [360, 360], hz: 8, tube: 0x020403, on: rwr, draw: (x, w, h, c) => threats(x, w, h, c, { col: GR, dim: DIM, back: BK, cm: false }) },
+    ifei: { obj: /\|f18_ifei$/, px: [560, 346], hz: 5, tube: 0x040504, on: (c) => sw(c, `${N}ifeibrt`) > 0.02, draw: ifei }, ufc: { obj: /\|f18_ufc$/, px: [640, 380], hz: 6, tube: 0x020302, on: (c) => sw(c, `${N}ufcbrt`) > 0.02, draw: ufc }, rwr: { obj: /\|f18_rwr$/, px: [360, 360], hz: 8, tube: 0x020403, on: rwr, draw: (x, w, h, c) => threats(x, w, h, c, { col: GR, dim: DIM, back: BK, cm: false }) },
   },
   changed(C, p, v) { if (v === 1 && p.startsWith(K)) { press(C, p.slice(K.length)); pulse(C, p); } if (/^f18\/sw\/(hdg|crs|adf|firetest)$/.test(p) && v) setTimeout(() => (C.fg.s[p] = 0), 400); },
   tick(C, dt, s) {

@@ -1,0 +1,3 @@
+F/A-18C cockpit: parts of the OpenHornet project in real size (OpenHornet © 2015-2023 by OpenHornet, https://www.OpenHornet.com), lettering of the panels from hornet-vr-trainer (https://github.com/bpdbdc/hornet-vr-trainer), both CC BY-NC-SA 4.0; reduced, painted, completed and made movable for T-Flight
+CC-BY-NC-SA-4.0, https://creativecommons.org/licenses/by-nc-sa/4.0/
+Converted and changed for T-Flight (tools/gltf/ac2glb.mjs, tools/gltf/pack_jetpit.mjs, tools/gltf/jets/f18.mjs).

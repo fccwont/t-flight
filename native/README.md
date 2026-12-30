@@ -1,6 +1,6 @@
 # T-Flight masaüstü sürümü
 
-[Rain Plus Plus](https://rowrain.com/rpp) (rpp) ile yazılmış uçuş simülatörü. OpenGL 4.6 ile çizer, Vulkan sürümü deneniyor. Windows ve Debian aynı koddan derlenir.
+[Rain Plus Plus](https://rowrain.com/rpp) (rpp) ile yazılmış uçuş simülatörü. Windows'ta Vulkan 1.3 ile, Debian'da OpenGL 4.6 ile çizer; ikisi de aynı koddan derlenir.
 
 Nasıl kurulduğu, hangi dosyanın ne yaptığı ve dilin tuzakları: [PLAN.md](PLAN.md) (İngilizce). `native/src` içindeki her dosyanın ilk satırı o dosyanın ne olduğunu söyler.
 
@@ -11,7 +11,7 @@ Kod bu depoda. Uçak kayıtları, harita ve modeller büyük olduğu için (8 GB
 | Paket | İçinde ne var |
 |---|---|
 | `t-flight` | program (Debian), havalimanları, sesler, ortak veriler |
-| `t-flight-aircraft` | 30 uçak ve kokpitleri |
+| `t-flight-aircraft` | 31 uçak ve kokpitleri |
 | `t-flight-map-west`, `t-flight-map-east` | Türkiye haritası, batı ve doğu |
 
 Depoda çalışmak için paketleri bir klasöre indir, sonra verileri yerlerine çıkar. Windows'ta da olur, yalnız Python 3 ister:
@@ -32,8 +32,11 @@ rpp'nin **0.10.3** sürümü ve Node.js gerekir. Derlenen program oyun klasörü
 **Windows** (Git Bash, gcc olarak [WinLibs](https://winlibs.com)):
 
     sh tools/native/build/check.sh          # hata arar, birkaç saniye
-    sh tools/native/build/win.sh test       # hızlı derlenir, yavaş çalışır
-    sh tools/native/build/win.sh release    # native/build/T-Flight.exe
+    sh tools/native/build/win.sh test             # hızlı derlenir, yavaş çalışır
+    VK=1 sh tools/native/build/win.sh release     # native/build/T-Flight.exe (Vulkan)
+    sh tools/native/build/win.sh release          # native/build/T-Flight-OpenGL.exe
+
+OpenGL sürümü yedektir: Vulkan 1.3 açılamazsa `T-Flight.exe` yanındaki `T-Flight-OpenGL.exe` dosyasını kendisi başlatır.
 
 **Debian sürümü** (Windows'ta Git Bash + [zig](https://ziglang.org/download) 0.15 ile, ya da Debian'da gcc ile):
 

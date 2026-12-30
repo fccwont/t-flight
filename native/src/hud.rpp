@@ -178,7 +178,7 @@ class Hud {
         rowy += up ? lh : -lh;
     }
     priv String weapon(numbers.Numbers s, bool ru) {
-        if (!s.armed || s.seen && s.gearhandle && !s.ground) return "";
+        if (!s.armed || s.weapon == "" || s.seen && s.gearhandle && !s.ground) return "";
         if (ru) return s.weapon == "ir" ? "ИК" : s.weapon == "gun" ? "ВПУ" : "РЛ";
         if (s.weapon == "bomb") return "GB";
         if (s.weapon == "cargo") return "CDS";

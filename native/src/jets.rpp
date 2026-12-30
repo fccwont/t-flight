@@ -6,6 +6,7 @@ pack c17;
 pack f117;
 pack f14;
 pack f15;
+pack f18;
 pack haul;
 pack jet;
 pack mig29;
@@ -22,6 +23,7 @@ class Type {
     bool bomber; int bombs; bool photos; double[] bay = {3.75, -1.9, -2.2, 0.9, 6}; double fastest = 2.05; double slowest = 140;           // bombs instead of missiles; Mach number and knots that the warnings begin at
     bool hauls; double ramp = 2.6; double[] edge = {0, -2, 14}; double[] holds = {150, 480};             // transports: seconds the ramp needs, where a pallet leaves it; the autopilot's speeds
     String extra = ""; String extrahow = "";                                                                // one more start: its button, its word
+    bool display;                                                                                           // an aircraft of an air show: no weapons and no opponents, smoke on F8
     bool ships;                                                                                             // it can use a carrier
     double height = 1500; double pace = 230; double approach = 82;                                          // starts in the air: metres above the airport, m/s; ready to land
     double lever = 0.35; double task = 0.5;                                                                 // the throttle that keeps it level there and at the start of its mission (level.rpp)
@@ -81,6 +83,20 @@ Type[] all() {
     t.gun = {-0.62, -0.18, -9.0};
     t.behind = 28;
     t.away = 34;
+    t = add("f18", "F/A-18C Hornet", "F/A-18C", {"Gösteri uçağı (Blue Angels)", "1 pilot", "2× F404-GE-400", "Mach 1,8", "23,5 t"});
+    t.lever = 0.373;
+    t.task = 0.329;
+    t.display = true;
+    t.mission = "Gösteri";
+    t.heat = 0;
+    t.radar = 0;
+    t.shells = 0;
+    t.ships = true;
+    t.fastest = 1.83;
+    t.shortest = 1200;
+    t.rotate = 135;
+    t.behind = 25;
+    t.away = 31;
     t = add("mig29", "MiG-29", "MiG-29", {"Cephe avcısı", "1 pilot", "2× RD-33", "Mach 2,25", "18 t"});
     t.lever = 0.342;
     t.fastest = 2.28;
@@ -242,6 +258,7 @@ Type of(String id) {
 jet.Jet body(String id) {
     if (id == "f15") return new f15.Body();
     if (id == "f14") return new f14.Body();
+    if (id == "f18") return new f18.Body();
     if (id == "mig29") return new mig29.Body();
     if (id == "su35") return new su35.Body();
     if (id == "c17" || id == "a400") return new haul.Haul();
@@ -252,6 +269,7 @@ office.Office pit(String id) {
     if (id == "f117") return new f117.Pit();
     if (id == "f15") return new f15.Pit();
     if (id == "f14") return new f14.Pit();
+    if (id == "f18") return new f18.Pit();
     if (id == "mig29") return new mig29.Pit();
     if (id == "su35") return new su35.Pit();
     if (id == "sr71") return new sr71.Pit();

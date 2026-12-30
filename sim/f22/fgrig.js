@@ -169,9 +169,10 @@ export class FGRig {
     this.group.add(me); this.meshes.push(me); return me;
   }
 
-  // picture shift of drums, lamps that are lit, lettering lit from behind (uFgGlow x userData.back, or the part's own flag)
+  // picture shift of drums, lamps that are lit, lettering lit from behind (uFgGlow x userData.back, or the part's own flag; userData.glowMask:
+  // the letters are marked in the alpha of the picture, tools/gltf/jets/kit.mjs)
   _patch(mat) {
-    if (mat.userData.fgrig) return; mat.userData.fgrig = true; const prev = mat.onBeforeCompile, base = prev === THREE.Material.prototype.onBeforeCompile ? null : prev, k0 = base ? mat.customProgramCacheKey.bind(mat) : () => '', u = this.u, back = (mat.userData.back ?? 0).toFixed(2), lo = (mat.userData.glowFrom ?? 0.1).toFixed(3), hi = (mat.userData.glowTo ?? 0.4).toFixed(3), basic = mat.isMeshBasicMaterial;
+    if (mat.userData.fgrig) return; mat.userData.fgrig = true; const prev = mat.onBeforeCompile, base = prev === THREE.Material.prototype.onBeforeCompile ? null : prev, k0 = base ? mat.customProgramCacheKey.bind(mat) : () => '', u = this.u, back = (mat.userData.back ?? 0).toFixed(2), lo = (mat.userData.glowFrom ?? 0.1).toFixed(3), hi = (mat.userData.glowTo ?? 0.4).toFixed(3), basic = mat.isMeshBasicMaterial, mask = mat.userData.glowMask ? 1 : 0;
     mat.onBeforeCompile = (sh, r) => {
       base?.call(mat, sh, r); Object.assign(sh.uniforms, u);
       sh.vertexShader = '#ifdef USE_SKINNING\nuniform highp sampler2D uFg;\n#endif\nvarying vec3 vFg;\n' + sh.vertexShader.replace('#include <uv_vertex>', `#include <uv_vertex>
@@ -187,8 +188,8 @@ export class FGRig {
   }
   #endif`);
       sh.fragmentShader = 'varying vec3 vFg;\nuniform vec3 uFgGlow; uniform float uFgLamp;\n' + (basic ? sh.fragmentShader : sh.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-  { vec3 fd = diffuseColor.rgb; float fl = dot(fd, vec3(0.2126, 0.7152, 0.0722)); totalEmissiveRadiance += (fd * 0.35 + 0.05) * vFg.z + fd * (vFg.x * uFgLamp) + uFgGlow * fd * (vFg.y * smoothstep(${lo}, ${hi}, fl)); }`));
+  { vec3 fd = diffuseColor.rgb; float fl = dot(fd, vec3(0.2126, 0.7152, 0.0722)); totalEmissiveRadiance += (fd * 0.35 + 0.05) * vFg.z + fd * (vFg.x * uFgLamp) + ${mask ? 'uFgGlow * (vFg.y * clamp(2.12 - 2.2 * sampledDiffuseColor.a, 0.0, 1.0))' : `uFgGlow * fd * (vFg.y * smoothstep(${lo}, ${hi}, fl))`}; }`));
     };
-    mat.customProgramCacheKey = () => k0() + '|fgrig' + back + lo + hi; mat.needsUpdate = true;
+    mat.customProgramCacheKey = () => k0() + '|fgrig' + back + lo + hi + (mask ? 'm' : ''); mat.needsUpdate = true;
   }
 }

@@ -1,0 +1,770 @@
+// Displays of the F/A-18C, drawn after the pages of the real aircraft: three displays with twenty keys each, up-front control, engine and
+// fuel display, threat display. The keys have the numbers of the aircraft: 1-5 left from below, 6-10 top from the left, 11-15 right from
+// above, 16-20 below from the right. All letters are lines, as the tubes draw them.
+pack canvas;
+pack engine;
+pack jetpages;
+pack mx;
+pack numbers;
+pack state;
+pack strokes;
+
+priv final u32 GREEN = 0xFF86FF52; priv final u32 DIM = 0xFF437D1F; priv final u32 WHITE = 0xFFF2FFEC; priv final u32 CYAN = 0xFFFFD876;
+priv final u32 YELLOW = 0xFF4CD8FF; priv final u32 RED = 0xFF4656FF; priv final u32 BLACK = 0xFF050302;
+priv final double[] XS = {90, 165, 240, 315, 390}; priv final double[] YS = {398, 324, 249, 174, 100};          // beside the keys
+priv final double NM = 1852;
+
+class Side { String page = "TAC"; bool support; }
+// What the keys have chosen, and what the aircraft tells for the pages.
+class Choice {
+    Side left = new Side(); Side right = new Side(); Side middle = new Side();
+    double reach = 40; double scope = 40; bool centred = true; int bars = 4; int wide = 140; bool mode = true;        // mode: air to air
+    String ufc = ""; String typed = ""; String[] offers = {"", "", "", "", ""}; bool[] on = {false, false, false, false, false};
+    int bingo = 2500; bool failed; double since = -1; int point = 1; double heading = -1;
+    double[] fins = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0};             // degrees: leading edge, flap, aileron, rudder, stabilator, left and right in turn
+    String comm1 = "1"; String comm2 = "1"; String[] notes = {};          // notes = cautions, on the left display
+}
+priv double rel(double a) { return state.rel(a); }
+priv double[] at(double X, double Y, double degrees, double r) {
+    double a = degrees * mx.DEG;
+    return {X + sin(a) * r, Y - cos(a) * r};
+}
+priv bool blink(double t, double times) { return (int) floor(t * times) % 2 != 0; }
+priv String far(double v) { return v < 100 ? "{v:1}" : "{v:0}"; }
+
+class Pages {
+    canvas.Canvas x; state.State c; Choice u;
+    Pages(canvas.Canvas where, state.State what, Choice choice) {
+        x = where;
+        c = what;
+        u = choice;
+    }
+    // Letters made of lines, h = their height; (a, b) = the middle of it at the side that is named.
+    priv fun say(String said, double a, double b, int side = 0, double h = 12, u32 col = 0) {
+        String s = strokes.capitals(said);
+        double k = h / 6;
+        double l = strokes.wide(s, h);
+        double at = side == canvas.LEFT ? a : side == canvas.RIGHT ? a - l : a - l / 2;
+        x.begin();
+        for (i : 0..s.length - 1) {
+            var g = strokes.glyph(s.charat(i));
+            if (g != null) for (n : 0..g.first.length - 2) for (j : g.first[n]..g.first[n + 1] - 1) {
+                if (j == g.first[n]) x.moveto(at + g.x[j] * k, b - h / 2 + g.y[j] * k);
+                else x.lineto(at + g.x[j] * k, b - h / 2 + g.y[j] * k);
+            }
+            at += strokes.ADVANCE * k;
+        }
+        x.pen(col == 0 ? GREEN : col);
+        x.width(max(1.5, h * 0.13));
+        x.stroke();
+    }
+    priv fun ink(u32 col = 0, double wide = 1.8) {
+        x.ink(col == 0 ? GREEN : col);
+        x.width(wide);
+    }
+    // Legend of key n (words one under the other divided by |), boxed while it is chosen.
+    priv fun key(int n, String s, bool on = false) {
+        int side = (n - 1) / 5;
+        int i = (n - 1) % 5;
+        double a = side == 0 ? 8 : side == 1 ? XS[i] : side == 2 ? 472 : XS[4 - i];
+        double b = side == 0 ? YS[i] : side == 1 ? 15 : side == 2 ? YS[4 - i] : 465;
+        int how = side == 0 ? canvas.LEFT : side == 2 ? canvas.RIGHT : canvas.CENTER;
+        String[] rows = s.split("|");
+        double wide = 0;
+        for (r : rows) wide = max(wide, strokes.wide(r, 12));
+        double more = (rows.length - 1) * 8.5;
+        if (side == 1) b += more;
+        if (side == 3) b -= more;
+        for (k : 0..rows.length - 1) say(rows[k], a, b - more + k * 17, how);
+        if (!on) return;
+        ink(0, 1.5);
+        x.box((how == canvas.LEFT ? a : how == canvas.RIGHT ? a - wide : a - wide / 2) - 4, b - more - 10, wide + 8, rows.length * 17 + 3);
+    }
+    // A small triangle with its point upwards (or downwards).
+    priv fun arrow(double a, double b, bool up, double r = 6) {
+        double s = up ? 1 : -1;
+        ink();
+        x.poly({a, b - r * s, a + r, b + r * s, a - r, b + r * s}, true);
+    }
+
+    // ---- which page ----
+    Side side(int n) { return n == 0 ? u.left : n == 1 ? u.right : u.middle; }
+    fun draw(int n, double w, double h) {
+        x.clear(BLACK);
+        x.solid();
+        switch (side(n).page) {
+            case "TAC": menu(false);
+            case "SUPT": menu(true);
+            case "STORES": stores();
+            case "RDR": attack();
+            case "HUD": repeated();
+            case "SA": compass(true);
+            case "HSI": compass(false);
+            case "EW": threats();
+            case "FCS": surfaces();
+            case "ENG": engines();
+            case "CHKLST": checklist();
+            case "FUEL": tanks();
+            case "FPAS": performance();
+            case "BIT": tested();
+            case "ADI": attitude();
+        }
+        key(18, "MENU");
+        if (n == 0) for (i : 0..min(6, u.notes.length) - 1) say(u.notes[i], 60 + i % 3 * 124, 446 - i / 3 * 21, canvas.LEFT, 15, YELLOW);
+    }
+    // A key is pressed; what the game shall do about it ("" = nothing).
+    String press(int n, int k) {
+        var s = side(n);
+        if (k == 18) {
+            s.support = s.page == "TAC" ? true : s.page == "SUPT" ? false : s.support;
+            s.page = s.support ? "SUPT" : "TAC";
+            return "";
+        }
+        String to = "";
+        if (s.page == "TAC") {
+            switch (k) {
+                case 5: to = "STORES";
+                case 4: to = "RDR";
+                case 3: to = "HUD";
+                case 13: to = "SA";
+                case 17: to = "EW";
+            }
+        } else if (s.page == "SUPT") {
+            switch (k) {
+                case 5: to = "BIT";
+                case 2: to = "HSI";
+                case 1: to = "ADI";
+                case 15: to = "FCS";
+                case 14: to = "FPAS";
+                case 13: to = "CHKLST";
+                case 12: to = "ENG";
+                case 11: to = "FUEL";
+            }
+        } else if (s.page == "HSI" || s.page == "SA") {
+            if (k == 7) u.reach = u.reach >= 160 ? 10 : u.reach * 2;
+            if (k == 9) u.centred = !u.centred;
+            if (k == 12) {
+                u.point++;
+                return "goal+";
+            }
+            if (k == 13) {
+                u.point = max(1, u.point - 1);
+                return "goal-";
+            }
+        } else if (s.page == "RDR") {
+            if (k == 11) u.scope = min(160.0, u.scope * 2);
+            if (k == 12) u.scope = max(5.0, u.scope / 2);
+            if (k == 19) u.wide = u.wide == 140 ? 80 : u.wide == 80 ? 40 : 140;
+            if (k == 20) u.bars = u.bars == 4 ? 6 : u.bars == 6 ? 1 : u.bars == 1 ? 2 : 4;
+            if (k == 6) return "cycle";
+        } else if (s.page == "STORES") {
+            if (k >= 6 && k <= 8) return k == 6 ? "ir" : k == 7 ? "rdr" : "gun";
+        } else if (s.page == "BIT" && k == 14) u.failed = false;
+        if (to != "") s.page = to;
+        return "";
+    }
+    priv fun menu(bool support) {
+        say(support ? "SUPT" : "TAC", 240, 222, canvas.CENTER, 17);
+        if (support) {
+            key(5, "BIT");
+            key(2, "HSI");
+            key(1, "ADI");
+            key(15, "FCS");
+            key(14, "FPAS");
+            key(13, "CHKLST");
+            key(12, "ENG");
+            key(11, "FUEL");
+            return;
+        }
+        key(5, "STORES");
+        key(4, "RDR|ATTK");
+        key(3, "HUD");
+        key(13, "SA");
+        key(17, "EW");
+    }
+
+    // ---- stores: the aircraft from above and what hangs on it ----
+    priv fun stores() {
+        ink(0, 1.8);
+        for (s : {-1, 1}) x.path({240, 62, 240 + s * 9, 92, 240 + s * 15, 150, 240 + s * 30, 196, 240 + s * 168, 224, 240 + s * 168, 262, 240 + s * 50, 266, 240 + s * 46, 306, 240 + s * 96, 344, 240 + s * 96, 366, 240 + s * 26, 362, 240 + s * 20, 372, 240, 372});
+        // stations 1 2 3 4 5 6 7 8 9: wing tips, wings, body, middle
+        int[] place = {-182, -128, -84, -32, 0, 32, 84, 128, 182};
+        for (i : 0..8) {
+            bool tip = i == 0 || i == 8;
+            bool body = i == 3 || i == 5;
+            double a = 240 + place[i];
+            double b = tip ? 240 : body ? 288 : i == 4 ? 300 : 282;
+            bool there = tip && c.ir > (i == 0 ? 1 : 0) || (i == 1 || i == 7) && c.ir > (i == 1 ? 3 : 2) || body && c.rdr > (i == 3 ? 1 : 0) || (i == 2 || i == 6) && c.rdr > (i == 2 ? 3 : 2);
+            if (!there) {
+                if (!tip && !body) {
+                    ink(DIM, 1.5);
+                    x.line({a - 5, b, a + 5, b});
+                }
+                cont;
+            }
+            bool heat = tip || i == 1 || i == 7;
+            bool chosen = c.sel == (heat ? "ir" : "rdr");
+            say(heat ? "9M" : "7M", a, b, canvas.CENTER);
+            say("1", a, b + 17, canvas.CENTER);
+            if (chosen) {
+                ink(0, 1.5);
+                x.box(a - 15, b - 10, 30, 38);
+            }
+        }
+        say(c.gun > 0 ? "{c.gun}" : "XXX", 240, 44, canvas.CENTER, 13);
+        say(c.gun > 0 && c.sel == "gun" ? "RDY" : "", 240, 78, canvas.CENTER, 10);
+        key(6, "9M", c.sel == "ir");
+        key(7, "7M", c.sel == "rdr");
+        key(8, "GUN", c.sel == "gun");
+        say("CHAFF {c.cm}", 70, 408);
+        say("FLARE {c.cm}", 70, 426);
+        String now = c.arm && !c.wow ? "ARM" : "SAFE";
+        say(now, 240, 420, canvas.CENTER, 17);
+        if (c.sel != "") say((c.sel == "ir" ? "9M" : c.sel == "rdr" ? "7M" : "GUN") + (c.arm && !c.wow ? " RDY" : " STBY"), 410, 420, canvas.RIGHT);
+        key(16, "DATA");
+    }
+
+    // ---- radar: range upwards, direction sideways ----
+    priv fun attack() {
+        double L = 64;
+        double T = 48;
+        double S = 344;
+        double X = L + S / 2;
+        double B = T + S;
+        ink(0, 1.6);
+        x.box(L, T, S, S);
+        for (i : 1..3) x.line({L, T + S * i / 4, L + 10, T + S * i / 4, L + S - 10, T + S * i / 4, L + S, T + S * i / 4, L + S * i / 4, B, L + S * i / 4, B - 10, L + S * i / 4, T, L + S * i / 4, T + 8});
+        say("{u.scope:0}", L + S + 6, T + 8, canvas.LEFT, 13);
+        key(5, c.lock != null ? "STT" : "RWS");
+        key(4, "INTL");
+        key(6, c.sel == "ir" ? "9M" : c.sel == "rdr" ? "7M" : c.sel == "gun" ? "GUN" : "NONE", true);
+        key(9, c.active ? "OPR" : "TRNG");
+        arrow(462, YS[4], true, 7);
+        arrow(462, YS[3], false, 7);
+        key(14, "SET");
+        key(15, "ERASE");
+        key(19, "{u.wide}°");
+        key(20, "{u.bars}B");
+        say(jetpages.pad(c.hdg, 3), X, T + 14, canvas.CENTER, 13);
+        // horizon and velocity vector
+        x.save();
+        x.clipbox(L, T, S, S);
+        x.shift(X, T + S / 2);
+        x.save();
+        x.turn(-c.roll * mx.DEG);
+        x.shift(0, mx.clamp(c.pitch - c.alpha, -25, 25) * 5);
+        ink(0, 1.6);
+        x.line({-120, 0, -34, 0, 34, 0, 120, 0, -120, 0, -120, 9, 120, 0, 120, 9});
+        x.restore();
+        x.ring(0, 0, 7);
+        x.line({-22, 0, -7, 0, 7, 0, 22, 0, 0, -7, 0, -16});
+        x.restore();
+        double half = u.wide / 2.0;
+        double sweep = c.lock != null ? c.lock.off : half * sin(c.t * 1.4);
+        double sx = X + mx.clamp(sweep / 70, -1, 1) * S / 2;
+        ink(0, 1.6);
+        x.line({sx, B - 2, sx, B - 16, sx - 5, B - 2, sx + 5, B - 2});
+        double el = c.lock != null ? c.lock.el : 5 * sin(c.t * 0.35);
+        double ey = T + S / 2 - mx.clamp(el / 60, -1, 1) * S / 2;
+        x.line({L - 9, ey, L - 2, ey, L - 9, ey - 5, L - 9, ey + 5});
+        for (b : c.bandits) {
+            if (abs(b.off) > (b.lock ? 70.0 : half) || b.dist > u.scope * NM) cont;
+            double a = X + b.off / 70 * S / 2;
+            double y = B - b.dist / (u.scope * NM) * S;
+            if (!b.lock) {
+                ink();
+                x.area(a - 7, y - 3, 14, 6);
+                cont;
+            }
+            // the target that is followed: star with its way, speed and height beside it
+            double g = (b.hdg - c.hdg) * mx.DEG;
+            ink(0, 2);
+            double[] star = {};
+            for (i : 0..15) {
+                double r = i % 2 == 0 ? 9 : 4.5;
+                star.add(a + sin(i * mx.PI / 8) * r);
+                star.add(y - cos(i * mx.PI / 8) * r);
+            }
+            x.poly(star);
+            x.line({a + sin(g) * 9, y - cos(g) * 9, a + sin(g) * 26, y - cos(g) * 26});
+            say("{b.kts / 580:1}", a - 15, y, canvas.RIGHT);
+            say("{numbers.round(b.alt / 1000)}", a + 15, y);
+            double near = c.sel == "ir" ? 600 : c.sel == "gun" ? 200 : 2200;
+            double most = c.sel == "ir" ? 9000 : c.sel == "gun" ? 1200 : 34000;
+            double y0 = B - min(near, u.scope * NM) / (u.scope * NM) * S;
+            double y1 = B - min(most, u.scope * NM) / (u.scope * NM) * S;
+            ink(0, 2);
+            x.line({L + S - 14, y1, L + S - 2, y1, L + S - 14, y0, L + S - 2, y0, L + S - 8, y0, L + S - 8, y1});
+            x.line({L + S, y, L + S - 9, y - 6, L + S, y, L + S - 9, y + 6});
+            say("{b.vc:0}", L + S - 14, y, canvas.RIGHT);
+            // allowable steering error and the dot
+            double r = 74 - 30 * min(1.0, abs(b.off) / 45);
+            x.width(1.6);
+            x.ring(X, T + S / 2, r);
+            x.ring(X + mx.clamp(b.off, -40, 40) * 2.4, T + S / 2 - mx.clamp(b.el, -30, 30) * 2.4, 4, true);
+            if (b.dist > near && b.dist < most && c.arm && blink(c.t, 4)) say("SHOOT", X, T + 74, canvas.CENTER, 18);
+        }
+        say("{c.ias:0}", L, B + 14, canvas.LEFT, 12);
+        say("{c.mach:2}", L, B + 31, canvas.LEFT, 12);
+        say("{floor(c.alt / 10 + 0.5) * 10:0}", L + S, B + 14, canvas.RIGHT, 12);
+        if (c.lock != null) say("{c.lock.name}", X, B + 14, canvas.CENTER, 12);
+    }
+
+    // ---- what the head-up display shows, once more ----
+    priv fun repeated() {
+        double X = 240;
+        double Y = 246;
+        double k = 9;
+        x.save();
+        x.clipbox(138, 82, 198, 296);
+        x.shift(X, Y);
+        x.turn(-c.roll * mx.DEG);
+        double drop = c.alpha * k;
+        for (i : -17..17) {
+            double p = i * 5;
+            double y = (c.pitch - p) * k + 0;
+            if (abs(y - drop) > 150) cont;
+            ink(0, 1.7);
+            if (i == 0) {
+                x.line({-150, y, -34, y, 34, y, 150, y});
+                cont;
+            }
+            double s = p > 0 ? 1 : -1;
+            if (p < 0) x.dash({7, 6});
+            x.line({-58, y, -24, y, 24, y, 58, y});
+            x.solid();
+            x.line({-58, y, -58, y + 8 * s, 58, y, 58, y + 8 * s});
+            say("{abs(p):0}", -63, y, canvas.RIGHT, 10);
+            say("{abs(p):0}", 63, y, canvas.LEFT, 10);
+        }
+        x.restore();
+        ink(0, 1.9);
+        double fy = Y + mx.clamp(c.alpha, -4, 16) * k;
+        x.ring(X, fy, 8);
+        x.line({X - 24, fy, X - 8, fy, X + 8, fy, X + 24, fy, X, fy - 8, X, fy - 17});
+        x.box(72, 176, 62, 24);
+        x.box(340, 176, 78, 24);
+        say("{c.ias:0}", 128, 188, canvas.RIGHT, 14);
+        say("{floor(c.alt / 10 + 0.5) * 10:0}", 412, 188, canvas.RIGHT, 14);
+        say("{floor(c.vs / 10 + 0.5) * 10:0}", 412, 164, canvas.RIGHT, 11);
+        say("α {c.alpha:1}", 72, 218, canvas.LEFT, 12);
+        say("M {c.mach:2}", 72, 236, canvas.LEFT, 12);
+        say("G {c.nz:1}", 72, 254, canvas.LEFT, 12);
+        for (i : -3..3) {
+            double d = floor(c.hdg / 10 + 0.5) * 10 + i * 10;
+            double a = X + rel(d - c.hdg) * 5;
+            if (abs(a - X) > 118) cont;
+            ink(0, 1.7);
+            x.line({a, 62, a, 72, a + 25, 66, a + 25, 72});
+            say("{((int) (d / 10) + 36) % 36:0}", a, 50, canvas.CENTER, 11);
+        }
+        ink(0, 1.8);
+        x.line({X, 76, X - 6, 86, X, 76, X + 6, 86});
+        if (c.on) say("{far(c.dist)} TCN", 412, 300, canvas.RIGHT, 11);
+        if (c.sel != "" && c.arm) say((c.sel == "ir" ? "9M " + c.ir : c.sel == "rdr" ? "7M " + c.rdr : "GUN " + c.gun), X, 392, canvas.CENTER, 13);
+    }
+
+    // ---- compass with the places around: navigation (HSI) or the picture of the situation (SA) ----
+    priv fun compass(bool picture) {
+        double X = 240;
+        double Y = u.centred ? 246 : 340;
+        double R = u.centred ? 150 : 232;
+        double k = R / (u.reach * NM);
+        double g = c.hdg * mx.DEG;
+        x.save();
+        x.clipbox(44, 34, 392, 396);
+        for (i : 0..35) {
+            double a = i * 10 - c.hdg;
+            double[] p = at(X, Y, a, R);
+            double[] q = at(X, Y, a, R - (i % 3 == 0 ? 12 : 7));
+            ink(0, 1.6);
+            x.line({p[0], p[1], q[0], q[1]});
+            if (i % 3 != 0) cont;
+            double[] t = at(X, Y, a, R - 24);
+            say(i % 9 != 0 ? "" + i : i == 0 ? "N" : i == 9 ? "E" : i == 18 ? "S" : "W", t[0], t[1], canvas.CENTER, i % 9 == 0 ? 15 : 11);
+        }
+        // fields and the ship
+        for (a : c.fields) {
+            double dx = a.x - c.x;
+            double dz = a.z - c.z;
+            double px = X + (dx * cos(g) + dz * sin(g)) * k;
+            double py = Y + (-dx * sin(g) + dz * cos(g)) * k;
+            if (mx.hypot2(px - X, py - Y) > R - 40) cont;
+            ink(DIM, 1.6);
+            x.ring(px, py, 5);
+            if (u.reach <= 80) say(a.code, px + 9, py, canvas.LEFT, 9, DIM);
+        }
+        ink(0, 2);
+        if (c.on) {
+            double a = c.brg - c.hdg;
+            // pointer and its tail on the rim, the place itself
+            double[] p = at(X, Y, a, R + 14);
+            double[] q = at(X, Y, a - 3, R + 3);
+            double[] r = at(X, Y, a + 3, R + 3);
+            x.poly({p[0], p[1], q[0], q[1], r[0], r[1]});
+            double[] s = at(X, Y, a + 180, R + 3);
+            double[] t = at(X, Y, a + 180, R + 13);
+            x.line({s[0], s[1], t[0], t[1]});
+            double l = c.dist * NM * k;
+            if (l < R - 8) {
+                double[] m = at(X, Y, a, l);
+                x.ring(m[0], m[1], 6);
+                x.ring(m[0], m[1], 1.6, true);
+            }
+        }
+        if (picture) {
+            for (b : c.bandits) {
+                double dx = b.x - c.x;
+                double dz = b.z - c.z;
+                double px = X + (dx * cos(g) + dz * sin(g)) * k;
+                double py = Y + (-dx * sin(g) + dz * cos(g)) * k;
+                if (mx.hypot2(px - X, py - Y) > R - 6) cont;
+                double way = (b.hdg - c.hdg) * mx.DEG;
+                ink(RED, 2);
+                x.line({px - 8, py + 2, px, py - 8, px, py - 8, px + 8, py + 2});
+                x.line({px, py, px + sin(way) * 18, py - cos(way) * 18});
+                say("{numbers.round(b.alt / 1000)}", px + 11, py + 6, canvas.LEFT, 10, RED);
+                if (b.lock) x.ring(px, py, 13);
+            }
+            for (m : c.msl) {
+                double dx = m.x - c.x;
+                double dz = m.z - c.z;
+                if (blink(c.t, 5)) say(m.mine ? "+" : "M", X + (dx * cos(g) + dz * sin(g)) * k, Y + (-dx * sin(g) + dz * cos(g)) * k, canvas.CENTER, 11, m.mine ? WHITE : RED);
+            }
+        }
+        // heading that was chosen: two small blocks on the rim
+        if (u.heading >= 0) {
+            double[] p = at(X, Y, u.heading - c.hdg - 1.6, R + 7);
+            double[] q = at(X, Y, u.heading - c.hdg + 1.6, R + 7);
+            ink();
+            x.ring(p[0], p[1], 3.4, true);
+            x.ring(q[0], q[1], 3.4, true);
+        }
+        x.restore();
+        ink(0, 2);
+        x.line({X, Y - R - 2, X, Y - R - 15, X, Y - 13, X, Y + 13, X - 13, Y - 1, X + 13, Y - 1, X - 6, Y + 11, X + 6, Y + 11});
+        say("{c.tas:0}T", X - 30, Y + 30, canvas.RIGHT, 12);
+        say("{c.gs:0}G", X + 30, Y + 30, canvas.LEFT, 12);
+        if (c.on) {
+            say("{jetpages.pad(c.brg, 3)}°/ {far(c.dist)}", 462, 42, canvas.RIGHT, 12);
+            double left = c.gs > 40 ? c.dist / c.gs * 60 : 0;
+            say(c.gs > 40 && left < 600 ? "{left:0}:{jetpages.pad(floor(left * 60) % 60, 2)}" : "", 462, 59, canvas.RIGHT, 12);
+            say(c.goal, 462, 76, canvas.RIGHT, 11);
+        }
+        key(7, "SCL/{u.reach:0}");
+        key(8, "MK{u.point}");
+        key(9, "DCNTR", !u.centred);
+        if (picture) {
+            key(6, "SENSOR");
+            key(5, "EXP");
+            say("CHAFF {c.cm}", 16, 430, canvas.LEFT, 10);
+            return;
+        }
+        key(6, "POS/|INS");
+        key(5, "TCN", c.on);
+        key(4, "ILS");
+        key(3, "VEC");
+        key(2, "ACL");
+        key(1, "MODE");
+        key(10, "DATA");
+        key(11, "WYPT", c.on);
+        arrow(462, YS[3], true, 7);
+        arrow(462, YS[2], false, 7);
+        say("{u.point}", 462, (YS[3] + YS[2]) / 2, canvas.CENTER, 13);
+        key(15, "SEQ1");
+        say("HSEL {u.heading < 0 ? "---" : jetpages.pad(u.heading, 3)}°", 40, 440, canvas.LEFT, 11);
+        int s = (int) c.clock;
+        say("{jetpages.pad(s / 3600, 2)}:{jetpages.pad(s / 60 % 60, 2)}:{jetpages.pad(s % 60, 2)}", 440, 440, canvas.RIGHT, 11);
+    }
+
+    // ---- threats: the round scope and the counters ----
+    priv fun threats() {
+        var o = new jetpages.Style();
+        o.col = GREEN;
+        o.dim = DIM;
+        o.back = BLACK;
+        o.cm = false;
+        x.save();
+        x.shift(60, 50);
+        jetpages.threats(x, 360, 360, c, o);
+        x.restore();
+        say("C {c.cm}", 26, 60, canvas.LEFT, 12);
+        say("F {c.cm}", 26, 78, canvas.LEFT, 12);
+        key(14, "ALE-47");
+        key(12, "HUD", true);
+        key(20, "MODE");
+    }
+
+    // ---- flight controls ----
+    priv fun surfaces() {
+        String[] names = {"LEF", "TEF", "AIL", "RUD", "STAB"};
+        for (i : 0..4) {
+            double y = 62 + i * 36;
+            say(names[i], 240, y, canvas.CENTER, 13);
+            for (s : 0..1) {
+                double v = u.fins[i * 2 + s];
+                int n = abs(numbers.round(v));
+                double a = s == 0 ? 184 : 296;
+                say("" + n, a, y, s == 0 ? canvas.RIGHT : canvas.LEFT, 13);
+                // which way the edge points
+                double d = s == 0 ? -36 : 36;
+                ink(0, 1.7);
+                if (n > 0 && i != 3) x.line({a + d, y - 7, a + d, y + 7, a + d, y + (v > 0 ? 7 : -7), a + d - 4, y + (v > 0 ? 1 : -1), a + d, y + (v > 0 ? 7 : -7), a + d + 4, y + (v > 0 ? 1 : -1)});
+                if (n > 0 && i == 3) x.line({a + d - 7, y, a + d + 7, y, a + d + (v > 0 ? 7 : -7), y, a + d + (v > 0 ? 1 : -1), y - 4, a + d + (v > 0 ? 7 : -7), y, a + d + (v > 0 ? 1 : -1), y + 4});
+                // the channels that move it
+                double b = s == 0 ? 54 : 348;
+                int many = i == 0 || i == 2 || i == 3 ? 2 : 4;
+                for (j : 0..many - 1) {
+                    double p = b + j * 20 + (s == 0 && many == 2 ? 40 : 0);
+                    x.box(p, y - 9, 18, 18);
+                    if (u.failed) x.line({p + 3, y - 6, p + 15, y + 6, p + 15, y - 6, p + 3, y + 6});
+                }
+            }
+        }
+        String[] rows = {"CAS P", "CAS R", "CAS Y", "CS", "AOA", "BADSA", "PROC", "DEGD"};
+        for (j : 0..3) say("{j + 1}", 216 + j * 30, 250, canvas.CENTER, 11);
+        for (i : 0..7) {
+            double y = 270 + i * 20;
+            say(rows[i], 100, y, canvas.LEFT, 11);
+            for (j : 0..3) {
+                double p = 206 + j * 30;
+                ink(0, 1.4);
+                x.box(p, y - 9, 20, 18);
+                if (u.failed && (i < 3 || i == 5 || i == 7)) x.line({p + 4, y - 5, p + 16, y + 5, p + 16, y - 5, p + 4, y + 5});
+            }
+        }
+        say("G-LIM {numbers.fixed(7.5, 1)} G", 350, 300, canvas.LEFT, 11);
+        say("FLAPS", 350, 336, canvas.LEFT, 11);
+        say(c.flap < 0.05 ? "AUTO" : c.flap < 0.6 ? "HALF" : "FULL", 350, 354, canvas.LEFT, 13);
+        key(5, "FCS", true);
+        key(9, "GAIN");
+    }
+
+    // ---- engines ----
+    priv fun engines() {
+        say("LEFT", 128, 54, canvas.CENTER, 13);
+        say("RIGHT", 356, 54, canvas.CENTER, 13);
+        String[] rows = {"INLET TEMP", "N1 RPM", "N2 RPM", "EGT", "FF", "NOZ POS", "OIL PRESS", "THRUST", "VIB", "FUEL TEMP", "EPR", "CDP"};
+        for (i : 0..11) {
+            double y = 84 + i * 28;
+            say(rows[i], 242, y, canvas.CENTER, 12);
+            for (s : 0..1) {
+                double n = c.n2[s];
+                double heat = 15 - c.alt * 0.00198 + sqrt(max(0.0, c.mach)) * c.mach * 30;
+                double v = i == 0 ? heat : i == 1 ? c.n1[s] : i == 2 ? n : i == 3 ? c.egt[s] : i == 4 ? c.ff[s] : i == 5 ? c.nozzle * 100 : i == 6 ? c.oil[s] : i == 7 ? mx.clamp((n - 63) * 2.7, 0, 100) : i == 9 ? 24 + n * 0.12 : i == 11 ? 14 + n * n * 0.034 : 0;
+                double shake = n > 10 ? 0.2 + 0.1 * s + n * 0.002 : 0;
+                double ratio = 1 + n / 78;
+                String t = i == 8 ? "{shake:1}" : i == 10 ? "{ratio:2}" : "{v:0}";
+                say(t, s == 0 ? 152 : 384, y, canvas.RIGHT, 13);
+            }
+        }
+        key(20, "RECORD");
+    }
+
+    // ---- check list ----
+    priv fun checklist() {
+        say("T.O.", 60, 60, canvas.LEFT, 13);
+        say("LAND", 280, 60, canvas.LEFT, 13);
+        String[] first = {"CONTROLS", "WINGS", "TRIM", "FLAPS", "HOOK", "HARNESS", "WARNING LTS", "ATT SOURCE", "CANOPY", "PARK BRAKE", "SEAT ARMED"};
+        String[] second = {"WHEELS", "FLAPS", "HOOK", "ANTISKID", "HARNESS", "DISPENSER", "RADAR ALT"};
+        for (i : 0..first.length - 1) say(first[i], 60, 92 + i * 26, canvas.LEFT, 11);
+        for (i : 0..second.length - 1) say(second[i], 280, 92 + i * 26, canvas.LEFT, 11);
+        ink(0, 1.5);
+        x.line({258, 50, 258, 372});
+        double pounds = c.weight > 1000 ? c.weight * 2.20462 : 23700 + c.fuel;
+        say("A/C WT  {floor(pounds / 10 + 0.5) * 10:0}", 60, 404, canvas.LEFT, 13);
+        say("STAB POS {abs(u.fins[8]):0} {u.fins[8] <= 0 ? "NU" : "ND"}", 280, 404, canvas.LEFT, 13);
+        say("MAX TRAP 34000", 60, 428, canvas.LEFT, 11);
+    }
+
+    // ---- fuel: what is in which tank ----
+    priv fun tanks() {
+        double feed = min(c.fuel, 3190.0);
+        double wing = mx.clamp(c.fuel - 9650, 0, 1160) / 2;
+        double rest = max(0.0, c.fuel - feed - wing * 2);
+        double first = rest * 0.44;
+        String[] names = {"TK 1", "L FEED", "R FEED", "TK 4", "L WING", "R WING"};
+        double[] now = {first, feed * 0.56, feed * 0.44, rest - first, wing, wing};
+        double[] full = {2840, 1790, 1400, 3620, 580, 580};
+        double[] places = {240, 104, 196, 176, 284, 176, 240, 254, 92, 210, 388, 210};
+        for (i : 0..5) {
+            double a = places[i * 2];
+            double b = places[i * 2 + 1];
+            ink(0, 1.6);
+            x.box(a - 34, b - 22, 12, 48);
+            double l = mx.clamp(now[i] / full[i], 0, 1) * 46;
+            x.area(a - 33, b + 25 - l, 10, l);
+            say(names[i], a - 16, b - 14, canvas.LEFT, 10);
+            say("{floor(now[i] / 10 + 0.5) * 10:0}", a - 16, b + 8, canvas.LEFT, 13);
+        }
+        say("INTERNAL", 130, 336, canvas.LEFT, 13);
+        say("{floor(min(c.fuel, 10810.0) / 10 + 0.5) * 10:0}", 350, 336, canvas.RIGHT, 15);
+        say("TOTAL", 130, 362, canvas.LEFT, 13);
+        say("{floor(c.fuel / 10 + 0.5) * 10:0}", 350, 362, canvas.RIGHT, 15);
+        say("BINGO", 130, 388, canvas.LEFT, 13);
+        say("{u.bingo}", 350, 388, canvas.RIGHT, 15);
+        if (c.fuel < u.bingo && blink(c.t, 2)) say("BINGO", 240, 418, canvas.CENTER, 17);
+    }
+
+    // ---- how far it goes ----
+    priv fun performance() {
+        double flow = max(200.0, c.ff[0] + c.ff[1]);
+        double left = max(0.0, c.fuel - 2000);
+        double hours = left / flow;
+        double best = left / (c.alt > 25000 ? 5200 : c.alt > 12000 ? 6400 : 7800) * 470;
+        double fast = 0.72 + min(0.12, c.alt / 300000);
+        double slow = 0.42 + c.alt / 110000;
+        double way = c.wow ? 0 : hours * max(60, c.gs);
+        double kept = c.on ? max(0.0, c.fuel - c.dist / max(120, c.gs) * flow) : 0;
+        say("FLT PERF ADVISORY", 240, 56, canvas.CENTER, 13);
+        String[] rows = {"CURRENT RANGE", "TO 2000 LB", "BEST MACH", "CURRENT ENDURANCE", "TO 2000 LB", "BEST MACH", "OPTIMUM RANGE ALT", "TO 2000 LB", "NAV TO " + (c.goal == "" ? "WYPT" : c.goal), "FUEL REMAINING"};
+        String[] says = {"", "{way:0} NM", "{fast:2}", "", "{(int) min(9.0, hours)}:{jetpages.pad(floor(hours * 60) % 60, 2)}", "{slow:2}", "36000 FT", "{best:0} NM", (c.on ? far(c.dist) : "---") + " NM", "{kept:0} LB"};
+        for (i : 0..9) {
+            double y = 92 + i * 32;
+            bool head = i == 0 || i == 3 || i == 6 || i == 8;
+            say(rows[i], head ? 66 : 86, y, canvas.LEFT, 12);
+            say(says[i], 414, y, canvas.RIGHT, 13);
+        }
+    }
+
+    // ---- what the built-in test found ----
+    priv fun tested() {
+        String[] rows = {"MC1", "MC2", "FCSA", "FCSB", "DDI-L", "DDI-R", "MPCD", "HUD", "RDR", "INS", "TCN", "COMM 1", "COMM 2", "IFF", "RWR", "CMDS", "SMS", "IFEI"};
+        for (i : 0..rows.length - 1) {
+            double a = i < 9 ? 70 : 262;
+            double y = 74 + i % 9 * 34;
+            bool bad = u.failed && (i == 2 || i == 3);
+            bool cold = i == 8 && c.wow || i == 9 && c.t < 20;
+            say(rows[i], a, y, canvas.LEFT, 12);
+            say(bad ? "RESTRT" : cold ? "STBY" : "GO", a + 88, y, canvas.LEFT, 12);
+        }
+        key(14, "FCS-MC");
+        key(6, "STOP");
+        key(20, "AUTO");
+    }
+
+    // ---- attitude ----
+    priv fun attitude() {
+        double X = 240;
+        double Y = 240;
+        double R = 148;
+        double k = 4.6;
+        x.save();
+        x.begin();
+        x.arc(X, Y, R, 0, 2 * mx.PI);
+        x.clip();
+        x.shift(X, Y);
+        x.turn(-c.roll * mx.DEG);
+        double y0 = c.pitch * k;
+        x.paint(DIM);
+        x.area(-R * 1.5, y0 - 900, R * 3, 900);
+        for (i : -8..8) {
+            double y = y0 - i * 10 * k;
+            if (abs(y) > R + 10) cont;
+            ink(0, i == 0 ? 2.6 : 1.7);
+            if (i == 0) {
+                x.line({-R - 4, y, R + 4, y});
+                cont;
+            }
+            x.line({-42, y, 42, y, -18, y - 5 * k, 18, y - 5 * k});
+            say("{abs(i) * 10}", 50, y, canvas.LEFT, 10);
+            say("{abs(i) * 10}", -50, y, canvas.RIGHT, 10);
+        }
+        x.restore();
+        ink(0, 2.2);
+        x.ring(X, Y, R);
+        x.width(1.8);
+        for (a : {-60, -45, -30, -20, -10, 0, 10, 20, 30, 45, 60}) {
+            double[] p = at(X, Y, a + 180, R + 2);
+            double[] q = at(X, Y, a + 180, R + (a % 30 == 0 ? 14 : 8));
+            x.line({p[0], p[1], q[0], q[1]});
+        }
+        double[] p = at(X, Y, 180 - mx.clamp(rel(c.roll), -60, 60) * -1, R - 2);
+        double[] q = at(X, Y, 176 + mx.clamp(rel(c.roll), -60, 60), R - 15);
+        double[] r = at(X, Y, 184 + mx.clamp(rel(c.roll), -60, 60), R - 15);
+        x.poly({p[0], p[1], q[0], q[1], r[0], r[1]}, true);
+        x.width(3.4);
+        x.line({X - 70, Y, X - 26, Y, X - 26, Y, X - 26, Y + 12, X + 70, Y, X + 26, Y, X + 26, Y, X + 26, Y + 12});
+        x.ring(X, Y, 3, true);
+        // speed, height, climb; slip below
+        x.width(1.8);
+        x.box(18, 44, 72, 25);
+        x.box(382, 44, 84, 25);
+        say("{c.ias:0}", 84, 57, canvas.RIGHT, 15);
+        say("{floor(c.alt / 10 + 0.5) * 10:0}", 460, 57, canvas.RIGHT, 15);
+        say("{floor(c.vs / 10 + 0.5) * 10:0}", 460, 32, canvas.RIGHT, 12);
+        x.box(X - 30, 424, 60, 14);
+        x.ring(X + mx.clamp(c.ball, -1, 1) * 24, 431, 6, true);
+        x.line({X - 8, 424, X - 8, 438, X + 8, 424, X + 8, 438});
+        double t = mx.clamp(c.turn / 3, -1.4, 1.4) * 40;
+        x.line({X - 40, 413, X - 40, 419, X, 413, X, 419, X + 40, 413, X + 40, 419});
+        x.area(X + t - 5, 412, 10, 7);
+        key(5, "INS", true);
+        key(1, "STBY");
+    }
+
+    // ---- up-front control: scratch pad, five options, both radio channels (design 640 x 380) ----
+    fun upfront() {
+        x.clear(BLACK);
+        double h = 25;
+        u32 col = 0xFF7AFF5C;
+        say(u.ufc, 82, 26, canvas.LEFT, h, col);
+        say(u.typed, 296, 26, canvas.RIGHT, h, col);
+        double[] rows = {26, 108, 190, 272.5, 355};
+        for (i : 0..4) {
+            if (u.offers[i] == "") cont;
+            say((u.on[i] ? ":" : " ") + u.offers[i], 400, rows[i], canvas.LEFT, h, col);
+        }
+        say(u.comm1, 22, 355, canvas.CENTER, h, col);
+        say(u.comm2, 618, 355, canvas.CENTER, h, col);
+    }
+
+    // ---- engines, fuel, time (design 560 x 346): liquid crystal, white on black ----
+    fun gauges() {
+        u32 w = WHITE;
+        x.clear(BLACK);
+        String[] rows = {"RPM", "TEMP", "FF"};
+        for (i : 0..2) {
+            double y = 30 + i * 46;
+            say(rows[i], 127, y, canvas.CENTER, 11, w);
+            if (i == 2) say("X100", 127, y + 15, canvas.CENTER, 8, w);
+            for (s : 0..1) {
+                double v = i == 0 ? c.n2[s] : i == 1 ? c.egt[s] : c.ff[s] / 100;
+                say("{v:0}", s == 0 ? 88 : 232, y, canvas.RIGHT, 25, w);
+            }
+        }
+        // nozzles: two arcs with a hand each
+        for (s : 0..1) {
+            double X = s == 0 ? 26 : 228;
+            double way = s == 0 ? 1 : -1;
+            double Y = 176;
+            x.ink(w);
+            x.width(1.6);
+            for (i : 0..5) {
+                double a = (i * 18) * mx.DEG;
+                x.line({X + way * cos(a) * 58, Y + sin(a) * 58, X + way * cos(a) * 66, Y + sin(a) * 66});
+            }
+            double a = mx.clamp(c.nozzle, 0, 1) * 90 * mx.DEG;
+            x.width(4);
+            x.line({X, Y, X + way * cos(a) * 54, Y + sin(a) * 54});
+        }
+        say("NOZ", 127, 196, canvas.CENTER, 11, w);
+        say("100", 127, 238, canvas.CENTER, 9, w);
+        say("OIL", 127, 308, canvas.CENTER, 11, w);
+        for (s : 0..1) say("{c.oil[s]:0}", s == 0 ? 88 : 232, 308, canvas.RIGHT, 25, w);
+        // fuel
+        say("{floor(c.fuel / 10 + 0.5) * 10:0}", 524, 36, canvas.RIGHT, 27, w);
+        say("T", 548, 36, canvas.CENTER, 15, w);
+        say("{floor(min(c.fuel, 10810.0) / 10 + 0.5) * 10:0}", 524, 88, canvas.RIGHT, 27, w);
+        say("I", 548, 88, canvas.CENTER, 15, w);
+        say("BINGO", 474, 128, canvas.CENTER, 11, w);
+        say("{u.bingo}", 524, 162, canvas.RIGHT, 27, w);
+        // time, and how long since
+        int t = (int) c.clock;
+        say("{jetpages.pad(t / 3600, 2)}:{jetpages.pad(t / 60 % 60, 2)}:{jetpages.pad(t % 60, 2)}", 542, 260, canvas.RIGHT, 22, w);
+        say("L", 548, 236, canvas.CENTER, 9, w);
+        if (u.since < 0) return;
+        int e = (int) max(0.0, c.t - u.since);
+        say("{e / 3600}:{jetpages.pad(e / 60 % 60, 2)}:{jetpages.pad(e % 60, 2)}", 542, 316, canvas.RIGHT, 22, w);
+    }
+}

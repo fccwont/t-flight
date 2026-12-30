@@ -40,6 +40,7 @@ priv double lowest(String sel) { return sel == "ir" ? 600 : sel == "gun" ? 150 :
 priv double farthest(String sel) { return sel == "ir" ? 9000 : sel == "gun" ? 1200 : 34000; }
 
 class Pages {
+    double dusk = 0;            // 1 = night: the pages with a light ground are darkened
     canvas.Canvas x; state.State c; pilot.Pilot p; su27.Panel ru; Choice u;
     Pages(canvas.Canvas where, state.State what, pilot.Pilot who, su27.Panel panel, Choice choice) {
         x = where;
@@ -1123,6 +1124,12 @@ class Pages {
         } else frame(846, 656, 128, 66, GREY);
     }
 
+    priv fun veil(double a, double b, double w, double h) {
+        if (dusk < 0.02) return;
+        x.paint(canvas.rgb(0, 0.74 * dusk));
+        x.area(a, b, w, h);
+    }
+
     // One of the two large displays, 1024 x 768.
     fun large(double w, double h, bool left) {
         var s = left ? u.left : u.right;
@@ -1130,6 +1137,7 @@ class Pages {
         switch (s.page) {
             case "ПИЛ":
                 flight(0, 28, 500, h - 54);
+                veil(0, 28, 500, h - 54);
                 systems(504, 28, 520, h - 54);
             case "ТВВ": weapons(w, h);
             case "ОПСВ": threats(w, h);
@@ -1220,6 +1228,7 @@ class Pages {
         x.poly({X, h - 104, X + 8, h - 116, X - 8, h - 116}, true);
         font(22, 500);
         say("P {one(760 + c.qnh * 25.4)}", X, 18, INK, canvas.CENTER);
+        veil(0, 0, w, h);
     }
 
     // ---- the display at the left knee, 404 x 504: menu and pages with keys L1 .. L6, R1 .. R6 ----

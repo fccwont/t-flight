@@ -446,6 +446,7 @@ fun change(VkCommandBuffer c, VkImage image, u32 aspect, int from, int to, int l
 }
 
 // ---- the window ----
+priv bool polite = false;                                                   // the driver can be told not to take the screen for itself
 priv VkImage[] pictures = {}; priv VkSemaphore[] drawn = {}; priv int shown = 0; priv int chainwide = 0; priv int chainhigh = 0;
 
 priv bool has(VkExtensionProperties* l, u32 n, String what) {
@@ -466,12 +467,19 @@ bool open(String title, int w, int h) {
         VkApplicationInfo app;
         app.pApplicationName = (u8*) title;
         app.apiVersion = (1 << 22) | (3 << 12);
-        u8* wanted[2];
+        u8* wanted[3];
         wanted[0] = (u8*) VK_KHR_SURFACE_EXTENSION_NAME;
         wanted[1] = (u8*) VK_KHR_WIN32_SURFACE_EXTENSION_NAME;
+        wanted[2] = (u8*) VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME;
+        u32 all = 0;
+        vkEnumerateInstanceExtensionProperties(null, &all, null);
+        VkExtensionProperties* every = alloc(max(all, (u32) 1));
+        vkEnumerateInstanceExtensionProperties(null, &all, every);
+        polite = has(every, all, VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME);
+        free(every);
         VkInstanceCreateInfo info;
         info.pApplicationInfo = &app;
-        info.enabledExtensionCount = 2;
+        info.enabledExtensionCount = (u32) (polite ? 3 : 2);
         info.ppEnabledExtensionNames = wanted;
         VkInstance i;
         if (vkCreateInstance(&info, null, &i) != 0) {
@@ -499,6 +507,8 @@ bool open(String title, int w, int h) {
         if (lastpoint) need.add("VK_EXT_provoking_vertex");
         deepclip = has(there, n, "VK_EXT_depth_clip_control");
         if (deepclip) need.add("VK_EXT_depth_clip_control");
+        polite = polite && has(there, n, VK_EXT_FULL_SCREEN_EXCLUSIVE_EXTENSION_NAME);
+        if (polite) need.add(VK_EXT_FULL_SCREEN_EXCLUSIVE_EXTENSION_NAME);
         free(there);
         u8** names = alloc(need.length);
         for (k : 0..need.length - 1) names[k] = (u8*) need[k];
@@ -644,6 +654,10 @@ priv fun chaining() {
         s.presentMode = mode;
         s.clipped = 1;
         if (chained) s.oldSwapchain = chain;
+        // a window as large as the screen stays a window: pictures of the screen show it, and changing to another program is quick
+        VkSurfaceFullScreenExclusiveInfoEXT own;
+        own.fullScreenExclusive = VK_FULL_SCREEN_EXCLUSIVE_DISALLOWED_EXT;
+        if (polite) s.pNext = &own;
         VkSwapchainKHR made;
         must(vkCreateSwapchainKHR(device, &s, null, &made), "pictures of the window");
         if (chained) vkDestroySwapchainKHR(device, chain, null);

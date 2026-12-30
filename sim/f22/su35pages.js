@@ -162,9 +162,11 @@ function rlp(x, w, h, c, C, side) {
   const N = { ir: 'КМ-2', rdr: 'ОМ-7', gun: 'ГШ-301' }[f?.sel] || '—', n = f?.ammo?.[f?.sel] ?? 0; F(x, 26, 500); const put = (a, b, X, col = W) => { x.fillStyle = CY; text(x, a, X, 672); x.fillStyle = col; text(x, b, X, 708); }; put('Д км', L ? dot(L.dist / 1000) : '—', 60, L ? RD : GR); put('Н км', L ? dot(L.alt / FT / 1000) : '—', 172, L ? W : GR); put('Vсбл км/ч', L ? Math.round(L.vc * KM) : '—', 284, L ? W : GR); put('Ψ', L ? `${pad(near(L.hdg), 3)}°` : '—', 440, L ? W : GR); put('ЦЕЛЕЙ', live ? (f.bandits || []).filter((b) => Math.abs(b.off) < 60 && b.dist < R).length : '—', 540); put('ОРУЖИЕ', `${N}  ${n}`, 660, live ? G : GR); if (live && ok) { x.fillStyle = G; x.fillRect(846, 656, 128, 66); x.fillStyle = '#0a1206'; F(x, 44, 600); text(x, 'ПР', 910, 691, 'center'); } else frame(x, 846, 656, 128, 66, GR);
 }
 
+// pages with a light ground are darkened at night
+const veil = (x, C, a, b, w, h) => { const q = C.ui.night ? 1 : C.night || 0; if (q > 0.02) { x.fillStyle = `rgba(0,0,0,${0.74 * q})`; x.fillRect(a, b, w, h); } };
 export function mfi(x, w, h, c, C, side) {
   const page = C.ui[side].page; x._north = !!C.ui[side].north; x.fillStyle = '#04060a'; x.fillRect(0, 0, w, h);
-  if (page === 'ПИЛ') { flight(x, 0, 28, 500, h - 54, c); systems(x, 504, 28, 520, h - 54, c); }
+  if (page === 'ПИЛ') { flight(x, 0, 28, 500, h - 54, c); veil(x, C, 0, 28, 500, h - 54); systems(x, 504, 28, 520, h - 54, c); }
   else if (page === 'ТВВ') weapons(x, w, h, c, C); else if (page === 'ОПСВ') threat(x, w, h, c); else if (page === 'ТВП') irst(x, w, h, c); else if (page === 'ТО') craft(x, w, h, c);
   else if (page === 'РЛП') rlp(x, w, h, c, C, side); else plan(x, w, h, c, C, side, page);
   names(x, w, h, page); const br = c.store[`su35/n/mfi${side}_br`] ?? 1; if (br < 0.98) { x.fillStyle = `rgba(0,0,0,${clamp(0.92 - br, 0, 0.92)})`; x.fillRect(0, 0, w, h); }
@@ -183,6 +185,7 @@ export function isrp(x, w, h, c, C) {
   x.fillStyle = '#e6e4da'; x.fillRect(0, 0, w, h); const X = w / 2, m = c.alt / FT, kmh = c.ias * KM; x.save(); x.beginPath(); x.rect(X - 104, 34, 208, 214); x.clip(); horizon(x, X, 140, 128, 103, c, 4.6); x.restore(); dial(x, 78, h - 92, 74, { n: 12, step: 30, label: (i) => (i % 2 ? '' : i), needle: clamp(kmh, 0, 1190) * 0.3, red: [318, 342], nCol: '#d5201a', size: 0.27, sub: 2 }); dial(x, w - 78, h - 92, 74, { n: 10, label: (i) => (i % 2 ? '' : i), needle: ((m % 1000) / 1000) * 360, size: 0.27, sub: 2 }); val(x, Math.round(kmh), 24, 46, 98, 42, { px: 37 }); val(x, Math.round(m), w - 128, 46, 112, 42, { px: 37 }); F(x, 24, 500); x.fillStyle = '#1b1d20'; text(x, 'км/ч', 73, 106, 'center'); text(x, 'м', w - 72, 106, 'center'); val(x, dot(c.mach, 2), 34, 140, 78, 36, { px: 31 }); text(x, 'М', 73, 194, 'center'); val(x, dot(c.vs * 0.00508, 0), w - 116, 140, 88, 36, { px: 31 }); x.fillStyle = '#1b1d20'; F(x, 22, 500); text(x, 'м/с', w - 72, 194, 'center');
   // heading strip
   x.fillStyle = '#1c2024'; x.fillRect(X - 74, h - 104, 148, 40); x.save(); x.beginPath(); x.rect(X - 74, h - 104, 148, 40); x.clip(); x.strokeStyle = x.fillStyle = '#fff'; F(x, 23, 500); for (let a = -40; a <= 40; a += 5) { const g = Math.round((c.hdg + a) / 5) * 5, u = X + rel(g - c.hdg) * 2.9; x.lineWidth = 2; line(x, u, h - 104, u, h - (g % 10 ? 98 : 93)); if (g % 30 === 0) text(x, pad(near(g) / 10, 2), u, h - 78, 'center'); } x.restore(); val(x, pad(near(c.hdg), 3), X - 32, h - 54, 64, 36, { px: 32 }); x.fillStyle = OR; poly(x, [[X, h - 104], [X + 8, h - 116], [X - 8, h - 116]]); x.fill(); F(x, 22, 500); x.fillStyle = '#1b1d20'; text(x, `P ${dot(760 + (c.store.qnh || 0) * 25.4)}`, X, 18, 'center'); void C;
+  veil(x, C, 0, 0, w, h);
 }
 // ---------------------------------------------------------------------------------------------------- display at the left knee 404 x 504: menu and set-up pages. Key rows L1..L6, R1..R6
 export const MP = {

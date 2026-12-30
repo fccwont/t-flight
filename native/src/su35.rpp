@@ -123,6 +123,7 @@ class Pit extends office.Office {
         return true;
     }
     fun draw(String name, canvas.Canvas x, double w, double h) {
+        pages.dusk = u.night ? 1.0 : night;
         switch (name) {
             case "mfdL": pages.large(w, h, true);
             case "mfdR": pages.large(w, h, false);

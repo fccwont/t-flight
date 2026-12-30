@@ -28,7 +28,7 @@ class Button { String label; String act; double x; double y; double w; double h;
 
 class Overlay {
     String level = "";                                  // how hard the opponents are, as a word; empty = no fighting in this program
-    String task = "Savaşta başla"; bool guns;           // what the flight with weapons is called; guns on the ground instead of fighters
+    String task = "Savaşta başla"; bool peace; bool guns;           // what the flight with weapons is called; an air show without any; guns on the ground instead of fighters
     captain.Captain who;                                // a civil aircraft: its pilot
     bool strip = true; bool help; bool menu; bool mute; double fps; String hint = "";       // hint = what the mouse points at in the cockpit
     double lower;                                       // messages begin below this (points of a window 900 high)
@@ -282,6 +282,11 @@ class Overlay {
             "Boşluk|fareyle lövye", "O|kanopi", "K|kanca", "Enter|mancınığa bağlan, selam ver", "M|silah yuvası", "L|dış ışıklar", "Shift+L|iniş farı", "Ctrl+E|motorları çalıştır / kapat", "Shift+O|otopilot", "Shift+A|otomatik gemi inişi / yakıt ikmali", "Shift+T|tanker çağır (F-22)", "Shift+M|ikmal hortumları (A400M)",
             "Tab|silah seç", "J|ateş (topta basılı tut)", "Shift+Tab|radar hedefi", "6|ısı fişeği", "F6|nereye? hedef seç", "F9|harita", "C|görünüm değiştir", "1 2 3 4|kokpit, takip, dış, geçiş", "Sağ fare|bakış yönü", "Tekerlek|yakınlaştır", "I|bilgi şeridi", "U|takip görünümünde HUD", "P|duraklat", "Backspace|baştan başla", "F11|tam ekran", "Esc|menü"
         };
+        if (peace) {
+            list = list.filter(x -> !x.startswith("Tab|") && !x.startswith("J|") && !x.startswith("Shift+Tab|") && !x.startswith("6|") && !x.startswith("M|"));
+            list.add("Shift+W|kanatları katla (yerde)");
+            list.add("F8|gösteri dumanı");
+        }
         if (who != null) {
             list = {
                 "W S|burun aşağı / yukarı", "A D|sola / sağa yatır", "Q E|rudder, burun tekerleği", "R F|gaz artır / azalt", "T Y|trim burun yukarı / aşağı", "] [|flap aşağı / yukarı", "B|fren (basılı tut)", "V|park freni",
@@ -327,6 +332,9 @@ class Overlay {
             names.remove(6);
             acts.remove(6);
             acts.remove(6);
+        } else if (peace) {
+            names.remove(7);
+            acts.remove(7);
         }
         g.area = 0x73000000;
         g.fillbox(0, 0, w, h);

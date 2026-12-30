@@ -8,7 +8,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), r
 const imp = (n) => import(pathToFileURL(req.resolve(n)).href);
 const { Document, NodeIO } = await imp('@gltf-transform/core'), { ALL_EXTENSIONS } = await imp('@gltf-transform/extensions'), F = await imp('@gltf-transform/functions'), { MeshoptEncoder, MeshoptSimplifier } = await imp('meshoptimizer'), sharp = req('sharp');
 await MeshoptEncoder.ready; await MeshoptSimplifier.ready;
-const MIL = new Set(['f22', 'f15', 'f14', 'mig29', 'su35', 'b2', 'f117', 'sr71', 'a400', 'c17']), ids = process.argv.slice(2);
+const MIL = new Set(['f22', 'f15', 'f14', 'f18', 'mig29', 'su35', 'b2', 'f117', 'sr71', 'a400', 'c17']), ids = process.argv.slice(2);
 // FLY=1: the same in the air (gear up) for other players in multiplayer: assets/ui/fly/<id>.glb, lighter, origin = the aircraft's own origin
 const FLY = !!process.env.FLY, OUT = FLY ? 'assets/ui/fly' : 'assets/ui/show', TRI = FLY ? 70000 : 220000;
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.css': 'text/css', '.svg': 'image/svg+xml' };

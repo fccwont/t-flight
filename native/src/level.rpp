@@ -24,6 +24,10 @@ priv fun trial(jets.Type type, spec.Spec s, String how) {
         h = type.photos ? 23775 : type.hauls ? low + 457 : max(3658.0, low + 1500);
         pace = type.photos ? 3.0 * flight.speedofsound(h) : type.hauls ? 92.6 * (1 + h * 4.8e-5) : 205.0;
         fuel = s.fuelref * 0.75;
+    } else if (how == "show") {
+        h = 200;
+        pace = 205;
+        fuel = s.fuelref * 0.6;
     } else if (how == "tanker") {
         h = 4572;
         pace = 142;
@@ -57,5 +61,6 @@ fun main() {
         trial(type, s, "air");
         if (type.bomber || type.hauls || type.photos) trial(type, s, "strike");
         if (type.id == "a400") trial(type, s, "tanker");
+        if (type.display) trial(type, s, "show");
     }
 }

@@ -19,6 +19,7 @@ priv double any(double a, double b) { return a + mx.chance() * (b - a); }
 class Wear {
     double oil;                                                             // 1 = the smoke of the aerobatic aircraft is on
     double[] exhaust = {0, -0.6, -1.1}; bool dense;                         // where it comes out; dense = with a thick stream at the pipe
+    priv double every; priv double lasting; priv double broad;               // a jet: metres from puff to puff, seconds they stay, metres they grow to
     priv frame.Frame f; priv flight.Flight x; priv dust.Dust smoke; priv dust.Dust fire; priv bool own; priv double grow = 1;
     priv flight.Ground g = new flight.Ground(); priv double time; priv double heard = -1; priv double boost; priv double smoking; priv double[] left = {};
     priv double scrapes; priv double impacts; priv double splashes; priv int prop; priv int engine;
@@ -69,6 +70,14 @@ class Wear {
         kind.field(draw, 0, kind.place("aCol"), 4, GL_FLOAT, false, 12);
         kind.field(draw, 0, kind.place("aSize"), 2, GL_FLOAT, false, 28);
         kind.show(draw, false);
+    }
+    // The smoke of an air show behind a jet: long, thick, white; from = the end of the pipe that gets the oil.
+    fun jet(double[] from) {
+        exhaust = from;
+        dense = true;
+        every = 3.1;
+        lasting = 26;
+        broad = 6.5;
     }
     // A new flight.
     fun clear() {
@@ -489,16 +498,22 @@ class Wear {
         double l = mx.hypot3(at[0] - last[0], at[1] - last[1], at[2] - last[2]);
         if (oil > 0 && laid && l < 40) {
             if (dense) {
+                double step = every > 0 ? 0.9 : 0.55;
                 far1 += l;
-                while (far1 > 0.55) {
-                    far1 -= 0.55;
-                    lay(at, 1 - far1 / max(l, 0.001), 0.6, 0.75, 0.22, 1.3, 0.85, 1.6);
+                while (far1 > step) {
+                    far1 -= step;
+                    if (every > 0) lay(at, 1 - far1 / max(l, 0.001), 0.8, 1.1, 0.45, 2.2, 0.8, 1.2);
+                    else lay(at, 1 - far1 / max(l, 0.001), 0.6, 0.75, 0.22, 1.3, 0.85, 1.6);
                 }
             }
-            double step1 = dense ? 1.35 : 1.9;
+            double step1 = every > 0 ? every : dense ? 1.35 : 1.9;
             far2 += l;
             while (far2 > step1) {
                 far2 -= step1;
+                if (every > 0) {
+                    lay(at, 1 - far2 / max(l, 0.001), 1.6, any(lasting * 0.8, lasting * 1.2), 0.9, any(broad * 0.8, broad * 1.25), 0.62, 1.4);
+                    cont;
+                }
                 lay(at, 1 - far2 / max(l, 0.001), 1.1, dense ? any(8, 12) : any(9, 13), 0.35, dense ? any(3.4, 4.8) : any(3.2, 4.6), 0.6, 1.4);
             }
         } else {

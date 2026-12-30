@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { FighterAircraft } from './fighter.js';
 
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
-export const F18CREDITS = 'F/A-18C Hornet, dış model (GPL-2.0, T-Flight için değiştirildi): FlightGear F/A-18C, FGUK — StuartC, Mathias Froehlich ve katılımcılar; Blue Angels boyası Gary Brown. Kokpit (CC BY-NC-SA 4.0, T-Flight için değiştirildi): OpenHornet © 2015-2023, https://www.OpenHornet.com';
+export const F18CREDITS = 'F/A-18C Hornet, dış model (GPL-2.0, T-Flight için değiştirildi): FlightGear F/A-18C, FGUK — StuartC, Mathias Froehlich ve katılımcılar; Blue Angels boyası Gary Brown; pilot figürü FlightGear F-14 — Alexis Bory, Richard Harrison ve katılımcılar. Kokpit (CC BY-NC-SA 4.0, T-Flight için değiştirildi): OpenHornet © 2015-2023, https://www.OpenHornet.com';
 
 export const F18 = {
   id: 'f18', name: 'F/A-18C Hornet', url: 'assets/models/f18.glb', cg: [0, 0.05, 1.55],

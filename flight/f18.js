@@ -33,8 +33,8 @@
     fcs: { alphaMax: 33, onSpeed: 8.1, gMax: 7.5, gMin: -3, pMax: 225, lift: 4.1, gainPitch: 0.75 },
     maxRPM: 2700,
     flapNotches: [0, 1], flapMaxDeg: 45, flapTime: 2.6,
-    // flaps and drooped ailerons 45 deg, leading edge 17 deg
-    flapEffect: { cl: 0.95, stall: 0, cm: 0.05, cd: 0.085 },
+    // flaps and drooped ailerons 45 deg, leading edge 17 deg; nose-down moment: with the stick centred after touchdown the jet stays on its wheels
+    flapEffect: { cl: 1.0, stall: 0, cm: 0.29, cd: 0.085 },
     // the plate on the back between the fins, 60 deg
     speedbrake: { cd: 0.16, liftDump: 0, cm: 0, time: 1.6 },
     gearTransit: 6, gearRetractRise: 0.7,
@@ -49,7 +49,7 @@
     steer: { deg: 55, v0: 4, v1: 40, g: 0.3 },
     vSpeeds: { vs: 105, vref: 137, vr: 128, vlo: 250, vle: 250, vmo: 750, mmo: 1.8 },
     restHeight: 1.72,
-    pilotEye: [0, 1.08, -5.03],
+    pilotEye: [0, 1.205, -5.07],
     surfaces: [
       // [0] and [2] = inner panels with the leading-edge extensions (fm.alpha): flaps. Outer panels: ailerons, which droop with the flaps.
       { name: 'wingLI', part: 'leftWingInner', pos: [-2.25, 0.25, -0.62], side: -1, area: 11.8, chord: 4.0, AR: 3.5, cl0: 0.02, cm0: -0.006, cd0: 0.0062, stall: 36, incidence: 0, dihedral: -3, sweep: 26, flap: true, aileron: 0.2 },

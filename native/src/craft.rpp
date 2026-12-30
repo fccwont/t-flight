@@ -8,6 +8,7 @@ pack pilot;
 // The values of one lamp in the shaders.
 class Shine {
     frame.Lamp lamp; frame.Live colour; frame.Live place; frame.Live reach; frame.Live decay; frame.Live way; frame.Live outer; frame.Live inner; bool lit; bool sent;
+    bool flood;                                 // under the canopy rails of the F-22: no lever of the recording moves it
 }
 
 class Craft {
@@ -18,6 +19,7 @@ class Craft {
     Shine[] lamps = {};
     priv frame.Live cabup; priv frame.Live cabsun; priv frame.Live glow; double[] sunlight = {0, 0, 0};
     priv double[] v = {0, 0, 0};
+    priv frame.Step[] panes = {}; priv bool dull;           // glass of the F-22's displays: at night it does not mirror the flood lamps
 
     Craft(frame.Frame what, frame.Thing part, pilot.Pilot who, double[] light) {
         f = what;
@@ -37,7 +39,14 @@ class Craft {
                 s.outer = f.live(n + ".coneCos", 1);
                 s.inner = f.live(n + ".penumbraCos", 1);
             }
+            s.flood = t.bones != null && !l.spot && l.reach > 1 && l.reach < 3;
             lamps.add(s);
+        }
+        if (t.bones != null) for (s : f.steps) if (s.program > 0 && s.node >= t.first && s.node <= t.last) {
+            unsafe {
+                float* r = f.edit(s, "roughness");
+                if (r != null && r[0] > 0.065 && r[0] < 0.075) panes.add(s);
+            }
         }
         for (n : {"on_nose", "on_left", "on_right"}) {
             int i = f.find(n);
@@ -96,7 +105,7 @@ class Craft {
         lever("rudder", p.f.rudder);
         lever("nozzle", e.nozzle);
         lever("tvc", p.c.tvc);
-        lever("burner", burner);
+        lever("burner", inside ? 0.0 : burner);                         // (its light would shine through the fuselage onto the displays)
         lever("dry", (e.n2() - 70) / 30);
         lever("lights", p.lights ? 1.0 : 0.0);
         lever("strobe", p.lights && p.time % 1.2 < 0.06 ? 1.0 : 0.0);
@@ -161,6 +170,11 @@ class Craft {
         cabup.stamp++;
         cabsun.stamp++;
         glow.stamp++;
+        if (night != dull) {
+            dull = night;
+            double[] r = {night ? 0.3 : 0.07};
+            for (s : panes) f.set(s, "roughness", r);
+        }
     }
     // After frame.move(): the lamps as the camera sees them.
     // For tests: what every lamp of the shaders gets.
@@ -175,7 +189,7 @@ class Craft {
     fun shine(frame.Cam c) {
         for (s : lamps) {
             var l = s.lamp;
-            double strength = t.moving.shining(l.node, "intensity", l.strength);
+            double strength = s.flood ? (night && p.e.powered() ? 0.5 * panel : 0.0) : t.moving.shining(l.node, "intensity", l.strength);
             bool on = strength > 0 && f.nodes[l.node].shown;
             if (!on && !s.lit && s.sent) cont;
             s.lit = on;

@@ -42,4 +42,4 @@ export function office() {
   }
   return K;
 }
-export async function pit(doc, { sharp } = {}) { const K = office(); await write(doc, K, sharp, { name: 'f18_pit', inst: 'f18', lift: LIFT, bg: '#2a2d2f' }); return K; }
+export async function pit(doc, { sharp } = {}) { const K = office(); await write(doc, K, sharp, { name: 'f18_pit', inst: 'f18', lift: LIFT, bg: '#2a2d2f', lit: ['white'] }); return K; }

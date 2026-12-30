@@ -1,0 +1,412 @@
+// F/A-18C Hornet: outside from the FlightGear F/A-18C of the FGUK group (GPL-2.0), front office from parts of the OpenHornet cockpit with the
+// lettering of hornet-vr-trainer (both CC BY-NC-SA 4.0). Port of sim/f22/{f18aircraft,f18cockpit}.js; the displays are in f18pages.rpp.
+pack canvas;
+pack engine;
+pack f18pages;
+pack jet;
+pack jetpages;
+pack mx;
+pack numbers;
+pack office;
+pack pilot;
+pack state;
+
+priv final String S = "f18/sw/"; priv final String N = "f18/n/"; priv final String K = "f18/k/"; priv final String I = "f18/i/";
+
+// Where the control surfaces stand, in degrees (+ = trailing edge down, rudders to the right): leading edge, flap, aileron, rudder and
+// stabilator, left and right in turn. Stabilators 24 up .. 10.5 down and against each other for rolling, ailerons that droop with the flaps,
+// both rudders turned inwards on the runway (they press the tail down for the rotation).
+double[] fins(pilot.Pilot p, double slat, double toe) {
+    double roll = p.f.aileron;
+    double droop = p.f.flap * 38;
+    double tail = mx.clamp(-p.f.elevator * 23, -24, 10.5);
+    return {slat, slat, p.f.flap * 45, p.f.flap * 45, mx.clamp(droop + roll * 25, -25, 45), mx.clamp(droop - roll * 25, -25, 45),
+        mx.clamp(p.f.rudder * 30 + toe, -30, 30), mx.clamp(p.f.rudder * 30 - toe, -30, 30), tail + roll * 8, tail - roll * 8};
+}
+// The leading edge follows the angle of attack, 12 degrees with the flaps.
+double front(pilot.Pilot p) { return max(p.f.onground ? 0.0 : mx.clamp(p.c.alpha * 1.25, 0, 34), p.f.flap * 12); }
+double inwards(pilot.Pilot p) { return p.f.onground && p.f.flap > 0.5 && p.e.n2() > 25 ? 22 : 0; }
+
+class Body extends jet.Jet {
+    bool bar;                                                           // hooked to a catapult
+    Body() { steering = 75; }
+    fun law() {
+        double slat = ease("slat", front(p), 20);
+        var a = fins(p, slat, ease("toe", inwards(p), 30));
+        set("surface-positions/slat-pos-norm", slat / 34);
+        String[] names = {"ailL", "ailR", "rudL", "rudR", "stabL", "stabR"};
+        for (i : 0..5) turn(names[i], a[i + 4]);
+    }
+    fun values(double dt) {
+        set("controls/gear/launchbar", ease("bar", p.tied ? 1 : 0, 0.8));
+        set("sim/model/FuelHose-positions/FuelHose/position-norm", p.probe);
+        set("instrumentation/doors/wings/position-norm", p.fold);
+    }
+}
+
+class Pit extends office.Office {
+    f18pages.Choice u = new f18pages.Choice(); priv f18pages.Pages pages; priv jetpages.Style scope = new jetpages.Style();
+    priv String[] lit = {}; priv bool seen = true; priv bool powered = true; priv bool warner = true; priv double told = 1;
+    priv bool[] kept = {false, false, false, false, false};             // what the autopilot holds: ATTH HSEL BALT RALT CPL
+
+    // ---- values ----
+    priv double psi(double n) { return 3000 * mx.clamp((n - 18) / 34, 0, 1); }
+    // A drum that turns on with the last part of the one before.
+    priv double drum(double v, double k) {
+        double n = floor(v / k);
+        double f = v / k - n;
+        double e = k < 5000 ? 0.9 : 0.99;
+        return (n % 10 + 10) % 10 + (f > e ? (f - e) / (1 - e) : 0);
+    }
+    priv double lever(int i) { return c.engstates[i] == engine.OFF ? -0.15 : c.throttle; }
+    priv double flapsel() { return p.notch >= 0 ? floor(p.notch * 2 + 0.5) : c.flap > 0.6 ? 2 : c.flap > 0.05 || c.gear > 0.5 ? 1 : 0; }
+    // Is somebody nearer than this and pointing at us?
+    priv bool painted(double metres) {
+        for (b : c.bandits) if (b.dist < metres && abs(state.rel(b.hdg + 180 - b.brg)) < 25) return true;
+        return false;
+    }
+    priv bool coming() {
+        for (m : c.msl) if (m.coming) return true;
+        return false;
+    }
+    fun values() {
+        var a = props;
+        a.on(I + "ias", c -> c.ias);
+        a.on(I + "alt100", c -> (c.alt % 1000 + 1000) % 1000);
+        a.on(I + "alt1k", c -> drum(c.alt, 1000));
+        a.on(I + "alt10k", c -> drum(c.alt, 10000));
+        a.on(I + "vsi", c -> mx.clamp(c.vs, -6000, 6000));
+        a.on(I + "pitch", c -> mx.clamp(c.pitch, -80, 80));
+        a.on(I + "roll", c -> c.roll);
+        a.on(I + "slip", c -> c.ball * 6);
+        a.on(I + "radalt", c -> c.agl > 5000 ? 5200 : c.agl);
+        a.on(I + "radbug", c -> c.get(N + "radbug") * 1000);
+        a.on(I + "hyd1", c -> psi(c.n2[0]));
+        a.on(I + "hyd2", c -> psi(c.n2[1]));
+        a.on(I + "brake", c -> psi(max(c.hot(), 45.0)));
+        a.on(I + "cabin", c -> c.alt < 8000 ? c.alt : 8000 + max(0.0, c.alt - 24500) * 0.42);
+        for (n : {"voltu", "volte"}) a.on(I + n, c -> c.power ? c.gen ? 28 : 25 : 16);
+        a.on(I + "hours", c -> c.clock / 3600 % 12);
+        a.on(I + "minutes", c -> c.clock / 60 % 60);
+        a.on(I + "seconds", c -> floor(c.clock % 60));
+        a.on(I + "thr_l", c -> lever(0));
+        a.on(I + "thr_r", c -> lever(1));
+        a.on(I + "stick_x", c -> c.lean * 14);
+        a.on(I + "stick_y", c -> -c.pull * 12);
+        a.on(S + "gearhandle", c -> c.gearhandle);
+        a.on(S + "hookhandle", c -> c.hookhandle ? 1 : 0);
+        a.on(S + "batt", c -> c.battery ? 1 : 0);
+        a.on(S + "apu", c -> c.apu != engine.OFF ? 1 : 0);
+        a.on(S + "landlight", c -> c.landlight ? 1 : 0);
+        a.on(S + "strobe", c -> c.lights ? 2 : 1);
+        a.on(S + "parkbrake", c -> c.parking ? 1 : 0);
+        a.on(S + "arm", c -> c.arm ? 1 : 0);
+        a.on(S + "flap", c -> flapsel());
+        a.on(S + "launchbar", c -> p.tied ? 1 : 0);
+        a.on(S + "foldhandle", c -> p.foldgoal);
+        a.on(S + "probe", c -> p.probegoal);
+        a.all("f18/lamp/", (c, n) -> c.power && (c.sw(S + "lighttest") || light(n)) ? 1.0 : 0.0);
+    }
+    // The lamps that a new fault lights together with the master caution.
+    priv final String[] FAULTS = {"lgen", "rgen", "battsw", "fuello", "fces", "apuacc", "ckseat", "hyd", "canopy", "bingo", "fold", "obogs", "brake"};
+    priv bool light(String n) {
+        switch (n) {
+            case "mcaution": return c.master;
+            case "lgen": return c.n2[0] < 55 || !c.sw(S + "lgen");
+            case "rgen": return c.n2[1] < 55 || !c.sw(S + "rgen");
+            case "battsw": return c.battery && !c.gen;
+            case "fuello": return c.fuel < 1600;
+            case "fces": return u.failed;
+            case "apuacc": return c.wow && c.apu != engine.OFF && c.apu != engine.READY;
+            case "ckseat": return c.wow && c.throttle > 0.7 && c.canopy > 0.02;
+            case "hyd": return c.cold() < 45;
+            case "canopy": return c.canopy > 0.01 && c.hot() > 55;
+            case "bingo": return c.fuel < u.bingo;
+            case "fold": return p.fold > 0.01 && c.throttle > 0.3;
+            case "obogs": return !c.sw(S + "obogs") && c.hot() > 55;
+            case "brake": return c.parking && c.throttle > 0.5;
+            case "spdbrk": return c.sb > 0.02;
+            case "stby": return c.get(N + "ecm") == 1;
+            case "rec": return c.get(N + "ecm") == 3 && painted(60000);
+            case "xmit": return c.get(N + "ecm") == 4;
+            case "rcdr": return c.get(S + "recmode") == 2;
+            case "lbar_g": return p.tied;
+            case "ai": return warner && painted(40000);
+            case "cw": return warner && coming();
+            case "aa": return c.arm && u.mode;
+            case "ag": return c.arm && !u.mode;
+            case "fire_l": return c.warn.indexof("FIRE") >= 0;
+            case "st_nose": return c.gear > 0.98;
+            case "st_left": return c.gear > 0.98;
+            case "st_right": return c.gear > 0.98;
+            case "st_half": return flapsel() == 1 && c.flap > 0.05;
+            case "st_full": return flapsel() == 2;
+            case "st_flaps": return c.flap > 0.1 && c.ias > 250;
+            case "gearhandle": return abs(c.gear - c.gearhandle) > 0.02 || c.gear < 0.02 && !c.wow && c.ias < 175 && c.alt < 7500 && c.vs < -250;
+            case "hook": return abs((c.hookhandle ? 1 : 0) - c.hook) > 0.03;
+            case "rwr_power": return warner;
+            case "rwr_display": return warner;
+        }
+        // the three lights of the angle of attack, for the landing
+        if (!n.startswith("aoa_") || c.gear < 0.9 || c.wow) return false;
+        return n == "aoa_slow" ? c.alpha > 8.6 : n == "aoa_on" ? abs(c.alpha - 8.1) < 0.85 : c.alpha < 7.6;
+    }
+
+    // ---- displays ----
+    bool on(String name) {
+        switch (name) {
+            case "ddil": return c.get(N + "ddil_mode") > 0;
+            case "ddir": return c.get(N + "ddir_mode") > 0;
+            case "ifei": return c.get(N + "ifeibrt") > 0.02;
+            case "ufc": return c.get(N + "ufcbrt") > 0.02;
+            case "rwr": return warner;
+        }
+        return true;
+    }
+    fun draw(String name, canvas.Canvas x, double w, double h) {
+        if (pages == null) {
+            pages = new f18pages.Pages(x, c, u);
+            u.left.page = "FCS";
+            u.right.page = "RDR";
+            u.middle.page = "HSI";
+            u.middle.support = true;
+            scope.col = 0xFF86FF52;
+            scope.dim = 0xFF437D1F;
+            scope.back = 0xFF050302;
+            scope.cm = false;
+        }
+        double bright = 1;
+        switch (name) {
+            case "ddil": {
+                pages.draw(0, w, h);
+                bright = c.get(N + "ddil_brt") * (c.get(N + "ddil_mode") == 1 ? 0.45 : 1);
+            }
+            case "ddir": {
+                pages.draw(1, w, h);
+                bright = c.get(N + "ddir_brt") * (c.get(N + "ddir_mode") == 1 ? 0.45 : 1);
+            }
+            case "mpcd": pages.draw(2, w, h);
+            case "ufc": {
+                pages.upfront();
+                bright = c.get(N + "ufcbrt");
+            }
+            case "ifei": {
+                pages.gauges();
+                bright = c.get(N + "ifeibrt");
+            }
+            case "rwr": {
+                jetpages.threats(x, w, h, c, scope);
+                bright = c.get(N + "rwrint");
+            }
+        }
+        // the knob for the brightness; from 0.8 on it is as bright as it gets
+        double lost = 1 - mx.clamp(0.12 + bright * 1.1, 0, 1);
+        if (lost < 0.01) return;
+        x.fade(lost);
+        x.paint(0xFF000000);
+        x.area(0, 0, w, h);
+        x.fade(1);
+    }
+    double dimmer() { return c.get(N + "instlt") + 0.03; }
+    double level(int i) { return c.get(N + "flood"); }
+
+    // ---- switches ----
+    bool hook(String n, double v, int dir) {
+        if (n.startswith(K)) {
+            if (v != 1) return false;
+            press(n.substring(K.length, n.length));
+            after(0.2, n, 0);
+            return false;
+        }
+        if (!n.startswith(S)) return false;
+        switch (n.substring(S.length, n.length)) {
+            case "gearhandle": p.act("gear");
+            case "hookhandle": p.act("hook");
+            case "batt": if (v != 0 != c.battery) p.act("battery");
+            case "apu": p.act("apu");
+            case "landlight": p.act("landing");
+            case "strobe": p.act("lights");
+            case "parkbrake": p.act("park");
+            case "foldhandle": p.act("fold");
+            case "arm": c.arm = v != 0;
+            case "flap": p.notch = v == 0 ? 0 : v == 1 ? 0.5 : 1;
+            case "launchbar": p.say("Fırlatma çubuğu mancınıkta kendiliğinden iner", 2);
+            case "probe": p.probegoal = v == 0 ? 0 : 1;
+            case "canopy": {
+                if (v != 0 && v > 0 == p.canopygoal < 0.5) p.act("canopy");
+                after(0.6, n, 0);
+                return false;
+            }
+            case "crank": {
+                if (v != 0) p.act(v < 0 ? "engine0" : "engine1");
+                after(1.2, n, 0);
+                return false;
+            }
+            case "hdg": {
+                if (v != 0) turned(v * 5);
+                after(0.3, n, 0);
+                return false;
+            }
+            case "crs": {
+                after(0.3, n, 0);
+                return false;
+            }
+            case "firetest": {
+                after(0.8, n, 0);
+                return false;
+            }
+            def: return false;
+        }
+        return true;
+    }
+    // The heading the autopilot shall fly.
+    priv fun turned(double by) {
+        double old = u.heading < 0 ? floor(c.hdg / 5 + 0.5) * 5 : u.heading;
+        u.heading = (old + by + 360) % 360;
+        if (kept[1]) p.ap.heading(state.rel(u.heading - p.ap.hdg));
+    }
+    // A key: its work, then it comes up again.
+    priv fun press(String n) {
+        var r = n.split("_");
+        int d = r[0] == "ddil" ? 0 : r[0] == "ddir" ? 1 : r[0] == "mpcd" ? 2 : -1;
+        if (d >= 0) {
+            if (pages == null || r.length != 2) return;
+            String what = pages.press(d, r[1].toint());
+            if (what != "") order.add(what);
+            return;
+        }
+        if (r[0] == "ufc") {
+            upfront(r[1]);
+            return;
+        }
+        switch (n) {
+            case "mcaution": seen = true;
+            case "aa": u.mode = true;
+            case "ag": u.mode = false;
+            case "ifei_up": u.bingo = min(20000, u.bingo + 100);
+            case "ifei_down": u.bingo = max(0, u.bingo - 100);
+            case "ifei_et": u.since = u.since < 0 ? c.t : -1;
+            case "fcsreset": {
+                if (c.hot() > 55) u.failed = false;
+                p.say(u.failed ? "FCS RESET: önce bir motor çalışmalı" : "FCS RESET tamam", 2);
+            }
+            case "fire_l": if (c.engstates[0] != engine.OFF) p.act("engine0");
+            case "fire_r": if (c.engstates[1] != engine.OFF) p.act("engine1");
+            case "apufire": if (c.apu != engine.OFF) p.act("apu");
+            case "rwr_power": warner = !warner;
+        }
+    }
+    priv fun modes(String name, String all) {
+        u.typed = "";
+        u.ufc = u.ufc == name ? "" : name;
+        var l = all.split("|");
+        for (i : 0..4) {
+            u.offers[i] = u.ufc == "" || i >= l.length ? "" : l[i];
+            u.on[i] = false;
+        }
+    }
+    priv fun upfront(String n) {
+        if ("0123456789".contains(n)) {
+            u.typed = u.typed + n;
+            if (u.typed.length > 6) u.typed = u.typed.substring(1, u.typed.length);
+            return;
+        }
+        switch (n) {
+            case "ap": modes("A/P", "ATTH|HSEL|BALT|RALT|CPL");
+            case "iff": modes("IFF", "1|2|3|4|C");
+            case "tcn": modes("TCN", "T/R|RCV|A/A|X|Y");
+            case "ils": modes("ILS", "CHNL");
+            case "dl": modes("D/L", "ACL|VEC||LNK4");
+            case "bcn": modes("BCN", "AUG|BCN");
+            case "emcon": modes("EMC", "E|M|C|O|N");
+            case "clr": {
+                if (u.typed != "") u.typed = "";
+                else if (u.ufc != "") modes(u.ufc, "");
+            }
+            case "on": if (u.ufc == "A/P" || u.ufc == "") hold(p.ap.on ? -1 : 0);
+            case "ent": enter();
+            case "o1": option(0);
+            case "o2": option(1);
+            case "o3": option(2);
+            case "o4": option(3);
+            case "o5": option(4);
+        }
+    }
+    priv fun option(int i) {
+        if (u.offers[i] == "") return;
+        if (u.ufc == "A/P") hold(kept[i] ? -1 : i);
+        else u.on[i] = !u.on[i];
+    }
+    // The autopilot with this option, -1 = off. All of them keep height and heading; HSEL turns to the heading that was chosen, CPL to the goal.
+    priv fun hold(int i) {
+        if (i < 0 == p.ap.on) p.act("ap");
+        for (k : 0..4) kept[k] = p.ap.on && k == i;
+        if (kept[1]) turned(0);
+    }
+    // A number that was typed: a height for the autopilot, or a heading.
+    priv fun enter() {
+        if (u.typed == "") return;
+        int v = u.typed.toint();
+        u.typed = "";
+        if (u.ufc != "A/P" && u.ufc != "") return;
+        if (v > 360) {
+            if (p.ap.on) p.ap.height(v - p.ap.alt);
+            else p.say("Önce otopilotu aç (A/P, sonra ATTH)", 2);
+        } else {
+            u.heading = v % 360;
+            turned(0);
+        }
+    }
+    String state(office.Zone z) {
+        if (z.key == "throttle") return c.throttle > 0.8 ? "art yakıcı" : "%{numbers.round(c.throttle / 0.78 * 100)}";
+        if (z.name == N + "comm1") return channel("comm1");
+        if (z.name == N + "comm2") return channel("comm2");
+        if (z.name == N + "radbug") return "{numbers.round(c.get(z.name) * 1000)} ft";
+        return "";
+    }
+    // Channels 1 .. 20, then guard, manual, cue, sea.
+    priv String channel(String knob) {
+        int i = numbers.round(c.get(N + knob) * 24);
+        return i < 20 ? "{i + 1}" : i < 24 ? "GMCS".charat(i - 20) : "";
+    }
+    fun tick(double dt) {
+        if (c.power && !powered) u.failed = true;                       // after a cold start the control computers wait for FCS RESET
+        powered = c.power;
+        if (c.gearhandle != told) p.notch = -1;                         // the flaps come with the gear again
+        told = c.gearhandle;
+        p.probe = mx.approach(p.probe, p.probegoal, dt / 3);
+        var a = fins(p, front(p), inwards(p));
+        for (i : 0..9) u.fins[i] = a[i];
+        u.comm1 = channel("comm1");
+        u.comm2 = channel("comm2");
+        if (!p.ap.on) for (i : 0..4) kept[i] = false;
+        if (u.ufc == "A/P") for (i : 0..4) u.on[i] = kept[i];
+        if (kept[4] && c.on) p.ap.heading(state.rel(c.brg - p.ap.hdg));
+        // a new fault lights the master caution until it is pressed; the words stand on the left display
+        String[] now = {};
+        u.notes = {};
+        for (n : FAULTS) if (light(n)) {
+            now.add(n);
+            String s = word(n);
+            if (s != "") u.notes.add(s);
+        }
+        for (n : now) if (lit.indexof(n) < 0) seen = false;
+        lit = now;
+        c.master = c.power && now.length > 0 && !seen;
+    }
+    priv String word(String fault) {
+        switch (fault) {
+            case "lgen": return "L GEN";
+            case "rgen": return "R GEN";
+            case "fuello": return "FUEL LO";
+            case "fces": return "FCS";
+            case "hyd": return "HYD 1A";
+            case "canopy": return "CANOPY";
+            case "bingo": return "BINGO";
+            case "fold": return "WING UNLK";
+            case "obogs": return "OBOGS DEGD";
+            case "brake": return "PARK BRK";
+        }
+        return "";
+    }
+}

@@ -1,7 +1,7 @@
 // What the reference cockpit of the F/A-18C has no parts for: the hood over the front panel (up to the edge of the windscreen of the outside
 // model), and the pieces that stand free in the office. Metres, model frame.
 import fs from 'node:fs';
-import { add, sub, dot, cross, nrm, len, box, solid, smooth, move, part, geo, tris, pts, mean, spin, level, lever, cover, knob, press, origin, own, write3, RAD, PAINT, THREE } from './f18_kit.mjs';
+import { add, sub, dot, cross, nrm, len, box, solid, smooth, move, circle, part, geo, tris, pts, mean, spin, level, lever, cover, knob, press, origin, own, write3, RAD, PAINT, THREE } from './f18_kit.mjs';
 import { curve, skin, tube, lathe, rounded, ribbed } from './kit.mjs';
 import { frame, light, flat } from './f18_front.mjs';
 
@@ -100,10 +100,24 @@ function details(K) {
     const q = mean(pts(343)), n = nrm(sub(q, mean(pts(342)))); K.group('t_foldhandle', [[343, 'steel'], [344, 'rubber']], [{ t: 'rotate', p: 'f18/sw/foldhandle', f: -60, c: q, a: n }, { t: 'pick', act: [{ btn: '0', b: [{ cmd: 'property-toggle', p: 'f18/sw/foldhandle' }] }] }]); }
 }
 
+// ---------------------------------------------------------------------------------------------------- blank plates where nothing is fitted: behind the last panels of the consoles and beside them
+function blanks(K) {
+  // [side, inner x, outer x, front z, rear z]; metres, at the height of the panels
+  const L = [[1, 0.274, 0.416, -3.659, -3.602], [1, 0.274, 0.416, -3.598, -3.483], [1, 0.274, 0.416, -3.479, -3.366], [1, 0.424, 0.472, -3.833, -3.745], [1, 0.424, 0.476, -3.741, -3.62], [1, 0.424, 0.482, -3.616, -3.49], [1, 0.424, 0.488, -3.486, -3.366],
+    [-1, 0.274, 0.416, -3.441, -3.366], [-1, 0.274, 0.325, -3.496, -3.446], [-1, 0.424, 0.482, -3.538, -3.476]];
+  L.forEach(([s, x0, x1, z0, z1], i) => {
+    const F = K.legends[s > 0 ? 'KY58 AFT' : 'OBOGS'], n = F.n, o = F.at(0, 0, 0), [U, V] = level(n), y = (x, z) => o[1] - (n[0] * (x - o[0]) + n[2] * (z - o[2])) / n[1], xl = s > 0 ? x0 : -x1;
+    const f = K.plane(`blank${i}`, 2, 2, [xl, y(xl, z1), z1], U, V), W = ((x1 - x0) / U[0]) * 1000, H = ((z1 - z0) / -V[2]) * 1000; origin(f);
+    f.put(solid(box(W / 2, H / 2, W, H, 2, 3), null, -4, 0, 0.7, 2), undefined, 'panel');
+    const e = 5.5, R = H > 100 ? [e, H / 2, H - e] : [e, H - e];
+    for (const u of [e, W - e]) for (const v of R) { f.put(solid(circle(u, v, 3.1, 14), null, -0.5, 0.7, 0.3, 1), undefined, 'screw'); const a = (u * 7 + v * 13 + i * 40) * RAD, q = (x, w) => [u + x * Math.cos(a) - w * Math.sin(a), v + x * Math.sin(a) + w * Math.cos(a)]; f.put(solid([q(-2.4, -0.4), q(2.4, -0.4), q(2.4, 0.4), q(-2.4, 0.4)], null, 0.5, 0.78, 0, 1), undefined, 'rubber'); }
+  });
+}
+
 // ---------------------------------------------------------------------------------------------------- floor and walls: what one walks on is dark
 function tub(K) {
   for (const i of [981, 10981, 988, 10988, 990, 10990]) if (part(i)) K.fix(i, 'bezel'); // sills and bow: black, nothing may shine in the windscreen
   for (const i of [991, 10991, 987, 10987, 982, 10982]) { const p = part(i); if (!p || K.used.has(i)) continue; K.used.add(i); const T = tris(p), low = (t) => { const c = (t.v[0][1] + t.v[1][1] + t.v[2][1]) / 3; return Math.abs(t.m[1]) > 0.35 && c < 0.5; }, A = T.filter(low), B = T.filter((t) => !low(t)); if (A.length) K.add(smooth(A, 32, 1e5), K.uv('floor')); if (B.length) K.add(smooth(B, 32, 1e5), K.uv('gull')); }
 }
 
-export function rest(K) { hood(K); throttles(K); stick(K); details(K); tub(K); void own; void write3; void RAD; }
+export function rest(K) { hood(K); throttles(K); stick(K); details(K); blanks(K); tub(K); void own; void write3; void RAD; }
