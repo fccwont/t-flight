@@ -1,0 +1,404 @@
+// Models from FlightGear with moving parts: every part has a list of records (turn, shift, show, light up, move the picture) that follow
+// properties. All parts of a material share one mesh; where a part is stands in a small picture that the shaders read, a second one has
+// its shift of the texture and its light. Port of sim/f22/fgrig.js; the lists come from the recording (tools/native/capture.js, FGJS).
+pack json;
+pack mx;
+pack opengl;
+pack state;
+
+final int ROTATE = 0; final int SPIN = 1; final int TRANSLATE = 2; final int SELECT = 3; final int MATERIAL = 4; final int TEXSHIFT = 5; final int TEXTURN = 6; final int SCALE = 7;
+
+class Record {
+    int kind; double[] v = {}; double[] when = {}; double[] table = {};
+    double f = 1; double o; double lo = -1e300; double hi = 1e300; double step; double scroll; double az = 1;
+    double cx; double cy; double cz; bool axis; double ax; double ay; double az3 = 1; double tx; double ty; bool centre;
+    bool night; int lamp = -1; double spun;
+}
+class Part {
+    int i; double back; bool uv; bool hidden; bool dirty = true; bool vis = true; double lamp; bool lit;
+    double[] m = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    double[] by = {};                                // moved by hand on top of its records (16 numbers)
+    int stamp;                                       // counts its changes
+    priv Record[] records = {}; priv bool spins;
+}
+class Thing { String key; String name; int part; double[] box; }
+class Value { String name; double v; bool fresh = true; fun(state.State) -> double f; int[] users = {}; }
+
+// Between the entries of a table in pairs.
+double along(double[] t, double x) {
+    int n = t.length / 2;
+    if (n == 0) return 0;
+    if (x <= t[0]) return t[1];
+    for (i : 1..n - 1) if (x <= t[i * 2]) {
+        double d = t[i * 2] - t[i * 2 - 2];
+        return t[i * 2 - 1] + (t[i * 2 + 1] - t[i * 2 - 1]) * (d == 0 ? 0 : (x - t[i * 2 - 2]) / d);
+    }
+    return t[n * 2 - 1];
+}
+double[] numbersof(json.Json j) {
+    double[] l = {};
+    if (j == null) return l;
+    for (i : 0..j.length() - 1) l.add(j.get(i).number());
+    return l;
+}
+
+// The values that the records follow, and the machine that works out what an author of FlightGear wrote about them.
+class Works {
+    Value[] values = {}; double[][] tables = {};
+    priv double[] stack = new double[64];
+
+    double num(json.Json j, String name, double other) { return j.has(name) ? j.get(name).number() : other; }
+    Record recordof(json.Json j) {
+        var r = new Record();
+        String t = j.get("t").text();
+        r.kind = t == "rotate" ? ROTATE : t == "spin" ? SPIN : t == "translate" ? TRANSLATE : t == "select" ? SELECT : t == "material" ? MATERIAL : t == "textranslate" ? TEXSHIFT : t == "scale" ? SCALE : TEXTURN;
+        if (j.has("v")) r.v = numbersof(j.get("v"));
+        if (j.has("k")) r.when = numbersof(j.get("k"));
+        if (j.has("i")) r.table = numbersof(j.get("i"));
+        r.f = num(j, "f", 1);
+        r.o = num(j, "o", 0);
+        r.lo = num(j, "lo", -1e300);
+        r.hi = num(j, "hi", 1e300);
+        r.step = num(j, "s", 0);
+        r.scroll = num(j, "w", 0);
+        r.az = num(j, "z", 1);
+        if (j.has("c")) {
+            r.cx = j.get("c").get(0).number();
+            r.cy = j.get("c").get(1).number();
+            r.cz = j.get("c").get(2).number();
+        }
+        if (j.has("a")) {
+            var a = j.get("a");
+            r.axis = true;
+            r.ax = a.get(0).number();
+            r.ay = a.get(1).number();
+            r.az3 = a.length() > 2 ? a.get(2).number() : 0.0;
+        }
+        if (j.has("x")) {
+            r.centre = true;
+            r.tx = j.get("x").get(0).number();
+            r.ty = j.get("x").get(1).number();
+        }
+        r.night = num(j, "n", 0) != 0;
+        r.lamp = (int) num(j, "e", -1);
+        return r;
+    }
+
+    // ---- values ----
+    // A tree of FlightGear's as a list for a machine with a stack (steps: tools/native/capture.js).
+    double run(double[] l) {
+        int n = 0;
+        for (i : 0..l.length / 2 - 1) {
+            double x = l[i * 2 + 1];
+            int what = (int) l[i * 2];
+            if (what == 0) {
+                stack[n] = x;
+                n++;
+                cont;
+            }
+            if (what == 1) {
+                stack[n] = values[(int) x].v;
+                n++;
+                cont;
+            }
+            int k = (int) x;
+            if (what >= 2 && what <= 6 || what == 21 || what == 22 || what == 25 || what == 26) {
+                if (k < 1) {
+                    stack[n] = what == 25 ? 1 : 0;
+                    n++;
+                    cont;
+                }
+                n -= k;
+                double v = stack[n];
+                if (what == 25 || what == 26) v = v != 0 ? 1 : 0;
+                for (q : n + 1..n + k - 1) {
+                    double y = stack[q];
+                    switch (what) {
+                        case 2: v += y;
+                        case 3: v -= y;
+                        case 4: v *= y;
+                        case 5: v = y == 0 ? 0 : v / y;
+                        case 6: v = y == 0 ? 0 : v % y;
+                        case 21: v = min(v, y);
+                        case 22: v = max(v, y);
+                        case 25: v = v != 0 && y != 0 ? 1 : 0;
+                        case 26: v = v != 0 || y != 0 ? 1 : 0;
+                    }
+                }
+                stack[n] = v;
+                n++;
+                cont;
+            }
+            double v = n > 0 ? stack[n - 1] : 0.0;
+            if (what >= 28 || what == 18) {
+                n--;
+                double u = n > 0 ? stack[n - 1] : 0.0;
+                switch (what) {
+                    case 18: u = atan2(u, v);
+                    case 28: u = abs(u - v) < 1e-6 ? 1 : 0;
+                    case 29: u = abs(u - v) >= 1e-6 ? 1 : 0;
+                    case 30: u = u < v ? 1 : 0;
+                    case 31: u = u > v ? 1 : 0;
+                    case 32: u = u <= v ? 1 : 0;
+                    case 33: u = u >= v ? 1 : 0;
+                }
+                if (n > 0) stack[n - 1] = u;
+                cont;
+            }
+            switch (what) {
+                case 7: v = abs(v);
+                case 8: v = -v;
+                case 9: v = v * v;
+                case 10: v = sqrt(max(0.0, v));
+                case 11: v = floor(v);
+                case 12: v = ceil(v);
+                case 13: v = floor(v + 0.5);
+                case 14: v = sin(v);
+                case 15: v = cos(v);
+                case 16: v = tan(v);
+                case 17: v = mx.atan(v);
+                case 19: v = v * mx.DEG;
+                case 20: v = v / mx.DEG;
+                case 23:
+                    n -= 2;
+                    v = mx.clamp(stack[n - 1], stack[n], stack[n + 1]);
+                case 24: v = along(tables[k], v);
+                case 27: v = v == 0 ? 1 : 0;
+            }
+            if (n > 0) stack[n - 1] = v;
+        }
+        return n > 0 ? stack[n - 1] : 0.0;
+    }
+    double amount(Record r) {
+        double v = r.v.length > 0 ? run(r.v) : 0.0;
+        v = r.table.length > 0 ? along(r.table, v) : v * r.f + r.o;
+        return min(max(v, r.lo), r.hi);
+    }
+    // Drums count in whole steps and roll over within the last bit of each.
+    double drum(Record r) {
+        double v = r.v.length > 0 ? run(r.v) : 0.0;
+        if (r.table.length > 0) v = along(r.table, v);
+        if (r.step != 0) {
+            double b = floor(v / r.step + 1e-9) * r.step;
+            double left = b + r.step - v;
+            v = b + (r.scroll != 0 && left < r.scroll ? (r.scroll - left) / r.scroll * r.step : 0);
+        }
+        if (r.table.length > 0) return v;
+        return min(max((v + r.o) * r.f, r.lo), r.hi);
+    }
+    bool holds(Record r) { return r.when.length == 0 || run(r.when) != 0; }
+
+    fun turned(double[] m, Record r, double degrees) {
+        double c = cos(degrees * mx.DEG);
+        double s = sin(degrees * mx.DEG);
+        double x = r.axis ? r.ax : 0.0;
+        double y = r.axis ? r.ay : 0.0;
+        double z = r.axis ? r.az3 : 1.0;
+        double t = 1 - c;
+        double r00 = t * x * x + c; double r01 = t * x * y - s * z; double r02 = t * x * z + s * y;
+        double r10 = t * x * y + s * z; double r11 = t * y * y + c; double r12 = t * y * z - s * x;
+        double r20 = t * x * z - s * y; double r21 = t * y * z + s * x; double r22 = t * z * z + c;
+        m[12] -= r.cx;
+        m[13] -= r.cy;
+        m[14] -= r.cz;
+        for (k : 0..3) {
+            double a0 = m[k * 4];
+            double a1 = m[k * 4 + 1];
+            double a2 = m[k * 4 + 2];
+            m[k * 4] = r00 * a0 + r01 * a1 + r02 * a2;
+            m[k * 4 + 1] = r10 * a0 + r11 * a1 + r12 * a2;
+            m[k * 4 + 2] = r20 * a0 + r21 * a1 + r22 * a2;
+        }
+        m[12] += r.cx;
+        m[13] += r.cy;
+        m[14] += r.cz;
+    }
+}
+
+class Parts extends Works {
+    Part[] parts = {}; Thing[] things = {}; int bones; int table; int stamp;
+    json.Json about;                                 // what else the recording says
+    priv Map<String, int> index = new Map();
+    priv state.Props props; priv int side; priv float* matrices; priv float* rows; priv bool sent;
+    priv double[] a = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+
+    // text = the chunk; names of properties are bound to their sources, unknown ones become switches.
+    Parts(String text, state.Props from) {
+        props = from;
+        about = json.parse(text);
+        bones = about.get("bones").toint();
+        table = about.get("table").toint();
+        side = about.get("side").toint();
+        for (i : 0..about.get("strings").length() - 1) props.word(about.get("strings").get(i).text());
+        var t = about.get("tables");
+        for (i : 0..t.length() - 1) tables.add(numbersof(t.get(i)));
+        var l = about.get("props");
+        for (i : 0..l.length() - 1) {
+            var q = l.get(i);
+            var v = new Value();
+            v.name = q.get(0).text();
+            v.f = props.source(v.name);
+            v.v = q.get(1).number();
+            if (v.f == null && !props.c.store.has(v.name)) props.c.store[v.name] = v.v;
+            index[v.name] = values.length;
+            values.add(v);
+        }
+        l = about.get("parts");
+        for (i : 0..l.length() - 1) {
+            var q = l.get(i);
+            var p = new Part();
+            p.i = i;
+            p.back = q.get("b").number();
+            p.uv = q.get("u").toint() == 1;
+            p.hidden = q.get("h").toint() == 1;
+            var r = q.get("r");
+            for (k : 0..r.length() - 1) record(p, r.get(k));
+            parts.add(p);
+        }
+        l = about.get("objs");
+        for (i : 0..l.length() - 1) {
+            var q = l.get(i);
+            var o = new Thing();
+            o.key = q.get(0).text();
+            o.name = o.key.contains("|") ? o.key.substring(o.key.indexof("|") + 1, o.key.length) : o.key;
+            o.part = q.get(1).toint();
+            o.box = numbersof(q.get(2));
+            things.add(o);
+        }
+        unsafe {
+            matrices = alloc(side * side * 4);
+            rows = alloc((parts.length + 1) * 12);
+            for (k : 0..15) matrices[k] = k % 5 == 0 ? 1 : 0;
+            for (i : 0..parts.length) {
+                rows[i * 12] = 1;
+                rows[i * 12 + 3] = 1;
+            }
+        }
+    }
+    priv fun record(Part p, json.Json j) {
+        var r = recordof(j);
+        if (r.kind == SPIN) p.spins = true;
+        p.records.add(r);
+        // who has to be worked out again when a value changes
+        for (l : {r.v, r.when}) for (i : 0..l.length / 2 - 1) if (l[i * 2] == 1) uses((int) l[i * 2 + 1], p.i);
+        if (r.lamp >= 0) uses(r.lamp, p.i);
+    }
+    priv fun uses(int value, int part) {
+        if (values[value].users.indexof(part) < 0) values[value].users.add(part);
+    }
+
+    // ---- a part ----
+    priv fun solve(Part p, double dt) {
+        bool vis = !p.hidden;
+        var m = p.m;
+        for (k : 0..15) m[k] = k % 5 == 0 ? 1 : 0;
+        p.lamp = 0;
+        for (r : p.records) if (r.kind == SELECT && !holds(r)) vis = false;
+        if (vis) for (r : p.records) {
+            if (r.kind == ROTATE) turned(m, r, holds(r) ? amount(r) : r.o);
+            else if (r.kind == SPIN) {
+                r.spun = (r.spun + (r.v.length > 0 ? run(r.v) : 0.0) * r.f * 6 * dt) % 360;
+                turned(m, r, r.spun);
+            } else if (r.kind == TRANSLATE) {
+                double d = holds(r) ? amount(r) : r.o;
+                m[12] += (r.axis ? r.ax : 0.0) * d;
+                m[13] += (r.axis ? r.ay : 0.0) * d;
+                m[14] += (r.axis ? r.az3 : 1.0) * d;
+            } else if (r.kind == MATERIAL && !r.night && holds(r)) p.lamp = max(p.lamp, r.lamp >= 0 ? mx.clamp(values[r.lamp].v, 0, 1) : 1.0);
+        }
+        if (p.by.length == 16) {
+            var b = p.by;
+            for (c : 0..3) for (l : 0..3) a[c * 4 + l] = b[l] * m[c * 4] + b[4 + l] * m[c * 4 + 1] + b[8 + l] * m[c * 4 + 2] + b[12 + l] * m[c * 4 + 3];
+            for (k : 0..15) m[k] = a[k];
+        }
+        p.vis = vis;
+        p.stamp++;
+        double u = 0;
+        double w = 0;
+        double c = 1;
+        double s = 0;
+        double cx = 0;
+        double cy = 0;
+        if (p.uv) for (r : p.records) {
+            if (r.kind != TEXSHIFT && r.kind != TEXTURN || !holds(r)) cont;
+            if (r.kind == TEXSHIFT) {
+                double d = drum(r);
+                u += (r.axis ? r.ax : 0.0) * d;
+                w -= (r.axis ? r.ay : 1.0) * d;
+            } else if (r.centre) {
+                double g = amount(r) * mx.DEG * r.az;
+                c = cos(g);
+                s = sin(g);
+                cx = r.tx;
+                cy = 1 - r.ty;
+            }
+        }
+        unsafe {
+            float* b = matrices + (p.i + 1) * 16;
+            for (k : 0..15) b[k] = vis ? m[k] : k == 15 ? 1.0 : 0.0;
+            float* t = rows + (p.i + 1) * 12;
+            t[6] = p.back;
+            t[7] = p.lit ? 1 : 0;
+            for (k : 8..10) t[k] = p.lamp;
+            if (p.uv) {
+                t[0] = c;
+                t[1] = s;
+                t[2] = -s;
+                t[3] = c;
+                t[4] = -(c * cx + s * cy) + cx + u;
+                t[5] = -(-s * cx + c * cy) + cy + w;
+            }
+        }
+    }
+
+    // ---- from outside ----
+    fun light(int part, bool on) {
+        if (part < 0 || parts[part].lit == on) return;
+        parts[part].lit = on;
+        parts[part].dirty = true;
+    }
+    fun hide(int part, bool on) {
+        if (part < 0 || parts[part].hidden == on) return;
+        parts[part].hidden = on;
+        parts[part].dirty = true;
+    }
+    // Things whose name begins with this, or ends with it when it begins with a star.
+    Thing[] find(String what) {
+        Thing[] l = {};
+        for (t : things) if (what.startswith("*") ? t.key.endswith(what.substring(1, what.length)) : t.name.startswith(what)) l.add(t);
+        return l;
+    }
+    double value(String name) {
+        int i = index.getor(name, -1);
+        return i >= 0 ? values[i].v : 0.0;
+    }
+    // Before the picture. Gives how many parts were worked out again.
+    int update(double dt) {
+        for (v : values) {
+            double x = v.f != null ? v.f(props.c) : props.c.store[v.name];
+            if (x == v.v && !v.fresh) cont;
+            v.v = x;
+            v.fresh = false;
+            for (u : v.users) parts[u].dirty = true;
+        }
+        int n = 0;
+        for (p : parts) {
+            if (!p.dirty && p.spins) for (r : p.records) if (r.kind == SPIN && abs(run(r.v)) > 1e-4) p.dirty = true;
+            if (!p.dirty) cont;
+            p.dirty = false;
+            solve(p, dt);
+            n++;
+        }
+        if (n > 0) stamp++;
+        return n;
+    }
+    // Sends what has changed; the two pictures of the recording take it.
+    priv int last = -1;
+    fun flush(u32 matrixpicture, u32 rowpicture) {
+        if (last == stamp) return;
+        last = stamp;
+        int high = min(side, ((parts.length + 1) * 4 + side - 1) / side);
+        glTextureSubImage2D(matrixpicture, 0, 0, 0, side, high, GL_RGBA, GL_FLOAT, matrices);
+        glTextureSubImage2D(rowpicture, 0, 0, 0, (parts.length + 1) * 3, 1, GL_RGBA, GL_FLOAT, rows);
+    }
+}

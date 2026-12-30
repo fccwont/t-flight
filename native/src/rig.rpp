@@ -1,0 +1,136 @@
+// The moving parts of an aircraft: every lever (gear, flaps, canopy ...) was moved through its range in the browser game and the parts
+// that follow it were written down (tools/native/capture.js). Here a lever has a value and its parts are put where they belong;
+// a part that follows several levers gets the sum of what each of them does.
+final int NUMBERS = 11;         // of a part: visible, place x y z, turn x y z w, size x y z
+
+class Follow { int lever; int at; }                     // at = first number of its table
+class Part { int node; int rest; Follow[] follows = {}; double[] centre = {}; bool visible = true; double[] own = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}; bool moved; }
+// What a lever does to a material or a lamp: the value `name` of the draws of a node.
+class Tint { int node; String name; int comps; int rest; Follow[] follows = {}; double[] now = {}; bool moved; bool known; int[] steps = {}; }
+class Lever { String name; double from; double to; int steps; double now; bool changed = true; }
+
+class Rig {
+    int root = -1; int body = -1; int cockpit = -1;
+    Lever[] levers = {};
+    Part[] parts = {};
+    Tint[] tints = {};
+    double[] table = {};
+    priv double[] t = {0, 0, 0}; priv double[] q = {0, 0, 0, 1}; priv double[] k = {1, 1, 1};
+
+    int find(String name) {
+        for (i : 0..levers.length - 1) if (levers[i].name == name) return i;
+        return -1;
+    }
+    fun set(int lever, double value) {
+        if (lever < 0) return;
+        var l = levers[lever];
+        double v = max(l.from, min(l.to, value));
+        if (v == l.now && !l.changed) return;
+        l.now = v;
+        l.changed = true;
+    }
+    // Works out the parts whose levers have moved.
+    fun update() {
+        for (p : parts) {
+            bool due = false;
+            for (f : p.follows) if (levers[f.lever].changed) due = true;
+            if (!due) cont;
+            place(p);
+            p.moved = true;
+        }
+        for (c : tints) {
+            bool due = false;
+            for (f : c.follows) if (levers[f.lever].changed) due = true;
+            if (!due) cont;
+            colour(c);
+            c.moved = true;
+        }
+        for (l : levers) l.changed = false;
+    }
+    // The value a lamp or material has now; `other` when no lever changes it.
+    double shining(int node, String name, double other) {
+        for (c : tints) if (c.node == node && c.name == name) return c.now[0];
+        return other;
+    }
+    priv fun colour(Tint c) {
+        for (k : 0..c.comps - 1) {
+            double v = table[c.rest + k];
+            for (f : c.follows) {
+                var l = levers[f.lever];
+                double x = l.to == l.from ? 0 : (l.now - l.from) / (l.to - l.from) * (l.steps - 1);
+                int i = min(l.steps - 2, (int) x);
+                double w = x - i;
+                int a = f.at + i * c.comps + k;
+                v += table[a] * (1 - w) + table[a + c.comps] * w - table[c.rest + k];
+            }
+            c.now[k] = v;
+        }
+    }
+    priv fun place(Part p) {
+        int r = p.rest;
+        for (i : 0..2) t[i] = table[r + 1 + i];
+        for (i : 0..3) q[i] = table[r + 4 + i];
+        for (i : 0..2) k[i] = table[r + 8 + i];
+        bool seen = table[r] > 0.5;
+        for (f : p.follows) {
+            var l = levers[f.lever];
+            double x = l.to == l.from ? 0 : (l.now - l.from) / (l.to - l.from) * (l.steps - 1);
+            int i = min(l.steps - 2, (int) x);
+            double w = x - i;
+            int a = f.at + i * NUMBERS;
+            int b = a + NUMBERS;
+            bool shown = table[w < 0.5 ? a : b] > 0.5;
+            if (shown != (table[r] > 0.5)) seen = shown;
+            for (n : 0..2) {
+                t[n] += table[a + 1 + n] * (1 - w) + table[b + 1 + n] * w - table[r + 1 + n];
+                double was = table[r + 8 + n];
+                if (was != 0) k[n] *= (table[a + 8 + n] * (1 - w) + table[b + 8 + n] * w) / was;
+            }
+            // turn between the two steps, then only what differs from the rest: rest' * now
+            double same = 0;
+            for (n : 0..3) same += table[a + 4 + n] * table[b + 4 + n];
+            double s = same < 0 ? -1.0 : 1.0;
+            double x1 = table[a + 4] * (1 - w) + table[b + 4] * w * s;
+            double y1 = table[a + 5] * (1 - w) + table[b + 5] * w * s;
+            double z1 = table[a + 6] * (1 - w) + table[b + 6] * w * s;
+            double w1 = table[a + 7] * (1 - w) + table[b + 7] * w * s;
+            double x0 = -table[r + 4];
+            double y0 = -table[r + 5];
+            double z0 = -table[r + 6];
+            double w0 = table[r + 7];
+            double dx = w0 * x1 + x0 * w1 + y0 * z1 - z0 * y1;
+            double dy = w0 * y1 - x0 * z1 + y0 * w1 + z0 * x1;
+            double dz = w0 * z1 + x0 * y1 - y0 * x1 + z0 * w1;
+            double dw = w0 * w1 - x0 * x1 - y0 * y1 - z0 * z1;
+            double qx = q[3] * dx + q[0] * dw + q[1] * dz - q[2] * dy;
+            double qy = q[3] * dy - q[0] * dz + q[1] * dw + q[2] * dx;
+            double qz = q[3] * dz + q[0] * dy - q[1] * dx + q[2] * dw;
+            double qw = q[3] * dw - q[0] * dx - q[1] * dy - q[2] * dz;
+            double n = sqrt(qx * qx + qy * qy + qz * qz + qw * qw);
+            q[0] = qx / n;
+            q[1] = qy / n;
+            q[2] = qz / n;
+            q[3] = qw / n;
+        }
+        p.visible = seen;
+        var m = p.own;
+        double x = q[0];
+        double y = q[1];
+        double z = q[2];
+        double w = q[3];
+        m[0] = (1 - 2 * (y * y + z * z)) * k[0];
+        m[1] = 2 * (x * y + z * w) * k[0];
+        m[2] = 2 * (x * z - y * w) * k[0];
+        m[4] = 2 * (x * y - z * w) * k[1];
+        m[5] = (1 - 2 * (x * x + z * z)) * k[1];
+        m[6] = 2 * (y * z + x * w) * k[1];
+        m[8] = 2 * (x * z + y * w) * k[2];
+        m[9] = 2 * (y * z - x * w) * k[2];
+        m[10] = (1 - 2 * (x * x + y * y)) * k[2];
+        m[12] = t[0];
+        m[13] = t[1];
+        m[14] = t[2];
+        // the table says where its middle goes (a turning wheel stays on its axle between two steps)
+        if (p.centre.length == 3) for (i : 0..2) m[12 + i] -= m[i] * p.centre[0] + m[4 + i] * p.centre[1] + m[8 + i] * p.centre[2];
+    }
+}

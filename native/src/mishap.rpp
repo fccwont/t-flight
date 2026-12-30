@@ -1,0 +1,84 @@
+// The window "Kaza raporu": why, how hard, and what is broken. It opens once the wreck lies still.
+pack flight;
+pack mx;
+pack paint;
+pack spec;
+pack web;
+pack windows;
+
+priv class Piece { String name; int part; Piece(String a, int b) { name = a; part = b; } }          // part -1 propeller, -2 engine
+
+class Report extends windows.Window {
+    fun(String) order; double hardest; double load; bool told; double waited; priv flight.Flight f; priv Piece[] list = {};
+    Report(flight.Flight who, bool prop, bool tail) {
+        id = "crash";
+        title = "Kaza raporu";
+        f = who;
+        w = 440;
+        x = 0;
+        y = 150;
+        edge = web.CENTER;
+        list.add(new Piece(tail ? "Kuyruk tekerleği" : "Burun iniş takımı", spec.NOSEGEAR));
+        list.add(new Piece("Sol ana iniş takımı", spec.LEFTGEAR));
+        list.add(new Piece("Sağ ana iniş takımı", spec.RIGHTGEAR));
+        if (prop) list.add(new Piece("Pervane", -1));
+        list.add(new Piece("Motor", -2));
+        list.add(new Piece("Sol kanat ucu", spec.LEFTOUTER));
+        list.add(new Piece("Sol kanat kökü", spec.LEFTINNER));
+        list.add(new Piece("Sağ kanat ucu", spec.RIGHTOUTER));
+        list.add(new Piece("Sağ kanat kökü", spec.RIGHTINNER));
+        list.add(new Piece("Yatay stabilize (elevatör)", spec.HSTAB));
+        list.add(new Piece("Dikey stabilize (rudder)", spec.VSTAB));
+        h = 124 + (list.length + 1) * 21 + 44;
+    }
+    fun fresh() {
+        hardest = 0;
+        load = 0;
+        waited = 0;
+        told = false;
+        open = false;
+    }
+    // The part of an event in words.
+    String named(int part) {
+        for (q : list) if (q.part == part) return q.name;
+        return "Parça";
+    }
+    // True once: the wreck has come to rest (or twelve seconds are over).
+    bool update(double dt) {
+        load = max(load, abs(f.accel[1]) / 9.81);
+        if (f.crashed == "" || told) return false;
+        waited += dt;
+        if (!f.atrest && waited < 12) return false;
+        told = true;
+        return true;
+    }
+    priv fun row(windows.Pane p, double y1, String name, String state, u32 colour) {
+        p.text(name, 14, y1, windows.TXT, 13);
+        p.text(state, w - 14, y1, colour, 13, 600, paint.RIGHT);
+    }
+    fun draw(windows.Pane p) {
+        title = f.destroyed ? "Kaza raporu: uçak kullanılamaz" : "Kaza raporu";
+        p.text(f.crashed == "" ? "Hasar" : f.crashed, 14, 26, windows.BAD, 16, 700);
+        p.text("En sert darbe: %{(int) mx.round(hardest * 100)} · en yüksek yük: {load:1} g", 14, 48, windows.DIM, 12);
+        p.area(14, 60, w - 28, 1, windows.LINE);
+        double y1 = 82;
+        for (q : list) {
+            int v = q.part == -1 ? f.prop : q.part == -2 ? f.engine : f.state[q.part];
+            bool leg = q.part >= spec.NOSEGEAR;
+            String text = v == flight.FINE ? "sağlam" : q.part == -1 ? "büküldü" : q.part == -2 ? v == flight.FIRE ? "YANIYOR" : "kilitlendi" : v == flight.BENT ? "hasarlı" : leg ? "çöktü" : "koptu";
+            row(p, y1, q.name, text, v == flight.FINE ? windows.OK : v == flight.BENT ? windows.WARN : windows.BAD);
+            y1 += 21;
+        }
+        double whole = f.fuselage * 100;
+        row(p, y1, "Gövde yapısı", "%{(int) mx.round(whole)}", whole > 80 ? windows.OK : whole > 35 ? windows.WARN : windows.BAD);
+        y1 += 20;
+        if (p.button("Enkaza bak", 14, y1, 128, 32)) done("look");
+        if (p.button("Yeni uçuş", 156, y1, 128, 32)) done("plane");
+        if (p.button("Yeniden başla", 298, y1, 128, 32, windows.STRONG)) done("again");
+        h = y1 + 46;
+    }
+    priv fun done(String what) {
+        open = false;
+        if (order != null) order(what);
+    }
+}

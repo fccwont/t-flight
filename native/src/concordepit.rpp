@@ -1,0 +1,1158 @@
+// The flight deck of Concorde (FlightGear's, GPL) and the systems behind it: four Olympus engines on the two sides that are simulated, thirteen tanks
+// whose fuel is pumped aft for supersonic flight, hydraulics, intake ramps, the modes of the autopilot, the warnings, and the flat panels of the
+// engineer, which are painted live. Port of concordeCockpit.js, concordeDeck.js and concordePanels.js in sim/aircraft/concorde; the actions behind the
+// switches and the layers of the panels come from tools/native/concorde_deck.mjs.
+pack basics;
+pack cab;
+pack captain;
+pack cockpit;
+pack flight;
+pack jpeg;
+pack json;
+pack kap;
+pack match;
+pack mx;
+pack opengl;
+pack outer;
+pack paint;
+pack parts;
+pack props;
+pack say;
+pack switches;
+pack systems;
+pack turbine;
+pack web;
+
+final double LB = 2.20462;
+// The tanks: what they hold (kg) and where they lie (per cent of the reference chord). Collectors 1-4, mains 5-8, forward trim 9 and 10, tail 11, 5A, 7A.
+final double[] CAP = {4700, 4600, 4600, 4700, 9000, 10300, 9000, 10300, 11300, 11300, 10300, 1900, 1900};
+final double[] ARM = {54, 54, 54, 54, 50, 57, 50, 57, 31, 31, 93, 55, 55};
+final double DRY = 57.5;                                                 // centre of gravity without fuel
+final double TRANSFER = 2000 / 60.0;                                     // kg a second, both galleries
+// How far forward and aft the centre of gravity may be at a Mach number.
+final double[] FORWARD = {0, 51.5, 0.9, 52.5, 1.5, 55, 2, 57};
+final double[] AFT = {0, 54.5, 0.9, 55.5, 1.5, 58, 2, 59.5};
+priv double wrap360(double a) { return (a % 360 + 360) % 360; }
+
+class Olympus {
+    bool hp; bool starter; double f; bool run; bool reheat; bool starting; bool lead; double g = 1;      // f = how much of the side's spool it has, g = its lever against its neighbour's
+    Olympus(bool on, bool hot) {
+        hp = on;
+        f = on ? 1 : 0;
+        run = on;
+        reheat = hot;
+    }
+}
+
+class Deck extends cockpit.Deck {
+    cockpit.Cockpit cp; systems.Systems sys; switches.Switches st; flight.Flight fm; systems.Readings r; outer.Craft ac;
+    Olympus[] eng = {}; double[] each = {0, 0, 0, 0}; double[] lev = {}; double levt = -1;
+    bool[] bat = {false, false}; bool[] csd = {true, true, true, true}; bool cart;
+    bool[] lp = {true, true, true, true}; bool[] pumps = {false, false, false, false}; double[] tanks = {}; double had = -1; double cg = 53.5; double ideal = 53; String transferring = "";
+    Map<String, double> valves = new Map();                              // pumps and valves of the other tanks
+    bool[] groundpump = {false, false}; double green; double blue; double yellow;
+    bool[] auto = {true, true, true, true}; double[] ramp = {0, 0, 0, 0}; double[] spill = {0, 0, 0, 0}; double[] manual = {0, 0, 0, 0};
+    bool[] ap = {false, false}; bool[] fd = {false, false}; bool[] thrust = {false, false}; String horizontal = ""; String altitude = ""; String vertical = ""; String speed = ""; String speed2 = "";
+    double spd = 300; double mach = 2; bool turb; double pitchspd; double pitchmach; priv double integral; priv double lastias = mx.NIL;
+    Map<String, bool> red = new Map(); Map<String, bool> amber = new Map(); Map<String, bool> seenby = new Map(); bool inhibit; bool warning; bool caution;
+    bool[] land = {false, false}; bool[] landext = {false, false}; bool[] taxi = {false, false}; bool[] turn = {false, false}; bool strobe; bool nav;
+    bool[] mast = {false, false, false}; bool[] wind = {false, false}; bool[] visor = {false, false}; double ailtrim; double rudtrim;
+    priv bool[] sent = {}; priv double seen;
+
+    Deck(cockpit.Cockpit what, outer.Craft body) {
+        cp = what;
+        ac = body;
+        sys = cp.sys;
+        st = sys.st;
+        fm = cp.fm;
+        r = sys.r;
+        seed();
+        sys.after = (dt, y) -> outputs(y);
+    }
+
+    // Cold and dark, or everything set up and running.
+    fun seed() {
+        bool on = sys.mode != systems.COLD;
+        bool ready = sys.mode == systems.READY;
+        eng = {};
+        for (k : 0..3) eng.add(new Olympus(on, ready));
+        bat = {on, on};
+        csd = {true, true, true, true};
+        cart = false;
+        lp = {true, true, true, true};
+        lev = {};
+        pumps = {on, on, on, on};
+        tanks = {};
+        for (k : 0..12) tanks.add(0.0);
+        had = -1;
+        valves.clear();
+        groundpump = {false, false};
+        green = on ? 4000 : 0;
+        blue = green;
+        yellow = green;
+        auto = {true, true, true, true};
+        ramp = {0.0, 0, 0, 0};
+        spill = {0.0, 0, 0, 0};
+        manual = {0.0, 0, 0, 0};
+        ap = {false, false};
+        fd = {on, on};
+        thrust = {false, false};
+        horizontal = "";
+        altitude = "";
+        vertical = "";
+        speed = "";
+        speed2 = "";
+        spd = 300;
+        mach = 2;
+        turb = false;
+        pitchspd = 0;
+        pitchmach = 0;
+        red.clear();
+        amber.clear();
+        seenby.clear();
+        land = {false, false};
+        landext = {false, false};
+        taxi = {ready, ready};
+        turn = {false, false};
+        strobe = on;
+        nav = on;
+        mast = {on, on, on};
+        wind = {on, on};
+        visor = {false, false};
+        cg = 53.5;
+        sent = {};
+    }
+
+    // ---- what the names of FlightGear's tree stand for ----
+    priv int no(String[] m, int i = 1) { return m.length > i ? say.count(m[i]) : 0; }
+    priv int four(String[] m) { return max(0, min(3, no(m))); }
+    priv int two(String[] m) { return max(0, min(1, no(m))); }
+    priv int side(String[] m) { return no(m) < 2 ? 0 : 1; }
+    priv double flag(bool x) { return x ? 1 : 0; }
+    priv double volts(bool on) { return on ? 200 : 0; }
+    priv switches.Radio com(String[] m) { return no(m) == 1 ? st.com2 : st.com1; }
+    priv String comname(String[] m) { return no(m) == 1 ? "com2" : "com1"; }
+    priv switches.Radio vor(String[] m) { return no(m) == 2 ? st.nav2 : st.nav1; }
+    priv String vorname(String[] m) { return no(m) == 2 ? "nav2" : "nav1"; }
+    priv double oil(String colour) { return colour == "green" ? green : colour == "blue" ? blue : yellow; }
+    priv double said(String word) { return word == "" ? 0.0 : props.word(word); }
+    // The lamp of the warning panel: engines and intakes are counted.
+    priv String lamp(String[] m) {
+        String k = m[2] + (m.length > 3 ? say.text(m[3]) : "");
+        return k == "engine" || k == "intake" ? k + "0" : k;
+    }
+    priv Map<String, bool> row(String colour) { return colour == "red" ? red : amber; }
+
+    fun bind() {
+        var P = cp.tree;
+        var free = new props.Options(0, false, false, true);
+        var noop = new props.Options(0, false, true, false);
+        // ---- engines, each for itself
+        P.add("engines/engine[n]/n1", m -> each[four(m)]);
+        P.add("engines/engine[n]/n2", m -> sys.eng[side(m)].n2 * max(eng[four(m)].f, 0));
+        P.add("engines/engine[n]/egt-degc", m -> heat(four(m)));
+        P.add("engines/engine[n]/egt-degf", m -> heat(four(m)) * 1.8 + 32);
+        P.add("engines/engine[n]/fuel-flow_pph", m -> sys.eng[side(m)].ff * eng[four(m)].f * (1 + (eng[four(m)].reheat ? sys.ab[side(m)] : 0.0)));
+        P.add("engines/engine[n]/fuel-flow-gph", m -> sys.eng[side(m)].ff * eng[four(m)].f / 6.7);
+        P.add("engines/engine[n]/oil-pressure-psi", m -> sys.eng[side(m)].oilpress * min(1, eng[four(m)].f * 1.2));
+        P.add("engines/engine[n]/running", m -> flag(eng[four(m)].run));
+        P.add("engines/engine[n]/starter", m -> flag(eng[four(m)].starter));
+        P.add("engines/engine[n]/cutoff", m -> flag(!eng[four(m)].hp));
+        P.add("engines/engine[n]/reheat", m -> eng[four(m)].reheat ? sys.ab[side(m)] : 0.0);
+        P.add("controls/engines/engine[n]/reheat", m -> flag(eng[four(m)].reheat), (m, v) -> {
+            eng[four(m)].reheat = props.truthy(v);
+            reheats();
+        });
+        P.add("controls/engines/engine[n]/hp-valve", m -> flag(eng[four(m)].hp), (m, v) -> { eng[four(m)].hp = props.truthy(v); });
+        P.add("controls/engines/engine[n]/starter", m -> flag(eng[four(m)].starter), (m, v) -> { crank(four(m), props.truthy(v)); });
+        P.add("controls/engines/engine[n]/csd", m -> flag(csd[four(m)]), (m, v) -> { csd[four(m)] = props.truthy(v); });
+        P.add("controls/engines/engine[n]/throttle(?:-manual)?", m -> lever(four(m)), (m, v) -> {
+            byhand();
+            pull(four(m), v);
+        });
+        P.add("controls/engines/engine[n]/reverser", m -> flag(r.rev[side(m)] > 0.5), (m, v) -> { sys.set("engine.reverse", flag(props.truthy(v))); });
+        P.add("controls/engines/engine[n]/intake-auto", m -> flag(auto[four(m)]), (m, v) -> { auto[four(m)] = props.truthy(v); });
+        P.add("controls/engines/engine[n]/intake-selector", m -> manual[four(m)], (m, v) -> { manual[four(m)] = mx.clamp(v, -1, 1); });
+        P.add("systems/engines/engine[n]/ramp-percent", m -> ramp[four(m)] * 100);
+        P.add("systems/engines/engine[n]/spill-percent", m -> spill[four(m)] * 100);
+        P.add("systems/engines/engine[n]/bucket-deg", m -> 21 * (1 - r.rev[side(m)]));
+        P.add("systems/engines/engine[n]/engine-num", m -> no(m) + 1);
+        P.add("engines/engine[n]/nozzle-pos-norm", m -> mx.clamp(0.2 + 0.8 * ((eng[four(m)].reheat ? sys.ab[side(m)] : 0.0) * 0.6 + r.mach / 2.2 * 0.4), 0, 1));
+        // ---- electricity
+        P.add("controls/electric/dc/master-bat[n]", m -> flag(bat[two(m)]), (m, v) -> { bat[two(m)] = props.truthy(v); });
+        P.add("controls/electrical/dc/esma", m -> 0, (m, v) -> { }, noop);
+        // (the split between the essential and the main bus is not modelled: "split" while the battery is off, so that a click turns it on)
+        P.add("controls/electric/dc/ems-(a|b)", m -> flag(!bat[m[1] == "a" ? 0 : 1]), (m, v) -> { }, noop);
+        P.add("controls/electric/ac/ground", m -> flag(cart), (m, v) -> { cart = props.truthy(v); });
+        P.add("systems/electrical/outputs/probe/ac-generator[n]", m -> volts(generates(four(m))));
+        P.add("systems/electrical/outputs/probe/ac-main[n]", m -> volts(current()));
+        P.add("systems/electrical/outputs/probe/ac-essential[n]", m -> volts(current()));
+        P.add("systems/electrical/outputs/probe/ac-emergency-a", m -> volts(current()));
+        P.add("systems/electrical/outputs/probe/dc-(?:main|essential)-[ab]", m -> r.volts);
+        P.add("systems/electrical/outputs/(?:main-26a|main-26b|bulb)", m -> r.powered ? 26.0 : 0.0);
+        P.add("systems/electrical/power/specific", m -> r.powered ? 28.0 : 0.0);
+        P.add("systems/electrical/suppliers/battery-amps[n]", m -> r.amps);
+        P.add("instrumentation/voltmeter-ac/indicated-volt", m -> volts(current()));
+        P.add("instrumentation/voltmeter-dc/indicated-volt", m -> r.volts);
+        P.add("instrumentation/frequencymeter/indicated-hz", m -> current() ? 400.0 : 0.0);
+        P.add("systems/electrical/ground-service/volts", m -> volts(cart));
+        // ---- fuel
+        P.add("consumables/fuel/tank[n]/level-lbs", m -> held(no(m)) * LB);
+        P.add("consumables/fuel/tank[n]/level-kg", m -> held(no(m)));
+        P.add("consumables/fuel/tank[n]/capacity-gal_us", m -> most(no(m)) / 3.04);
+        P.add("consumables/fuel/tank[n]/low-level-lbs", m -> 1500 * LB);
+        P.add("consumables/fuel/tank[n]/(?:over|under)-full-lb", m -> most(no(m)) * LB);
+        P.add("instrumentation/ac-weight/fuel-remaining-kg", m -> fuelkg());
+        P.add("instrumentation/ac-weight/weight-lb", m -> (sys.s.mass + fm.massdelta) * LB);
+        P.add("instrumentation/fuel/total-lbs", m -> fuelkg() * LB);
+        P.add("controls/fuel/tank[n]/lp-valve", m -> no(m) < 4 ? flag(lp[four(m)]) : valves.getor("lp{no(m)}", 1.0), (m, v) -> {
+            if (no(m) < 4) lp[four(m)] = props.truthy(v);
+            else valves["lp{no(m)}"] = flag(props.truthy(v));
+        });
+        P.add("controls/fuel/tank[n]/pump[n]", m -> no(m) < 4 ? flag(pumps[four(m)]) : valves.getor("pump{no(m)}.{no(m, 2)}", 0.0), (m, v) -> {
+            if (no(m) < 4) pumps[four(m)] = props.truthy(v);
+            else valves["pump{no(m)}.{no(m, 2)}"] = flag(props.truthy(v));
+        });
+        P.add("instrumentation/cg[n]/percent", m -> cg);
+        P.add("instrumentation/cg[n]/min-percent", m -> parts.along(FORWARD, r.mach));
+        P.add("instrumentation/cg[n]/max-percent", m -> parts.along(AFT, r.mach));
+        P.add("instrumentation/cg[n]/min-extreme-percent", m -> parts.along(FORWARD, r.mach) - 1);
+        P.add("instrumentation/cg[n]/max-extreme-percent", m -> parts.along(AFT, r.mach) + 1);
+        P.add("instrumentation/cg[n]/serviceable", m -> 1);
+        // ---- hydraulics
+        P.add("systems/hydraulic/sensors/(green|blue|yellow)(?:-left|-right)?", m -> oil(m[1]));
+        P.add("systems/hydraulic/sensors/(green|blue|yellow)-gal_us", m -> 12);
+        P.add("systems/hydraulic/power/(green|blue|yellow)", m -> flag(oil(m[1]) > 2500));
+        P.add("systems/hydraulic/sensors/intake[n]", m -> max(green, blue));
+        P.add("controls/hydraulic/ground/pump[n]/switch", m -> flag(groundpump[two(m)]), (m, v) -> { groundpump[two(m)] = props.truthy(v); });
+        // ---- flight controls, wheels, nose
+        P.add("controls/gear/gear-down", m -> flag(st.geardown), (m, v) -> { sys.set("gear.handle", props.truthy(v)); });
+        P.add("controls/gear/time/main/gear-locked", m -> 0.995);
+        P.add("controls/gear/time/main/lower-gear", m -> 0.1);
+        P.add("gear/gear[n]/position-norm", m -> r.gearpos);
+        P.add("controls/gear/brake-parking", m -> flag(fm.parking), (m, v) -> { fm.parking = props.truthy(v); });
+        P.add("controls/flight/elevator-trim", m -> mx.clamp(fm.trim, -1, 1), (m, v) -> { fm.trim = mx.clamp(v, -1, 1); }, free);
+        P.add("controls/flight/aileron-trim", m -> ailtrim, (m, v) -> { ailtrim = mx.clamp(v, -1, 1); }, free);
+        P.add("controls/flight/rudder-trim", m -> rudtrim, (m, v) -> { rudtrim = mx.clamp(v, -1, 1); }, free);
+        // ---- lights
+        P.add("controls/lighting/external/main-landing[n]/on", m -> flag(land[two(m)]), (m, v) -> { land[two(m)] = props.truthy(v); });
+        P.add("controls/lighting/external/main-landing[n]/extend", m -> flag(landext[two(m)]), (m, v) -> { landext[two(m)] = props.truthy(v); });
+        P.add("controls/lighting/external/landing-taxi[n]/on", m -> flag(taxi[two(m)]), (m, v) -> { taxi[two(m)] = props.truthy(v); });
+        P.add("controls/lighting/external/taxi-turn[n]/on", m -> flag(turn[two(m)]), (m, v) -> { turn[two(m)] = props.truthy(v); });
+        P.add("controls/lighting/strobe", m -> flag(strobe), (m, v) -> { strobe = props.truthy(v); });
+        P.add("controls/lighting/nav-lights", m -> flag(nav), (m, v) -> { nav = props.truthy(v); });
+        // ---- against ice
+        P.add("controls/anti-ice/mast/heater[n]", m -> flag(mast[min(2, no(m))]), (m, v) -> { mast[min(2, no(m))] = props.truthy(v); });
+        P.add("controls/anti-ice/windshield/de-ice[n]", m -> flag(wind[two(m)]), (m, v) -> { wind[two(m)] = props.truthy(v); });
+        P.add("controls/anti-ice/visor/de-ice[n]", m -> flag(visor[two(m)]), (m, v) -> { visor[two(m)] = props.truthy(v); });
+        // ---- radios and instruments
+        P.add("instrumentation/comm[n]/frequencies/selected-mhz", m -> com(m).active, (m, v) -> { sys.set(comname(m) + ".active", v); });
+        P.add("instrumentation/comm[n]/frequencies/standby-mhz", m -> com(m).standby, (m, v) -> { sys.set(comname(m) + ".standby", v); });
+        P.add("instrumentation/nav[n]/frequencies/selected-mhz", m -> vor(m).active, (m, v) -> { sys.set(vorname(m) + ".active", v); });
+        P.add("instrumentation/nav[n]/frequencies/standby-mhz", m -> vor(m).standby, (m, v) -> { sys.set(vorname(m) + ".standby", v); });
+        P.add("instrumentation/nav[n]/radials/selected-deg", m -> vor(m).obs, (m, v) -> { sys.set(vorname(m) + ".obs", wrap360(v)); }, free);
+        P.add("instrumentation/adf[n]/frequencies/selected-khz", m -> no(m) > 0 ? st.adf.standby : st.adf.active, (m, v) -> {
+            sys.set(no(m) > 0 ? "adf.standby" : "adf.active", mx.clamp(mx.round(v), 190, 1799));
+        }, free);
+        P.add("instrumentation/transponder/id-code", m -> say.value(st.code), (m, v) -> {
+            String s = say.padded(say.whole(max(0, mx.round(v))), 4, "0");
+            sys.set("xpdr.code", match.replace(say.part(s, s.length - 4), "[89]", "7"));
+        }, free);
+        P.add("instrumentation/altimeter-adc[n]/setting-inhg", m -> st.baro, (m, v) -> { sys.set("altimeter.baro", v); });
+        P.add("instrumentation/altimeter-adc[n]/setting-hpa", m -> st.baro * 33.8639, (m, v) -> { sys.set("altimeter.baro", (v == 0 ? 1013.0 : v) / 33.8639); });
+        // ---- autopilot, autothrottle
+        P.add("controls/autoflight/autopilot[n]/heading-select", m -> st.hdgbug, (m, v) -> { sys.set("ap.hdgBug", wrap360(mx.round(v))); }, free);
+        P.add("controls/autoflight/autopilot[n]/heading-true-select", m -> st.hdgbug, (m, v) -> { }, free);      // (the knob of the other one turns both)
+        P.add("controls/autoflight/altitude-select", m -> st.altgoal, (m, v) -> { st.altgoal = mx.clamp(mx.round(v / 100) * 100, 0, 60000); });
+        P.add("controls/autoflight/speed-select", m -> spd, (m, v) -> { spd = mx.clamp(mx.round(v), 120, 530); });
+        P.add("autopilot/settings/vertical-speed-fpm", m -> st.vsgoal, (m, v) -> { st.vsgoal = mx.clamp(mx.round(v / 100) * 100, -6000, 6000); });
+        P.add("controls/autoflight/autopilot[n]/engage", m -> flag(ap[two(m)] && sys.ap.on), (m, v) -> { engage(two(m), props.truthy(v)); });
+        P.add("controls/autoflight/flight-director[n]/engage", m -> flag(fd[two(m)]), (m, v) -> { fd[two(m)] = props.truthy(v); });
+        P.add("controls/autoflight/autothrottle[n]/engage", m -> flag(thrust[two(m)]), (m, v) -> {
+            thrust[two(m)] = props.truthy(v);
+            if (!thrust[0] && !thrust[1]) speed = "";
+            else if (speed == "") mode("IH");
+        });
+        P.add("controls/autoflight/horizontal", m -> said(horizontal), (m, v) -> { horizontal = props.wordof(v); });
+        P.add("controls/autoflight/altitude", m -> said(altitude), (m, v) -> { altitude = props.wordof(v); });
+        P.add("controls/autoflight/vertical", m -> said(vertical), (m, v) -> { vertical = props.wordof(v); });
+        P.add("controls/autoflight/speed", m -> said(speed), (m, v) -> { speed = props.wordof(v); });
+        P.add("controls/autoflight/speed2", m -> said(speed2), (m, v) -> { speed2 = props.wordof(v); });
+        P.add("controls/autoflight/target-speed-adjust", m -> 0, (m, v) -> { spd = mx.clamp(spd + v, 120, 530); });
+        P.add("controls/autoflight/target-roll-adjust", m -> 0, (m, v) -> { });
+        P.add("position/altitude-agl-ft", m -> r.agl);
+        P.add("systems/gpws/serviceable", m -> 1);
+        // what the engineer's start switches ask for
+        P.add("systems/electrical/power/relight[n]", m -> flag(r.powered));
+        P.add("systems/air-bleed/power/cross[n]", m -> flag(fm.onground || running()));
+        P.add("systems/gpws/terrain", m -> flag(!fm.onground && r.agl < 1500 && r.vsi < -2500 && !st.geardown));
+        P.add("systems/brakes/temperature-degc", m -> 40 + min(300, fm.brake * r.gs * 0.8));
+        // ---- warnings: a click on a lamp puts it out until its cause has gone
+        P.add("systems/mws/(red|amber)/([a-z]+)(?:\\[(\\d)\\])?", m -> flag(row(m[1]).getor(lamp(m), false)), (m, v) -> {
+            String k = lamp(m);
+            var l = row(m[1]);
+            if (props.truthy(v) || !l.getor(k, false)) return;
+            l[k] = false;
+            seenby[m[1] + k] = true;
+        });
+        P.add("controls/mws/inhibit", m -> flag(inhibit), (m, v) -> { inhibit = props.truthy(v); });
+        P.add("controls/audio/cancel", m -> 0, (m, v) -> { if (props.truthy(v)) quiet(); });
+        common = new basics.Basics(cp);
+    }
+    basics.Basics common;
+
+    // ---- what the scripts of the switches do (one word each: tools/native/concorde_deck.mjs) ----
+    fun nasal(String script, double dir = 1) {
+        if (script.startswith("mode ")) {
+            mode(script.substring(5));
+            return;
+        }
+        switch (script) {
+            case "gear": sys.set("gear.handle", !st.geardown);
+            case "nose 1": snoop(1);
+            case "nose -1": snoop(-1);
+            case "brake": fm.parking = !fm.parking;
+            case "hdg": sys.set("ap.hdgBug", mx.round(r.heading));
+            case "mws": quiet();
+        }
+    }
+    // The lever of nose and visor: one notch further down (1) or up (-1).
+    fun snoop(int dir) {
+        if (!r.powered) return;
+        var all = sys.s.flapnotches;
+        fm.flaps = all[max(0, min(all.length - 1, notch() + dir))];
+    }
+    int notch() {
+        var all = sys.s.flapnotches;
+        int i = 0;
+        for (k : 0..all.length - 1) if (abs(all[k] - fm.flaps) < abs(all[i] - fm.flaps)) i = k;
+        return i;
+    }
+
+    // ---- the buttons of the autopilot ----
+    priv fun help() { if (!sys.ap.on && (ap[0] || ap[1])) sys.press("ap.AP"); }
+    priv fun sideways(int how) {
+        help();
+        var k = sys.ap;
+        if (!k.on) return;
+        if (how == kap.HDG) {
+            if (k.lateral != how) sys.press("ap.HDG");
+        } else if (k.lateral != how && k.armside != how) sys.press("ap." + kap.SIDE[how]);
+    }
+    priv fun offlevel() { if (sys.ap.vertical == kap.ALT) sys.press("ap.ALT"); }
+    priv double climbing() { return mx.clamp(mx.round(r.vsi / 100) * 100, -6000, 6000); }
+    fun mode(String k) {
+        var y = sys.ap;
+        switch (k) {
+            case "HH": {                                                 // the heading it has now
+                horizontal = "magnetic";
+                st.hdgbug = mx.round(r.heading);
+                sideways(kap.HDG);
+            }
+            case "TH": {
+                horizontal = "track-heading";
+                st.hdgbug = mx.round(r.track);
+                sideways(kap.HDG);
+            }
+            case "VL": {
+                horizontal = "vor";
+                sideways(kap.NAV);
+            }
+            case "IN": {
+                horizontal = "ins";
+                sideways(kap.HDG);
+            }
+            case "GL": {
+                altitude = "gs1-hold";
+                horizontal = "vor";
+                sideways(kap.APR);
+            }
+            case "LA": {
+                vertical = vertical == "autoland" || vertical == "autoland-armed" ? "" : "autoland-armed";
+                altitude = "gs1-hold";
+                horizontal = "vor";
+                sideways(kap.APR);
+            }
+            case "AH": {
+                help();
+                altitude = "altitude-hold";
+                vertical = "";
+                if (y.on && y.vertical != kap.ALT) sys.press("ap.ALT");
+            }
+            case "AA": {
+                help();
+                vertical = "altitude-acquire";
+                altitude = "";
+                acquire();
+            }
+            case "VS": {
+                help();
+                altitude = "vertical-speed-hold";
+                vertical = "";
+                offlevel();
+                st.vsgoal = climbing();
+            }
+            case "PH": {
+                help();
+                altitude = "pitch-hold";
+                vertical = "";
+                offlevel();
+                st.vsgoal = climbing();
+            }
+            case "IP": {
+                help();
+                altitude = "speed-with-pitch";
+                vertical = "";
+                offlevel();
+                pitchspd = r.ias > 0 ? mx.round(r.ias) : spd;
+            }
+            case "MP": {
+                help();
+                altitude = "mach-with-pitch";
+                vertical = "";
+                offlevel();
+                pitchmach = mx.round(r.mach * 100) / 100;
+            }
+            case "CL": {
+                speed2 = speed2 == "maxclimb" ? "" : "maxclimb";
+                if (speed2 == "") return;
+                help();
+                altitude = "speed-with-pitch";
+                offlevel();
+                pitchspd = 400;
+                vertical = "altitude-acquire";
+            }
+            case "TU": {
+                vertical = vertical == "turbulence" ? "" : "turbulence";
+                turb = vertical == "turbulence";
+            }
+            case "IA": {
+                speed = "speed-with-throttle";
+                speed2 = "speed-acquire";
+                if (!thrust[1]) thrust[0] = true;
+            }
+            case "IH": {
+                speed = "speed-with-throttle";
+                speed2 = "";
+                spd = r.ias > 0 ? mx.round(r.ias) : spd;
+                if (!thrust[1]) thrust[0] = true;
+            }
+            case "MH": {
+                speed = "mach-with-throttle";
+                speed2 = "";
+                mach = mx.round(r.mach * 100) / 100;
+                if (!thrust[1]) thrust[0] = true;
+            }
+        }
+    }
+    priv fun acquire() {
+        offlevel();
+        double d = st.altgoal - r.altitude;
+        st.vsgoal = abs(d) < 200 ? 0.0 : d > 0 ? (r.mach > 1 ? 3000.0 : 2000.0) : -2000.0;
+        sys.ap.armalt = true;
+    }
+    fun engage(int i, bool on) {
+        ap[i] = on;
+        bool any = ap[0] || ap[1];
+        if (any && !sys.ap.on) {
+            if (r.avionics || r.powered) {
+                sys.press("ap.AP");
+                if (horizontal == "") horizontal = "magnetic";
+                if (altitude == "") altitude = "pitch-hold";
+                st.hdgbug = mx.round(r.heading);
+            } else ap[i] = false;
+        }
+        if (!any && sys.ap.on) {
+            sys.press("ap.DISC");
+            horizontal = "";
+            altitude = "";
+            vertical = "";
+        }
+    }
+    bool automatic() { return (thrust[0] || thrust[1]) && speed != "" && r.powered; }
+    // Somebody moves the levers: the autothrottle lets go.
+    fun byhand() {
+        thrust = {false, false};
+        speed = "";
+        if (speed2 != "maxclimb") speed2 = "";
+    }
+
+    // ---- the four thrust levers: together (lev is empty) or each for itself; the systems get the higher one of each side ----
+    double lever(int k) { return lev.length > 0 ? lev[k] : st.throttle; }
+    fun pull(int k, double v) {
+        if (lev.length == 0) lev = {st.throttle, st.throttle, st.throttle, st.throttle};
+        lev[k] = mx.clamp(v, 0, 1);
+        bool same = true;
+        for (x : lev) if (abs(x - lev[0]) >= 0.004) same = false;
+        if (same) {
+            together(lev[0]);
+            return;
+        }
+        st.levers = {max(lev[0], lev[1]), max(lev[2], lev[3])};
+        st.split = true;
+        sys.set("engine.throttle", max(st.levers[0], st.levers[1]));
+        levt = st.throttle;
+    }
+    fun together(double v) {
+        lev = {};
+        st.split = false;
+        sys.set("engine.throttle", mx.clamp(v, 0, 1));
+    }
+    // The start switch of the engineer: the first engine of a side turns the simulated spool, the second one follows it.
+    fun crank(int i, bool on) {
+        var e = eng[i];
+        e.starter = on;
+        if (!on) return;
+        var se = sys.eng[i / 2];
+        if (!se.running() && !se.starter && se.n2 < 20) {
+            sys.press("engine{i / 2 + 1}.start");
+            e.lead = true;
+        }
+        e.starting = true;
+    }
+    fun quiet() {
+        for (c : {"red", "amber"}) {
+            var l = row(c);
+            for (k : l) if (l[k]) {
+                l[k] = false;
+                seenby[c + k] = true;
+            }
+        }
+    }
+
+    // ---- readings ----
+    priv double heat(int i) {
+        var se = sys.eng[i / 2];
+        double base = se.itt > 0 ? se.itt : r.oat;
+        return r.oat + (base - r.oat) * min(1, eng[i].f) + (eng[i].reheat ? sys.ab[i / 2] * 60 : 0.0);
+    }
+    bool generates(int i) { return csd[i] && eng[i].run && sys.eng[i / 2].n2 > 50; }
+    bool current() { return cart || generates(0) || generates(1) || generates(2) || generates(3); }
+    bool running() { return eng[0].run || eng[1].run || eng[2].run || eng[3].run; }
+    priv double held(int i) { return i >= 0 && i < tanks.length ? tanks[i] : 0.0; }
+    priv double most(int i) { return i >= 0 && i < CAP.length ? CAP[i] : 0.0; }
+    double fuelkg() {
+        double sum = 0;
+        for (t : tanks) sum += t;
+        return sum;
+    }
+    priv fun reheats() { st.reheat = eng[0].reheat || eng[1].reheat || eng[2].reheat || eng[3].reheat; }
+
+    // The load of the systems in thirteen tanks; in a supersonic start the trim fuel is already in the tail.
+    priv fun fill(double total) {
+        double left = max(0, total);
+        for (i : 0..12) tanks[i] = 0;
+        bool aft = r.mach > 1.2 || fm.mach > 1.2 || mx.hypot3(fm.vel[0], fm.vel[1], fm.vel[2]) > 400;
+        int[][] order = {};
+        order.add({0, 1, 2, 3});
+        order.add(aft ? {10} : {8, 9});
+        order.add({4, 5, 6, 7});
+        order.add({11, 12});
+        order.add(aft ? {8, 9} : {10});
+        for (group : order) {
+            double room = 0;
+            for (i : group) room += CAP[i];
+            double put = min(left, room);
+            for (i : group) tanks[i] = put * CAP[i] / room;
+            left -= put;
+        }
+    }
+    // What every engine gives, after each step of the systems.
+    priv fun outputs(systems.Systems y) {
+        double gain = y.boost();
+        double alt = fm.pos[1] * 3.28084;
+        for (k : 0..3) {
+            var e = eng[k];
+            var se = y.eng[k / 2];
+            double idle = turbine.N1IDLE;
+            double n = se.n1 > idle ? idle + (se.n1 - idle) * e.g : se.n1;
+            double part = e.g < 0.999 && se.n1 > 1 ? turbine.share(n, alt) / max(1e-4, turbine.share(se.n1, alt)) : 1.0;
+            double hot = e.reheat && e.g > 0.97 ? y.ab[k / 2] : 0.0;
+            if (k < fm.jetthrust.length) fm.jetthrust[k] = fm.crashed != "" ? 0.0 : se.thrust * part * (1 + hot * gain) * e.f;
+            each[k] = n * e.f;
+        }
+    }
+
+    // ---- every picture ----
+    fun update(double dt, systems.Readings now) {
+        r = now;
+        if (dt <= 0) return;
+        if (sys.resets != seen) {                                        // a new flight
+            seed();
+            cp.tree.forget();
+            seen = sys.resets;
+        }
+        adopt();
+        // a move of all levers (keys, wheel, autothrottle) brings them together again
+        if (lev.length > 0 && abs(st.throttle - levt) > 1e-3) {
+            lev = {};
+            st.split = false;
+        }
+        for (k : 0..3) {
+            double top = lev.length > 0 ? max(lev[k / 2 * 2], lev[k / 2 * 2 + 1]) : 0.0;
+            eng[k].g = mx.approach(eng[k].g, lev.length > 0 && top > 0.01 ? mx.clamp(lev[k] / top, 0, 1) : 1.0, dt * 0.3);
+        }
+        engines(dt);
+        reheats();
+        // ---- batteries and ground power feed the bus, the drives their generators
+        st.battery = bat[0] || bat[1] || cart;
+        st.gen1 = csd[0] || csd[1];
+        st.gen2 = csd[2] || csd[3];
+        st.avionics = st.battery || current();
+        st.landing = land[0] || land[1];
+        st.taxi = taxi[0] || taxi[1] || turn[0] || turn[1];
+        st.strobe = strobe;
+        st.beacon = strobe || nav;
+        st.nav = nav;
+        st.pitotheat = mast[0] || mast[1] || mast[2];
+        // ---- hydraulics: green engines 1 and 2, blue 2 and 4, yellow 1 and 3 or the ground cart
+        bool g = pumped(0) || pumped(1);
+        bool b = pumped(1) || pumped(3);
+        green = mx.approach(green, g ? 4000 : 0, dt * (g ? 2000 : 150));
+        blue = mx.approach(blue, b ? 4000 : 0, dt * (b ? 2000 : 150));
+        yellow = mx.approach(yellow, pumped(0) || pumped(2) || groundpump[0] || groundpump[1] ? 4000 : 0, dt * 1500);
+        fuel(dt);
+        // ---- the ramps of the intakes close above Mach 1.3
+        for (i : 0..3) {
+            double goal = auto[i] ? mx.clamp((r.mach - 1.3) / 0.7, 0, 1) : mx.clamp(ramp[i] + manual[i] * 0.1, 0, 1);
+            ramp[i] = mx.approach(ramp[i], goal, dt * 0.25);
+            spill[i] = mx.approach(spill[i], auto[i] ? mx.clamp((r.mach - 1.6) / 0.5, 0, 0.6) : 0.0, dt * 0.25);
+        }
+        sent = theirs();
+        flying(dt);
+        warnings();
+    }
+    priv bool pumped(int i) { return sys.eng[i / 2].n2 * eng[i].f > 40; }
+    // Fuel valves open the side's fuel lever, the start switches its ignition; every engine has its own share of the spool.
+    priv fun engines(double dt) {
+        for (s : 0..1) {
+            var a = eng[2 * s];
+            var b = eng[2 * s + 1];
+            var se = sys.eng[s];
+            bool open = lp[2 * s] || lp[2 * s + 1];
+            st.fuel[s] = (a.hp || b.hp) && open;
+            st.ign[s] = a.starter || b.starter || st.ign[s] && !se.running() && se.starter;
+            if (se.starter && !a.starting && !b.starting && !a.run && !b.run) {          // started from elsewhere (keys)
+                a.starting = true;
+                b.starting = true;
+                a.lead = true;
+                b.lead = true;
+            }
+            if (!se.starter && se.n2 > 50) {
+                a.lead = false;
+                b.lead = false;
+            }
+            for (e : {a, b}) {
+                if (e.lead && e.starting && se.starter) e.f = 1;                          // it turns with the starter of its side
+                else if (e.hp && open && se.lit && (e.starting || e.run)) e.f = e.lead && se.n2 < 50 ? 1.0 : mx.approach(e.f, 1, dt / 25);
+                else e.f = mx.approach(e.f, 0, dt / (e.hp ? 30 : 12));
+                if (e.f > 0.97 && se.running()) {
+                    e.run = true;
+                    e.starting = false;
+                    if (e.starter && se.n2 > 50) e.starter = false;
+                }
+                if (e.f < 0.5 || !se.running()) e.run = e.f > 0.97 && se.running();
+                if (!e.starter && !e.hp && !se.lit && !se.starter) e.starting = false;
+            }
+        }
+    }
+    // Keys and other pages changed a switch that belongs to the deck: it takes it over.
+    priv bool[] theirs() { return {st.landing, st.taxi, st.strobe, st.nav, st.beacon, st.battery, st.gen1, st.gen2, st.pitotheat, st.reheat, st.fuel[0], st.fuel[1]}; }
+    priv fun adopt() {
+        if (sent.length == 0) return;
+        var v = theirs();
+        if (v[0] != sent[0]) land = {v[0], v[0]};
+        if (v[1] != sent[1]) taxi = {v[1], v[1]};
+        if (v[2] != sent[2]) strobe = v[2];
+        if (v[3] != sent[3]) nav = v[3];
+        if (v[4] != sent[4]) strobe = v[4];
+        if (v[5] != sent[5]) bat = {v[5], v[5]};
+        if (v[6] != sent[6]) {
+            csd[0] = v[6];
+            csd[1] = v[6];
+        }
+        if (v[7] != sent[7]) {
+            csd[2] = v[7];
+            csd[3] = v[7];
+        }
+        if (v[8] != sent[8]) mast = {v[8], v[8], v[8]};
+        if (v[9] != sent[9]) for (e : eng) e.reheat = v[9];
+        for (s : 0..1) if (v[10 + s] != sent[10 + s]) {
+            eng[2 * s].hp = v[10 + s];
+            eng[2 * s + 1].hp = v[10 + s];
+        }
+    }
+
+    priv bool open(int tank, String what) {
+        for (k : {"", "[1]"}) if (props.truthy(cp.tree.get("controls/fuel/tank[{tank}]/" + what + k))) return true;
+        return false;
+    }
+    priv fun move(int from, int to, double full, double rate) {
+        double d = min(min(max(0, CAP[to] * full - tanks[to]), tanks[from]), rate);
+        tanks[from] -= d;
+        tanks[to] += d;
+    }
+    // The tanks follow what the systems burn: out of the collectors, which the mains fill up again, and the engineer pumps the trim fuel to and fro.
+    priv fun fuel(double dt) {
+        double total = sys.tanks.total() / LB;
+        if (had < 0 || abs(total - had) > 500) fill(total);
+        else {
+            double burnt = max(0, fuelkg() - total);
+            if (burnt > 0) for (i : 0..3) tanks[i] -= min(tanks[i], burnt / 4);
+            double rest = max(0, fuelkg() - total);
+            for (i : {0, 1, 2, 3, 4, 5, 6, 7, 11, 12, 8, 9, 10}) {
+                double d = min(tanks[i], rest);
+                tanks[i] -= d;
+                rest -= d;
+            }
+            for (i : 0..3) move(4 + i, i, 0.95, 60 * dt);
+            move(11, 4, 0.9, 20 * dt);
+            move(12, 6, 0.9, 20 * dt);
+            transferring = "";
+            if (r.powered && (open(8, "pump-on") || open(9, "pump-on")) && (open(10, "inlet-main") || open(10, "inlet-override"))) {
+                double d = min(TRANSFER * dt, CAP[10] - tanks[10]);
+                for (i : 8..9) {
+                    double x = min(d / 2, tanks[i]);
+                    tanks[i] -= x;
+                    tanks[10] += x;
+                }
+                if (d > 0.01) transferring = "aft";
+            } else if (r.powered && open(10, "pump-on") && (open(8, "inlet-main") || open(8, "inlet-override"))) {
+                double d = min(min(TRANSFER * dt, tanks[10]), CAP[8] + CAP[9] - tanks[8] - tanks[9]);
+                tanks[10] -= d;
+                tanks[8] += d / 2;
+                tanks[9] += d / 2;
+                if (d > 0.01) transferring = "fwd";
+            }
+        }
+        had = total;
+        double mass = sys.s.mass + fm.massdelta;
+        double sum = (mass - fuelkg()) * DRY;
+        for (i : 0..12) sum += tanks[i] * ARM[i];
+        cg = mx.clamp(sum / max(1, mass), 45, 65);
+        // The centre of pressure moves aft with the Mach number: weight in front of the place it should have pulls the nose down, behind it lifts it.
+        // On the ground the wheels carry that.
+        ideal = (parts.along(FORWARD, r.mach) + parts.along(AFT, r.mach)) / 2;
+        fm.extramoment = {fm.wow || fm.onground ? 0.0 : mass * 9.81 * 0.2766 * (cg - ideal) * 0.6, 0, 0};
+    }
+
+    // ---- autopilot and autothrottle ----
+    priv fun flying(double dt) {
+        var y = sys.ap;
+        if (!y.on && (ap[0] || ap[1])) {
+            ap = {false, false};
+            horizontal = "";
+            altitude = "";
+            vertical = "";
+        }
+        if (y.on) {
+            if (y.lateral == kap.APR || y.armside == kap.APR) {
+                horizontal = "vor";
+                if (y.vertical == kap.GS) altitude = "gs1-hold";
+            } else if (y.lateral == kap.NAV || y.armside == kap.NAV) horizontal = "vor";
+            if (y.vertical == kap.ALT && altitude != "gs1-hold") {
+                if (vertical == "altitude-acquire") vertical = "";
+                altitude = "altitude-hold";
+                if (speed2 == "maxclimb") speed2 = "maxcruise";
+            }
+            // the nose holds the speed or the Mach number: climb when it is too fast
+            if (altitude == "speed-with-pitch" || altitude == "mach-with-pitch") {
+                double off = altitude == "mach-with-pitch" ? (r.mach - (pitchmach != 0 ? pitchmach : 2.0)) * 600 : r.ias - (pitchspd != 0 ? pitchspd : spd);
+                st.vsgoal = mx.round(mx.approach(st.vsgoal, mx.clamp(off * 60, -4000, 5000), dt * 400) / 50) * 50;
+                if (vertical == "altitude-acquire" && abs(st.altgoal - r.altitude) < 300) {
+                    sys.press("ap.ALT");
+                    altitude = "altitude-hold";
+                    vertical = "";
+                }
+            }
+            if (vertical == "altitude-acquire" && altitude != "speed-with-pitch" && y.vertical != kap.ALT) {
+                double d = st.altgoal - r.altitude;
+                if (abs(d) < 250) {
+                    sys.press("ap.ALT");
+                    vertical = "";
+                    altitude = "altitude-hold";
+                } else st.vsgoal = mx.clamp(mx.sign(d) * min(abs(d) * 2, r.mach > 1 ? 3000 : 2500), -4000, 4000);
+            }
+            if (vertical == "autoland-armed" && y.vertical == kap.GS) vertical = "autoland";
+            double k = turb ? 0.6 : 1.0;
+            y.gainpitch = k;
+            y.gainroll = k;
+            y.gaintrim = k;
+        }
+        if (automatic() && !fm.onground) {
+            double off = speed == "mach-with-throttle" ? ((mach != 0 ? mach : 2.0) - r.mach) * 400 : spd - r.ias;
+            integral = mx.clamp(integral + off * dt * 0.003, -0.4, 0.4);
+            double gets = lastias > mx.NIL ? (r.ias - lastias) / dt : 0.0;
+            fm.throttle = mx.approach(st.throttle, mx.clamp(0.6 + off * 0.025 - gets * 0.1 + integral, 0.05, 1), dt * 0.2);
+            st.throttle = fm.throttle;
+        } else integral = 0;
+        lastias = r.ias;
+    }
+
+    priv fun warn(String colour, String k, bool on) {
+        var l = row(colour);
+        if (!on) {
+            l[k] = false;
+            seenby[colour + k] = false;
+        } else if (!seenby.getor(colour + k, false)) l[k] = true;
+    }
+    priv fun warnings() {
+        bool air = !fm.onground;
+        bool on = r.powered;
+        bool runs = running();
+        bool none = !generates(0) && !generates(1) && !generates(2) && !generates(3);
+        bool some = false;
+        bool dry = false;
+        for (i : 0..3) {
+            warn("red", "engine{i}", on && air && !eng[i].run);
+            warn("amber", "intake{i}", on && !auto[i] && r.mach > 1.3);
+            if (eng[i].run && !generates(i)) some = true;
+            if (tanks[i] < 1500) dry = true;
+        }
+        warn("red", "electrical", on && runs && none);
+        warn("amber", "electrical", on && runs && some);
+        warn("amber", "hydraulics", on && runs && (green < 2500 || blue < 2500));
+        warn("amber", "fuel", on && dry && fuelkg() > 0);
+        warn("red", "cg", on && air && (cg < parts.along(FORWARD, r.mach) - 0.5 || cg > parts.along(AFT, r.mach) + 0.5));
+        warn("red", "doors", on && ac.door > 0 && r.gs > 5);
+        warning = r.overspeed || r.shaker || r.gearhorn;
+        caution = false;
+        for (k : red) if (red[k]) warning = true;
+        for (k : amber) if (amber[k]) caution = true;
+    }
+}
+
+class Cabin extends cockpit.Quiet {
+    Deck desk;
+    Cabin(outer.Craft ac, systems.Systems sys, flight.Flight fm, outer.World world) { super(ac, sys, fm, world); }
+    fun update(double dt, systems.Readings r, bool inside) {
+        super.update(dt, r, inside);
+        desk.update(dt, r);
+    }
+}
+
+// ---- the flat panels: every instrument is a pile of cuttings from one large picture, turned, shifted and shown by the values of the deck ----
+priv class Shift { int kind; double[] when = {}; double[] v = {}; double lo = -1e300; double hi = 1e300; double[] table = {}; double s = 1; double o; }
+priv class Chunk { String text; int value = -1; int digits; int wide; bool zeros; bool word; double s = 1; double o; }
+priv class Layer { double[] when = {}; Shift[] shifts = {}; int kind; Layer[] inner = {}; Chunk[] chunks = {}; u32 ink; double size; bool led; double[] cut = {}; double w; double h; }     // kind: 0 picture, 1 letters, 2 all inner ones, 3 the first inner one that may be seen
+priv class Dial { double x; double y; double sx; double sy; Layer[] layers = {}; }
+priv class Flat { double w; double h; Dial[] dials = {}; }
+
+class Pit extends cab.Face {
+    Cabin pit; Deck deck; captain.Captain who;
+    priv parts.Works works = new parts.Works(); priv props.Prop[] sources = {}; priv double[] codes = {}; priv Flat[] flats = {}; priv u32 atlas; priv double wide = 1; priv double high = 1;
+    priv String[] again = {}; priv double waited; priv double pulled; priv int turn;
+
+    Pit(captain.Captain flyer) {
+        who = flyer;
+        pit = new Cabin(who.outside, who.sys, who.f, who.world);
+        cp = pit;
+        deck = new Deck(pit, who.outside);
+        pit.desk = deck;
+        pit.deck = deck;
+        placed = true;
+        finest = 1280;
+        who.automatic = () -> deck.automatic();
+    }
+    String sheet(String path) {
+        if (path == "screens.0.tex") return "ivsi";
+        return path.startswith("panels2d.items.") && path.endswith(".tex") ? "panel" + path.substring(15, path.length - 4) : "";
+    }
+    bool clear(String name) { return name != "ivsi"; }
+
+    fun ready() {
+        deck.bind();
+        var j = json.parse(readfile(cab.root + "/native/data/aircraft/concorde_deck.json"));
+        var l = j.get("strings");
+        for (i : 0..l.length() - 1) codes.add(props.word(l.get(i).text()));
+        l = j.get("props");
+        for (i : 0..l.length() - 1) {
+            var v = new parts.Value();
+            v.name = l.get(i).text();
+            works.values.add(v);
+            sources.add(pit.tree.of(v.name));
+        }
+        l = j.get("panels");
+        for (i : 0..l.length() - 1) flats.add(flat(l.get(i)));
+        cp.holds = (when) -> {
+            refresh();
+            return works.run(when) != 0;
+        };
+        l = j.get("hits");
+        for (i : 0..min(l.length(), zones.length()) - 1) control(l.get(i), zones.get(i));
+        picture();
+        String[] alone = {};
+        for (v : moves.values) if (pit.tree.of(v.name).source == null) alone.add(v.name + "=" + say.num(v.v));
+        println("deck: {cp.hits.length} controls, {flats.length} panels; {alone.length} of {moves.values.length} names are switches of their own");
+    }
+    priv fun picture() {
+        var i = jpeg.read(cab.root + "/native/data/aircraft/concorde_panels.png");
+        if (!i.there()) return;
+        wide = i.wide;
+        high = i.high;
+        unsafe {
+            glCreateTextures(GL_TEXTURE_2D, 1, &atlas);
+            glTextureStorage2D(atlas, 3, GL_RGBA8, i.wide, i.high);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+            glTextureSubImage2D(atlas, 0, 0, 0, i.wide, i.high, GL_BGRA, GL_UNSIGNED_BYTE, i.points);
+        }
+        glGenerateTextureMipmap(atlas);
+        glTextureParameteri(atlas, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTextureParameteri(atlas, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTextureParameteri(atlas, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTextureParameteri(atlas, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        i.drop();
+    }
+
+    // ---- reading ----
+    priv double[] list(json.Json j) {
+        var l = parts.numbersof(j);
+        for (i : 0..l.length / 2 - 1) if (l[i * 2] == 0 && l[i * 2 + 1] >= 1000000) l[i * 2 + 1] = codes[(int) (l[i * 2 + 1] - 1000000)];
+        return l;
+    }
+    priv Flat flat(json.Json j) {
+        var p = new Flat();
+        p.w = j.get("w").number();
+        p.h = j.get("h").number();
+        var l = j.get("i");
+        for (i : 0..l.length() - 1) {
+            var q = l.get(i);
+            var d = new Dial();
+            d.x = q.get("x").number();
+            d.y = q.get("y").number();
+            d.sx = q.get("sx").number();
+            d.sy = q.get("sy").number();
+            for (k : 0..q.get("l").length() - 1) d.layers.add(layer(q.get("l").get(k)));
+            p.dials.add(d);
+        }
+        return p;
+    }
+    priv Layer layer(json.Json j) {
+        var a = new Layer();
+        if (j.has("k")) a.when = list(j.get("k"));
+        if (j.has("f")) for (i : 0..j.get("f").length() - 1) {
+            var q = j.get("f").get(i);
+            var s = new Shift();
+            s.kind = q.get("t").toint();
+            if (q.has("k")) s.when = list(q.get("k"));
+            if (q.has("v")) s.v = list(q.get("v"));
+            if (q.has("lo")) s.lo = q.get("lo").number();
+            if (q.has("hi")) s.hi = q.get("hi").number();
+            if (q.has("i")) s.table = parts.numbersof(q.get("i"));
+            if (q.has("s")) s.s = q.get("s").number();
+            if (q.has("o")) s.o = q.get("o").number();
+            a.shifts.add(s);
+        }
+        if (j.has("t")) {
+            a.kind = 1;
+            int c = j.get("c").toint();
+            a.ink = paint.ink(c >> 16 & 255, c >> 8 & 255, c & 255, 1);
+            a.size = j.get("z").number();
+            a.led = j.has("b");
+            for (i : 0..j.get("t").length() - 1) a.chunks.add(chunk(j.get("t").get(i)));
+        } else if (j.has("r")) {
+            a.cut = parts.numbersof(j.get("r"));
+            a.w = j.get("s").get(0).number();
+            a.h = j.get("s").get(1).number();
+        } else {
+            a.kind = j.has("w") ? 3 : 2;
+            var l = j.get(j.has("w") ? "w" : "g");
+            for (i : 0..l.length() - 1) a.inner.add(layer(l.get(i)));
+        }
+        return a;
+    }
+    // A piece of a text: letters, or a value with a form like "%05.0f".
+    priv Chunk chunk(json.Json j) {
+        var c = new Chunk();
+        if (j.has("v")) {
+            c.text = j.get("v").text();
+            return c;
+        }
+        c.value = j.get("p").toint();
+        c.word = j.has("x");
+        if (j.has("s")) c.s = j.get("s").number();
+        if (j.has("o")) c.o = j.get("o").number();
+        var m = match.find("%(0?)(\\d*)(?:\\.(\\d*))?([dfisx])", j.get("m").text());
+        if (m == null) return c;
+        c.zeros = m[1] == "0";
+        c.wide = say.count(m[2]);
+        c.digits = m[4] == "f" ? say.count(m[3]) : 0;
+        return c;
+    }
+
+    // ---- the switches ----
+    priv String nose() { return deck.notch() < who.s.flapnames.length ? who.s.flapnames[deck.notch()] : ""; }
+    priv String after(double v) { return say.whole(mx.round(v * 100)); }
+    priv String shows(String inst, String obj, String cmd, String p) {
+        if (inst == "Throttle Cylinder" && match.test("^Throttle\\d$", obj)) return "%" + after(deck.lever(say.count(obj.substring(8)) - 1)) + " (sürükle: bu motor · Shift+sürükle / tekerlek: dördü)";
+        if (inst == "Nose Visor") return nose() + " (tık: aşağı · Shift+tık: yukarı)";
+        if (inst == "Landing Gear") return deck.st.geardown ? "DOWN" : "UP";
+        if (inst == "Brake Cylinder") return who.f.parking ? "SET" : "OFF";
+        if (cmd == "property-cycle") {
+            double v = pit.tree.get(p);
+            return props.isword(v) ? props.wordof(v) : say.num(v);
+        }
+        return pit.tree.said(cmd, p);
+    }
+    priv fun control(json.Json j, json.Json zone) {
+        String inst = j.get("i").text();
+        String obj = j.get("o").text();
+        String name = j.get("l").text();
+        String cmd = j.get("c").text();
+        String p = j.get("p").text();
+        var acts = cab.actsof(j.get("a"), (k) -> list(k));
+        String page = j.has("f") ? "panel" + j.get("f").toint() : "";
+        int engine = inst == "Throttle Cylinder" && match.test("^Throttle\\d$", obj) ? say.count(obj.substring(8)) - 1 : -1;
+        bool button = inst == "Autopilot" && match.test("^(HH|TH|VL|IN|GL|LA|AH|AA|VS|PH|IP|MP|CL|TU|IA|IH|MH)$", obj);
+        var c = new cockpit.Control(() -> {
+            String v = shows(inst, obj, cmd, p);
+            return v == "" ? name : name + ": " + v;
+        }, {j.get("g").text()}, null, (at, e) -> {
+            if (button) {
+                deck.mode(obj);
+                pit.click();
+            } else pit.run(acts, e.shift ? 1 : 0);
+            touched(page);
+        }, (d, e) -> {
+            if (engine >= 0) {
+                deck.byhand();
+                deck.together(deck.st.throttle + d * 0.05);
+            } else if (inst == "Nose Visor") deck.snoop(d > 0 ? -1 : 1);
+            else pit.run(acts, d > 0 ? 3 : 4, true);
+            touched(page);
+        });
+        if (engine >= 0 || inst == "Nose Visor" || inst == "Trim Cylinder") {
+            c.cursor = "ns-resize";
+            c.does().drag = (dy, dx) -> {
+                pulled += dy;
+                double n = mx.trunc(pulled / 8);
+                if (n == 0) return;
+                pulled = 0;
+                if (engine >= 0) {
+                    if (opengl.key("shift")) {
+                        deck.byhand();
+                        deck.together(deck.st.throttle - n * 0.05);
+                    } else {
+                        deck.byhand();
+                        deck.pull(engine, deck.lever(engine) - n * 0.05);
+                    }
+                } else if (inst == "Nose Visor") deck.snoop(n > 0 ? 1 : -1);
+                else pit.run(acts, n < 0 ? 0 : 1);
+            };
+        }
+        c.put(parts.numbersof(zone.get("m")));
+        cp.hits.add(c);
+    }
+    // The panel with this switch shows it at once.
+    priv fun touched(String page) { if (page != "" && again.indexof(page) < 0) again.add(page); }
+
+    // ---- the pictures ----
+    fun tick(double dt) { waited += dt; }
+    String[] due(String[] all, int n) {
+        String[] now = {};
+        if (waited > 0.05 && all.length > 0) {
+            waited = 0;
+            turn += 1;
+            now.add(all[turn % all.length]);
+            if (turn % 3 == 0 && now[0] != "ivsi") now.add("ivsi");
+        }
+        for (a : again) if (now.indexof(a) < 0) now.add(a);
+        again = {};
+        return now;
+    }
+    bool always(String name) { return true; }
+    bool lit(String name) { return true; }
+    priv fun refresh() { for (i : 0..sources.length - 1) works.values[i].v = pit.tree.read(sources[i]); }
+    fun paint(String name, web.Web g, double w, double h) {
+        if (name == "ivsi") {
+            climb(g);
+            return;
+        }
+        int n = say.count(name.substring(5));
+        if (n >= flats.length) return;
+        refresh();
+        var p = flats[n];
+        // their points are counted from the lower left corner
+        g.shift(0, h);
+        g.scale(w / p.w, -h / p.h);
+        for (d : p.dials) {
+            g.save();
+            g.shift(d.x, d.y);
+            g.scale(d.sx, d.sy);
+            for (l : d.layers) if (seen(l)) draw(g, l);
+            g.restore();
+        }
+    }
+    priv bool seen(Layer l) { return l.when.length == 0 || works.run(l.when) != 0; }
+    priv fun draw(web.Web g, Layer l) {
+        g.save();
+        for (s : l.shifts) {
+            if (s.when.length > 0 && works.run(s.when) == 0) cont;
+            double v = mx.clamp(s.v.length > 0 ? works.run(s.v) : 0.0, s.lo, s.hi);
+            if (s.table.length > 0) v = parts.along(s.table, v);
+            v = v * s.s + s.o;
+            if (s.kind == 0) g.turn(-v * mx.DEG);
+            else if (s.kind == 1) g.shift(v, 0);
+            else g.shift(0, v);
+        }
+        if (l.kind == 0) {
+            g.scale(1, -1);
+            g.g.image(atlas, -l.w / 2, -l.h / 2, l.w, l.h, l.cut[0] / wide, l.cut[1] / high, (l.cut[0] + l.cut[2]) / wide, (l.cut[1] + l.cut[3]) / high);
+        } else if (l.kind == 1) {
+            String s = "";
+            for (c : l.chunks) s = s + written(c);
+            g.scale(1, -1);
+            g.css((l.led ? "bold " : "") + say.num(l.size) + "px " + (l.led ? "monospace" : "Arial"));
+            g.paint(l.ink);
+            g.side(web.LEFT);
+            g.base(web.LETTERS);
+            g.say(s, 0, 0);
+        } else for (x : l.inner) if (seen(x)) {
+            draw(g, x);
+            if (l.kind == 3) break;
+        }
+        g.restore();
+    }
+    priv String written(Chunk c) {
+        if (c.value < 0) return say.text(c.text);
+        double v = works.values[c.value].v;
+        if (c.word) return props.isword(v) ? props.wordof(v) : v == 0 ? "" : say.num(v);
+        String s = say.fixed((props.isword(v) ? 0.0 : v) * c.s + c.o, c.digits);
+        return s.length < c.wide ? say.padded(s, c.wide, c.zeros ? "0" : " ") : s;
+    }
+
+    // The round vertical speed indicator: thousands of feet a minute, spread out around zero.
+    priv double angle(double v) { return (180 - mx.sign(v) * min(1, sqrt(min(abs(v), 6000) / 6000)) * 170) * mx.DEG; }
+    priv fun climb(web.Web g) {
+        g.clear(web.colour("#0b0c0d"));
+        if (!pit.r.powered) return;
+        double R = 118;
+        u32 light = web.colour("#e8e8e8");
+        g.shift(128, 128);
+        g.ink(light);
+        g.width(3);
+        g.css("bold 22px Arial");
+        g.side(web.CENTER);
+        g.base(web.MIDDLE);
+        for (v : {0.0, 500, 1000, 2000, 4000, 6000}) for (s : {1.0, -1}) {
+            if (v == 0 && s < 0) cont;
+            double a = angle(v * s);
+            double c = cos(a);
+            double d = -sin(a);
+            g.line({c * (R - 16), d * (R - 16), c * R, d * R});
+            if (v != 0 && v != 500) g.say(say.whole(v / 1000), c * (R - 34), d * (R - 34));
+        }
+        g.css("13px Arial");
+        g.say("VERT SPEED", 18, -28);
+        g.say("1000 FPM", 18, 28);
+        double a = angle(pit.r.vsi);
+        g.pen(web.colour("#ffffff"));
+        g.width(6);
+        g.line({-cos(a) * 18, sin(a) * 18, cos(a) * (R - 8), -sin(a) * (R - 8)});
+        g.paint(web.colour("#2a2c2e"));
+        g.ring(0, 0, 12, true);
+        g.pen(light);
+        g.width(2);
+        g.line({0.0, -12, 0, 12, -9, -2, 9, -2});
+    }
+}

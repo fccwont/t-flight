@@ -1,0 +1,868 @@
+// The flight deck of a civil aircraft. Its parts were recorded together with what FlightGear's authors wrote about them; here they follow
+// the properties of the deck's own classes (cockpit.rpp, props.rpp), switches are clicked, displays painted and lamps lit. Port of
+// _apply and pointer of sim/aircraft/concorde/concordeCockpit.js and sim/aircraft/b737/b737Cockpit.js.
+pack basics;
+pack canvas;
+pack captain;
+pack cockpit;
+pack frame;
+pack json;
+pack match;
+pack mouse;
+pack mx;
+pack numbers;
+pack office;
+pack opengl;
+pack outer;
+pack paint;
+pack parts;
+pack pilot;
+pack props;
+pack say;
+pack systems;
+pack views;
+pack web;
+pack xpit;
+
+String root = "";                                                        // the folder of the game (game.rpp sets it)
+
+// What is different from type to type (b737pit.rpp, a320pit.rpp ...).
+abstract class Face {
+    cockpit.Cockpit cp; frame.Frame f; frame.Thing t; xpit.Body body; json.Json zones;    // body = the parts of the A380X model, zones = the recorded places to click
+    Moves moves; Map<String, int> objects = new Map(); bool placed;      // its parts; what the browser's class calls its own moving things; its controls lie where they were recorded
+    bool strict;                                                         // the shift of a picture waits for its condition (small aircraft)
+    int beyond;                                                          // controls that the browser game has no box for
+    double finest = 640;                                                 // so many points across its displays may have
+    Map<String, int[]> shownby = new Map();                               // recorded pictures and the parts that show them
+    bool still;                                                          // nothing is known about this deck: its parts and displays stay as they are
+    basics.Basics common;                                                // what every deck of FlightGear's asks for (airliners)
+    abstract fun ready();                                                // the parts are known: properties, controls, first values
+    abstract String[] due(String[] all, int n);                          // the displays to paint in this picture
+    bool lit(String name) { return cp.powered(); }
+    abstract fun paint(String name, web.Web g, double w, double h);
+    bool clear(String name) { return false; }                            // a display one can look through
+    bool shows(String name) { return true; }                             // is it there at all (glass that can be folded away)?
+    bool always(String name) { return false; }                           // painted without electricity too (a panel with gauges, no screen)
+    fun tick(double dt) { }
+    fun start() { }                                                      // after every new start of the flight
+    double panel() { return cp.sys.st.panel; }                           // how far the light of the panel is turned up
+    bool lighted() { return true; }                                      // is the light of the dials switched on?
+    // Its own lamps and materials, by the names the browser's class gives them.
+    Map<String, Stuff> stuffs = new Map(); Map<String, double> lamps = new Map(); Map<String, double[]> burning = new Map(); Map<String, double[]> tinted = new Map();
+    fun lamp(String path, double strength) { lamps[path] = strength; }
+    fun glow(String path, double r, double g, double b) { burning[path] = {r, g, b}; }
+    fun tint(String path, double r, double g, double b) { tinted[path] = {r, g, b}; }
+    // k = how many times the glow it has by itself.
+    fun burn(String path, double k) {
+        var a = stuffs.getor(path, null);
+        if (a != null) glow(path, a.glow[0] * k, a.glow[1] * k, a.glow[2] * k);
+    }
+    bool push(String label) { return false; }                            // for tests: a key that only a display knows
+    String told() { return ""; }                                         // what the deck has to say to the pilot
+    // Which display is this recorded picture ("" = none, it stays as it is)?
+    String sheet(String path) { return path.startswith("displays.screens.") && path.endswith(".tex") ? path.substring(17, path.length - 4) : ""; }
+    int thing(String path) { return objects.getor(path, -1); }
+}
+
+class Piece {
+    parts.Record[] records = {}; double[] lit = {}; int[] block = {}; int[] slot = {}; bool[] copy = {}; int[] chain = {}; frame.Step[] draws = {}; double[] scales = {};
+    bool own; bool dirty = true; bool spins; bool shown = true; bool glows; String name = ""; double[] at = {};       // name = "instrument|object", at = where it stands (16 numbers)
+}
+// A material which a cockpit's class changes by itself: where it is used, its recorded glow and colour.
+class Stuff { frame.Step[] draws = {}; double[] glow = {0, 0, 0}; double[] colour = {1, 1, 1}; double[] shown = {-1, -1, -1}; double[] dyed = {-1, -1, -1}; }
+// For tests: tells where a mistake of the graphics comes from.
+fun asked(String where) {
+    u32 e = glGetError();
+    while (e != 0) {
+        println("OpenGL error {e} in the cockpit: {where}");
+        e = glGetError();
+    }
+}
+// A picture that holds the places of many parts: 16 numbers for each.
+priv class Block { int number; int wide; int high; float* data; bool dirty; }
+
+double coded(String s) { return props.word(s); }
+String keyof(cockpit.Act[] acts) {
+    String s = "";
+    for (a : acts) {
+        s = s + a.btn + ":" + a.name + "(";
+        for (b : a.b) {
+            s = s + say.text(b.cmd) + "," + say.text(b.p) + "," + say.text(b.v) + "," + say.text(b.script);
+            if (b.step > mx.NIL) s = s + "," + b.step;
+            if (b.list != null) for (x : b.list) s = s + "," + x;
+        }
+        s = s + ")";
+    }
+    return s;
+}
+
+// The parts, and the machine that moves them.
+class Moves extends parts.Works {
+    frame.Frame f; frame.Thing t; Piece[] pieces = {}; Block[] blocks = {}; bool strict; bool power;
+    priv double[] codes = {}; priv props.Prop[] sources = {}; priv double[] m = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+
+    Moves(json.Json j, frame.Frame what, frame.Thing thing) {
+        f = what;
+        t = thing;
+        var l = j.get("strings");
+        for (i : 0..l.length() - 1) codes.add(coded(l.get(i).text()));
+        l = j.get("tables");
+        for (i : 0..l.length() - 1) tables.add(parts.numbersof(l.get(i)));
+        l = j.get("props");
+        for (i : 0..l.length() - 1) {
+            var v = new parts.Value();
+            v.name = l.get(i).get(0).text();
+            v.v = l.get(i).get(1).number();
+            values.add(v);
+        }
+        l = j.get("parts");
+        for (i : 0..l.length() - 1) piece(l.get(i));
+    }
+    // Words have numbers of their own in every program.
+    double[] worded(double[] l) {
+        for (i : 0..l.length / 2 - 1) if (l[i * 2] == 0 && l[i * 2 + 1] >= 1000000) {
+            int k = (int) (l[i * 2 + 1] - 1000000);
+            if (k < codes.length) l[i * 2 + 1] = codes[k];
+        }
+        return l;
+    }
+    priv fun piece(json.Json j) {
+        var p = new Piece();
+        int n = pieces.length;
+        p.name = j.get("n").text();
+        var l = j.get("r");
+        for (i : 0..l.length() - 1) {
+            var r = recordof(l.get(i));
+            worded(r.v);
+            worded(r.when);
+            if (r.kind == parts.SPIN) p.spins = true;
+            for (k : {r.v, r.when}) uses(k, n);
+            p.records.add(r);
+        }
+        if (j.has("k")) {
+            p.lit = worded(parts.numbersof(j.get("k")));
+            p.glows = true;
+            uses(p.lit, n);
+        }
+        if (j.has("i")) {
+            l = j.get("i");
+            for (i : 0..l.length() - 1) {
+                var q = l.get(i);
+                if (q.get(0).toint() <= 0) cont;                               // (a group that was never drawn while recording)
+                p.block.add(block(q.get(0).toint() + t.base));
+                p.slot.add(q.get(1).toint());
+                p.copy.add(q.get(2).toint() == 1);
+            }
+        }
+        if (j.has("g")) {
+            l = j.get("g");
+            for (i : 0..l.length() - 1) p.chain.add(l.get(i).toint() + t.first);
+            p.own = j.has("u") && j.get("u").toint() == 1;
+            int[] meshes = {};
+            l = j.get("m");
+            for (i : 0..l.length() - 1) meshes.add(l.get(i).toint() + t.first);
+            if (p.own) for (s : f.steps) if (s.program > 0 && meshes.indexof(s.node) >= 0 && f.programs[s.program].index.has("mapTransform")) {
+                p.draws.add(s);
+                var was = f.edit(s, "mapTransform");
+                unsafe {
+                    p.scales.add(was != null ? was[0] : 1.0);
+                    p.scales.add(was != null ? was[4] : 1.0);
+                }
+            }
+        }
+        pieces.add(p);
+    }
+    priv fun uses(double[] l, int n) {
+        for (i : 0..l.length / 2 - 1) if (l[i * 2] == 1) {
+            var v = values[(int) l[i * 2 + 1]];
+            if (v.users.indexof(n) < 0) v.users.add(n);
+        }
+    }
+    // The names of the values that move a part (kind: only this way of moving).
+    String[] names(int n, int kind = -1) {
+        String[] all = {};
+        if (n < 0 || n >= pieces.length) return all;
+        for (r : pieces[n].records) if (kind < 0 || r.kind == kind) for (l : {r.v, r.when}) for (i : 0..l.length / 2 - 1) if (l[i * 2] == 1) all.add(values[(int) l[i * 2 + 1]].name);
+        return all;
+    }
+    priv int block(int number) {
+        for (i : 0..blocks.length - 1) if (blocks[i].number == number) return i;
+        var b = new Block();
+        b.number = number;
+        b.wide = f.texw[number];
+        b.high = f.texh[number];
+        unsafe {
+            b.data = alloc(b.wide * b.high * 4);
+            glGetTextureImage(f.textures[number], 0, GL_RGBA, GL_FLOAT, b.wide * b.high * 16, b.data);
+        }
+        asked("the places of the parts in picture {number - t.base} (object {f.textures[number]}), {b.wide} x {b.high}");
+        blocks.add(b);
+        return blocks.length - 1;
+    }
+    // Parts that a cabin places by itself (Extra 300): the batch that is drawn at a node (-1 = none), and one place in it.
+    int batch(int node) {
+        for (s : f.steps) if (s.program > 0 && s.node == node) {
+            int k = f.sheet(s, "batchingTexture");
+            if (k > 0) return block(k);
+        }
+        return -1;
+    }
+    fun seat(int in, int slot, double[] m) {
+        var b = blocks[in];
+        unsafe {
+            float* q = b.data + slot * 16;
+            for (k : 0..15) q[k] = m[k];
+        }
+        b.dirty = true;
+    }
+    // The part with this name (patterns; -1 = none), and where a point of it has gone.
+    int find(String inst, String obj) {
+        for (i : 0..pieces.length - 1) {
+            var w = pieces[i].name.split("|");
+            if (w.length > 1 && match.test("^(?:" + inst + ")$", w[0]) && match.test("^(?:" + obj + ")$", w[1])) return i;
+        }
+        return -1;
+    }
+    // Where this point of a part would be with everything at rest (the values are still those of the recording).
+    double[] atrest(int n, double[] p) {
+        if (n < 0) return p;
+        solve(pieces[n], 0);
+        pieces[n].dirty = true;
+        double[] o = {0, 0, 0};
+        for (i : 0..2) for (k : 0..2) o[i] += m[i * 4 + k] * (p[k] - m[12 + k]);
+        return o;
+    }
+    double[] ride(int n, double[] p) {
+        var q = n < 0 ? new double[0] : pieces[n].at;
+        if (q.length < 16) return p;
+        double[] o = {0, 0, 0};
+        for (i : 0..2) o[i] = q[i] * p[0] + q[4 + i] * p[1] + q[8 + i] * p[2] + q[12 + i];
+        return o;
+    }
+    // The deck has said where its properties come from.
+    fun bind(props.Props tree) {
+        sources = {};
+        for (v : values) sources.add(tree.of(v.name));
+        for (p : pieces) p.dirty = true;
+        for (v : values) v.fresh = true;
+    }
+
+    priv fun solve(Piece p, double dt) {
+        bool vis = true;
+        for (r : p.records) if (r.kind == parts.SELECT && !holds(r)) vis = false;
+        p.shown = vis;
+        for (k : 0..15) m[k] = k % 5 == 0 ? 1 : 0;
+        if (vis) for (r : p.records) {
+            if (r.kind == parts.ROTATE) turned(m, r, holds(r) ? amount(r) : r.o);
+            else if (r.kind == parts.SPIN) {
+                r.spun = (r.spun + (r.v.length > 0 ? run(r.v) : 0.0) * r.f * 6 * dt) % 360;
+                turned(m, r, holds(r) ? r.spun : r.o);
+            } else if (r.kind == parts.TRANSLATE) {
+                double d = holds(r) ? amount(r) : r.o;
+                m[12] += (r.axis ? r.ax : 0.0) * d;
+                m[13] += (r.axis ? r.ay : 0.0) * d;
+                m[14] += (r.axis ? r.az3 : 1.0) * d;
+            }
+        }
+        p.at = m.copy();
+        bool on = p.glows && power && (p.lit.length == 0 || run(p.lit) != 0);
+        for (i : 0..p.block.length - 1) {
+            var b = blocks[p.block[i]];
+            bool show = vis && (!p.copy[i] || on);
+            unsafe {
+                float* q = b.data + p.slot[i] * 16;
+                for (k : 0..15) q[k] = show ? m[k] : k == 15 ? 1.0 : 0.0;
+            }
+            b.dirty = true;
+        }
+        for (i : 0..p.chain.length - 1) {
+            var n = f.nodes[p.chain[i]];
+            if (i == 0) {
+                for (k : 0..15) n.own[k] = m[k];
+                n.visible = vis;
+            }
+            n.moved = true;
+        }
+        if (!vis || p.draws.length == 0) return;
+        double u = 0;
+        double w = 0;
+        double c = 1;
+        double s = 0;
+        double cx = 0;
+        double cy = 0;
+        for (r : p.records) {
+            if (r.kind != parts.TEXSHIFT && r.kind != parts.TEXTURN || strict && !holds(r)) cont;
+            if (r.kind == parts.TEXSHIFT) {
+                double d = drum(r);
+                u += (r.axis ? r.ax : 0.0) * d;
+                w -= (r.axis ? r.ay : 1.0) * d;
+            } else if (r.centre) {
+                double g = amount(r) * mx.DEG * r.az;
+                c = cos(g);
+                s = sin(g);
+                cx = r.tx;
+                cy = 1 - r.ty;
+            }
+        }
+        for (i : 0..p.draws.length - 1) {
+            double sx = p.scales[i * 2];
+            double sy = p.scales[i * 2 + 1];
+            double[] v = {sx * c, -sy * s, 0, sx * s, sy * c, 0, -(c * cx + s * cy) + cx + u, -(-s * cx + c * cy) + cy + w, 1};
+            f.set(p.draws[i], "mapTransform", v);
+            if (f.programs[p.draws[i].program].index.has("emissiveMapTransform")) f.set(p.draws[i], "emissiveMapTransform", v);
+        }
+    }
+    // Before the picture; gives how many parts were worked out again.
+    int update(double dt, props.Props tree, bool powered) {
+        for (i : 0..values.length - 1) {
+            var v = values[i];
+            double x = tree.read(sources[i]);
+            if (x == v.v && !v.fresh) cont;
+            v.v = x;
+            v.fresh = false;
+            for (u : v.users) pieces[u].dirty = true;
+        }
+        if (powered != power) {
+            power = powered;
+            for (p : pieces) if (p.glows) p.dirty = true;
+        }
+        int n = 0;
+        for (p : pieces) {
+            if (!p.dirty && p.spins) for (r : p.records) if (r.kind == parts.SPIN && abs(run(r.v)) > 1e-4) p.dirty = true;
+            if (!p.dirty) cont;
+            p.dirty = false;
+            solve(p, dt);
+            n++;
+        }
+        for (b : blocks) {
+            if (!b.dirty) cont;
+            b.dirty = false;
+            glTextureSubImage2D(f.textures[b.number], 0, 0, 0, b.wide, b.high, GL_RGBA, GL_FLOAT, b.data);
+        }
+        return n;
+    }
+}
+
+priv class Sheet { String name; int number; int wide; int high; double w; double h; bool turned; u32 target; int[] nodes = {}; }
+// A value of the light on the deck by day and night (seven recorded cases).
+priv class Glow { int node; String what; double[][] rows = {}; frame.Step[] draws = {}; bool lamp; }
+class Seat { String name; double[] eye = {0, 0, 0}; }
+class Sprite { String name; int node; double size; double[] colour = {1, 1, 1}; frame.Step[] draws = {}; double size0 = 1; }
+
+// The actions behind a switch; code = reads a condition.
+cockpit.Act[] actsof(json.Json l, fun(json.Json) -> double[] code) {
+    cockpit.Act[] all = {};
+    for (i : 0..l.length() - 1) {
+        var q = l.get(i);
+        var a = new cockpit.Act();
+        a.btn = q.get("n").text();
+        if (match.test("^\\d+$", a.btn)) a.nr = a.btn.toint();
+        else if (a.btn == "") a.nr = 0;
+        a.name = q.has("m") ? q.get("m").text() : "";
+        if (q.has("k")) a.when = code(q.get("k"));
+        var bs = q.get("b");
+        for (k : 0..bs.length() - 1) {
+            var o = bs.get(k);
+            var b = new cockpit.Binding();
+            b.cmd = o.get("c").text();
+            b.p = o.has("p") ? o.get("p").text() : "";
+            if (o.has("q")) for (n : 0..o.get("q").length() - 1) b.p2.add(o.get("q").get(n).text());
+            if (o.has("v")) b.v = o.get("v").text();
+            if (o.has("l")) {
+                String[] list = {};
+                for (n : 0..o.get("l").length() - 1) list.add(o.get("l").get(n).text());
+                b.list = list;
+            }
+            if (o.has("s")) b.step = o.get("s").number();
+            if (o.has("lo")) b.min = o.get("lo").number();
+            if (o.has("hi")) b.max = o.get("hi").number();
+            if (o.has("w")) {
+                b.wrap = o.get("w").toint() == 1;
+                b.stops = o.get("w").toint() == 2;
+            }
+            if (o.has("x")) b.script = o.get("x").text();
+            if (o.has("k")) b.when = code(o.get("k"));
+            a.b.add(b);
+        }
+        all.add(a);
+    }
+    return all;
+}
+
+class Cab extends office.Office {
+    captain.Captain flyer; Face face; cockpit.Cockpit cp; Moves works; web.Web g;
+    Seat[] seats = {}; int seated; double pitch = -0.17; Sprite[] sprites = {}; int landingspot = -1; int taxispot = -1; Map<int, double> strengths = new Map();
+    int[] skinbones = {}; int[] skinmeshes = {}; int skinpicture = -1; int skinside;
+    priv Sheet[] sheets = {}; priv Glow[] glows = {}; priv String[] screennames = {}; priv int pictures; priv double[] glown = {-1, -1, -1};
+    priv cockpit.Control grip; priv cockpit.Control aimed; priv double[] spot = {0, 0, 0}; priv double sum; priv double travelled; priv bool late; priv bool before;
+    int restated;                                                        // parts worked out again (for tests)
+
+    Cab(Face what) {
+        face = what;
+        cp = what.cp;
+        hudon = false;
+        reach = 4;
+    }
+    fun values() { }
+    fun draw(String name, canvas.Canvas x, double w, double h) { }
+
+    // ---- reading ----
+    fun read(frame.Frame what, frame.Thing thing, String text, pilot.Pilot who, canvas.Canvas sheet) {
+        f = what;
+        t = thing;
+        p = who;
+        flyer = (captain.Captain) who;
+        c = props.c;
+        g = new web.Web(sheet.g);
+        x = g;
+        var j = json.parse(text);
+        t.moving.cockpit = j.get("group").toint() + t.first;
+        asked("before the cockpit");
+        works = new Moves(j, f, t);
+        asked("the moving parts");
+        works.strict = face.strict;
+        cp.holds = (when) -> works.run(when) != 0;
+        cp.sound = (s) -> { p.clicked = "click"; };
+        // what can be clicked
+        Map<String, cockpit.Pick[]> picks = new Map();
+        var l = j.get("picks");
+        for (i : 0..l.length() - 1) {
+            var q = l.get(i);
+            String key = q.get(0).text() + "|" + q.get(1).text();
+            if (!picks.has(key)) picks[key] = new cockpit.Pick[0];
+            var k = new cockpit.Pick();
+            k.kind = q.get(2).text();
+            k.acts = actsof(q.get(3), (x) -> works.worded(parts.numbersof(x)));
+            k.key = keyof(k.acts);
+            picks[key].add(k);
+        }
+        l = j.get("boxes");
+        for (i : 0..l.length() - 1) {
+            var q = l.get(i);
+            var n = new cockpit.Part();
+            n.inst = q.get(0).text();
+            n.obj = q.get(1).text();
+            n.box = parts.numbersof(q.get(2));
+            n.part = q.get(3).toint();
+            n.names = works.names(n.part);
+            n.turns = works.names(n.part, parts.ROTATE);
+            if (picks.has(n.inst + "|" + n.obj)) n.picks = picks[n.inst + "|" + n.obj];
+            cp.nodes.add(n);
+        }
+        l = j.get("eyes");
+        for (i : 0..l.length() - 1) {
+            var s = new Seat();
+            s.name = l.get(i).get(0).text();
+            s.eye = parts.numbersof(l.get(i).get(1));
+            seats.add(s);
+        }
+        if (seats.length > 0) sit(0);
+        pitch = j.get("pitch").number();
+        if (face.still) for (v : works.values) cp.tree.set(v.name, v.v);
+        face.f = f;
+        face.t = t;
+        face.zones = j.get("hits");
+        face.moves = works;
+        if (j.has("objs")) for (i : 0..j.get("objs").length() - 1) face.objects[j.get("objs").get(i).get(0).text()] = j.get("objs").get(i).get(1).toint() + t.first;
+        if (j.has("mats")) for (i : 0..j.get("mats").length() - 1) {
+            var q = j.get("mats").get(i);
+            var a = new Stuff();
+            a.glow = parts.numbersof(q.get(2));
+            a.colour = parts.numbersof(q.get(3));
+            int[] where = {};
+            for (k : 0..q.get(1).length() - 1) where.add(q.get(1).get(k).toint() + t.first);
+            for (s : f.steps) if (s.program > 0 && where.indexof(s.node) >= 0) a.draws.add(s);
+            face.stuffs[q.get(0).text()] = a;
+        }
+        l = j.get("sheets");
+        for (i : 0..l.length() - 1) {
+            int[] where = {};
+            for (k : 0..l.get(i).get("i").length() - 1) where.add(l.get(i).get("i").get(k).toint() + t.first);
+            face.shownby[l.get(i).get("n").text()] = where;
+        }
+        if (j.has("xdeck") && !j.get("xdeck").isnull()) face.body = new xpit.Body(j.get("xdeck"), f, t);
+        face.ready();
+        works.bind(cp.tree);
+        // displays
+        asked("the binding");
+        l = j.get("sheets");
+        if (!face.still) for (i : 0..l.length() - 1) {
+            var q = l.get(i);
+            String name = q.get("n").text();
+            String called = face.sheet(name);
+            if (called == "" || q.get("t").toint() <= 0) cont;
+            var s = new Sheet();
+            s.name = called;
+            s.number = q.get("t").toint() + t.base;
+            s.w = q.get("w").number();
+            s.h = q.get("h").number();
+            s.turned = q.get("y").toint() == 1;
+            for (k : 0..q.get("i").length() - 1) s.nodes.add(q.get("i").get(k).toint() + t.first);
+            double k = min(1.0, face.finest / max(s.w, 1.0));
+            if (s.name == "fcu") k = 1;
+            s.wide = (int) (s.w * k);
+            s.high = (int) (s.h * k);
+            f.enlarge(s.number, s.wide, s.high);
+            unsafe { glCreateFramebuffers(1, &s.target); }
+            glNamedFramebufferTexture(s.target, GL_COLOR_ATTACHMENT0, f.textures[s.number], 0);
+            u32 state = glCheckNamedFramebufferStatus(s.target, GL_FRAMEBUFFER);
+            if (state != GL_FRAMEBUFFER_COMPLETE) println("display {s.name}: cannot be painted ({state})");
+            sheets.add(s);
+            screennames.add(s.name);
+            asked("display " + s.name);
+        }
+        l = j.get("glow");
+        for (i : 0..l.length() - 1) {
+            var q = l.get(i);
+            var a = new Glow();
+            a.node = q.get(0).toint() + t.first;
+            a.what = q.get(1).text();
+            for (k : 0..6) a.rows.add(parts.numbersof(q.get(2).get(k)));
+            for (s : f.steps) if (s.node == a.node && s.program > 0 && f.programs[s.program].index.has(a.what)) a.draws.add(s);
+            a.lamp = a.draws.length == 0;
+            glows.add(a);
+        }
+        l = j.get("lamps");
+        for (i : 0..l.length() - 1) {
+            var q = l.get(i);
+            var a = new Sprite();
+            a.name = q.get("n").text();
+            a.node = q.get("i").toint() + t.first;
+            a.size = q.get("s").number();
+            a.colour = parts.numbersof(q.get("c"));
+            for (s : f.steps) if (s.node == a.node && s.program > 0) a.draws.add(s);
+            sprites.add(a);
+        }
+        l = j.get("spots");
+        for (i : 0..l.length() - 1) {
+            int n = l.get(i).get(1).toint();
+            if (n < 0) cont;
+            if (l.get(i).get(0).text() == "landing") landingspot = n + t.first;
+            else taxispot = n + t.first;
+        }
+        if (j.has("skin") && !j.get("skin").isnull()) {
+            var q = j.get("skin");
+            for (i : 0..q.get("bones").length() - 1) skinbones.add(q.get("bones").get(i).toint() + t.first);
+            for (i : 0..q.get("meshes").length() - 1) skinmeshes.add(q.get("meshes").get(i).toint() + t.first);
+            skinpicture = q.get("t").toint() + t.base;
+            skinside = q.get("side").toint();
+        }
+        if (j.get("hits").length() + face.beyond != cp.hits.length) println("deck {cp.hits.length} controls, recorded {j.get("hits").length()}");
+        asked("the lamps");
+        if (!face.still && !face.placed && face.body == null) checkhits(j.get("hits"));
+        shone = false;
+    }
+    // Compares the controls with those of the browser game: every recorded one must have one at the same place.
+    priv fun checkhits(json.Json l) {
+        int missing = 0;
+        String some = "";
+        for (i : 0..l.length() - 1) {
+            var m = parts.numbersof(l.get(i).get("m"));
+            String label = l.get(i).get("l").text();
+            cockpit.Control there = null;
+            for (h : cp.hits) {
+                if (h.mid.length != 3 || h.fitted) cont;
+                double d = 0;
+                for (k : 0..2) d += abs(h.mid[k] - m[k]);
+                if (d > 2e-3) cont;
+                if (there == null || h.says() == label) there = h;
+            }
+            if (there != null) {
+                there.put(m);
+                cont;
+            }
+            missing += 1;
+            if (missing < 12) some = some + "; " + label;
+        }
+        println("deck: {missing} of {l.length()} controls missing{some}");
+    }
+    // Another place to sit; gives its name.
+    String sit(int n) {
+        seated = (n % seats.length + seats.length) % seats.length;
+        for (i : 0..2) p.s.eye[i] = seats[seated].eye[i];
+        return seats[seated].name;
+    }
+
+    // ---- the mouse ----
+    // Where the ray from the eye meets a control (-1 = passes by); o and d = the ray as the control sees it.
+    priv double[] o = {0, 0, 0}; priv double[] d = {0, 0, 0};
+    priv double through(cockpit.Control h) {
+        double a = 0;
+        double b = 1e9;
+        for (i : 0..2) {
+            o[i] = 0;
+            d[i] = 0;
+            for (k : 0..2) {
+                o[i] += (from[k] - h.mid[k]) * h.axes[i * 3 + k];
+                d[i] += way[k] * h.axes[i * 3 + k];
+            }
+            double half = h.size[i] / 2;
+            if (abs(d[i]) < 1e-12) {
+                if (abs(o[i]) > half) return -1;
+                cont;
+            }
+            double t0 = (-half - o[i]) / d[i];
+            double t1 = (half - o[i]) / d[i];
+            a = max(a, min(t0, t1));
+            b = min(b, max(t0, t1));
+        }
+        return a > b ? -1 : a > 0 ? a : b;
+    }
+    // The nearest control under the mouse; of those about as near the one whose middle is hit best.
+    priv cockpit.Control aim(views.Views eye) {
+        ray(eye);
+        cockpit.Control best = null;
+        double nearest = 1e9;
+        double least = 1e9;
+        for (h : cp.hits) {
+            if (h.mid.length != 3) cont;
+            double at = through(h);
+            if (at < 0 || at > reach || at > nearest + 0.006) cont;
+            double off = 0;
+            for (i : 0..2) {
+                double k = (o[i] + d[i] * at) / max(0.004, h.size[i]);
+                off += k * k;
+            }
+            if (at < nearest - 0.006 || off < least) {
+                best = h;
+                least = off;
+                for (i : 0..2) spot[i] = mx.clamp((o[i] + d[i] * at) / max(0.004, h.size[i]), -0.5, 0.5);
+            }
+            nearest = min(nearest, at);
+        }
+        if (best != null && best.does().within != null) return best.does().within(spot[0], spot[1]);
+        return best;
+    }
+    priv cockpit.Event event(int button) {
+        var e = new cockpit.Event();
+        e.x = spot[0];
+        e.y = spot[1];
+        e.shift = opengl.key("shift");
+        e.button = button;
+        return e;
+    }
+    priv fun press(cockpit.Control h) {
+        var f = h.does();
+        if (f.click == null) return;
+        var e = event(0);
+        f.click(e, e);
+        p.clicked = "click";
+    }
+    fun hands(views.Views eye, bool use) {
+        bool down = mouse.left;
+        if (!use || p.stickonmouse || t.moving.cockpit < 0) {
+            hint = "";
+            taken = false;
+            grip = null;
+            aimed = null;
+            before = down;
+            return;
+        }
+        if (grip != null) {
+            travelled += abs(mouse.dx) + abs(mouse.dy);
+            bool notch = grip.cursor == "ew-resize";
+            if (grip.does().drag != null) {
+                sum += notch ? mouse.dy - mouse.dx : mouse.dy;
+                double n = mx.trunc(sum / (notch ? 8 : 1));
+                if (n != 0) {
+                    grip.does().drag(notch ? n : sum, 0);
+                    sum = 0;
+                }
+            }
+            hint = grip.says();
+            if (!down) {
+                if (late && travelled < 4) press(grip);
+                if (grip.does().up != null) grip.does().up();
+                grip = null;
+                taken = false;
+            }
+            before = down;
+            return;
+        }
+        aimed = mouse.right || down && before ? null : aim(eye);
+        hint = "";
+        if (aimed != null) {
+            double turned = mouse.wheel;
+            if (aimed.does().wheel != null && turned != 0) {
+                aimed.does().wheel(turned > 0 ? 1 : -1, event(0));
+                p.clicked = "click";
+                taken = true;
+            }
+            if (down && !before) {
+                taken = true;
+                grip = aimed;
+                sum = 0;
+                travelled = 0;
+                late = aimed.does().drag != null;
+                if (!late) press(aimed);
+            }
+            hint = aimed.says();
+        }
+        if (!down && grip == null && mouse.wheel == 0) taken = false;
+        before = down;
+    }
+    // For tests: a click on the control whose label begins like this; steps != 0 = the wheel.
+    bool use(String name, double steps) {
+        String label = name.replace("_", " ");
+        for (h : cp.hits) if (h.says().startswith(label)) {
+            for (i : 0..2) spot[i] = 0;
+            if (steps == 0) press(h);
+            else if (h.does().wheel != null) for (k : 1..(int) abs(steps)) h.does().wheel(steps > 0 ? 1 : -1, event(0));
+            return true;
+        }
+        return face.push(label);
+    }
+    // The control that a check list means: "Battery|BAT" = the names are tried one after the other.
+    String sought = ""; priv cockpit.Control lead; priv String leadof = ""; priv double leadat = -9;
+    cockpit.Control named(String guide) {
+        for (name : guide.split("|")) for (h : cp.hits) if (h.mid.length == 3 && (h.guide.indexof(name) >= 0 || h.says().startswith(name))) return h;
+        return null;
+    }
+    // The head turns to it. false = there is no such control.
+    bool turnto(String guide, views.Views v) {
+        var h = named(guide);
+        if (h == null) return false;
+        var m = f.nodes[t.moving.cockpit].world;
+        double[] d = {0, 0, 0};
+        mx.turn(p.f.q, p.s.eye[0], p.s.eye[1], p.s.eye[2], d);
+        for (k : 0..2) d[k] = m[k] * h.mid[0] + m[4 + k] * h.mid[1] + m[8 + k] * h.mid[2] + m[12 + k] - p.f.pos[k] - d[k];
+        double[] back = {-p.f.q[0], -p.f.q[1], -p.f.q[2], p.f.q[3]};
+        double[] o = {0, 0, 0};
+        mx.turn(back, d[0], d[1], d[2], o);
+        double far = max(1e-6, mx.hypot3(o[0], o[1], o[2]));
+        if (v.view != views.COCKPIT) v.choose(views.COCKPIT);
+        v.aim = {atan2(-o[0], -o[2]), mx.asin(mx.clamp(o[1] / far, -1, 1)), 40};
+        return true;
+    }
+    // A frame around the control under the mouse and one that beats around the next one of the check list, over the finished picture.
+    fun outline(paint.Paint pen, u32 target, int w, int h, frame.Cam cam) {
+        if (sought == "") lead = null;
+        else if (sought != leadof || now > leadat + 1) {
+            lead = named(sought);
+            leadat = now;
+        }
+        leadof = sought;
+        var a = grip != null ? grip : aimed;
+        if (lead == null && a == null) return;
+        pen.begin(target, w, h, false);
+        double beat = sin(now * 6.25);
+        if (lead != null) framed(pen, lead, w, h, cam, 1.3 + 0.2 * beat, paint.ink(255, 210, 63, 0.65 + 0.35 * beat), 2);
+        if (a != null) framed(pen, a, w, h, cam, 1.15, paint.ink(159, 227, 255, 0.85), 1);
+        pen.end();
+    }
+    priv fun framed(paint.Paint pen, cockpit.Control a, int w, int h, frame.Cam cam, double much, u32 colour, double wide) {
+        if (a.mid.length != 3) return;
+        var m = f.nodes[t.moving.cockpit].world;
+        double[] px = {};
+        double[] py = {};
+        for (i : 0..7) {
+            double[] q = {0, 0, 0};
+            for (k : 0..2) q[k] = a.mid[k];
+            for (s : 0..2) {
+                double half = a.size[s] / 2 * much;
+                for (k : 0..2) q[k] += a.axes[s * 3 + k] * (i >> s & 1 == 1 ? half : -half);
+            }
+            double[] v = {0, 0, 0};
+            for (k : 0..2) v[k] = m[k] * q[0] + m[4 + k] * q[1] + m[8 + k] * q[2] + m[12 + k];
+            double[] e = {0, 0, 0};
+            for (k : 0..2) e[k] = cam.view[k] * v[0] + cam.view[4 + k] * v[1] + cam.view[8 + k] * v[2] + cam.view[12 + k];
+            if (e[2] > -0.02) return;
+            px.add((cam.projection[0] * e[0] / -e[2] * 0.5 + 0.5) * w);
+            py.add((0.5 - cam.projection[5] * e[1] / -e[2] * 0.5) * h);
+        }
+        pen.pen = colour;
+        pen.width = max(1.0, h / 900.0) * wide;
+        for (i : 0..7) for (k : 0..2) {
+            int o = i ^ (1 << k);
+            if (o < i) cont;
+            pen.start();
+            pen.move(px[i], py[i]);
+            pen.line(px[o], py[o]);
+            pen.stroke();
+        }
+    }
+
+    // ---- every picture ----
+    fun update(double dt, numbers.Numbers d, bool seen, bool within) {
+        inside = within;
+        now += dt;
+        outer.tick(dt);
+        flyer.world.night = d.night;
+        flyer.world.time = d.clock;
+        cp.update(dt, flyer.sys.r, within);
+        String told = face.told();
+        if (told != "") p.say(told, 2.5);
+        if (!seen) return;
+        face.tick(dt);
+        bool on = cp.powered();
+        restated = works.update(dt, cp.tree, on);
+        light(cp.nightK, face.panel(), on && face.lighted());
+        own();
+        displays(on);
+    }
+    // The lamps and materials which the type looks after itself.
+    priv fun own() {
+        for (k : face.lamps) if (face.thing(k) >= 0) strengths[face.thing(k)] = face.lamps[k];
+        for (k : face.burning) if (face.stuffs.has(k)) {
+            var a = face.stuffs[k];
+            if (changed(a.shown, face.burning[k])) paint(a, "emissive", a.shown);
+        }
+        for (k : face.tinted) if (face.stuffs.has(k)) {
+            var a = face.stuffs[k];
+            if (changed(a.dyed, face.tinted[k])) paint(a, "diffuse", a.dyed);
+        }
+    }
+    priv bool changed(double[] was, double[] now) {
+        bool other = false;
+        for (i : 0..2) if (was[i] != now[i]) {
+            was[i] = now[i];
+            other = true;
+        }
+        return other;
+    }
+    priv fun paint(Stuff a, String what, double[] v) {
+        for (s : a.draws) if (f.programs[s.program].index.has(what)) f.set(s, what, v);
+    }
+    priv double between(double a, double b, double k) { return a + (b - a) * k; }
+    priv fun light(double n, double k, bool on) {
+        double w = on ? 1 : 0;
+        if (glown[0] == n && glown[1] == k && glown[2] == w) return;
+        glown = {n, k, w};
+        for (q : face.stuffs) {
+            face.stuffs[q].shown = {-1, -1, -1};
+            face.stuffs[q].dyed = {-1, -1, -1};
+        }
+        for (a : glows) {
+            double[] v = {};
+            for (i : 0..a.rows[0].length - 1) {
+                double day = between(a.rows[0][i], a.rows[1][i], k);
+                double dark = k < 0.5 ? between(a.rows[2][i], a.rows[3][i], 2 * k) : between(a.rows[3][i], a.rows[4][i], 2 * k - 1);
+                v.add(on ? between(day, dark, n) : between(a.rows[5][i], a.rows[6][i], n));
+            }
+            if (a.lamp) strengths[a.node] = v[0];
+            else for (s : a.draws) f.set(s, a.what, v);
+        }
+    }
+    priv fun paintsheet(Sheet s, bool on) {
+        g.open(s.target, s.wide, s.high, s.w, s.h, s.turned);
+        g.fresh();
+        if (face.clear(s.name)) g.wipe();
+        else g.clear(0xFF000000);
+        if ((on || face.always(s.name)) && face.lit(s.name)) face.paint(s.name, g, s.w, s.h);
+        g.shut();
+        glGenerateTextureMipmap(f.textures[s.number]);
+    }
+    priv fun displays(bool on) {
+        if (all || on != shone) {
+            all = false;
+            shone = on;
+            for (s : sheets) paintsheet(s, on);
+            return;
+        }
+        if (!inside) return;
+        pictures += 1;
+        for (s : sheets) for (n : s.nodes) f.nodes[n].visible = face.shows(s.name);
+        for (n : face.due(screennames, pictures)) for (s : sheets) if (s.name == n) paintsheet(s, on);
+    }
+    fun shine(frame.Cam cam) { }
+}

@@ -1,0 +1,266 @@
+// Bendix/King KAP 140, the autopilot of the small aircraft and the inner loop of the airliners: bank with ROL HDG NAV APR
+// REV, height with VS ALT GS, preselected height, and a trim motor that takes the load off the elevator.
+pack flight;
+pack mx;
+pack navaid;
+pack switches;
+
+final int ROL = 0;
+final int HDG = 1;
+final int NAV = 2;
+final int APR = 3;
+final int REV = 4;
+final int NONE = -1;
+final int VS = 0;
+final int ALT = 1;
+final int GS = 2;
+String[] SIDE = {"ROL", "HDG", "NAV", "APR", "REV"};
+String[] UPDOWN = {"VS", "ALT", "GS"};
+
+class Sight {
+    bool powered; bool gyros; double alt; double vs; double pitch; double bank; double pitchrate; double rollrate; double heading; double tas; double gs;
+    navaid.Signal nav;
+}
+
+double asin(double x) { return mx.asin(x); }
+
+class Kap {
+    bool on; int lateral; int vertical; int armside = NONE; bool armalt; bool armgs; bool gswanted; double althold; double base;
+    double ail; double rolli; double elev; bool tracked; double xtk; double xtkrate;
+    double showvs; double showbaro; double off;                                // seconds left: display of the climb rate, of the pressure, flashing AP
+    double gainpitch = 1; double gainroll = 1; double gaintrim = 1;             // how strongly its servos move this aircraft
+
+    fun reset() {
+        on = false;
+        lateral = ROL;
+        vertical = VS;
+        armside = NONE;
+        armalt = false;
+        armgs = false;
+        gswanted = false;
+        althold = 0;
+        base = 0;
+        ail = 0;
+        rolli = 0;
+        elev = 0;
+        tracked = false;
+        xtkrate = 0;
+        showvs = 0;
+        showbaro = 0;
+        off = 0;
+    }
+    fun press(String key, Sight c, switches.Switches st, flight.Flight f) {
+        if (!c.powered) return;
+        switch (key) {
+            case "AP": {
+                if (on) drop(f);
+                else engage(c, st, f);
+            }
+            case "HDG": {
+                if (!on) {
+                    engage(c, st, f);
+                    lateral = HDG;
+                } else lateral = lateral == HDG ? ROL : HDG;
+                if (lateral == HDG && armside == NONE) tracked = false;
+            }
+            case "NAV": side(NAV, c, st, f);
+            case "APR": side(APR, c, st, f);
+            case "REV": side(REV, c, st, f);
+            case "ALT": {
+                if (!on) return;
+                if (vertical == ALT) {
+                    vertical = VS;
+                    st.vsgoal = 0;
+                    showvs = 3;
+                } else {
+                    vertical = ALT;
+                    althold = c.alt;
+                    armalt = false;
+                }
+            }
+            case "UP": step(1, st);
+            case "DN": step(-1, st);
+            case "ARM": armalt = !armalt;
+            case "BARO": showbaro = 3;
+        }
+    }
+    priv fun step(double s, switches.Switches st) {
+        if (!on) return;
+        if (vertical == ALT) althold += 20 * s;
+        else if (vertical == VS) {
+            st.vsgoal = mx.clamp(st.vsgoal + 100 * s, -1500, 1500);
+            showvs = 3;
+        }
+    }
+    priv fun side(int m, Sight c, switches.Switches st, flight.Flight f) {
+        if (!on) engage(c, st, f);
+        if (lateral == m || armside == m) {                 // pressed again: back to wings level
+            if (lateral == m) lateral = ROL;
+            armside = NONE;
+            if (m == APR) {
+                armgs = false;
+                gswanted = false;
+                if (vertical == GS) vertical = VS;
+            }
+            return;
+        }
+        if (lateral == NAV || lateral == APR || lateral == REV) lateral = ROL;
+        armside = m;
+        armgs = m == APR && c.nav.loc;
+        gswanted = m == APR;
+        if (vertical == GS && m != APR) vertical = VS;
+        tracked = false;
+    }
+    fun engage(Sight c, switches.Switches st, flight.Flight f) {
+        if (!c.powered || !c.gyros) return;
+        on = true;
+        lateral = ROL;
+        vertical = VS;
+        armside = NONE;
+        armgs = false;
+        st.vsgoal = mx.clamp(floor(c.vs / 100 + 0.5) * 100, -1500, 1500);
+        showvs = 3;
+        armalt = abs(st.altgoal - c.alt) > 60;
+        base = c.pitch;
+        elev = 0;
+        ail = f.roll / gainroll;
+        rolli = 0;
+        tracked = false;
+    }
+    fun drop(flight.Flight f, bool flash = true) {
+        if (!on) return;
+        on = false;
+        armside = NONE;
+        armgs = false;
+        if (flash) off = 5;
+        f.pitch = 0;
+        f.roll = 0;
+    }
+    // Another height was preselected.
+    fun chosen(switches.Switches st, Sight c) {
+        if (on && (vertical != ALT || abs(st.altgoal - c.alt) > 60)) armalt = true;
+    }
+
+    fun update(double dt, Sight c, switches.Switches st, flight.Flight f) {
+        showvs = max(0, showvs - dt);
+        showbaro = max(0, showbaro - dt);
+        off = max(0, off - dt);
+        if (!on) return;
+        if (!c.powered || !c.gyros || f.crashed != "") {
+            drop(f);
+            return;
+        }
+        var nav = c.nav;
+        double V = max(20, c.tas);
+
+        // --- sideways
+        bool track = false;
+        double wish = 0;
+        double x = 0;
+        double tau = 40;
+        int m = lateral == NAV || lateral == APR || lateral == REV ? lateral : armside;
+        if (m != NONE && nav.valid && nav.distance >= 0) {
+            track = true;
+            tau = nav.loc || m == APR ? 22 : 40;
+            wish = nav.loc ? nav.course : st.nav1.obs;
+            if (m == REV) wish += 180;
+            double dev = mx.clamp(nav.raw * (nav.loc ? 2.5 : 10.0), -60, 60);
+            x = (m == REV ? 1.0 : -1.0) * max(nav.distance, 200) * sin(dev * mx.DEG);
+            xtkrate = tracked ? lag(xtkrate, mx.clamp((x - xtk) / max(dt, 1e-3), -80, 80), dt) : 0.0;
+            xtk = x;
+            tracked = true;
+        } else {
+            tracked = false;
+            xtkrate = 0;
+        }
+        if (armside != NONE && track) {                         // the needle comes alive
+            double cdi = abs(nav.cdi);
+            bool closing = x * xtkrate < 0;
+            double needed = abs(x) / tau;
+            if (cdi < 0.15 || (cdi < 0.95 && closing && abs(xtkrate) > 0.6 * min(needed, V * 0.7)) || (cdi < 0.95 && abs(navaid.wrap180(c.heading - wish)) < 15)) {
+                lateral = armside;
+                armside = NONE;
+            }
+        }
+        double bank = 0;
+        if (lateral == HDG) bank = toheading(st.hdgbug, c);
+        else if (lateral == ROL) {
+            if (armside != NONE && track) bank = toheading(wish + (x > 0 ? -45.0 : 45.0), c);
+        } else if (track) {
+            double most = V * sin(45 * mx.DEG);
+            double rate = -mx.clamp(x / tau, -most, most);
+            if (abs(navaid.wrap180(c.heading - wish)) > 70) bank = toheading(wish + asin(mx.clamp(rate / V, -0.7, 0.7)) / mx.DEG, c);
+            else {
+                double want = asin(mx.clamp(rate / V, -0.75, 0.75));
+                double have = asin(mx.clamp(xtkrate / V, -0.95, 0.95));
+                bank = mx.clamp((want - have) / mx.DEG * 1.1, -20, 20);
+            }
+        }
+        double err = mx.clamp(0.45 * (bank - c.bank), -4.5, 4.5) - c.rollrate;
+        rolli = mx.clamp(rolli + 0.012 * err * dt, -0.15, 0.15);
+        ail = mx.approach(ail, mx.clamp(0.035 * err + rolli, -0.35, 0.35), 0.8 * dt);
+        f.roll = ail * gainroll;
+
+        // --- up and down
+        if (armalt && vertical == VS) {
+            double e = st.altgoal - c.alt;
+            if (abs(e) < max(40, abs(c.vs) / 5) && (mx.sign(e) == mx.sign(c.vs) || abs(e) < 40)) {
+                vertical = ALT;
+                althold = st.altgoal;
+                armalt = false;
+            }
+        }
+        if (gswanted && nav.loc && vertical != GS && (lateral == APR || armside == APR)) armgs = true;
+        if (armgs && lateral == APR && nav.gsvalid && nav.gs < 0.12) {
+            vertical = GS;
+            armgs = false;
+            gswanted = false;
+            armalt = false;
+        }
+        if (vertical == GS && (!nav.gsvalid || lateral != APR)) {           // lost: keep on as now
+            vertical = VS;
+            st.vsgoal = mx.clamp(floor(c.vs / 100 + 0.5) * 100, -1500, 1500);
+        }
+        double climb = st.vsgoal;
+        if (vertical == ALT) climb = mx.clamp((althold - c.alt) * 5, -700, 700);
+        else if (vertical == GS) climb = mx.clamp((-c.gs * tan(nav.gsangle * mx.DEG) + mx.clamp(-nav.gsheight / 12, -3, 3)) * 196.85, -1500, 500);
+        double path = asin(mx.clamp(climb / 196.85 / V, -0.4, 0.4)) / mx.DEG;
+        double now = asin(mx.clamp(c.vs / 196.85 / V, -0.6, 0.6)) / mx.DEG;
+        base = mx.clamp(base + 0.35 * (path - now) * dt, -10, 15);
+        double nose = mx.clamp(base + 0.9 * (path - now), -10, 15);
+        double sc = mx.clamp((50 / V) * (50 / V), 0.5, 2.5);
+        elev = mx.approach(elev, mx.clamp(sc * (0.05 * (nose - c.pitch) - 0.035 * c.pitchrate), -0.5, 0.5), 0.5 * dt);
+        f.pitch = elev * gainpitch;
+        if (abs(elev) > 0.01) {
+            double wanted = mx.clamp(f.trim + mx.clamp(elev * 0.3, -0.04, 0.04) * dt, -1, 1);
+            f.trim = mx.clamp(f.trim + (wanted - f.trim) * gaintrim, -1, 1);
+        }
+    }
+    priv double lag(double a, double b, double dt) { return a + (b - a) * (1 - mx.exp(-dt)); }
+    priv double toheading(double h, Sight c) { return mx.clamp(navaid.wrap180(h - c.heading), -20, 20); }
+
+    // The modes that wait for their moment.
+    String arms() {
+        String[] l = {};
+        if (armside != NONE) l.add(SIDE[armside]);
+        if (armgs) l.add("GS");
+        if (armalt) l.add("ALT");
+        return l.join(" ");
+    }
+    // The three fields of its display.
+    String left(bool powered) {
+        if (!powered) return "";
+        if (on) return SIDE[lateral] + (armside != NONE ? " " + SIDE[armside] + " ARM" : "");
+        return off > 0 && (int) floor(off * 2) % 2 == 0 ? "AP" : "";
+    }
+    String middle(bool powered) { return powered && on ? UPDOWN[vertical] + (armgs ? " GS ARM" : "") + (armalt ? " ALT ARM" : "") : ""; }
+    String right(bool powered, switches.Switches st) {
+        if (!powered) return "";
+        double p = st.baro;
+        int v = (int) st.vsgoal;
+        int a = (int) st.altgoal;
+        if (showbaro > 0) return "{p:2} IN";
+        if (on && vertical == VS && showvs > 0) return (v > 0 ? "+" : "") + "{v} FPM";
+        return "{a} FT";
+    }
+}

@@ -1,0 +1,577 @@
+// MiG-29 (9-12): outside and office from the FlightGear MiG-29 9-12 (Sergey Salov, Enrique Laso Leon and others, GPL-3.0): the whole panel with
+// Russian lettering, drums and needles in km/h, metres and kg. Port of sim/f22/{mig29aircraft,mig29cockpit}.js.
+pack canvas;
+pack engine;
+pack jet;
+pack jetpages;
+pack mx;
+pack numbers;
+pack office;
+pack state;
+pack su27;
+
+priv final String I = "mig29/instrumentation/"; priv final String K = "mig29/controls/"; priv final String W = "mig29/switches/"; priv final String SY = "mig29/systems/"; priv final String CS = "mig29/systems/CS/";
+priv final double FT = 3.28084;
+priv double one(bool b) { return b ? 1.0 : 0.0; }
+
+class Body extends jet.Jet {
+    priv int[] cloth = {}; priv bool hung; priv int left; priv double laid = 1e9; priv double[] ground = {}; priv double[] cg = {0, 0, 0};
+    Body() {
+        nozzles = {"engines/engine/nozzle-pos-norm", "engines/engine[1]/nozzle-pos-norm"};
+        steering = 31;
+    }
+    // stabilators 35 degrees up .. 15 down with up to 10 of difference, ailerons 20 either way, rudders 25
+    fun law() {
+        double e = p.f.elevator;
+        double both = -(e > 0 ? e * 32 : e * 15);
+        double d = p.f.aileron * 7;
+        turn("stabL", both + d);
+        turn("stabR", both - d);
+        turn("ailL", p.f.aileron * 20);
+        turn("ailR", -p.f.aileron * 20);
+        turn("rudder", p.f.rudder * 25);
+    }
+    fun values(double dt) {
+        double a = p.c.alpha;
+        bool down = p.f.onground;
+        double v = mx.hypot3(p.f.vel[0], p.f.vel[1], p.f.vel[2]);
+        set("fdm/jsbsim/fcs/steer-pos-deg", down ? mx.clamp(p.f.steer / (31 * mx.DEG), -1, 1) * 31 : 0);
+        set("orientation/alpha-deg", down ? 0 : mx.clamp(a, -10, 30));
+        set(CS + "Canopy/pos-norm", p.canopy);
+        // the leading edge comes down with the gear and by itself above 8.7 degrees of angle of attack
+        set(CS + "LERX/pos-norm", ease("le", p.f.gearpos > 0.5 || a > 8.7 && !down ? 1 : 0, 1.4));
+        // on the ground doors shut the main intakes and the engines breathe through the louvres above, up to 200 km/h
+        double shut = ease("inlet", down && p.e.n2() > 55 && v < 55 ? 1.439 : 0, 0.9);
+        set(CS + "Inlet/left-pos-norm", shut);
+        set(CS + "Inlet/right-pos-norm", shut);
+        if (p.f.gearpos > 0.5) set("surface-positions/speedbrake-pos-norm", 0);        // (the plates stay in with the gear down)
+        set("controls/engines/engine/throttle", p.f.throttle);
+        chute(dt);
+    }
+
+    // ---- the brake chute ----
+    priv double[] times(double[] a, double[] b) {
+        double[] m = new double[16];
+        for (c : 0..3) for (l : 0..3) for (k : 0..3) m[c * 4 + l] += a[k * 4 + l] * b[c * 4 + k];
+        return m;
+    }
+    priv double[] moved(double x, double y, double z) { return {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1}; }
+    priv double[] sized(double x, double y, double z) { return {x, 0, 0, 0, 0, y, 0, 0, 0, 0, z, 0, 0, 0, 0, 1}; }
+    priv double[] turnedby(double a, double b, double c) {                                 // about x, then y, then z of itself
+        double ca = cos(a); double sa = sin(a); double cb = cos(b); double sb = sin(b); double cc = cos(c); double sc = sin(c);
+        return {cb * cc, ca * sc + sa * sb * cc, sa * sc - ca * sb * cc, 0, -cb * sc, ca * cc - sa * sb * sc, sa * cc + ca * sb * sc, 0, sb, -sa * cb, ca * cb, 0, 0, 0, 0, 1};
+    }
+    // The aircraft in the world and back.
+    priv double[] place(bool back) {
+        double[] m = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        double[] v = {0, 0, 0};
+        double[] q = {p.f.q[0], p.f.q[1], p.f.q[2], back ? -p.f.q[3] : p.f.q[3]};
+        for (i : 0..2) {
+            mx.turn(q, i == 0 ? 1 : 0, i == 1 ? 1 : 0, i == 2 ? 1 : 0, v);
+            for (k : 0..2) m[i * 4 + k] = v[k];
+        }
+        var o = p.f.pos;
+        return back ? times(m, moved(-o[0], -o[1], -o[2])) : times(moved(o[0], o[1], o[2]), m);
+    }
+    priv fun chute(double dt) {
+        var s = p.sail;
+        if (s == null) return;
+        set("fdm/jsbsim/fcs/parachute_reef_pos_norm", s.cover);
+        if (cloth.length == 0) {
+            for (o : rig.things) if (o.key.startswith("Drag_Parachute|") && cloth.indexof(o.part) < 0) cloth.add(o.part);
+            for (i : 0..2) cg[i] = rig.about.get("cg").get(i).number();
+            left = s.dropped;
+        }
+        double[] at = {0, -0.2, 6.4};
+        double[] mid = moved(-at[0], -at[1], -at[2]);
+        if (s.dropped != left) {                                    // it stays behind on the runway
+            left = s.dropped;
+            if (hung) {
+                laid = 0;
+                double sway = 0.05 * sin(p.time * 2.1);
+                ground = times(place(false), times(moved(at[0] - cg[0], at[1] - cg[1], at[2] - cg[2]), turnedby(-0.03, 0, sway)));
+            }
+        }
+        if (s.out) {
+            double full = 0.18 + 0.82 * pow(s.open, 0.7);
+            double t = p.time;
+            var r = turnedby(-0.03 + 0.025 * sin(t * 5.1), 0.035 * sin(t * 3.3) - mx.clamp(p.c.beta * mx.DEG, -0.2, 0.2), 0.05 * sin(t * 2.1));
+            hang(times(moved(at[0], at[1], at[2]), times(r, times(sized(full, full, 0.25 + 0.75 * mx.clamp(s.since * 1.6, 0, 1)), mid))));
+            laid = 1e9;
+        } else if (laid < 40) {
+            laid += dt;
+            double k = mx.clamp(laid / 1.6, 0, 1);
+            var g = times(moved(0, -1.55 * k, 0), times(ground, times(sized(1, 1 - 0.86 * k, 1 - 0.3 * k), mid)));
+            hang(times(moved(cg[0], cg[1], cg[2]), times(place(true), g)));
+        } else if (hung) {
+            hung = false;
+            for (i : cloth) rig.hide(i, true);
+        }
+    }
+    priv fun hang(double[] m) {
+        hung = true;
+        for (i : cloth) {
+            rig.hide(i, false);
+            rig.parts[i].by = m;
+            rig.parts[i].dirty = true;
+        }
+    }
+}
+
+// Metres that the marker of the radio altimeter stands for.
+priv double height(double n) { return n <= 150 ? n : 150 + (n - 150) * 1350 / 141; }
+
+// "Ekran": four rows of eight letters.
+priv class Message { fun(state.State) -> bool when; String text; }
+
+class Pit extends office.Office {
+    priv su27.Panel ru; priv Map<String, fun(state.State) -> bool> tablo = new Map(); priv Message[] messages = {}; priv Map<String, int> letters = new Map();
+    priv String shown = ""; priv double shownat = -1; priv double flown; priv double watch; priv double fired = -9; priv int cm; priv int[] starting = {}; priv double startat;
+    priv String[] lit = {}; priv bool seen = true;
+    priv String[] red = {"FireLeft", "FireRight", "ReduceLeft", "ReduceRight", "BothHydroFault", "R550", "LockCanopy", "OilLeft", "OilRight"};
+    priv u32 green = canvas.rgb(0x86ffb0); priv u32 dim = canvas.rgb(0x2f9a58); priv u32 back = canvas.rgb(0x03100a); priv final String NARROW = "Arial Narrow";
+
+    priv double st(String name, double other = 0) { return c.store.getor(name, other); }
+    priv double kg() { return c.fuel / 2.20462; }
+    priv double course() { return su27.circle(numbers.round(st(K + "PNP-72-12/ZPU"))); }
+    priv double hydraulic(int i) { return 207 * mx.clamp((c.n2[i] - 14) / 36, 0, 1); }
+    priv double mercury() { return floor((29.92 + c.qnh) * 254 + 0.5) / 10; }
+    priv double ramp() { return c.wow ? (c.n2[0] > 55 && c.ias < 108 ? 0.97 : 0.04) : 0.04 + 0.82 * mx.clamp(c.mach - 1.3, 0, 1); }
+    priv bool warned(String w) { return c.warn.indexof(w) >= 0; }
+    priv fun says(String a, String b, String e, String d, fun(state.State) -> bool when) {
+        var m = new Message();
+        for (r : {a, b, e, d}) {
+            String s = r;
+            while (s.length < 8) s = s + " ";
+            m.text = m.text + s.substring(0, 8);
+        }
+        m.when = when;
+        messages.add(m);
+    }
+    priv String screen() {
+        if (shownat == c.t) return shown;
+        shownat = c.t;
+        shown = "                                ";
+        if (c.power) for (m : messages) if (m.when(c)) {
+            shown = m.text;
+            break;
+        }
+        return shown;
+    }
+
+    fun values() {
+        ru = new su27.Panel(this);
+        ru.values(props);
+        var a = props;
+        tablo["FireLeft"] = c -> warned("FIRE");
+        tablo["FireRight"] = c -> warned("FIRE");
+        tablo["ReduceLeft"] = c -> warned("ENGINE");
+        tablo["ReduceRight"] = c -> warned("ENGINE");
+        tablo["OilLeft"] = c -> c.oil[0] < 14;
+        tablo["OilRight"] = c -> c.oil[1] < 14;
+        tablo["OilKSA"] = c -> c.hot() < 40;
+        tablo["R550"] = c -> kg() < 550;
+        tablo["BothHydroFault"] = c -> max(hydraulic(0), hydraulic(1)) < 100;
+        tablo["DamperOff"] = c -> !c.sw(K + "PU-189/damp");
+        tablo["StartLeft"] = c -> c.engstates[0] != engine.OFF && c.n2[0] > 3 && c.n2[0] < 56;
+        tablo["StartRight"] = c -> c.engstates[1] != engine.OFF && c.n2[1] > 3 && c.n2[1] < 56;
+        tablo["AugLeft"] = c -> c.ab > 0.02;
+        tablo["AugRight"] = c -> c.ab > 0.02;
+        tablo["TrimStabil"] = c -> abs(p.trim) < 0.02;
+        tablo["TrimAileron"] = c -> true;
+        tablo["TrimRP"] = c -> true;
+        tablo["ARU"] = c -> c.gear > 0.5;
+        tablo["EmergPumpStation"] = c -> c.sw(K + "HS/ANS");
+        tablo["LockCanopy"] = c -> c.canopy > 0.01;
+        tablo["DangerAltitude"] = c -> low();
+        tablo["NavigReady"] = c -> ru.up > 20 && c.sw(W + "navigation");
+        tablo["TransformerFailure"] = c -> !c.gen;
+        tablo["SROReserve"] = c -> st(I + "SRO/rabochiy-zapas") == 0;
+        a.all(I + "Tablo/", (c, n) -> one(c.power && tablo.has(n) && tablo[n](c)));
+
+        says("", "ЗАПРИ", "", "ФОНАРЬ", c -> c.canopy > 0.01);
+        says("", "ВЫПУСТИ", "", "ШАССИ", c -> c.gear < 0.02 && !c.wow && c.agl < 1000 && c.ias < 170 && c.throttle < 0.45);
+        says("", "ПЕРЕГРЕВ", "", "ЛЕВ ПРАВ", c -> warned("ENGINE"));
+        says("", "ОБЩАЯ", "", "ГИДРО", c -> hydraulic(0) < 100 && !c.wow);
+        says("ВОЗВРАТ", "  ПО", "ТОПЛИВУ", "", c -> kg() < 550);
+        says("  ДВА", "  ГЕНЕР", " СЛЕДИ", " ВРЕМЯ", c -> !c.gen && !c.wow);
+        says("", "ВЫСОТА", "", "ОПАСНА", c -> !c.wow && c.gear < 0.02 && low());
+        says("", "САМОКОНТ", "РОЛЬ", "", c -> ru.up < 14);
+        says("", " ЭКРАН", "", " ГОДЕН", c -> ru.up < 24);
+        says("", " ПОЛЕТ", "", "", c -> !c.wow);
+        String abc = " АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЫЬЭЮЯ";
+        for (i : 0..abc.length - 1) letters[abc.charat(i)] = i;
+        a.all(I + "Ekran/ZM", (c, n) -> letters.getor(screen().charat(n.toint() - 1), 0) * 1.0);
+
+        a.on("mig29/lamp/bright", c -> one(c.power) * (0.2 + 0.4 * st(K + "lighting/tablo-norm", 1)));
+        a.on("instrumentation/turn-indicator/indicated-turn-rate", c -> -c.turn / 3);                      // (the needle of the original leans the wrong way)
+        a.on(SY + "cockpitlighting/instruments-norm", c -> one(c.power) * st(K + "lighting/instruments-norm"));
+        a.on(SY + "cockpitlighting/panel-norm", c -> one(c.power) * st(K + "lighting/panel-norm"));
+        a.on(SY + "IG2Hz5", c -> one(ru.blink(5)));
+        a.on(SY + "cockpitlighting/texturep", c -> 0);
+        a.on("instrumentation/clock/inf_sec", c -> flown);
+        a.on("instrumentation/clock/sec_show", c -> watch);
+        // flight instruments
+        a.on(I + "US-1600/airspeed-kmh", c -> c.ias * 1.852);
+        a.on(I + "UV-30-3/indicated-altitude-m", c -> c.alt / FT + c.qnh * 270);
+        a.on(I + "UV-30-3/setting-mmhg-1", c -> floor(mercury() / 100));
+        a.on(I + "UV-30-3/setting-mmhg-2", c -> floor(mercury() / 10) % 10);
+        a.on(I + "UV-30-3/setting-mmhg-3a", c -> mercury() % 10);
+        a.on("fdm/jsbsim/systems/instrumentation/UMS/Mach", c -> c.mach);
+        a.on("fdm/jsbsim/systems/instrumentation/UMS/TAS-kmh", c -> c.tas * 1.852);
+        a.on("fdm/jsbsim/systems/SVS/vertical-speed-mps", c -> c.vs * 0.00508);
+        a.on(I + "UAP/pilot-g-max", c -> c.gmax);
+        double yes = a.word("true");
+        double no = a.word("false");
+        a.on(I + "RV-21/indicated-altitude-m", c -> mx.clamp(c.agl / FT, 0, 1500) * one(c.power));
+        a.on(I + "RV-21/altitude", c -> c.agl / FT);
+        a.on(I + "RV-21/serviceable", c -> c.power ? yes : no);
+        a.on(I + "RV-21/danger_altitude", c -> one(c.power && low()));
+        a.on(I + "RV-21/DAMarker", c -> height(st(K + "RV-21/DAMarker", 50)));
+        a.on(SY + "RV-21/on", c -> one(c.power));
+        a.on(I + "KPP/pitch-indicated-deg", c -> c.pitch);
+        a.on(I + "KPP/roll-indicated-deg", c -> c.roll);
+        a.on(I + "PNP-72-12/heading-indicated-deg", c -> c.hdg);
+        a.on(I + "PNP-72-12/bearing-indicated-deg", c -> c.on ? c.brg - c.hdg : 0);
+        a.on(I + "PNP-72-12/course", c -> c.hdg - course());
+        a.on(I + "PNP-72-12/ZPU_100", c -> floor(course() / 100));
+        a.on(I + "PNP-72-12/ZPU_10", c -> floor(course() / 10) % 10);
+        a.on(I + "PNP-72-12/ZPU_1", c -> course() % 10);
+        a.on(I + "PNP-72-12/oKRM", c -> c.on ? mx.clamp(state.rel(c.brg - course()) / 10, -1, 1) : 0);
+        a.on(I + "PNP-72-12/oGRM", c -> c.on && c.dist < 25 ? mx.clamp((max(0.0, c.dist) * 318 - c.agl) / 700, -1, 1) : 0);
+        // engines, fuel, hydraulics, air
+        a.on("fdm/jsbsim/hs/hs1-pressure", c -> hydraulic(0));
+        a.on("fdm/jsbsim/hs/hs2-pressure", c -> hydraulic(1));
+        a.on(I + "IKG/main", c -> 148);
+        a.on(I + "IKG/emergency", c -> 152);
+        a.on("controls/gear/brake-left", c -> 0.72 * c.brake);
+        a.on("controls/gear/brake-right", c -> 0.72 * c.brake);
+        a.on("fdm/jsbsim/fcs/brake-cmd-norm", c -> c.brake);
+        a.on("controls/gear/brake-parking", c -> one(c.parking));
+        a.on("fdm/jsbsim/systems/fuel/tek", c -> min(9990.0, kg()));
+        a.on(I + "ISTR4-2/total-fuel-kg-t", c -> mx.clamp(kg(), 0, 4000));
+        a.on(I + "ISTR4-2/tank-2-kg", c -> min(870.0, kg()));
+        a.on("fdm/jsbsim/systems/fuel/csN1", c -> one(kg() > 2280) * 9);
+        a.on("fdm/jsbsim/systems/fuel/csN3", c -> one(kg() > 870) * 9);
+        a.on("fdm/jsbsim/systems/fuel/csKrL", c -> one(kg() > 2870) * 9);
+        a.on("fdm/jsbsim/systems/fuel/csKrP", c -> one(kg() > 2870) * 9);
+        a.on("fdm/jsbsim/systems/fuel/csPTB", c -> 0);
+        a.on(I + "IPK/pos-left", c -> ramp());
+        a.on(I + "IPK/pos-right", c -> ramp());
+        a.on(I + "IKZh/altitude", c -> c.alt / FT < 2000 ? max(0.0, c.alt / FT) : max(2000.0, c.alt / FT / 2));
+        a.on(I + "IKZh/P", c -> mx.clamp((c.alt / FT - 2000) / 140, 0, 100) * 0.42);
+        a.on(I + "IKZh/o2_feed", c -> c.sw(K + "oxygensystem/on") ? 0.5 + 0.5 * sin(c.t * 1.6) : 0);
+        a.on(I + "IKZh/o2_reserve", c -> 96);
+        // lamps
+        a.on("fdm/jsbsim/fcs/LERX-pos-norm", c -> one(c.gear > 0.5 || c.alpha > 8.7));
+        a.on(I + "IP-52/rl", c -> one(c.wow && c.landlight));
+        a.on(SY + "flaps/LEF", c -> 0);
+        a.on(I + "KSTs/signal", c -> one(c.master));
+        a.on("fdm/jsbsim/ap/control/PrivGor", c -> one(c.ap));
+        a.on("mig29/lamps/IzlRLS", c -> one(radiates()));
+        a.on(K + "lamp-ready", c -> one(c.cm > 0));
+        a.on(K + "lamp-dispen", c -> one(c.cm > 0 && c.t - fired < 1.2));
+        a.on(I + "LTTs/count1", c -> min(99, c.cm) / 10);
+        a.on(I + "LTTs/count2", c -> min(99, c.cm) % 10);
+        a.on(I + "PU-189/ap", c -> one(c.ap));
+        a.on(I + "PU-189/stabvys", c -> one(c.ap));
+        for (n : {"damp", "uvod", "traek_upr", "povt_zahod"}) a.on(I + "PU-189/" + n, c -> st(K + "PU-189/" + n));
+        a.on(I + "R-862/APsignal", c -> 0);
+        a.on(I + "SPO-15LM/Lockon", c -> one(ru.lock && ru.blink(5)));
+        a.on(I + "SN/d40", c -> one(c.on && c.dist * 1.852 < 40));
+        a.on(I + "SN/korr", c -> one(c.on));
+        a.on(I + "Ekran/otkaz", c -> {
+            if (c.power) for (i : 0..5) if (messages[i].when(c)) return 1;
+            return 0;
+        });
+        a.on(I + "Ekran/order", c -> 0);
+        a.on(I + "Ekran/memory", c -> 0);
+        a.on("fdm/jsbsim/fcs/canopy-pos-norm", c -> c.canopy);
+        a.on("fdm/jsbsim/fcs/canopy-cmd-norm", c -> p.canopygoal);
+        a.on("controls/flight/speedbrake", c -> one(c.sb > 0.02));
+        a.on(K + "lighting/ano", c -> one(c.lights));
+        a.on(K + "lighting/fary", c -> c.landlight ? (c.wow ? 1 : 2) : 0);
+        a.on(W + "Akkum-Bort-Aerodrom", c -> one(c.battery));
+        a.on(K + "UNN/b", c -> 5);
+        a.on("mig29/o/snv1", c -> 0);
+        for (n : {"ARU/", "HS/", "MRK/", "engines/"}) {
+            String part = n;
+            a.all(SY + part, (c, m) -> st(K + part + m));
+        }
+    }
+    priv bool low() { return !c.wow && c.agl / FT < height(st(K + "RV-21/DAMarker", 50)); }
+    priv bool radiates() { return c.active && c.power && st(K + "RLPK/Izl") == 2; }
+
+    // ---- IPV-1: the picture of the radar or a copy of the head-up display ----
+    bool on(String name) { return st(K + "IPV/bright-norm") > 0.02; }
+    priv String thousands(double feet) { return su27.comma(feet / FT / 1000, 1); }
+    priv fun own(canvas.Canvas x, double cx, double cy, double k) {
+        jetpages.shine(x, green, 2.6, () -> {
+            x.save();
+            x.shift(cx, cy);
+            x.turn(c.roll * mx.DEG);
+            x.line({-84 * k, 0, -26 * k, 0, 26 * k, 0, 84 * k, 0, 0, -10 * k, 0, -34 * k});
+            x.ring(0, 0, 10 * k);
+            x.restore();
+        });
+    }
+    fun draw(String name, canvas.Canvas x, double w, double h) {
+        x.clear(back);
+        double L = 66;
+        double R = w - 66;
+        double T = 52;
+        double B = h - 62;
+        double cx = (L + R) / 2;
+        double cy = (T + B) / 2;
+        double wide = R - L;
+        double high = B - T;
+        // heading above
+        double kh = wide / 60;
+        x.save();
+        x.clipbox(L, 0, wide, T);
+        x.ink(green);
+        x.font(22, 600, NARROW);
+        x.width(2);
+        int d = numbers.round(ceil((c.hdg - 32) / 10)) * 10;
+        while (d <= c.hdg + 32) {
+            double X = cx + (d - c.hdg) * kh;
+            x.line({X, 38, X, d % 10 != 0 ? 32 : 26});
+            if (d % 10 == 0) x.text(jetpages.pad((d / 10 % 36 + 36) % 36, 2), X, 14, canvas.CENTER);
+            d += 5;
+        }
+        x.restore();
+        x.width(2);
+        x.ink(green);
+        x.line({cx, 42, cx - 7, 51, cx, 42, cx + 7, 51});
+        x.font(27, 700, NARROW);
+        x.text("{numbers.round(c.ias * 1.852 / 10) * 10}", 6, 20);
+        double m = c.alt / FT;
+        x.text(m < 1000 ? "{numbers.round(m / 10) * 10}" : su27.comma(m / 1000, 1), w - 6, 20, canvas.RIGHT);
+        if (!c.sw(K + "IPV/takt-dubl")) {
+            own(x, cx, cy, 1.35);
+            x.pen(dim);
+            for (q : {-1, 1}) for (a : {0, 15, 30, 45, 60}) {
+                double r = a % 30 != 0 ? 144 : 154;
+                double u = cos(a * mx.DEG);
+                double v = sin(a * mx.DEG);
+                x.line({cx + q * 132 * u, cy + 132 * v, cx + q * r * u, cy + r * v});
+            }
+            x.font(30, 700, NARROW);
+            x.paint(green);
+            x.text("{numbers.round(c.pitch)}°", R - 6, cy, canvas.RIGHT);
+            x.font(24, 600, NARROW);
+            x.text("ДУБЛЬ", L, h - 26);
+            return;
+        }
+        // search: distance upwards, direction across
+        var lock = c.lock;
+        double far = 24000;
+        for (b : c.bandits) if (abs(b.off) < 60) far = max(far, b.dist);
+        double S = 150;
+        for (s : {25, 50, 100, 150}) if (s * 1000 >= (lock != null ? lock.dist : far) * 1.08) {
+            S = s;
+            break;
+        }
+        fun(double) -> double px = o -> cx + mx.clamp(o, -60, 60) / 60 * (wide / 2);
+        fun(double) -> double py = o -> B - mx.clamp(o / (S * 1000), 0, 1) * high;
+        x.pen(dim);
+        x.width(2);
+        x.line({L, T, L, B, L, B, R, B});
+        for (i : 1..5) x.line({L, B - high * i / 5, L + (i == 5 ? 20 : 12), B - high * i / 5});
+        for (a : {-60, -30, 0, 30, 60}) x.line({px(a), B, px(a), B - (a % 60 != 0 ? 10 : 14)});
+        x.font(21, 600, NARROW);
+        x.paint(green);
+        x.text("{S:0}", L - 8, T + 8, canvas.RIGHT);
+        x.text("{S / 2:0}" + (S % 2 != 0 ? ",5" : ""), L - 8, cy, canvas.RIGHT);
+        for (a : {-60, -30, 30, 60}) x.text("{abs(a)}", px(a), B + 15, canvas.CENTER);
+        // height of the antenna, sweep
+        double az = lock != null ? lock.off : 60 * sin(c.t * 1.05);
+        double el = lock != null ? lock.el : 0.0;
+        x.line({R + 14, T + 20, R + 14, B - 20});
+        for (k : -2..2) x.line({R + 14, cy - k * (high - 40) / 4, R + (k != 0 ? 22 : 28), cy - k * (high - 40) / 4});
+        double ey = cy - mx.clamp(el, -30, 30) / 60 * (high - 40);
+        x.poly({R + 16, ey, R + 30, ey - 7, R + 30, ey + 7}, true);
+        bool live = radiates();
+        if (live) {
+            x.fade(0.5);
+            x.area(px(az) - 8, B + 2, 16, 4);
+            x.fade(1);
+            for (b : c.bandits) if (!b.lock && abs(b.off) < 60 && b.dist < S * 1000 && abs(b.el) < 32) x.area(px(b.off) - 11, py(b.dist) - 2.5, 22, 5);
+        }
+        own(x, cx, cy, 0.62);
+        if (lock != null && live) {
+            double X = px(lock.off);
+            double Y = py(lock.dist);
+            double a = state.rel(lock.hdg - c.hdg) * mx.DEG;
+            jetpages.shine(x, green, 2.4, () -> {
+                x.box(X - 13, Y - 9, 26, 18);
+                x.line({X, Y, X + sin(a) * 34, Y - cos(a) * 34});
+            });
+            x.paint(green);
+            x.font(28, 700, NARROW);
+            x.text("А", cx - 92, h - 24, canvas.CENTER);
+            x.font(25, 600, NARROW);
+            x.text(su27.comma(lock.dist / 1000, 1), R, h - 24, canvas.RIGHT);
+            x.text("H " + thousands(lock.alt), cx + 34, h - 24, canvas.CENTER);
+            if (c.sel != "") {
+                double near = c.sel == "ir" ? 700.0 : c.sel == "rdr" ? 2500.0 : 200.0;
+                double most = c.sel == "ir" ? 11000.0 : c.sel == "rdr" ? 38000.0 : 1200.0;
+                double a1 = py(near);
+                double b1 = py(most);
+                x.pen(green);
+                x.width(3);
+                x.line({L - 2, a1, L + 22, a1, L - 2, b1, L + 22, b1});
+                x.poly({L + 4, Y, L + 20, Y - 7, L + 20, Y + 7}, true);
+                if (lock.dist > near && lock.dist < most && ru.blink(4)) {
+                    x.font(34, 700, NARROW);
+                    x.text("ПР", cx, T + 26, canvas.CENTER);
+                }
+            }
+        }
+        x.font(25, 600, NARROW);
+        x.paint(green);
+        x.text(!c.active ? "РЛ ОТКЛ" : live ? (lock != null ? "РЛ АТК" : "РЛ ОБЗ") : "РЛ ЭКВ", L - 58, h - 24);
+        if (lock == null && c.sel != "") x.text(c.sel == "ir" ? "ТП {c.ir}" : c.sel == "rdr" ? "РЛ {c.rdr}" : "ВПУ {c.gun}", w - 6, h - 24, canvas.RIGHT);
+    }
+
+    // ---- switches ----
+    double dimmer() { return 0.05 + 0.95 * st(K + "lighting/panel-norm", 0.7); }
+    double level(int i) { return st(K + "lighting/floodlight-norm"); }
+    priv String[] springs = {"engines/start", "SUO/f", "BVP/emerg_release", "SAU/vrSAU", "SAU/PrivGor", "ARU/control", "COC/control", "RPM/control", "SVS/control", "SO-69/control", "Ekran/control", "Ekran/call", "pgsp/fpb", "pgsp/svs2", "pgsp/imit1", "pgsp/imit2",
+        "ILS-31/test", "SUO/a", "SRZ/zapros", "SAU/KVRUS", "SRO/stiranie", "SN/opozn", "SN/smc", "SN/sbros", "SN/VK_obnul", "SO-69/znak", "RI/check", "RI/repeat", "RV-21/test", "PNP-72-12/test", "Biryuza/avt", "Biryuza/ruch", "Biryuza/vk", "weapons/rp", "Canopy/ASF"};
+    bool hook(String n, double v, int dir) {
+        String k = n.startswith(K) ? n.substring(K.length, n.length) : "";
+        if (k != "" && springs.indexof(k) >= 0 || n == "instrumentation/comm/ptt") {
+            store(n, v);
+            if (v == 0) return true;
+            after(0.24, n, 0);
+            if (k == "engines/start") start();
+            else if (k == "SUO/f") order.add("fire");
+            else if (k == "BVP/emerg_release") order.add("cm");
+            else if (k == "SAU/PrivGor") ru.autopilot();
+            return true;
+        }
+        switch (k) {
+            case "flight/elevator-trim":
+                if (abs(v) < 0.5) return true;
+                store(n, v);
+                after(0.22, n, 0);
+                p.trim = mx.clamp(p.trim - v * 0.02, -1, 1);
+                return true;
+            case "flight/aileron-trim":
+                if (abs(v) < 0.5) return true;
+                store(n, v);
+                after(0.22, n, 0);
+                return true;
+            case "lighting/ano":
+                p.act("lights");
+                return true;
+            case "lighting/fary":
+                p.act("landing");
+                return true;
+            case "gear/emer_raise":
+                if (v != 0 && c.gear < 0.5) p.act("gear");
+                return false;
+            case "OEPrNK/main":
+                c.arm = v != 0;
+                return false;
+            case "OEPrNK/modes":
+                order.add("cycle");
+                return false;
+            case "PU-189/ap":
+                ru.autopilot();
+                return true;
+            case "PU-189/stabvys":
+                ru.autopilot();
+                return true;
+            case "KSTs":
+                seen = true;
+                return true;
+            case "lighting/kontr_lamp":
+                store(n, v);
+                if (v != 0) {
+                    ru.tested = c.t;
+                    after(2.2, n, 0);
+                }
+                return true;
+        }
+        if (n == "fdm/jsbsim/fcs/canopy-cmd-norm") p.act("canopy");
+        else if (n == "fdm/jsbsim/fcs/parachute_reef-cmd-norm") {
+            bool out = p.sail != null && p.sail.out;
+            if (v != 0 && !c.wow) p.say("Fren paraşütü yalnızca yerde açılır", 1.5);
+            else if (v != 0 != out) p.act("slow");
+        } else if (n == "controls/flight/flaps") p.say("Flaplar iniş takımıyla kendiliğinden açılır", 1.5);
+        else if (n == W + "Akkum-Bort-Aerodrom") p.act("battery");
+        else if (n == I + "UAP/pilot-g-max") c.gmax = 1;
+        else return ru.hook(n, v, dir);
+        return true;
+    }
+    fun nasal(String s, int dir) {
+        if (s.contains("EGEfunc")) set(K + "gear/emer_raise", c.sw(K + "gear/emer_raise") ? 0 : 1);
+        else if (s.contains("PTB_jettison")) p.say("Dış yakıt tankı takılı değil", 1.5);
+        else for (w : {"Aer_PPM", "Mayak"}) {
+            int at = s.indexof(w + "_");
+            if (at < 0) cont;
+            String n = I + "SN/" + (w == "Mayak" ? "Mayak" : "PPM_Aer");
+            for (i : 1..3) store("{n}{i}", 0);
+            store(n + s.charat(at + w.length + 1), 1);
+        }
+        if (s.contains("Return")) flip(I + "SN/return");
+    }
+    fun act(office.Zone z, int dir) { if (z.key == "RST") p.act("park"); }
+    // The button for starting works like the real one: the small turbine first, then the engines of the selector one after the other, at the
+    // end the turbine stops by itself.
+    priv fun start() {
+        if (starting.length > 0) return;
+        int q = numbers.round(st(K + "engines/engine_start_select", 1));
+        int[] which = {1, 0};
+        if (q == 0) which = {0};
+        else if (q == 2) which = {1};
+        for (i : which) if (c.engstates[i] == engine.OFF) starting.add(i);
+        if (c.apu == engine.OFF == (starting.length > 0)) p.act("apu");
+        startat = c.t + 0.7;
+    }
+    priv fun starts() {
+        if (starting.length == 0 || c.t < startat) return;
+        startat = c.t + 0.7;
+        if (c.apu == engine.OFF) {
+            starting = {};
+            return;
+        }
+        if (c.apu != engine.READY) return;
+        while (starting.length > 0 && c.engstates[starting[0]] == engine.RUN) starting.remove(0);
+        if (starting.length == 0) p.act("apu");
+        else if (c.engstates[starting[0]] == engine.OFF) p.act("engine{starting[0]}");
+    }
+    String state(office.Zone z) {
+        if (z.drag) return ru.levers("art yakıcı (FORSAJ)");
+        if (z.key == "RST") return c.parking ? "KİLİTLİ" : "SERBEST";
+        double v = z.name == "" ? 0.0 : value(z.name);
+        switch (z.name) {
+            case "instrumentation/altimeter/setting-inhg": return "{numbers.round(v * 25.4)} mmHg";
+            case "instrumentation/attitude-indicator/horizon-offset-deg": return numbers.fixed(v, 1) + "°";
+            case "mig29/controls/RLPK/dH": return "{numbers.round(v)} km";
+            case "mig29/controls/RLPK/mode_I":
+                String[] w = {"ELLE", "OTOMATİK", "ÖNDEN", "ARKADAN"};
+                return w[(int) mx.clamp(numbers.round(v), 0, 3)];
+            case "mig29/instrumentation/R-862/channel": return "{numbers.round(v) + 1}";
+            case "mig29/controls/SRO/c": return "{numbers.round(v) + 1}";
+            case "mig29/controls/engines/start": return starting.length > 0 ? "marş sürüyor" : c.engstates[0] == engine.OFF || c.engstates[1] == engine.OFF ? "türbin, sonra motorlar" : "motorlar çalışıyor";
+        }
+        return "";
+    }
+    fun tick(double dt) {
+        ru.tick(dt);
+        starts();
+        double k = st("instrumentation/clock/sec_set");
+        if (!c.wow || c.sw("instrumentation/clock/inf_set")) flown += dt;
+        watch = k == 1 ? watch + dt : k == 0 ? 0 : watch;
+        if (c.cm < cm) fired = c.t;
+        cm = c.cm;
+        String[] now = {};
+        if (c.power) for (n : red) if (tablo[n](c)) now.add(n);
+        for (n : now) if (lit.indexof(n) < 0) seen = false;
+        lit = now;
+        c.master = now.length > 0 && !seen;
+    }
+}

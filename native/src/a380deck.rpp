@@ -1,0 +1,1322 @@
+// Airbus A380-800 flight deck systems + FlightGear A380-omega pick bindings (a380Cockpit.js).
+// feed(): the FG A380-omega properties the deck's animations / pushbutton legends / FCU lamps read, fed from our sim
+//   (JetSystems state + the A380 systems kept here). Writable entries let the FG <pick> bindings (property-toggle /
+//   adjust / cycle) drive our systems directly; the A380 Nasal (ecam.sd.load, ecam.clear / recall, the guarded hyd
+//   pump-disconnect and fuel-jettison pushbuttons, the FCU knob scripts) is interpreted by nasal() or replaced by own
+//   behaviour per FCU object in _ctl().
+// Four Trent 970s on JetSystems' two simulated sides (engines 1+2 / 3+4), as the 747 deck: each engine has its own
+//   ENG MASTER (fuel + ignition) and spool fraction; the side's spool drives every running engine of that side, the
+//   outputs hook rewrites fm.jetThrust / fm.n1 per engine after every systems step (an engine with its master OFF gives
+//   no thrust). Airbus start: ENG START selector IGN / START, then ENG MASTER ON -> the FADEC opens the start valve
+//   (needs bleed air: APU bleed, ground air or a running engine), fuel + ignition at ~22 % N2, starter cut-out ~50 %.
+// Thrust levers (ganged): Airbus detents IDLE / CL / FLX-MCT / TOGA (+ reverse idle / max on the inboard engines).
+//   A/THR (FCU pb) arms; it is ACTIVE with the levers in the CL detent or below (thrust up to the lever limit), the
+//   levers in FLX-MCT / TOGA give manual thrust with A/THR armed (blue on the FMA), idle disconnects it in flight.
+// Electrical: BAT 1 / 2 / ESS / APU, 4 EXT PWR (parked), 4 GEN (IDG), APU GEN A / B, bus tie, AC ESS FEED, galley /
+//   commercial -> JetSystems battery, gen1 / gen2 (sides), extPower. Displays: on batteries alone only the
+//   captain's PFD, the EWD and the ISIS stay lit (AC ESS); everything else needs AC.
+// Hydraulics: green (engines 1 + 2, 2 EDPs each) and yellow (engines 3 + 4), 5000 psi; electric pumps keep the
+//   ground functions (brakes, steering) with AC power.
+// bind(): one hit zone per FG pick group + own zones for what FG left without picks (thrust levers, flap / speedbrake
+//   / parking brake levers, ECAM SD screen, ISIS).
+pack a380cockpit;
+pack a380displays;
+pack cockpit;
+pack flight;
+pack kap;
+pack lists;
+pack match;
+pack mx;
+pack navaid;
+pack numbers;
+pack props;
+pack say;
+pack systems;
+
+class Eng {
+    double f; bool run; bool starting; bool lead; double g;
+    Eng(double f = 0, bool run = false, bool starting = false, bool lead = false, double g = 0) {
+        this.f = f;
+        this.run = run;
+        this.starting = starting;
+        this.lead = lead;
+        this.g = g;
+    }
+}
+class Row {
+    bool ls; bool vv; bool cstr; bool wpt; bool vord; bool ndb; bool arpt; bool taxi; bool wx; bool terr; bool traf; bool baroStd; bool hpa; double lh; double rh;
+    Map<String, double> more = new Map();
+    double get(String name) {
+        switch (name) {
+            case "ls": return ls ? 1.0 : 0.0;
+            case "vv": return vv ? 1.0 : 0.0;
+            case "cstr": return cstr ? 1.0 : 0.0;
+            case "wpt": return wpt ? 1.0 : 0.0;
+            case "vord": return vord ? 1.0 : 0.0;
+            case "ndb": return ndb ? 1.0 : 0.0;
+            case "arpt": return arpt ? 1.0 : 0.0;
+            case "taxi": return taxi ? 1.0 : 0.0;
+            case "wx": return wx ? 1.0 : 0.0;
+            case "terr": return terr ? 1.0 : 0.0;
+            case "traf": return traf ? 1.0 : 0.0;
+            case "baroStd": return baroStd ? 1.0 : 0.0;
+            case "hpa": return hpa ? 1.0 : 0.0;
+            case "lh": return lh;
+            case "rh": return rh;
+        }
+        return more.getor(name, 0);
+    }
+    fun put(String name, double v) {
+        switch (name) {
+            case "ls": ls = v != 0;
+            case "vv": vv = v != 0;
+            case "cstr": cstr = v != 0;
+            case "wpt": wpt = v != 0;
+            case "vord": vord = v != 0;
+            case "ndb": ndb = v != 0;
+            case "arpt": arpt = v != 0;
+            case "taxi": taxi = v != 0;
+            case "wx": wx = v != 0;
+            case "terr": terr = v != 0;
+            case "traf": traf = v != 0;
+            case "baroStd": baroStd = v != 0;
+            case "hpa": hpa = v != 0;
+            case "lh": lh = v;
+            case "rh": rh = v;
+            def: more[name] = v;
+        }
+    }
+}
+class Panel {
+    Map<String, bool> el = new Map(); bool apuMaster; bool apuStartPb; double apu; bool apuStart; bool[] master = {}; bool[] start = {}; double ign;
+    bool[] manStart = {}; Map<String, bool> fuelP = new Map(); bool[] feed = {}; bool[] xfeed = {}; Map<String, bool> xfr = new Map();
+    Map<String, bool> jett = new Map(); bool[][] hyd = {}; bool[] hydDisc = {}; bool[] hydProt = {}; bool[] bleed = {}; bool apuBleed; bool[] pack0 = {};
+    bool[] hotair = {}; bool[] engAI = {}; bool wingAI; Map<String, bool> lt = new Map(); bool seatbelt; bool nosmoking; bool hudStow; Row2 fcu; Row[] efis = {};
+    double abSet; bool rto; double tla; double[] irs = {}; double[] irsT = {};
+}
+class Row2 {
+    bool ap1; bool ap2; bool athr; bool fd; bool loc; bool appr; bool spdMach; bool trkFpa; double altStep; bool spdMan; bool latMan; bool verMan;
+    Row2(bool ap1 = false, bool ap2 = false, bool athr = false, bool fd = false, bool loc = false, bool appr = false, bool spdMach = false, bool trkFpa = false, double altStep = 0, bool spdMan = false, bool latMan = false, bool verMan = false) {
+        this.ap1 = ap1;
+        this.ap2 = ap2;
+        this.athr = athr;
+        this.fd = fd;
+        this.loc = loc;
+        this.appr = appr;
+        this.spdMach = spdMach;
+        this.trkFpa = trkFpa;
+        this.altStep = altStep;
+        this.spdMan = spdMan;
+        this.latMan = latMan;
+        this.verMan = verMan;
+    }
+    Map<String, double> more = new Map();
+    double get(String name) {
+        switch (name) {
+            case "ap1": return ap1 ? 1.0 : 0.0;
+            case "ap2": return ap2 ? 1.0 : 0.0;
+            case "athr": return athr ? 1.0 : 0.0;
+            case "fd": return fd ? 1.0 : 0.0;
+            case "loc": return loc ? 1.0 : 0.0;
+            case "appr": return appr ? 1.0 : 0.0;
+            case "spdMach": return spdMach ? 1.0 : 0.0;
+            case "trkFpa": return trkFpa ? 1.0 : 0.0;
+            case "altStep": return altStep;
+            case "spdMan": return spdMan ? 1.0 : 0.0;
+            case "latMan": return latMan ? 1.0 : 0.0;
+            case "verMan": return verMan ? 1.0 : 0.0;
+        }
+        return more.getor(name, 0);
+    }
+    fun put(String name, double v) {
+        switch (name) {
+            case "ap1": ap1 = v != 0;
+            case "ap2": ap2 = v != 0;
+            case "athr": athr = v != 0;
+            case "fd": fd = v != 0;
+            case "loc": loc = v != 0;
+            case "appr": appr = v != 0;
+            case "spdMach": spdMach = v != 0;
+            case "trkFpa": trkFpa = v != 0;
+            case "altStep": altStep = v;
+            case "spdMan": spdMan = v != 0;
+            case "latMan": latMan = v != 0;
+            case "verMan": verMan = v != 0;
+            def: more[name] = v;
+        }
+    }
+}
+class Row3 {
+    double j; Eng e;
+    Row3(double j = 0, Eng e = null) {
+        this.j = j;
+        this.e = e;
+    }
+}
+class Row4 {
+    String bustie = ""; String acessfeed = ""; String galley = ""; String paxsystem = ""; String elmu = "";
+    Row4(String bustie = "", String acessfeed = "", String galley = "", String paxsystem = "", String elmu = "") {
+        this.bustie = bustie;
+        this.acessfeed = acessfeed;
+        this.galley = galley;
+        this.paxsystem = paxsystem;
+        this.elmu = elmu;
+    }
+}
+
+bool T(double v) { return v == 1 || say.num(v) == "true" || say.num(v) == "eng" || v > 0; }
+String ON(double b) { return b != 0 ? "ON" : "OFF"; }
+double side(double i) { return i < 2 ? 0.0 : 1.0; }
+// thrust lever detents (lever fraction): reverse max -0.25 .. reverse idle -0.05, IDLE 0, CL, FLX/MCT, TOGA
+final double REV = -0.25; final double REVIDLE = -0.06; final double IDLE = 0; final double CL = 0.7; final double FLX = 0.86; final double TOGA = 1;
+double[] DETENTS = {REV, REVIDLE, IDLE, CL, FLX, TOGA};
+String[] AB = {"DISARM", "BTV", "LO", "L2", "L3", "HI"};   // autobrake setting 0..5 (+ RTO pushbutton)
+double[] RANGES = {10.0, 20, 40, 80, 160, 320, 640};
+String[] NDMODES = {"ILS", "VOR", "NAV", "ARC", "PLAN"};   // FG airbus-display-mode
+Map<String, String> SD = lists.mapped({"engine", "apu", "bleed", "cond", "cab_press", "elec_ac", "elec_dc", "fuel", "hyd", "fctl", "wheel", "door"},
+    {"eng", "apu", "bleed", "cond", "press", "elec", "elecdc", "fuel", "hyd", "fctl", "wheel", "door"});
+String[] SDCYCLE = {"eng", "apu", "bleed", "cond", "press", "elec", "elecdc", "fuel", "hyd", "fctl", "wheel", "door"};
+String[] FUELP = {"l-outer-tk/pump", "l-mid-tk/pump-fwd", "l-mid-tk/pump-aft", "l-inr-tk/pump-fwd", "l-inr-tk/pump-aft", "r-inr-tk/pump-fwd",
+    "r-inr-tk/pump-aft", "r-mid-tk/pump-fwd", "r-mid-tk/pump-aft", "r-outer-tk/pump", "trim-tk/pump-l", "trim-tk/pump-r"};
+String[] ELEC = {"batt_1", "batt_2", "ess_bat", "apu_bat", "external_1", "external_2", "external_3", "external_4", "engine_1",
+    "engine_2", "engine_3", "engine_4", "apu_gen-a", "apu_gen-b", "bus_tie", "ac_ess_feed", "galley", "commercial", "pax_sys",
+    "elmu"};
+
+class A380Deck extends cockpit.Deck {
+    a380cockpit.A380Cockpit cp; double[] each = {}; Panel s; Eng[] eng = {}; systems.Systems sys; flight.Flight fm;
+    double seen; double lastOut;
+    String msg = ""; String mode = ""; String lastLim = "";
+    bool atWas; bool atWrote;
+
+    fun act(cockpit.Act[] acts, double dir, bool wheel = false) { act(cp.tree, acts, dir, wheel); }
+
+    A380Deck(a380cockpit.A380Cockpit cp) {
+        this.cp = cp;
+        sys = cp.sys;
+        fm = cp.fm;
+        msg = "";
+        reset(systems.HOW[sys.mode]);
+    }
+
+    // cold & dark, or (ready / air) everything set up and the four engines running
+    fun reset(String mode = "cold") {
+        bool on = mode != "cold";
+        this.mode = mode;
+        eng = {0.0, 1, 2, 3}.map(v -> new Eng(on ? 1.0 : 0.0, on, false, false, 1));
+        var el = new Map<String, bool>();
+        for (k : ELEC) el[k] = !match.test("^external|^apu_gen", k) && (on || match.test("bus_tie|ac_ess_feed|galley|commercial|pax_sys|elmu", k));
+        fun() -> Row half = () -> {
+            var o = new Row();
+            o.ls = false;
+            o.vv = false;
+            o.cstr = true;
+            o.wpt = false;
+            o.vord = false;
+            o.ndb = false;
+            o.arpt = true;
+            o.taxi = false;
+            o.wx = false;
+            o.terr = false;
+            o.traf = false;
+            o.baroStd = false;
+            o.hpa = false;
+            o.lh = 0;
+            o.rh = 0;
+            return o;
+        };
+        var fuelP = new Map<String, bool>();
+        for (k : FUELP) fuelP[k] = on;
+        var fresh = new Panel();
+        fresh.el = el;
+        fresh.apuMaster = false;
+        fresh.apuStartPb = false;
+        fresh.apu = 0;
+        fresh.apuStart = false;
+        fresh.master = {on, on, on, on};
+        fresh.start = {false, false, false, false};
+        fresh.ign = 0;
+        fresh.manStart = {false, false, false, false};
+        fresh.fuelP = fuelP;
+        fresh.feed = {on, on, on, on};
+        fresh.xfeed = {false, false, false, false};
+        fresh.xfr = lists.mapped({"inr", "mid", "outer"}, {false, false, false});
+        fresh.jett = lists.mapped({"arm", "active", "armProt", "activeProt"}, {false, false, false, false});
+        fresh.hyd = {{on, on}, {on, on}, {on, on}, {on, on}};
+        fresh.hydDisc = {false, false, false, false};
+        fresh.hydProt = {false, false, false, false};
+        fresh.bleed = {true, true, true, true};
+        fresh.apuBleed = !on;
+        fresh.pack0 = {on, on};
+        fresh.hotair = {true, true};
+        fresh.engAI = {false, false, false, false};
+        fresh.wingAI = false;
+        fresh.lt = lists.mapped({"strobe", "beacon", "nav", "wing", "land", "logo", "storm", "rwy", "nose", "annlt", "stbycompass"}, {on, on, on, false, false, on, false, false, false, false, false});
+        fresh.seatbelt = on;
+        fresh.nosmoking = true;
+        fresh.hudStow = true;
+        var one = new Row2();
+        one.ap1 = false;
+        one.ap2 = false;
+        one.athr = false;
+        one.fd = true;
+        one.loc = false;
+        one.appr = false;
+        one.spdMach = false;
+        one.trkFpa = false;
+        one.altStep = 1000;
+        one.spdMan = true;
+        one.latMan = true;
+        one.verMan = true;
+        fresh.fcu = one;
+        fresh.efis = {half(), half()};
+        fresh.abSet = 0;
+        fresh.rto = false;
+        fresh.tla = 0;
+        fresh.irs = on ? {2.0, 2, 2} : {0.0, 0, 0};
+        fresh.irsT = {0.0, 0, 0};
+        s = fresh;
+    }
+
+    // ------------------------------------------------------------------------------------------- derived state
+    bool extAvail() {
+        var v = fm.vel;
+        return fm.onground && mx.hypot2(v[0], v[2]) < 1;
+    }
+    bool bat() {
+        var e = s.el;
+        return e.getor("batt_1", false) || e.getor("batt_2", false) || e.getor("ess_bat", false);
+    }
+    bool genOn(double i) { return s.el.getor("engine_" + say.num(i + 1), false) && eng[(int) i].run && sys.eng[(int) side(i)].n2 > 50; }
+    bool apuGen() { return s.apu >= 1 && (s.el.getor("apu_gen-a", false) || s.el.getor("apu_gen-b", false)); }
+    bool extOn() {
+        var e = s.el;
+        return lists.any({1.0, 2, 3, 4}, k -> e.getor("external_" + say.num(k), false));
+    }
+    bool acPower() { return apuGen() || extOn() || lists.any({0.0, 1, 2, 3}, i -> genOn(i)); }
+    bool running(int i) { return eng[i].run; }
+    double n1(double i) { return each[(int) i]; }
+    double n2(double i) { return sys.eng[(int) side(i)].n2 * min(1, eng[(int) i].f); }
+    double egt(double i) {
+        var se = sys.eng[(int) side(i)];
+        double oat = cp.r.oat;
+        return oat + ((se.itt != 0 ? se.itt : oat) - oat) * min(1, eng[(int) i].f);
+    }
+    double ff(double i) {
+        var r = cp.r;
+        return r.ff[(int) side(i)] / 2 * min(1, eng[(int) i].f);
+    }
+    double oilP(double i) {
+        var r = cp.r;
+        return r.by.eng[(int) side(i)].oilpress * min(1, eng[(int) i].f);
+    }
+    double lever() { return s.tla; }
+    bool bleedAir() {
+        bool apuAir = s.apu >= 1 && s.apuBleed;
+        bool engAir = lists.any({0.0, 1, 2, 3}, i -> eng[(int) i].run && s.bleed[(int) i]);
+        bool ground = extAvail() && extOn();   // the ground cart comes with ground power
+        bool wind = !fm.onground && cp.r.ias > 220;
+        return apuAir || engAir || ground || wind;
+    }
+    bool duOn(String n) {
+        if (!cp.r.powered) return false;
+        if (acPower()) return true;
+        return n == "pfdL" || n == "ewd" || n == "isis";
+    }
+
+    // green (engines 1 + 2) / yellow (3 + 4) system pressure, psi
+    double[] hydPress() {
+        var ac = acPower() && fm.onground;
+        fun(double) -> double press = a -> pumped((int) a) || pumped((int) (a + 1)) ? 5000.0 : 3000.0;
+        return {press(0), press(2)};
+    }
+    bool pumped(int i) { return eng[i].run && !s.hydDisc[i] && (s.hyd[i][0] || s.hyd[i][1]); }
+    bool athrActive() { return cp.at.arm && cp.at.on; }
+    String thrLimit() {
+        double t = s.tla;
+        return t >= TOGA - 0.01 ? "TOGA" : t >= FLX - 0.01 ? (fm.onground ? "FLX" : "MCT") : t >= CL - 0.01 ? "CL" : t > 0.02 ? "MAN" : t < -0.01 ? "REV" : "IDLE";
+    }
+
+    // ------------------------------------------------------------------------------------------- properties
+    fun feed() {
+        var P = cp.tree;
+        fun(String[], double) -> double ix = (m, k) -> m[(int) k] != null ? say.value(m[(int) k]) : 0.0;
+        // ---- electrical pushbuttons (legend = the contact state)
+        P.add("controls/electric/contact/([\\w-]+)", m -> s.el.getor(m[1], false) ? 1.0 : 0.0, (m, v) -> { elec(m[1], T(v)); });
+        P.add("systems/electric/outputs/[\\w-]+", m -> cp.r.powered ? 28.0 : 0.0);
+        // ---- APU
+        P.add("controls/APU/master-switch", m -> s.apuMaster ? 1.0 : 0.0, (m, v) -> { apuMasterSw(T(v)); });
+        P.add("controls/APU/start", m -> s.apuStartPb ? 1.0 : 0.0, (m, v) -> { apuStartSw(T(v)); });
+        P.add("controls/APU/start-indicator", m -> s.apu >= 1 ? 2.0 : s.apuStart ? 1.0 : 0.0);
+        // ---- engines
+        P.add("controls/engines/engine[n]/cutoff", m -> !s.master[(int) ix(m, 1)] ? 1.0 : 0.0, (m, v) -> { masterSw(ix(m, 1), !T(v)); });
+        P.add("controls/engines/engine[n]/starter", m -> s.manStart[(int) ix(m, 1)] ? 1.0 : 0.0, (m, v) -> { s.manStart[(int) ix(m, 1)] = T(v); });
+        P.add("controls/engines/ign-start", m -> s.ign, (m, v) -> { s.ign = mx.clamp(mx.round(v), -1, 1); });
+        P.add("controls/engines/engine[n]/throttle", m -> s.tla);
+        P.add("engines/engine[n]/n1", m -> n1(ix(m, 1)));
+        P.add("engines/engine[n]/n2", m -> n2(ix(m, 1)));
+        // ---- fuel
+        for (k0 : FUELP) {
+            var k = k0;
+            P.add("controls/fuel/" + match.replace(k, "[[\\]]", "\\$&"), m -> s.fuelP.getor(k, false) ? 1.0 : 0.0, (m, v) -> { s.fuelP[k] = T(v); });
+        }
+        P.add("consumables/fuel/tank[n]/selected", m -> s.feed[(int) ix(m, 1)] ? 1.0 : 0.0, (m, v) -> { s.feed[(int) ix(m, 1)] = T(v); });
+        P.add("consumables/fuel/tank[n]/stby-selected", m -> s.feed[(int) ix(m, 1)] ? 1.0 : 0.0);
+        P.add("controls/fuel/crossfeed/pump-([1-4])", m -> s.xfeed[say.count(m[1]) - 1] ? 1.0 : 0.0, (m, v) -> {
+            s.xfeed[say.count(m[1]) - 1] = T(v);
+            sys.set("fuel.crossfeed", lists.any(s.xfeed, x -> x));
+        });
+        P.add("controls/fuel/xfr/(inr|mid|outer)-tks", m -> s.xfr.getor(m[1], false) ? 1.0 : 0.0, (m, v) -> { s.xfr[m[1]] = T(v); });
+        P.add("controls/fuel/jettison/(arm|active)", m -> s.jett.getor(m[1], false) ? 1.0 : 0.0, (m, v) -> { s.jett[m[1]] = T(v); });
+        P.add("controls/fuel/jettison/(arm|active)-prot", m -> s.jett.getor(m[1] + "Prot", false) ? 1.0 : 0.0, (m, v) -> { s.jett[m[1] + "Prot"] = T(v); });
+        // ---- hydraulics (FG engine[0] is written controls/hydraulics/engine/...)
+        P.add("controls/hydraulics/engine(?:\\[(\\d)\\])?/pump-([ab])", m -> s.hyd[say.count(m[1])][m[2] == "a" ? 0 : 1] ? 1.0 : 0.0, (m, v) -> { s.hyd[say.count(m[1])][m[2] == "a" ? 0 : 1] = T(v); });
+        P.add("controls/hydraulics/engine(?:\\[(\\d)\\])?/pump-ab", m -> s.hydDisc[say.count(m[1])] ? 1.0 : 0.0);
+        P.add("controls/hydraulics/engine(?:\\[(\\d)\\])?/prot-ab", m -> s.hydProt[say.count(m[1])] ? 1.0 : 0.0, (m, v) -> { s.hydProt[say.count(m[1])] = T(v); });
+        // ---- air
+        P.add("controls/pressurization/engine[n]/bleed-on", m -> s.bleed[(int) ix(m, 1)] ? 1.0 : 0.0, (m, v) -> { s.bleed[(int) ix(m, 1)] = T(v); });
+        P.add("controls/pressurization/apu/bleed-on", m -> s.apuBleed ? 1.0 : 0.0, (m, v) -> { s.apuBleed = T(v); });
+        P.add("controls/pressurization/pack[n]/pack-on", m -> s.pack0[(int) ix(m, 1)] ? 1.0 : 0.0, (m, v) -> { s.pack0[(int) ix(m, 1)] = T(v); });
+        P.add("controls/pressurization/pack[n]/hotair-on", m -> s.hotair[(int) ix(m, 1)] ? 1.0 : 0.0, (m, v) -> { s.hotair[(int) ix(m, 1)] = T(v); });
+        // ---- anti-ice
+        P.add("controls/anti-ice/engine[n]/inlet-heat", m -> s.engAI[(int) ix(m, 1)] ? 1.0 : 0.0, (m, v) -> { s.engAI[(int) ix(m, 1)] = T(v); });
+        P.add("controls/anti-ice/wing-heat", m -> s.wingAI ? 1.0 : 0.0, (m, v) -> { s.wingAI = T(v); });
+        // ---- lights / signs (exterior ones drive the sim lights)
+        fun(String, String) lt = (k, simKey) -> { P.add("controls/lighting/" + say.once(k, "[0]", "(?:\\[0\\])?"), m -> s.lt.getor(say.either(simKey, k), false) ? 1.0 : 0.0, (m, v) -> {
+            s.lt[say.either(simKey, k)] = T(v);
+            lights();
+        }); };
+        lt("strobe", null);
+        lt("beacon", null);
+        lt("nav", null);
+        lt("wing-lights", "wing");
+        lt("landing-lights[0]", "land");
+        lt("logo", null);
+        lt("rwy", null);
+        lt("nose", null);
+        lt("internal/storm", "storm");
+        lt("internal/annlt", "annlt");
+        lt("internal/stbycompass", "stbycompass");
+        P.add("controls/signs/seatbelt", m -> s.seatbelt ? 1.0 : 0.0, (m, v) -> { s.seatbelt = T(v); });
+        P.add("controls/signs/no-smoking", m -> s.nosmoking ? 1.0 : 0.0, (m, v) -> { s.nosmoking = T(v); });
+        P.add("instrumentation/switches/seatbelt-sign", m -> s.seatbelt ? 1.0 : 0.0, (m, v) -> { });
+        P.add("controls/hud/stow", m -> s.hudStow ? 1.0 : 0.0, (m, v) -> { s.hudStow = T(v); });
+        // ---- flight controls / gear / brakes
+        P.add("controls/flight/elevator", m -> mx.clamp(fm.pitch, -1, 1));
+        P.add("controls/flight/aileron", m -> mx.clamp(fm.roll, -1, 1));
+        P.add("controls/flight/rudder", m -> mx.clamp(fm.rudder, -1, 1));
+        P.add("controls/flight/elevator-trim", m -> mx.clamp(fm.trim, -1, 1));
+        P.add("controls/flight/flaps", m -> {
+            var N = fm.s.flapnotches;
+            return cp.flapIdx() / max(1, N.length - 1);
+        });
+        P.add("controls/flight/spoilers", m -> cp.sbArmed && !(fm.speedbrake > 0.01) ? 0.12 : mx.clamp(fm.speedbrake, 0, 1));
+        P.add("controls/gear/gear-down", m -> fm.gear >= 0.5 ? 1.0 : 0.0);
+        P.add("controls/gear/brake-(left|right)", m -> mx.clamp(fm.brake, 0, 1));
+        P.add("controls/gear/brake-parking", m -> fm.parking ? 1.0 : 0.0, (m, v) -> { fm.parking = T(v); });
+        P.add("fdm/jsbsim/gear/unit(?:\\[(\\d)\\])?/pos-norm", m -> cp.r.powered ? mx.clamp(fm.gearpos, 0, 1) : 0.0);
+        P.add("hydraulics/brakes/autobrake-setting", m -> s.abSet, (m, v) -> { setAb(v); });
+        P.add("hydraulics/brakes/autobrake-rto", m -> s.rto ? 1.0 : 0.0, (m, v) -> {
+            s.rto = T(v);
+            setAb(s.abSet);
+        });
+        P.add("hydraulics/brakes/accumulator-pressure-psi", m -> hydPress()[1] > 1000 || bat() ? 3000.0 : 0.0);
+        P.add("hydraulics/brakes/pressure-(left|right)-psi", m -> fm.parking ? 2000.0 : mx.clamp(fm.brake, 0, 1) * 3000);
+        // ---- FCU (legends / knobs / managed dots)
+        var mcp = cp.mcp;
+        P.add("flight-management/control/fcu/ap1", m -> s.fcu.ap1 && sys.ap.on ? 1.0 : 0.0);
+        P.add("flight-management/control/fcu/ap2", m -> s.fcu.ap2 && sys.ap.on ? 1.0 : 0.0);
+        P.add("flight-management/control/fcu/a-thrust", m -> cp.at.arm ? 1.0 : 0.0);
+        P.add("flight-management/control/fcu/fd", m -> cp.fd[0] ? 1.0 : 0.0);
+        P.add("flight-management/control/fcu/nav1", m -> sys.ap.armside != kap.NONE || sys.ap.lateral == kap.NAV || sys.ap.lateral == kap.APR ? 1.0 : 0.0);
+        P.add("flight-management/control/fcu/ils", m -> sys.ap.armgs || sys.ap.vertical == kap.GS ? 1.0 : 0.0);
+        P.add("flight-management/control/fcu/alt", m -> sys.ap.on && sys.ap.vertical == kap.ALT ? 1.0 : 0.0);
+        P.add("flight-management/fcu-values/spd-knob", m -> mcp.spd);
+        P.add("flight-management/fcu-values/hdg", m -> mcp.hdg);
+        P.add("flight-management/fcu-values/alt", m -> mcp.alt / 100);
+        P.add("flight-management/fcu-values/vs-knob", m -> mcp.vs / 100);
+        P.add("flight-management/control/alt-sel-mode", m -> s.fcu.altStep, (m, v) -> { s.fcu.altStep = v == 100 ? 100.0 : 1000.0; });
+        P.add("flight-management/control/spd-ctrl", m -> s.fcu.spdMan ? props.word("man-set") : props.word("fmgs"));
+        P.add("flight-management/control/lat-ctrl", m -> s.fcu.latMan ? props.word("man-set") : props.word("fmgs"));
+        P.add("flight-management/control/ver-ctrl", m -> s.fcu.verMan ? props.word("man-set") : props.word("fmgs"));
+        P.add("flight-management/control/spd-mode", m -> mcp.mach ? props.word("mach") : props.word("ias"));
+        P.add("flight-management/control/ver-sub", m -> s.fcu.trkFpa ? props.word("fpa") : props.word("vs"));
+        P.add("flight-management/fcu/level_ch", m -> cp.flch0 ? 1.0 : 0.0);
+        // ---- EFIS control panels
+        fun(String[]) -> Row E = m -> s.efis[say.has(m[1]) ? 1 : 0];
+        P.add("instrumentation/efis(?:\\[(1)\\])?/inputs/(ls|vv|cstr|wpt|vord|ndb|arpt|taxi|wx|terr|traf)", m -> E(m).get(m[2]) != 0 ? 1.0 : 0.0, (m, v) -> { E(m).put(m[2], T(v) ? 1.0 : 0.0); });
+        P.add("instrumentation/efis(?:\\[(1)\\])?/inputs/(lh|rh)-vor-adf", m -> E(m).get(m[2]), (m, v) -> { E(m).put(m[2], mx.clamp(mx.round(v), -1, 1)); });
+        P.add("instrumentation/efis(?:\\[(1)\\])?/inputs/range-nm", m -> cp.ndRange[say.has(m[1]) ? 1 : 0], (m, v) -> { cp.ndRange[say.has(m[1]) ? 1 : 0] = mx.clamp(v, 10, 640); });
+        P.add("instrumentation/efis(?:\\[(1)\\])?/mfd/airbus-display-mode", m -> props.word(NDMODES[(int) cp.ndMode[say.has(m[1]) ? 1 : 0]]));
+        P.add("instrumentation/efis(?:\\[(1)\\])?/baro-mode", m -> E(m).hpa ? 1.0 : 0.0, (m, v) -> { E(m).hpa = T(v); });
+        P.add("instrumentation/efis(?:\\[(1)\\])?/baro-std-mode", m -> E(m).baroStd ? 1.0 : 0.0, (m, v) -> { E(m).baroStd = T(v); });
+        P.add("instrumentation/efis(?:\\[(1)\\])?/inhg-previous", m -> sys.st.baro, (m, v) -> { });
+        P.add("instrumentation/altimeter/setting-inhg", m -> sys.st.baro, (m, v) -> { sys.set("altimeter.baro", mx.clamp(v, 27.5, 31.5)); });
+        P.add("instrumentation/altimeter/setting-hpa", m -> sys.st.baro * 33.8639, (m, v) -> { sys.set("altimeter.baro", mx.clamp(v / 33.8639, 27.5, 31.5)); });
+        P.add("instrumentation/airspeed-indicator/indicated-speed-kt", m -> cp.r.powered ? cp.r.ias : 0.0);
+        P.add("instrumentation/altimeter/indicated-altitude-ft", m -> cp.r.altitude);
+        P.add("sim/model/lights/panel", m -> cp.panelLight);
+        for (p : {"controls/gear/brake-parking", "controls/flight/flaps", "controls/flight/spoilers", "controls/gear/gear-down", "controls/engines/engine[0]/throttle", "controls/engines/engine[1]/throttle", "controls/engines/engine[2]/throttle", "controls/engines/engine[3]/throttle", "controls/flight/elevator", "controls/flight/aileron", "controls/flight/rudder", "controls/gear/brake-left", "controls/gear/brake-right", "flight-management/fcu-values/spd-knob", "flight-management/fcu-values/hdg", "flight-management/fcu-values/alt", "flight-management/fcu-values/vs-knob", "hydraulics/brakes/accumulator-pressure-psi", "hydraulics/brakes/pressure-left-psi", "hydraulics/brakes/pressure-right-psi", "controls/APU/start-indicator", "hydraulics/brakes/autobrake-setting"}) {
+            P.live(p);
+        }
+    }
+    fun lights() {
+        var L = s.lt;
+        sys.set("lights.strobe", L.getor("strobe", false));
+        sys.set("lights.beacon", L.getor("beacon", false));
+        sys.set("lights.nav", L.getor("nav", false));
+        sys.set("lights.landing", L.getor("land", false));
+        sys.set("lights.taxi", L.getor("nose", false) || L.getor("rwy", false));
+    }
+
+    // ------------------------------------------------------------------------------------------- systems
+    fun elec(String k, bool v) {
+        if (k.startswith("external_") && v && !extAvail()) {
+            msg = "EXT PWR: yer gücü yok (yalnız park halinde)";
+            return;
+        }
+        if (k.startswith("apu_gen") && v && s.apu < 1) {
+            s.el[k] = true;
+            msg = "APU GEN: APU çalışınca bağlanır";
+            return;
+        }
+        s.el[k] = v;
+    }
+    fun apuMasterSw(bool v) {
+        if (v && !bat()) msg = "APU MASTER: önce BAT 1 / BAT 2";
+        s.apuMaster = v;
+        if (!v) {
+            s.apuStart = false;
+            s.apuStartPb = false;
+        }
+        cp.sdPage = "apu";
+    }
+    fun apuStartSw(bool v) {
+        s.apuStartPb = v;
+        if (!v) return;
+        if (!s.apuMaster) {
+            msg = "APU START: önce APU MASTER SW";
+            s.apuStartPb = false;
+            return;
+        }
+        if (!bat()) {
+            msg = "APU START: batarya yok";
+            s.apuStartPb = false;
+            return;
+        }
+        if (s.apu < 1) s.apuStart = true;
+    }
+    fun masterSw(double i, bool on) {
+        var e = eng[(int) i];
+        s.master[(int) i] = on;
+        if (!on) {
+            s.start[(int) i] = false;
+            e.starting = false;
+            return;
+        }
+        if (e.run) return;
+        if (s.ign == 1 || s.manStart[(int) i]) startEngine(i);
+        else msg = "ENG " + say.num(i + 1) + " MASTER ON: önce ENG START seçici IGN / START";
+    }
+
+    // FADEC auto start: start valve (bleed air), the first engine of a side spins the simulated spool
+    fun startEngine(double i) {
+        var e = eng[(int) i];
+        double k = side(i);
+        var se = sys.eng[(int) k];
+        if (e.run) return;
+        if (!bleedAir()) {
+            msg = "ENG " + say.num(i + 1) + " START: bleed havası yok (APU + APU BLEED, yer arabası ya da çalışan motor)";
+            s.master[(int) i] = false;
+            return;
+        }
+        s.start[(int) i] = true;
+        e.starting = true;
+        e.lead = false;
+        if (!se.running() && !se.starter && se.n2 < 20) {
+            sys.press("engine" + say.num(k + 1) + ".start");
+            if (!se.starter) {
+                msg = "ENG " + say.num(i + 1) + " START: marş için güç yok";
+                s.start[(int) i] = false;
+                e.starting = false;
+                return;
+            }
+            e.lead = true;
+        }
+        cp.sdPage = "eng";
+    }
+
+    // thrust levers (ganged, Airbus detents): v lever fraction -0.25 .. 1; snaps into a detent within 0.03
+    fun setTla(double v, bool snap = true) {
+        double t = mx.clamp(v, REV, TOGA);
+        if (snap) {
+            for (d : DETENTS) {
+                if (abs(t - d) < 0.03) t = d;
+            }
+        }
+        bool prevRev = s.tla < -0.01;
+        s.tla = t;
+        bool rev = t < -0.01;
+        if (rev != prevRev) {
+            if (rev && !fm.onground) {
+                s.tla = IDLE;
+                msg = "Reverse: yalnız yerde";
+                return;
+            }
+            sys.set("engine.reverse", rev ? 1.0 : 0.0);
+        }
+    }
+    fun stepTla(double d) {
+        double i = lists.place(DETENTS, x -> abs(x - s.tla) < 0.001);
+        if (i >= 0) setTla(DETENTS[(int) mx.clamp(i + d, 0, DETENTS.length - 1)], true);
+        else {
+            double v3 = mx.NIL;
+            if (d > 0) {
+                double v = lists.firstof(DETENTS, x -> x > s.tla);
+                v3 = v != mx.NIL ? v : TOGA;
+            } else {
+                double v2 = lists.firstof(lists.turned(lists.copied(DETENTS)), x -> x < s.tla);
+                v3 = v2 != mx.NIL ? v2 : REV;
+            }
+            setTla(v3, true);
+        }
+    }
+
+    // thrust command (0..1) from the levers + A/THR (called after the A/T law wrote fm.controls.throttle)
+    double thrust() {
+        var c = fm;
+        var at = cp.at;
+        double tla = s.tla;
+        double fwd = max(0, tla);
+        double out = 0;
+        if (tla < -0.01) out = mx.clamp((-tla - 0.06) / 0.19, 0, 1);
+        else if (at.arm && at.on && tla > 0.02 && tla <= CL + 0.005) out = min(c.throttle, fwd);
+        else out = fwd;
+        // reverse: idle .. max reverse power
+        // A/THR active: up to the lever
+        return out;
+    }
+    fun setAb(double v) {
+        s.abSet = mx.clamp(mx.round(v), 0, 5);
+        cp.autobrake = s.rto ? -1 : s.abSet <= 1 ? 0.0 : min(4, s.abSet - 1);
+    }
+    String abName() { return s.rto ? "RTO" : AB[(int) s.abSet]; }
+
+    // FCU
+    fun ap(String k, bool on) {
+        var F = s.fcu;
+        var ap = sys.ap;
+        F.put(k, on ? 1.0 : 0.0);
+        if (on) {
+            if (!ap.on) sys.press("ap.AP");
+        } else if (!F.ap1 && !F.ap2 && ap.on) sys.press("ap.DISC");
+    }
+    fun athrPb() {
+        if (cp.at.arm) {
+            cp.at.arm = false;
+            cp.at.on = false;
+            s.fcu.athr = false;
+        } else {
+            cp.at.arm = true;
+            s.fcu.athr = true;
+        }
+    }
+
+    // HDG knob: pull = selected heading, push = managed (NAV: direct to the destination)
+    fun hdgPull() {
+        var ap = sys.ap;
+        s.fcu.latMan = true;
+        cp.lnav0 = false;
+        if (!ap.on && !cp.fd[0]) return;
+        if (!ap.on) this.ap("ap1", true);
+        if (ap.lateral != kap.HDG) sys.press("ap.HDG");
+    }
+    fun hdgPush() {
+        s.fcu.latMan = false;
+        ensureDest(false);
+        if (!sys.ap.on) ap("ap1", true);
+        cp.lnav();
+    }
+
+    // ALT knob: pull = OPEN CLB / DES (speed on pitch), push = managed (same law here: climb / descent to the FCU altitude)
+    fun altPull() {
+        s.fcu.verMan = true;
+        if (!sys.ap.on) ap("ap1", true);
+        cp.flch();
+    }
+    fun altPush() {
+        s.fcu.verMan = false;
+        altPull();
+        s.fcu.verMan = false;
+    }
+    fun vsPull() {
+        if (!sys.ap.on) ap("ap1", true);
+        cp.vsMode();
+    }
+    fun vsPush() {
+        var ap = sys.ap;
+        if (!ap.on) this.ap("ap1", true);
+        cp.flch0 = false;
+        cp.vsMode0 = true;
+        cp.mcp.vs = 0;
+        sys.set("ap.vsTarget", 0);   // level off
+    }
+    fun spdPull() {
+        s.fcu.spdMan = true;
+        if (cp.at.arm) cp.at.mode = "SPD";
+    }
+    fun spdPush() {
+        s.fcu.spdMan = false;
+        var v = fm.s;
+        double alt = cp.r.altitude;
+        cp.mcp.spd = alt < 10000 ? 250.0 : mx.clamp(cp.mcp.spd, 250, 320);
+    }
+    fun locPb() {
+        var ap = sys.ap;
+        cp.lnav0 = false;
+        if (!ap.on) this.ap("ap1", true);
+        if (ap.armside != kap.NONE || ap.lateral == kap.NAV || ap.lateral == kap.APR) sys.press("ap.HDG");
+        else sys.press("ap.NAV");
+    }
+    fun apprPb() {
+        var ap = sys.ap;
+        cp.lnav0 = false;
+        if (!ap.on) this.ap("ap1", true);
+        sys.press("ap.APR");
+    }
+
+    // LNAV (NAV) target: the nearest airport more than 20 km away; MFD F-PLN cycles it
+    numbers.Airport ensureDest(bool next = false) {
+        var P = fm.pos;
+        var aps = cp.world.airports;
+        if (aps.length == 0) return null;
+        var far = lists.ordered(aps.filter(a -> mx.hypot2(a.x - P[0], a.z - P[2]) > 20000), a -> mx.hypot2(a.x - P[0], a.z - P[2]));
+        if (far.length == 0) return null;
+        if (cp.dest == null || next) {
+            double i = next && cp.dest != null ? (far.indexof(cp.dest) + 1) % far.length : 0.0;
+            cp.dest = far[(int) i];
+        }
+        return cp.dest;
+    }
+
+    // Airbus FMA: [A/THR, vertical, lateral, approach, status]
+    a380displays.Row fma() {
+        var ap = sys.ap;
+        var at = cp.at;
+        var r = cp.r;
+        var F = s.fcu;
+        String lim = thrLimit();
+        bool gnd = fm.onground;
+        String thr = "";
+        bool thrArm = false;
+        if (at.arm && (lim == "TOGA" || lim == "FLX" || lim == "MCT")) {
+            thr = "MAN " + lim;
+            thrArm = true;
+        } else if (at.arm && at.on) thr = at.mode == "N1" ? (cp.mcp.alt > r.altitude ? "THR CLB" : "THR IDLE") : cp.mcp.mach ? "MACH" : "SPEED";
+        else if (at.arm && lim == "IDLE" && !gnd) thr = "THR LK";
+        String ver = "";
+        String lat = "";
+        String verArm = "";
+        String latArm = "";
+        if (ap.on || cp.fd[0]) {
+            if (gnd && lim != "IDLE" && lim != "MAN") {
+                ver = "SRS";
+                lat = "RWY";
+            } else if (!ap.on) {
+                ver = "";
+                lat = "";
+            } else {
+                ver = ap.vertical == kap.GS ? "G/S" : ap.vertical == kap.ALT ? (abs(r.altitude - cp.mcp.alt) < 60 ? "ALT" : "ALT*") : cp.flch0 ? (F.verMan ? "OP " : "") + (cp.mcp.alt > r.altitude ? "CLB" : "DES") : "V/S " + (cp.mcp.vs >= 0 ? "+" : "") + say.num(cp.mcp.vs);
+                lat = cp.lnav0 ? "NAV" : ap.lateral == kap.APR || ap.lateral == kap.NAV ? "LOC" : ap.lateral == kap.HDG ? "HDG" : "";
+            }
+            if (ap.armgs) verArm = "G/S";
+            else if (ap.on && ap.armalt && ap.vertical != kap.ALT) verArm = "ALT";
+            if (ap.armside != kap.NONE) latArm = "LOC";
+        }
+        String appr = ap.vertical == kap.GS && (ap.lateral == kap.APR || ap.lateral == kap.NAV) ? (F.ap1 && F.ap2 ? "CAT 3 DUAL" : "CAT 1") : "";
+        String[] stat = {ap.on ? (F.ap1 && F.ap2 ? "AP1+2" : F.ap2 ? "AP2" : "AP1") : "", cp.fd[0] || cp.fd[1] ? "1 FD 2" : "", at.arm ? "A/THR" : ""};
+        var one = new a380displays.Row();
+        one.thr = thr;
+        one.thrArm = thrArm;
+        one.ver = ver;
+        one.verArm = verArm;
+        one.lat = lat;
+        one.latArm = latArm;
+        one.appr = appr;
+        one.st = stat;
+        one.athrActive = at.arm && at.on && !thrArm;
+        return one;
+    }
+
+    // ECAM memo / alerts: [text, 'w' warning (red) | 'c' caution (amber) | 'a' memo (green) | 'b' blue]
+    String[][] cas(systems.Readings r) {
+        var st = sys.st;
+        var c = fm;
+        String[][] out = {};
+        bool gnd = fm.onground;
+        String lim = thrLimit();
+        bool anyRun = lists.any(eng, e -> e.run);
+        if (gnd && (lim == "FLX" || lim == "TOGA")) {
+            var fn = fm.s.flapnotches;
+            double fi = c.flaps;
+            if (fi < fn[1] - 0.005 || fi > fn[3] + 0.01) out.add({"CONFIG FLAPS NOT IN T.O CONFIG", "w"});
+            if (c.parking) out.add({"CONFIG PARK BRK ON", "w"});
+            if (c.speedbrake > 0.05) out.add({"CONFIG SPD BRK NOT RETRACTED", "w"});
+        }
+        if (!gnd && r.agl < 750 && fm.gearpos < 0.9 && s.tla < 0.1) out.add({"L/G GEAR NOT DOWN", "w"});
+        if (r.stallwarning || r.shaker) out.add({"STALL", "w"});
+        for (i : 0..3) {
+            if (!eng[i].run && !eng[i].starting && !gnd) out.add({"ENG " + say.whole(i + 1) + " SHUT DOWN", "c"});
+        }
+        if (bat() && anyRun) {
+            for (i : 0..3) {
+                if (!genOn(i) && eng[i].run) out.add({"ELEC GEN " + say.whole(i + 1) + " OFF", "c"});
+            }
+        }
+        if (anyRun) {
+            for (i : 0..3) {
+                if (eng[i].run && !s.feed[i]) out.add({"FUEL FEED TK " + say.whole(i + 1) + " PUMPS OFF", "c"});
+            }
+        }
+        var hp = hydPress();
+        if (anyRun && hp[0] < 3000) out.add({"HYD G SYS LO PR", "c"});
+        if (anyRun && hp[1] < 3000) out.add({"HYD Y SYS LO PR", "c"});
+        if (r.totalfuel * 0.4536 < 15000) out.add({"FUEL LO LEVEL", "c"});
+        if (!cp.at.arm && atWas && !gnd) out.add({"AUTO FLT A/THR OFF", "c"});
+        // memos (green)
+        if (gnd && anyRun && !fm.parking && r.ias < 40) {
+            out.add({"T.O AUTO BRK " + (s.rto ? "RTO" : AB[(int) s.abSet]), s.rto || s.abSet > 1 ? "a" : "b"});
+            out.add({"SIGNS " + (s.seatbelt ? "ON" : "OFF"), s.seatbelt ? "a" : "b"});
+            out.add({"SPLRS " + (cp.sbArmed ? "ARM" : "NOT ARMED"), cp.sbArmed ? "a" : "b"});
+            out.add({"FLAPS " + fm.s.flapnames[(int) cp.flapIdx()], cp.flapIdx() >= 2 && cp.flapIdx() <= 3 ? "a" : "b"});
+        }
+        if (c.parking) out.add({"PARK BRK", "a"});
+        if (s.apu >= 1) out.add({"APU AVAIL", "a"});
+        else if (s.apuStart) out.add({"APU START", "a"});
+        if (s.apu >= 1 && s.apuBleed) out.add({"APU BLEED", "a"});
+        if (extOn()) out.add({"EXT PWR", "a"});
+        if (s.seatbelt && !gnd) out.add({"SEAT BELTS", "a"});
+        if (s.ign == 1) out.add({"ENG START SEL IGN", "a"});
+        if (cp.sbArmed && !gnd) out.add({"GND SPLRS ARMED", "a"});
+        if (lists.any(s.engAI, x -> x)) out.add({"ENG A.ICE", "a"});
+        if (s.wingAI) out.add({"WING A.ICE", "a"});
+        if (!s.lt.getor("strobe", false) && !gnd) out.add({"STROBE LT OFF", "a"});
+        if (s.abSet > 1 && !gnd) out.add({"AUTO BRK " + AB[(int) s.abSet], "a"});
+        return out;
+    }
+    fun update(double dt, systems.Readings r) {
+        var st = sys.st;
+        var c = fm;
+        if (sys.resets != seen) {
+            // systems reset (new flight): re-seed the deck
+            reset(systems.HOW[sys.mode]);
+            cp.tree.forget();
+            seen = sys.resets;
+            setAb(0);
+            s.tla = mx.clamp(c.throttle, 0, 1);
+            lastOut = c.throttle;
+            if (mode != "cold") {
+                cp.at.arm = true;
+                s.fcu.athr = true;
+            }
+            lights();
+        }
+        // thrust levers moved outside the deck (keys, gamepad, menus): the levers follow (snapping to the detents)
+        double thr = c.throttle;
+        if (abs(thr - lastOut) > 0.001 && !atWrote) setTla(thr, false);
+        if (st.reverse > 0.5 && s.tla > -0.01) s.tla = REVIDLE - 0.06 * (st.reverse - 0.5);
+        else if (st.reverse < 0.5 && s.tla < -0.01) s.tla = IDLE;
+        atWrote = false;
+        if (!(dt > 0)) return;
+        // ---- electrical: batteries + AC sources -> the sim bus; IDGs -> the sides' generators
+        if (!extAvail()) {
+            for (k : 1..4) s.el["external_" + say.whole(k)] = false;
+        }
+        st.battery = bat();
+        st.gen1 = genOn(0) || genOn(1);
+        st.gen2 = genOn(2) || genOn(3);
+        st.avionics = bat() || acPower();
+        // APU: START -> ~60 s, runs while MASTER SW is on (batteries)
+        if (!s.apuMaster || !bat()) {
+            s.apuStart = false;
+            s.apu = mx.approach(s.apu, 0, dt / 20);
+        } else if (s.apuStart || s.apu > 0) {
+            s.apu = mx.approach(s.apu, 1, dt / 60);
+            if (s.apu >= 1) {
+                s.apuStart = false;
+                s.apuStartPb = false;
+            }
+        }
+        sys.extpower = apuGen() || extOn();
+        // ---- engines: MASTER -> the side's fuel, FADEC start sequence, per-engine spool fraction
+        for (k : 0..1) {
+            var a = eng[2 * k];
+            var b = eng[2 * k + 1];
+            var se = sys.eng[k];
+            sys.set("engine" + say.whole(k + 1) + ".fuel", s.master[2 * k] && (a.run || a.starting) || s.master[2 * k + 1] && (b.run || b.starting));
+            sys.set("engine" + say.whole(k + 1) + ".ign", s.ign == 1 && (a.starting || b.starting) || s.engAI[2 * k] || s.engAI[2 * k + 1] || a.starting || b.starting);
+            if (se.starter && !a.starting && !b.starting && !a.run && !b.run) {
+                b.starting = true;
+                a.starting = b.starting;
+                b.lead = true;
+                a.lead = b.lead;
+                s.master[2 * k + 1] = true;
+                s.master[2 * k] = s.master[2 * k + 1];   // started elsewhere (keys)
+            }
+            for (q2 : {new Row3(2 * k, a), new Row3(2 * k + 1, b)}) {
+                double j = q2.j;
+                Eng e = q2.e;
+                if (e.lead && e.starting && se.starter) e.f = 1;
+                else if (e.starting && s.master[(int) j] && !e.run && se.n2 > 30 && !se.lit) e.f = mx.approach(e.f, 0.42, dt / 14);
+                else if (s.master[(int) j] && se.lit && (e.starting || e.run)) e.f = e.lead && se.n2 < 50 ? 1.0 : mx.approach(e.f, 1, dt / 25);
+                else e.f = mx.approach(e.f, 0, dt / (s.master[(int) j] ? 30.0 : 12.0));
+                // cranking on the side's starter
+                if (e.f > 0.97 && se.running()) {
+                    e.run = true;
+                    e.starting = false;
+                }
+                if (e.f < 0.5 || !se.running()) e.run = e.f > 0.97 && se.running();
+                if (s.start[(int) j] && (e.run && se.n2 > 50 || e.lead && !se.starter && !se.lit)) {
+                    s.start[(int) j] = false;
+                    if (!e.run) e.starting = false;
+                }
+                if (!s.master[(int) j] && !e.run) {
+                    e.starting = false;
+                    s.start[(int) j] = false;
+                }
+                if (!se.starter && se.n2 > 50) e.lead = false;
+            }
+        }
+        // ---- hydraulics: electric pumps -> the sim's auxiliary pump (ground, AC)
+        bool aux = acPower() && fm.onground && !lists.any(eng, e -> e.run);
+        if (st.auxpump != aux) sys.set("hydraulics.auxPump", aux);
+        bool ph = r.powered && lists.any(eng, e -> e.run);
+        if (st.pitotheat != ph) sys.set("pitotHeat", ph);
+        // ADIRS align ~30 s after power
+        for (i : 0..2) {
+            if (s.irs[i] < 2 && bat()) {
+                s.irsT[i] += dt;
+                if (s.irsT[i] > 30) s.irs[i] = 2;
+                else s.irs[i] = 1;
+            }
+        }
+        // A/THR: armed with the FCU pb; active with the levers at / below CL, armed (manual thrust) above; idle disconnects in flight
+        var at = cp.at;
+        String lim = thrLimit();
+        if (at.arm) {
+            if (lim == "TOGA" || lim == "FLX" || lim == "MCT") at.on = false;
+            else if (lim == "CL" || lim == "MAN") {
+                if (!at.on && !fm.onground) {
+                    at.on = true;
+                    at.mode = cp.flch0 && cp.mcp.alt > r.altitude ? "N1" : "SPD";
+                }
+            } else if (lim == "IDLE" && !fm.onground && at.on && lastLim != "IDLE") at.on = false;
+        }
+        lastLim = lim;
+        atWas = at.arm || atWas && !fm.onground;
+        cp.ac.logoon = s.lt.getor("logo", false) && r.powered;
+    }
+
+    // final thrust command after the A/T law (a380Cockpit.update)
+    fun post() {
+        double out = thrust();
+        var c = fm;
+        if (abs(c.throttle - out) > 0.0001) sys.set("engine.throttle", out);
+        lastOut = out;
+        atWrote = false;
+    }
+
+    // ------------------------------------------------------------------------------------------- FG Nasal
+    fun nasal(String script, double dir = 1) {
+        String[] m = null;
+        m = match.find("ecam\\.sd\\.load\\(\"(\\w+)\"\\)", script);
+        if (m != null) {
+            cp.sdPage = say.either(SD.getor(m[1], null), "eng");
+            return;
+        }
+        if (match.test("ecam\\.sd\\.showDlg|ecam\\.recall", script)) {
+            cp.sdPage = SDCYCLE[(SDCYCLE.indexof(cp.sdPage) + 1) % SDCYCLE.length];
+            return;
+        }
+        if (match.test("ecam\\.clear\\(\\)", script)) {
+            cp.ewdClear += 1;
+            return;
+        }
+        if (script.contains("ecam.rcl_last")) {
+            cp.ewdClear = 0;
+            return;
+        }
+        if (match.test("ecam\\.alerts\\.scroll_(up|down)", script)) return;
+        if (match.test("ecam\\.alerts\\.check_item|CHECKLIST", script)) {
+            cp.mfdPage = cp.mfdPage == "chkl" ? "fpln" : "chkl";
+            return;
+        }
+        m = match.find("var engine = (\\d);[^]*prot-ab", script);
+        if (m != null) {
+            double i = say.value(m[1]);
+            if (s.hydProt[(int) i]) s.hydDisc[(int) i] = !s.hydDisc[(int) i];
+            else msg = "ENG " + say.num(i + 1) + " PUMP DISC: önce kapağı aç";
+            return;
+        }
+        m = match.find("jettison\\/(arm|active)-prot", script);
+        if (m != null && script.contains("var prot_open")) {
+            String k = m[1];
+            if (s.jett.getor(k + "Prot", false)) s.jett[k] = !s.jett.getor(k, false);
+            else msg = "FUEL JETTISON " + k.toupper() + ": önce kapağı aç";
+            return;
+        }
+        if (script.contains("settimer")) return;   // guard covers closing themselves after 3 s (kept open here)
+        if (match.test("nd\\.(showNd|fo_vsd|capt_vsd)|ecam\\.ewd\\.showDlg", script)) return;   // FG popup displays
+    }
+    fun efis(String fn, double v, double sideIx = 0) {
+        if (fn == "range") {
+            double i = RANGES.indexof(cp.ndRange[(int) sideIx]);
+            cp.ndRange[(int) sideIx] = RANGES[(int) mx.clamp((i < 0 ? 2.0 : i) + (v > 0 ? 1.0 : -1), 0, RANGES.length - 1)];
+        } else if (fn == "mode") cp.ndMode[(int) sideIx] = mx.clamp(cp.ndMode[(int) sideIx] + (v > 0 ? 1.0 : -1), 0, 4);
+    }
+    fun flaps(double d) {
+        var N = fm.s.flapnotches;
+        var c = fm;
+        double i = mx.clamp(cp.flapIdx() + d, 0, N.length - 1);
+        c.flaps = N[(int) i];
+    }
+    fun speedbrake(double d) {
+        var c = fm;
+        double[] steps = {0, -1, 0.5, 1};   // RET, ARMED, half, full
+        double cur = cp.sbArmed && !(c.speedbrake > 0.01) ? 1.0 : c.speedbrake > 0.75 ? 3.0 : c.speedbrake > 0.01 ? 2.0 : 0.0;
+        double k = mx.clamp(cur + d, 0, 3);
+        if (steps[(int) k] == -1) {
+            cp.sbArmed = true;
+            c.speedbrake = 0;
+        } else {
+            cp.sbArmed = false;
+            c.speedbrake = steps[(int) k];
+        }
+    }
+
+    // one FG pick group -> control
+    cockpit.Control ctl(cockpit.Group G, double part = 0) {
+        String inst = G.inst;
+        var mcp = cp.mcp;
+        String obj = G.obj;
+        String nm = NAME(obj);
+        String guide = GUIDE.getor(obj, null);
+        var acts = G.acts;
+        cockpit.Binding[] all = {};
+        for (a : acts) for (y : a.b) all.add(y);
+        var prop = lists.first(all, x -> say.has(x.p) && match.test("toggle|adjust|assign", x.cmd));
+        fun() -> String val = () -> VALUE(this, obj, prop);
+        fun() -> String label = () -> {
+            String v = val();
+            return nm + (v != "" ? ": " + v : "");
+        };
+        fun(fun(double, bool), fun(), fun()) -> cockpit.Control knob = (adj, pull, push) -> new cockpit.Control(label, {guide}, "ew-resize", (p, ev) -> {
+            if (ev.shift) push();
+            else pull();
+            cp.click();
+        }, (d, ev) -> { adj(d > 0 ? 1.0 : -1, ev.shift); }, null, null);
+        String[] m = null;
+        // ---- FCU
+        if (obj == "spd-sel") {
+            return knob((d, far) -> {
+                if (mcp.mach) mcp.spd = mx.clamp(mcp.spd + d * (far ? 6.0 : 0.6), 100, 399);
+                else mcp.spd = mx.clamp(mcp.spd + d * (far ? 10.0 : 1.0), 100, 399);
+            }, () -> { spdPull(); }, () -> { spdPush(); });
+        }
+        if (obj == "hdg-sel") {
+            return knob((d, far) -> {
+                mcp.hdg = navaid.wrap360(mcp.hdg + d * (far ? 10.0 : 1.0));
+                sys.set("ap.hdgBug", mcp.hdg);
+            }, () -> { hdgPull(); }, () -> { hdgPush(); });
+        }
+        if (obj == "alt-sel") {
+            return knob((d, far) -> {
+                mcp.alt = mx.clamp(mx.round((mcp.alt + d * s.fcu.altStep) / 100) * 100, 0, 43000);
+                sys.set("ap.altTarget", mcp.alt);
+            }, () -> { altPull(); }, () -> { altPush(); });
+        }
+        if (obj == "vs-sel") {
+            return knob((d, far) -> {
+                if (!cp.vsMode0) vsPull();
+                mcp.vs = mx.clamp(mcp.vs + d * (far ? 500.0 : 100.0), -6000, 6000);
+                sys.set("ap.vsTarget", mx.clamp(mcp.vs, -4000, 4000));
+            }, () -> { vsPull(); }, () -> { vsPush(); });
+        }
+        if (obj == "alt-sel-mode") {
+            return new cockpit.Control(label, {guide}, null, (p, e) -> {
+                s.fcu.altStep = s.fcu.altStep == 100 ? 1000.0 : 100.0;
+                cp.click();
+            }, null, null, null);
+        }
+        if (obj == "ap1" || obj == "ap2") {
+            return new cockpit.Control(label, {guide}, null, (p, e) -> {
+                ap(obj, !(s.fcu.get(obj) != 0 && sys.ap.on));
+                cp.click();
+            }, null, null, null);
+        }
+        if (obj == "a-thr") {
+            return new cockpit.Control(label, {guide}, null, (p, e) -> {
+                athrPb();
+                cp.click();
+            }, null, null, null);
+        }
+        if (obj == "fd") {
+            return new cockpit.Control(label, {guide}, null, (p, e) -> {
+                cp.fd[1] = !cp.fd[0];
+                cp.fd[0] = cp.fd[1];
+                s.fcu.fd = cp.fd[0];
+                cp.click();
+            }, null, null, null);
+        }
+        if (obj == "loc") {
+            return new cockpit.Control(label, {guide}, null, (p, e) -> {
+                locPb();
+                cp.click();
+            }, null, null, null);
+        }
+        if (obj == "gs") {
+            return new cockpit.Control(label, {guide}, null, (p, e) -> {
+                apprPb();
+                cp.click();
+            }, null, null, null);
+        }
+        if (obj == "alt") {
+            return new cockpit.Control(label, {guide}, null, (p, e) -> {
+                if (!sys.ap.on) ap("ap1", true);
+                cp.flch0 = false;
+                cp.vsMode0 = false;
+                if (sys.ap.vertical != kap.ALT) sys.press("ap.ALT");
+                cp.click();
+            }, null, null, null);
+        }
+        if (obj == "spd-mach") {
+            return new cockpit.Control(label, {guide}, null, (p, e) -> {
+                mcp.mach = !mcp.mach;
+                cp.click();
+            }, null, null, null);
+        }
+        if (obj == "vs-fpa") {
+            return new cockpit.Control(label, {guide}, null, (p, e) -> {
+                s.fcu.trkFpa = !s.fcu.trkFpa;
+                cp.click();
+            }, null, null, null);
+        }
+        m = match.find("^efis\\.([lr])\\.(modeknob|rangeknob)$", obj);
+        if (m != null) {
+            double k = m[1] == "r" ? 1.0 : 0.0;
+            String fn = m[2] == "modeknob" ? "mode" : "range";
+            return new cockpit.Control(label, k == 0 ? (fn == "mode" ? {"ND mode"} : {"ND range"}) : null, "ew-resize", (p, e) -> {
+                efis(fn, e.shift ? -1 : 1.0, k);
+                cp.click();
+            }, (d, e) -> { efis(fn, d, k); }, null, null);
+        }
+        if (match.test("^efis\\.[lr]\\.baro\\.knob$", obj)) {
+            return new cockpit.Control(() -> "BARO: " + (s.efis[0].baroStd ? "STD" : say.fixed(sys.st.baro, 2) + " inHg") + " (tekerlek · tık: STD)", {"Altimeter setting"}, "ew-resize", (p, e) -> {
+                s.efis[1].baroStd = !s.efis[0].baroStd;
+                s.efis[0].baroStd = s.efis[1].baroStd;
+                if (s.efis[0].baroStd) sys.press("altimeter.std");
+                cp.click();
+            }, (d, e) -> { sys.set("altimeter.baro", mx.clamp(sys.st.baro + (d > 0 ? 0.01 : -0.01), 27.5, 31.5)); }, null, null);
+        }
+        if (obj == "knob.autobrk") {
+            return new cockpit.Control(label, {guide}, "ew-resize", (p, e) -> {
+                setAb(s.abSet + (e.shift ? -1 : 1.0));
+                cp.click();
+            }, (d, e) -> { setAb(s.abSet + (d > 0 ? 1.0 : -1)); }, null, null);
+        }
+        if (obj == "knob.engstart") {
+            return new cockpit.Control(label, {guide}, "ew-resize", (p, e) -> {
+                s.ign = mx.clamp(s.ign + (e.shift ? -1 : 1.0), -1, 1);
+                if (s.ign == 1) cp.sdPage = "eng";
+                cp.click();
+            }, (d, e) -> { s.ign = mx.clamp(s.ign + (d > 0 ? 1.0 : -1), -1, 1); }, null, null);
+        }
+        if (obj == "lever.gear") {
+            return new cockpit.Control(label, {guide}, null, (p, e) -> {
+                bool down = fm.gear >= 0.5;
+                if (down && fm.onground) {
+                    msg = "İniş takımı: yerde kilitli";
+                    return;
+                }
+                fm.gear = down ? 0.0 : 1.0;
+                sys.set("gear.handle", down ? "UP" : "DOWN");
+                cp.click();
+            }, null, null, null);
+        }
+        if (obj == "sd") {
+            return new cockpit.Control(label, {"ECAM SD"}, null, (p, e) -> {
+                nasal("ecam.recall()", 1);
+                cp.click();
+            }, null, null, null);
+        }
+        if (match.test("^(ewd|nd\\.[lr]|vsd\\.[lr])$", obj)) return null;
+        if (match.test("^(hud\\.|Cube\\.10|Cylinder\\.10)", obj) && inst == "hud") {
+            return part == 0 ? new cockpit.Control(() -> "HUD: " + (s.hudStow ? "STOWED" : "DEPLOYED"), null, null, (p, e) -> {
+                s.hudStow = !s.hudStow;
+                cp.click();
+            }, null, null, null) : new cockpit.Control(() -> "HUD (F/O): " + (s.hudStow ? "STOWED" : "DEPLOYED"), null, null, (p, e) -> {
+                s.hudStow = !s.hudStow;
+                cp.click();
+            }, null, null, null);
+        }
+        if (acts.length == 0) return null;
+        bool adjusts = lists.any(acts, a -> lists.any(a.b, b -> b.cmd == "property-adjust"));
+        return new cockpit.Control(label, {guide}, adjusts ? "ew-resize" : null, (p, e) -> {
+            act(acts, e.shift ? -1 : 1.0);
+            cp.click();
+        }, (d, e) -> { act(acts, d > 0 ? 1.0 : -1, true); }, null, null);
+    }
+}
+// ------------------------------------------------------------------------------------------- names / guides
+Map<String, String> N = lists.mapped({"btn.elec.bat.1", "btn.elec.bat.2", "btn.elec.bat.ess", "btn.elec.bat.apu", "btn.elec.ext.1", "btn.elec.ext.2", "btn.elec.ext.3",
+    "btn.elec.ext.4", "btn.elec.gen.1", "btn.elec.gen.2", "btn.elec.gen.3", "btn.elec.gen.4", "btn.elec.gen.apu.a", "btn.elec.gen.apu.b", "btn.elec.bustie",
+    "btn.elec.acessfeed", "btn.elec.galley", "btn.elec.paxsystem", "btn.elec.elmu", "Cube.774", "btn.apu.master", "btn.apu.start", "knob.engstart", "eng.manstart.1",
+    "eng.manstart.2", "eng.manstart.3", "eng.manstart.4", "sw.eng.1.master", "sw.eng.2.master", "sw.eng.3.master", "sw.eng.4.master", "btn.engbleed.1",
+    "btn.engbleed.2", "btn.engbleed.3", "btn.engbleed.4", "btn.apubleed", "btn.pack.1", "btn.pack.2", "btn.hotair.1", "btn.hotair.2", "btn.antiice.wing",
+    "btn.antiice.eng.1", "btn.antiice.eng.2", "btn.antiice.eng.3", "btn.antiice.eng.4", "btn.fuel.feedtk.1.main", "btn.fuel.feedtk.2.main", "btn.fuel.feedtk.3.main",
+    "btn.fuel.feedtk.4.main", "btn.fuel.crossfeed.1", "btn.fuel.crossfeed.2", "btn.fuel.crossfeed.3", "btn.fuel.crossfeed.4", "btn.fuel.inr.xfr", "btn.fuel.mid.xfr",
+    "btn.fuel.outer.xfr", "btn.fuel.trim.l", "btn.fuel.trim.r", "btn.fuel.outer.l.pump", "btn.fuel.outer.r.pump", "btn.fuel.mid.l.fwd.pump", "btn.fuel.mid.l.aft.pump",
+    "btn.fuel.mid.r.fwd.pump", "btn.fuel.mid.r.aft.pump", "btn.fuel.inr.l.fwd.pump", "btn.fuel.inr.l.aft.pump", "btn.fuel.inr.r.fwd.pump", "btn.fuel.inr.r.aft.pump",
+    "btn.fueljettison.arm", "btn.fueljettison.active", "prot.fueljettison.arm", "prot.fueljettison.active", "btn.hyd.eng.1.a", "btn.hyd.eng.1.b", "btn.hyd.eng.2.a",
+    "btn.hyd.eng.2.b", "btn.hyd.eng.3.a", "btn.hyd.eng.3.b", "btn.hyd.eng.4.a", "btn.hyd.eng.4.b", "btn.hyd.eng.1.ab", "btn.hyd.eng.2.ab", "btn.hyd.eng.3.ab",
+    "btn.hyd.eng.4.ab", "prot.hyd.eng.1.ab", "prot.hyd.eng.2.ab", "prot.hyd.eng.3.ab", "prot.hyd.eng.4.ab", "sw.strobe", "sw.beacon", "sw.nav", "sw.wing",
+    "sw.land", "sw.logo", "sw.storm", "sw.rwy", "sw.nose", "sw.annlt", "sw.stbycompass", "sw.seatbelt", "sw.nosmoking", "ap1", "ap2", "a-thr", "fd", "loc",
+    "gs", "alt", "spd-mach", "vs-fpa", "spd-sel", "hdg-sel", "alt-sel", "vs-sel", "alt-sel-mode", "efis.l.modeknob", "efis.r.modeknob", "efis.l.rangeknob",
+    "efis.r.rangeknob", "efis.l.ls", "efis.r.ls", "efis.l.w", "efis.r.w", "efis.l.cstr", "efis.r.cstr", "efis.l.wpt", "efis.r.wpt", "efis.l.vord", "efis.r.vord",
+    "efis.l.ndb", "efis.r.ndb", "efis.l.arpt", "efis.r.arpt", "efis.l.taxi", "efis.r.taxi", "efis.l.wx", "efis.r.wx", "efis.l.terr", "efis.r.terr", "efis.l.traf",
+    "efis.r.traf", "efis.l.baro.mode", "efis.l.lmode", "efis.l.rmode", "efis.r.lmode", "efis.r.rmode", "lever.gear", "knob.autobrk", "btn.autobrk", "sd",
+    "sd.eng", "sd.apu", "sd.bleed", "sd.cond", "ed.press", "sd.elac", "sd.eldc", "sd.fuel", "sd.hyd", "sd.fctl", "sd.wheel", "sd.rcl", "sd.up", "sd.dn",
+    "ecam.clear", "ecam.rcl_last", "check.l", "check.r", "cl"}, {"BAT 1", "BAT 2", "ESS BAT", "APU BAT", "EXT PWR 1", "EXT PWR 2", "EXT PWR 3", "EXT PWR 4",
+    "ENG 1 GEN", "ENG 2 GEN", "ENG 3 GEN", "ENG 4 GEN", "APU GEN A", "APU GEN B", "BUS TIE", "AC ESS FEED", "GALLEY", "PAX SYS", "ELMU", "COMMERCIAL", "APU MASTER SW",
+    "APU START", "ENG START (CRANK / NORM / IGN START)", "ENG 1 MAN START", "ENG 2 MAN START", "ENG 3 MAN START", "ENG 4 MAN START", "ENG 1 MASTER", "ENG 2 MASTER",
+    "ENG 3 MASTER", "ENG 4 MASTER", "ENG 1 BLEED", "ENG 2 BLEED", "ENG 3 BLEED", "ENG 4 BLEED", "APU BLEED", "PACK 1", "PACK 2", "HOT AIR 1", "HOT AIR 2",
+    "WING ANTI ICE", "ENG 1 ANTI ICE", "ENG 2 ANTI ICE", "ENG 3 ANTI ICE", "ENG 4 ANTI ICE", "FEED TK 1 MAIN PUMP", "FEED TK 2 MAIN PUMP", "FEED TK 3 MAIN PUMP",
+    "FEED TK 4 MAIN PUMP", "X FEED 1", "X FEED 2", "X FEED 3", "X FEED 4", "INR TK XFR", "MID TK XFR", "OUTR TK XFR", "TRIM TK L PUMP", "TRIM TK R PUMP",
+    "L OUTR TK PUMP", "R OUTR TK PUMP", "L MID TK FWD", "L MID TK AFT", "R MID TK FWD", "R MID TK AFT", "L INR TK FWD", "L INR TK AFT", "R INR TK FWD",
+    "R INR TK AFT", "FUEL JETTISON ARM", "FUEL JETTISON ACTIVE", "JETTISON ARM kapağı", "JETTISON ACTIVE kapağı", "ENG 1 PUMP A", "ENG 1 PUMP B", "ENG 2 PUMP A",
+    "ENG 2 PUMP B", "ENG 3 PUMP A", "ENG 3 PUMP B", "ENG 4 PUMP A", "ENG 4 PUMP B", "ENG 1 PUMP DISC", "ENG 2 PUMP DISC", "ENG 3 PUMP DISC", "ENG 4 PUMP DISC",
+    "ENG 1 PUMP DISC kapağı", "ENG 2 PUMP DISC kapağı", "ENG 3 PUMP DISC kapağı", "ENG 4 PUMP DISC kapağı", "STROBE", "BEACON", "NAV & LOGO", "WING lights",
+    "LAND lights", "LOGO", "STORM light", "RWY TURN OFF", "NOSE (TAXI / T.O)", "ANN LT TEST", "STBY COMPASS light", "SEAT BELTS", "NO SMOKING", "AP 1",
+    "AP 2", "A/THR", "FD", "LOC", "APPR", "ALT (seviye tut)", "SPD / MACH", "V/S - FPA", "SPD knob (tekerlek · tık: çek SELECTED · Shift+tık: it MANAGED)",
+    "HDG knob (tekerlek · tık: çek HDG · Shift+tık: it NAV)", "ALT knob (tekerlek · tık: çek OP CLB/DES · Shift+tık: it)", "V/S knob (tekerlek · tık: çek V/S · Shift+tık: it LEVEL OFF)",
+    "ALT adımı 100 / 1000", "ND MODE (kaptan)", "ND MODE (yardımcı)", "ND RANGE (kaptan)", "ND RANGE (yardımcı)", "LS (kaptan)", "LS (yardımcı)", "VV (kaptan)",
+    "VV (yardımcı)", "CSTR", "CSTR (yardımcı)", "WPT", "WPT (yardımcı)", "VOR.D", "VOR.D (yardımcı)", "NDB", "NDB (yardımcı)", "ARPT", "ARPT (yardımcı)",
+    "TAXI", "TAXI (yardımcı)", "WX", "WX (yardımcı)", "TERR", "TERR (yardımcı)", "TRAF", "TRAF (yardımcı)", "BARO inHg / hPa", "VOR / ADF 1 seçici", "VOR / ADF 2 seçici",
+    "VOR / ADF 1 (yardımcı)", "VOR / ADF 2 (yardımcı)", "İniş takımı kolu", "AUTO BRK (DISARM / BTV / LO / L2 / L3 / HI)", "RTO", "ECAM SD (tık: sonraki sayfa)",
+    "ECP: ENG", "ECP: APU", "ECP: BLEED", "ECP: COND", "ECP: PRESS", "ECP: EL/AC", "ECP: EL/DC", "ECP: FUEL", "ECP: HYD", "ECP: F/CTL", "ECP: WHEEL", "ECP: RCL",
+    "ECP: yukarı", "ECP: aşağı", "ECP: CLR", "ECP: RCL LAST", "ECP: CHECK", "ECP: CHECK", "ECP: C/L (elektronik checklist)"});
+// overhead: electrical
+// APU / engines
+// air / anti-ice
+// fuel
+// hydraulics
+// lights / signs
+// FCU / EFIS
+// pedestal / panel
+String NAME(String obj) {
+    if (say.has(N.getor(obj, null))) return N.getor(obj, null);
+    return match.replace(obj, "[._]", " ").toupper();
+}
+// checklist guide ids (sim/ui/checklist.js a380Lists)
+Map<String, String> GUIDE = lists.mapped({"btn.elec.bat.1", "btn.elec.bat.2", "btn.elec.bat.ess", "btn.elec.ext.1", "btn.apu.master", "btn.apu.start", "btn.apubleed",
+    "btn.elec.gen.apu.a", "btn.elec.gen.1", "btn.elec.gen.2", "btn.elec.gen.3", "btn.elec.gen.4", "btn.fuel.feedtk.1.main", "btn.fuel.feedtk.4.main", "btn.fuel.crossfeed.1",
+    "btn.hyd.eng.1.a", "knob.engstart", "sw.eng.1.master", "sw.eng.2.master", "sw.eng.3.master", "sw.eng.4.master", "sw.beacon", "sw.nav", "sw.strobe",
+    "sw.land", "sw.nose", "sw.logo", "sw.seatbelt", "btn.pack.1", "btn.antiice.wing", "btn.antiice.eng.1", "btn.engbleed.1", "ap1", "a-thr", "fd", "spd-sel",
+    "hdg-sel", "alt-sel", "vs-sel", "loc", "gs", "alt", "lever.gear", "knob.autobrk", "btn.autobrk", "efis.l.rangeknob", "efis.l.modeknob", "sd.eng", "sd.fuel",
+    "sd.elac", "sd.wheel", "efis.l.ls"}, {"Battery", "Battery 2", "ESS BAT", "Ext power", "APU master", "APU start", "APU bleed", "APU gen", "Gen 1", "Gen 2",
+    "Gen 3", "Gen 4", "Fuel pumps", "Fuel pumps 4", "Crossfeed", "Hyd pumps", "Engine start selector", "Engine 1 master", "Engine 2 master", "Engine 3 master",
+    "Engine 4 master", "Beacon", "Nav lights", "Strobe", "Landing lights", "Taxi light", "Logo light", "Seat belts", "Packs", "Wing anti-ice", "Engine anti-ice",
+    "Bleed", "A/P", "A/THR", "FD", "FCU speed", "FCU heading", "FCU altitude", "FCU V/S", "LOC", "APPR", "ALT HOLD", "Gear lever", "Autobrake", "RTO", "ND range",
+    "ND mode", "SD ENG", "SD FUEL", "SD ELEC", "SD WHEEL", "LS"});
+String VALUE(A380Deck d, String obj, cockpit.Binding prop) {
+    var cp = d.cp;
+    var s = d.s;
+    var st = d.sys.st;
+    var c = d.fm;
+    var mcp = cp.mcp;
+    String[] m = null;
+    m = match.find("^btn\\.elec\\.(bat\\.(1|2|ess|apu)|ext\\.(\\d)|gen\\.(\\d)|gen\\.apu\\.([ab])|bustie|acessfeed|galley|paxsystem|elmu)$", obj);
+    if (m != null) {
+        String k = say.has(m[2]) ? lists.pick(m[2], {"1", "2", "ess", "apu"}, {"batt_1", "batt_2", "ess_bat", "apu_bat"}) : say.has(m[3]) ? "external_" + m[3] : say.has(m[4]) ? "engine_" + m[4] : say.has(m[5]) ? "apu_gen-" + m[5] : lists.pick(m[1], {"bustie", "acessfeed", "galley", "paxsystem", "elmu"}, {"bus_tie", "ac_ess_feed", "galley", "pax_sys", "elmu"});
+        bool v = s.el.getor(k, false);
+        if (say.has(m[3])) return v ? "ON" : d.extAvail() ? "AVAIL" : "—";
+        if (say.has(m[4])) {
+            double i = say.value(m[4]) - 1;
+            return (v ? "ON" : "OFF") + (d.genOn(i) ? " · online" : "");
+        }
+        if (say.has(m[5])) return s.apu < 1 ? ON(v ? 1.0 : 0.0) + " (APU yok)" : ON(v ? 1.0 : 0.0);
+        return ON(v ? 1.0 : 0.0);
+    }
+    if (obj == "btn.apu.master") return ON(s.apuMaster ? 1.0 : 0.0);
+    if (obj == "btn.apu.start") return s.apu >= 1 ? "AVAIL" : s.apuStart ? "ON · %" + say.whole(mx.round(s.apu * 100)) : "OFF";
+    if (obj == "knob.engstart") return lists.item({"CRANK", "NORM", "IGN START"}, (int) (s.ign + 1));
+    m = match.find("^sw\\.eng\\.(\\d)\\.master$", obj);
+    if (m != null) {
+        double i = say.value(m[1]) - 1;
+        return ON(s.master[(int) i] ? 1.0 : 0.0) + (d.eng[(int) i].run ? " · çalışıyor" : d.eng[(int) i].starting ? " · N2 %" + say.whole(mx.round(d.n2(i))) : "");
+    }
+    m = match.find("^eng\\.manstart\\.(\\d)$", obj);
+    if (m != null) return ON(s.manStart[say.count(m[1]) - 1] ? 1.0 : 0.0);
+    m = match.find("^btn\\.engbleed\\.(\\d)$", obj);
+    if (m != null) return ON(s.bleed[say.count(m[1]) - 1] ? 1.0 : 0.0);
+    if (obj == "btn.apubleed") return ON(s.apuBleed ? 1.0 : 0.0);
+    m = match.find("^btn\\.pack\\.(\\d)$", obj);
+    if (m != null) return ON(s.pack0[say.count(m[1]) - 1] ? 1.0 : 0.0);
+    m = match.find("^btn\\.hotair\\.(\\d)$", obj);
+    if (m != null) return ON(s.hotair[say.count(m[1]) - 1] ? 1.0 : 0.0);
+    if (obj == "btn.antiice.wing") return ON(s.wingAI ? 1.0 : 0.0);
+    m = match.find("^btn\\.antiice\\.eng\\.(\\d)$", obj);
+    if (m != null) return ON(s.engAI[say.count(m[1]) - 1] ? 1.0 : 0.0);
+    m = match.find("^btn\\.fuel\\.feedtk\\.(\\d)\\.main$", obj);
+    if (m != null) return ON(s.feed[say.count(m[1]) - 1] ? 1.0 : 0.0);
+    m = match.find("^btn\\.fuel\\.crossfeed\\.(\\d)$", obj);
+    if (m != null) return s.xfeed[say.count(m[1]) - 1] ? "OPEN" : "SHUT";
+    m = match.find("^btn\\.hyd\\.eng\\.(\\d)\\.([ab])$", obj);
+    if (m != null) {
+        double i = say.value(m[1]) - 1;
+        return ON(s.hyd[(int) i][m[2] == "a" ? 0 : 1] ? 1.0 : 0.0) + " · " + (i < 2 ? "GREEN" : "YELLOW") + " " + say.whole(mx.round(d.hydPress()[i < 2 ? 0 : 1])) + " psi";
+    }
+    m = match.find("^btn\\.hyd\\.eng\\.(\\d)\\.ab$", obj);
+    if (m != null) return s.hydDisc[say.count(m[1]) - 1] ? "DISC" : "NORM";
+    m = match.find("^sw\\.(strobe|beacon|nav|wing|land|logo|storm|rwy|nose|annlt|stbycompass)$", obj);
+    if (m != null) return ON(s.lt.getor(m[1], false) ? 1.0 : 0.0);
+    if (obj == "sw.seatbelt") return ON(s.seatbelt ? 1.0 : 0.0);
+    if (obj == "sw.nosmoking") return ON(s.nosmoking ? 1.0 : 0.0);
+    if (obj == "spd-sel") return (mcp.mach ? "M." + say.part(say.padded(say.whole(mx.round(mcp.spd / 0.6)), 3, "0"), 0, 2) : say.num(mcp.spd) + " kt") + " · " + (s.fcu.spdMan ? "SELECTED" : "MANAGED");
+    if (obj == "hdg-sel") return say.padded(say.num(mcp.hdg), 3, "0") + " · " + (cp.lnav0 ? "NAV" : "HDG");
+    if (obj == "alt-sel") return say.num(mcp.alt) + " ft (adım " + say.num(s.fcu.altStep) + ")";
+    if (obj == "vs-sel") return say.num(mcp.vs) + " fpm";
+    if (obj == "alt-sel-mode") return say.num(s.fcu.altStep);
+    if (obj == "ap1" || obj == "ap2") return ON(s.fcu.get(obj) != 0 && d.sys.ap.on ? 1.0 : 0.0);
+    if (obj == "a-thr") return d.athrActive() ? "ACTIVE" : cp.at.arm ? "ARMED" : "OFF";
+    if (obj == "fd") return ON(cp.fd[0] ? 1.0 : 0.0);
+    if (obj == "loc") return ON(d.sys.ap.armside != kap.NONE || d.sys.ap.lateral == kap.NAV || d.sys.ap.lateral == kap.APR ? 1.0 : 0.0);
+    if (obj == "gs") return ON(d.sys.ap.armgs || d.sys.ap.vertical == kap.GS ? 1.0 : 0.0);
+    if (obj == "spd-mach") return mcp.mach ? "MACH" : "SPD";
+    if (obj == "vs-fpa") return s.fcu.trkFpa ? "TRK / FPA" : "HDG / V/S";
+    m = match.find("^efis\\.([lr])\\.rangeknob$", obj);
+    if (m != null) return say.num(cp.ndRange[m[1] == "r" ? 1 : 0]) + " NM";
+    m = match.find("^efis\\.([lr])\\.modeknob$", obj);
+    if (m != null) return lists.item({"ROSE LS", "ROSE VOR", "ROSE NAV", "ARC", "PLAN"}, (int) cp.ndMode[m[1] == "r" ? 1 : 0]);
+    m = match.find("^efis\\.([lr])\\.(ls|cstr|wpt|vord|ndb|arpt|taxi|wx|terr|traf)$", obj);
+    if (m != null) return ON(s.efis[m[1] == "r" ? 1 : 0].get(m[2]));
+    m = match.find("^efis\\.([lr])\\.w$", obj);
+    if (m != null) return ON(s.efis[m[1] == "r" ? 1 : 0].vv ? 1.0 : 0.0);
+    if (obj == "lever.gear") return c.gear >= 0.5 ? "DOWN" : "UP";
+    if (obj == "knob.autobrk") return AB[(int) s.abSet];
+    if (obj == "btn.autobrk") return ON(s.rto ? 1.0 : 0.0);
+    if (match.test("^sd(\\.|$)|^ed\\.press", obj)) return say.either(cp.sdPage, "eng").toupper();
+    if (obj.startswith("prot.")) {
+        var n = match.find("hyd\\.eng\\.(\\d)", obj);
+        if (n != null) return s.hydProt[say.count(n[1]) - 1] ? "AÇIK" : "KAPALI";
+        var j = match.find("fueljettison\\.(arm|active)", obj);
+        if (j != null) return s.jett.getor(j[1] + "Prot", false) ? "AÇIK" : "KAPALI";
+    }
+    if (match.test("^btn\\.fueljettison\\.(arm|active)$", obj)) {
+        String last = obj.split(".")[obj.split(".").length - 1];
+        obj.split(".").remove(obj.split(".").length - 1);
+        return ON(s.jett.getor(last, false) ? 1.0 : 0.0);
+    }
+    m = match.find("^btn\\.fuel\\.(inr|mid|outer)\\.xfr$", obj);
+    if (m != null) return ON(s.xfr.getor(m[1], false) ? 1.0 : 0.0);
+    return prop != null ? cp.tree.said(prop.cmd, prop.p) : "";
+}

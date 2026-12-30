@@ -1,0 +1,719 @@
+// Flying with others: the rooms "Sivil" and "Askeri" of the game's server (tools/mp/server.mjs), with the same messages as the browser game
+// (sim/net/multiplayer.js), so both meet in one room. Positions travel as latitude and longitude, times in milliseconds of the server's clock.
+pack combat;
+pack earth;
+pack fleet;
+pack font;
+pack frame;
+pack json;
+pack mouse;
+pack mx;
+pack opengl;
+pack os;
+pack paint;
+pack say;
+pack weather;
+pack wire;
+
+final int GUN = 1; final int DEAD = 2; final int PAUSED = 4; final int GROUND = 8; final int BURNER = 16; final int GEAR = 32;
+priv final String[] SERVERS = {"web.raincloud.com.tr:40036", "77.90.14.102:40036"};     // the same machine by name and by address
+priv final u32 PANEL = 0xDB1B1918; priv final u32 LINE = 0x1FFFFFFF; priv final u32 TEXT = 0xFFE8E7E6; priv final u32 DIM = 0xFFA29D9A; priv final u32 WHITE = 0xFFFFFFFF; priv final u32 WARN = 0xFF2EA9E8; priv final u32 SHADE = 0xD0000000;
+String server = "";                                      // another one, for tests: 127.0.0.1:41037
+
+priv final String[] CALLED = {"a320", "A320", "a380", "A380", "b737", "737-800", "b744", "747-400", "b779", "777-9", "b77f", "777F", "concorde", "Concorde", "c172", "Cessna 172", "c402", "Cessna 402", "sf50", "Vision Jet", "g120tp", "G 120TP", "lj35", "Learjet 35", "an225", "An-225", "sr22", "SR22", "pa18", "Super Cub", "b58", "Baron 58", "b350", "King Air", "g115", "G 115", "cap10", "CAP 10", "ea300", "Extra 300", "f22", "F-22", "f15", "F-15", "f14", "F-14", "mig29", "MiG-29", "su35", "Su-35", "b2", "B-2", "f117", "F-117", "sr71", "SR-71", "a400", "A400M", "c17", "C-17"};
+String called(String ac) {
+    int i = CALLED.indexof(ac);
+    return i >= 0 ? CALLED[i + 1] : ac;
+}
+String titleof(String kind) { return kind == "mil" ? "Askeri" : "Sivil"; }
+priv double now() { return clock() * 1000; }
+// From a towards b (rotations), t = 0 to 1.
+priv fun slerp(double[] a, double[] b, double t) {
+    double c = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+    double s = c < 0 ? -1 : 1;
+    c = abs(c);
+    double p = 1 - t;
+    double q = t;
+    if (c < 0.9995) {
+        double w = mx.acos(c);
+        p = sin(p * w) / sin(w);
+        q = sin(q * w) / sin(w);
+    }
+    double l = 0;
+    for (i : 0..3) {
+        a[i] = a[i] * p + b[i] * q * s;
+        l += a[i] * a[i];
+    }
+    l = sqrt(l);
+    for (i : 0..3) a[i] /= l;
+}
+
+// ---------- the choice on the first page ----------
+class Lobby {
+    bool on; String name = ""; int civil = -1; int war = -1; int most = 10; bool unreachable;
+    priv String memory; priv double next; priv bool asking; priv int which;
+    Lobby(String root) {
+        memory = "{root}/native/data/cache/player.txt";
+        if (!fileexists(memory)) return;
+        var w = readfile(memory).trim().split(";");
+        on = w[0] == "1";
+        if (w.length > 1) name = w[1];
+    }
+    fun keep() { writefile(memory, "{on ? 1 : 0};{name.replace(";", " ")}\n"); }
+    int many(String kind) { return kind == "mil" ? war : civil; }
+    // How many are flying: asked every five seconds, on a thread of its own.
+    fun look() {
+        if (asking || clock() < next) return;
+        asking = true;
+        Thread t = new Thread(() -> ask());
+        t.start();
+    }
+    priv fun ask() {
+        bool got = false;
+        for (i : 1..SERVERS.length) {
+            if (got) break;
+            try {
+                var j = json.parse(os.get("http://" + (server != "" ? server : SERVERS[which]) + "/"));
+                int a = j.get("civil").toint();
+                int b = j.get("mil").toint();
+                most = j.get("max").toint();
+                civil = a;
+                war = b;
+                got = true;
+            } catch (Exception e) { which = (which + 1) % SERVERS.length; }
+        }
+        if (!got) {
+            civil = -1;
+            war = -1;
+        }
+        unreachable = !got;
+        next = clock() + 5;
+        asking = false;
+    }
+}
+
+// ---------- another player ----------
+class Mate {
+    int id; String name = ""; String ac = ""; String skin = ""; bool here = true; int k; int d; combat.Body b = new combat.Body();
+    bool shown; bool seen; int flags; double h = 2; double[] pos = {0, 0, 0}; double[] vel = {0, 0, 0}; double[] q = {0, 0, 0, 1};
+    double[] box = {-10, 0, -10, 10, 8, 10};             // of the model that stands on its wheels
+    priv bool any; priv double ts; priv double lag; priv bool lagged; priv double deadat = -1e9; priv double spin; priv bool taken;
+    priv double[] lp = {0, 0, 0}; priv double[] lv = {0, 0, 0}; priv double[] lq = {0, 0, 0, 1}; priv double[] acc = {0, 0, 0}; priv double[] err = {0, 0, 0}; priv double[] p0 = {0, 0, 0}; priv double[] q0 = {0, 0, 0, 1}; priv double[] axis = {0, 1, 0};
+    priv fleet.Plane up; priv fleet.Plane down;
+
+    bool has(int flag) { return flags / flag % 2 == 1; }
+    // A message with its state has come: time of that player's clock, then place, rotation, speed, height over the wheels, flags.
+    fun state(double t, double[] s, Room r) {
+        double at = now();
+        if (any && t <= ts && t > ts - 5000) return;       // out of order
+        double[] old = null;
+        if (shown) {
+            predict(at, r);
+            old = {p0[0] + err[0], p0[1] + err[1], p0[2] + err[2]};     // where it is on the screen right now
+        }
+        // both sides use the server's clock, so the delay on the way is made up for
+        if (r.timed && abs(at + r.ahead - t) < 5000) lag = -r.ahead;
+        else if (!lagged || !any || abs(at - t - lag) > 4000) lag = at - t;
+        else lag = min(lag + 0.2, at - t);
+        lagged = true;
+        double[] nq = {s[3], s[4], s[5], s[6]};
+        double l = mx.hypot4(nq[0], nq[1], nq[2], nq[3]);
+        if (l < 1e-6) nq = {0, 0, 0, 1};
+        else for (i : 0..3) nq[i] /= l;
+        double dt = (t - ts) / 1000;
+        if (any && dt > 0.02 && dt < 0.6) {
+            double[] a = {(s[7] - lv[0]) / dt, (s[8] - lv[1]) / dt, (s[9] - lv[2]) / dt};
+            double n = mx.hypot3(a[0], a[1], a[2]);
+            double cut = n > 120 ? 120 / n : 1;
+            for (i : 0..2) acc[i] += (a[i] * cut - acc[i]) * 0.5;
+            double[] back = {-lq[0], -lq[1], -lq[2], lq[3]};
+            double[] turned = {0, 0, 0, 1};
+            mx.qmul(nq, back, turned);
+            if (turned[3] < 0) for (i : 0..3) turned[i] = -turned[i];
+            double way = mx.hypot3(turned[0], turned[1], turned[2]);
+            spin = way > 1e-6 ? min(6.0, 2 * mx.acos(min(1.0, turned[3])) / dt) : 0;
+            if (way > 1e-6) for (i : 0..2) axis[i] = turned[i] / way;
+        } else {
+            acc = {0, 0, 0};
+            spin = 0;
+        }
+        ts = t;
+        var (x, z) = r.place(s[0], s[1]);
+        lp = {x, s[2], z};
+        lv = {s[7], s[8], s[9]};
+        lq = nq;
+        any = true;
+        h = s[10];
+        flags = (int) s[11];
+        vel = lv.copy();
+        predict(at, r);
+        if (old != null && mx.hypot3(old[0] - p0[0], old[1] - p0[1], old[2] - p0[2]) < 400 && !b.dead) for (i : 0..2) err[i] = old[i] - p0[i];
+        else {
+            err = {0, 0, 0};
+            q = q0.copy();
+        }
+        shown = true;
+    }
+    // Where it should be now, from the last state.
+    priv fun predict(double at, Room r) {
+        double t = mx.clamp((at - lag - ts) / 1000, 0, 1.2);
+        double go = has(PAUSED) ? 0 : 1;
+        double ta = min(t, 0.5);
+        for (i : 0..2) p0[i] = lp[i] + (lv[i] * t + 0.5 * acc[i] * ta * ta) * go;
+        double[] turned = {0, 0, 0, 1};
+        mx.axisangle(axis[0], axis[1], axis[2], spin * min(t, 0.35) * go, turned);
+        mx.qmul(turned, lq, q0);
+        if (!has(GROUND)) return;
+        double g = r.ground(p0[0], p0[2]);                 // (the ground differs a little from player to player; decks are left alone)
+        if (abs(g + h - p0[1]) < 3) p0[1] = g + h;
+    }
+    // The map has another middle now: wait for the next state.
+    fun elsewhere() {
+        any = false;
+        shown = false;
+        lagged = false;
+        hide(r_);
+    }
+    priv Room r_;
+    fun hide(Room r) {
+        seen = false;
+        if (r == null || r.fleet == null) return;
+        if (up != null) r.fleet.hide(up);
+        if (down != null) r.fleet.hide(down);
+    }
+    fun gone(Room r) {
+        hide(r);
+        b.alive = false;
+        b.gone = true;
+        if (r.fleet == null) return;
+        if (up != null) r.fleet.leave(up);
+        if (down != null) r.fleet.leave(down);
+        up = null;
+        down = null;
+    }
+    priv fun models(Room r) {
+        if (taken || r.fleet == null) return;
+        String a = "up_" + ac;
+        String c = "dn_" + ac;
+        if (skin != "") {                                       // in its own paint, where there is one
+            a = r.fleet.worn(a, skin);
+            c = r.fleet.worn(c, skin);
+        }
+        r.fleet.soon(a);
+        r.fleet.soon(c);
+        if (!r.fleet.arrived(a) || !r.fleet.arrived(c)) return;
+        taken = true;
+        if (r.fleet.has(a)) up = r.fleet.take(a);
+        if (r.fleet.has(c)) down = r.fleet.take(c);
+        double[] x = r.fleet.box(c);
+        if (x.length == 6) box = x;
+        if (up != null) r.fleet.hide(up);
+        if (down != null) r.fleet.hide(down);
+        b.plane = up;
+    }
+    fun update(double dt, Room r) {
+        r_ = r;
+        models(r);
+        if (!shown) return;
+        double at = now();
+        bool dead = has(DEAD);
+        bool stale = at - lag - ts > 12000;
+        if (r.fight != null && (dead || b.dead)) {         // shot down: the fight lets the wreck fall; back when its pilot flies again
+            if (!b.dead && b.alive) die(r, null);
+            if (b.dead && (dead || at - deadat < 1500)) {
+                seen = !b.gone;
+                if (down != null) r.fleet.hide(down);
+                if (b.gone && up != null) r.fleet.hide(up);
+                return;
+            }
+            if (dead) {
+                hide(r);
+                return;
+            }
+        }
+        predict(at, r);
+        double fade = mx.exp(-5 * dt);
+        for (i : 0..2) {
+            err[i] *= fade;
+            pos[i] = p0[i] + err[i];
+        }
+        slerp(q, q0, 1 - mx.exp(-14 * dt));
+        if (b.dead || b.gone) {
+            b.dead = false;
+            b.gone = false;
+            b.hp = 100;
+        }
+        b.alive = !dead && !stale;
+        b.ab = has(BURNER) ? 1 : 0.3;
+        b.pos.be(pos[0], pos[1], pos[2]);
+        b.vel.be(vel[0], vel[1], vel[2]);
+        double[] x = {0, 0, 0};
+        double[] y = {0, 0, 0};
+        double[] z = {0, 0, 0};
+        mx.turn(q, 1, 0, 0, x);
+        mx.turn(q, 0, 1, 0, y);
+        mx.turn(q, 0, 0, 1, z);
+        b.up.be(y[0], y[1], y[2]);
+        b.fwd.be(-z[0], -z[1], -z[2]);
+        seen = !stale;
+        if (r.fleet == null) return;
+        bool wheels = down != null && (has(GEAR) || up == null);
+        bool near = mx.hypot3(pos[0] - r.eye[0], pos[1] - r.eye[1], pos[2] - r.eye[2]) < 300;
+        if (up != null && (wheels || stale)) r.fleet.hide(up);
+        if (down != null && (!wheels || stale)) r.fleet.hide(down);
+        if (stale) return;
+        if (wheels) r.fleet.pose(down, pos[0] - y[0] * h, pos[1] - y[1] * h, pos[2] - y[2] * h, x[0], x[1], x[2], y[0], y[1], y[2], z[0], z[1], z[2], near);
+        else if (up != null) r.fleet.pose(up, pos[0], pos[1], pos[2], x[0], x[1], x[2], y[0], y[1], y[2], z[0], z[1], z[2], near);
+    }
+    fun die(Room r, combat.Body by) {
+        if (b.dead) return;
+        b.vel.be(vel[0], vel[1], vel[2]);
+        if (r.fight != null) r.fight.theirend(b, by);
+        deadat = now();
+    }
+}
+
+// What the own aircraft does, for the others.
+class Self { double[] pos = {0, 0, 0}; double[] q = {0, 0, 0, 1}; double[] vel = {0, 0, 0}; double h = 2; bool ground; bool crashed; bool paused; double gear; double burner; }
+priv class Said { String text; double until; }
+priv class Hit { int to; double much; String how; }
+
+class Room extends combat.Link {
+    String kind; String ac; String name; String skin = "default"; int id; String status = "off"; String why = ""; Mate[] mates = {};
+    double ahead; bool timed;                            // the server's clock minus this one, in milliseconds
+    double[] eye = {0, 0, 0}; fleet.Fleet fleet; combat.Combat fight; fun(double, double) -> double ground; fun(int, double, String) struck;
+    Self me = new Self(); bool open;
+    weather.Weather air; bool airnew;                    // hour and weather, the same for the whole room; airnew = somebody else has changed them
+    priv double airsent; priv double airseen; priv double airnext;
+    priv earth.Geo geo; priv wire.Wire line; priv int which; priv bool joined; priv bool retry = true; priv double again; priv double pause = 2000; priv double since; priv double begun = -1;
+    priv double[][] pings = {}; priv double pinged; priv int pingnumber; priv double sent; priv Said[] feed = {}; priv Hit[] hits = {}; priv double hitssent; priv bool wasdead; priv int hitter; priv double hitat = -1e9; priv double spawned;
+    priv font.Font text; priv font.Font strong; priv int high; priv bool held; priv double left; priv double wide; priv double rowhigh;
+
+    Room(String what, String aircraft, String pilot, earth.Geo map) {
+        kind = what;
+        ac = aircraft;
+        name = pilot;
+        geo = map;
+    }
+    (double, double) place(double a, double b) { return geo.toxz(a, b); }
+
+    // ---- hour and weather: the first player brings them, everybody may change them ----
+    priv final String[] KINDS = {"clear", "few", "scattered", "broken", "overcast"};
+    priv int clouds() { return kind == "mil" ? min(air.clouds, 3) : air.clouds; }          // (the server knows no rain in the military room)
+    priv json.Json sheet() {
+        var e = json.object();
+        if (air == null) return e;
+        e.set("time", air.time).set("clouds", KINDS[clouds()]);
+        if (kind == "mil") e.set("wind", air.wind);
+        else e.set("cloudBase", air.base).set("visibility", air.visible).set("windDir", air.windfrom).set("windKt", air.wind).set("turbulence", air.turbulence);
+        return e;
+    }
+    // One number for everything that is shared: has it changed?
+    priv double sum() {
+        double s = air.time * 1000 + clouds() * 7;
+        if (kind == "mil") return s + air.wind * 0.013;
+        return s + air.base * 0.0137 + air.visible * 0.000711 + air.windfrom * 0.113 + air.wind * 0.0173 + air.turbulence * 0.00191;
+    }
+    priv fun takes(json.Json e, String by) {
+        if (air == null) return;
+        if (e != null && !e.isnull() && e.has("time") && e.has("clouds")) {
+            double was = sum();
+            air.time = mx.clamp(e.get("time").number(), 0, 24);
+            int c = KINDS.indexof(e.get("clouds").text());
+            if (c >= 0 && (kind != "mil" || c != clouds())) air.clouds = c;
+            if (e.has("wind")) air.wind = mx.clamp(e.get("wind").number(), 0, 35);
+            if (e.has("windKt")) air.wind = mx.clamp(e.get("windKt").number(), 0, 35);
+            if (e.has("windDir")) air.windfrom = mx.clamp(e.get("windDir").number(), 0, 360);
+            if (e.has("cloudBase")) air.base = mx.clamp(e.get("cloudBase").number(), 300, 4000);
+            if (e.has("visibility")) air.visible = mx.clamp(e.get("visibility").number(), 1500, 80000);
+            if (e.has("turbulence")) air.turbulence = mx.clamp(e.get("turbulence").number(), 0, 10);
+            if (abs(sum() - was) > 0.0001) {
+                airnew = true;
+                news((by == "" ? "Odanın saati ve havası" : by + " değiştirdi") + ": " + air.hour() + ", " + weather.SKIES[air.clouds]);
+            }
+        }
+        airsent = sum();
+        airseen = airsent;
+    }
+    // This player has changed something: the room hears it once it has come to rest.
+    priv fun watch() {
+        if (air == null || status != "on" || clock() < airnext) return;
+        airnext = clock() + 0.5;
+        double s = sum();
+        if (abs(s - airsent) > 0.0001 && s == airseen) {
+            line.say("" + json.object().set("t", "env").set("env", sheet()));
+            airsent = s;
+        }
+        airseen = s;
+    }
+    // The map has another middle (a flight to a distant airport).
+    fun moved(earth.Geo map) {
+        geo = map;
+        for (m : mates) m.elsewhere();
+    }
+    // A new flight has begun.
+    fun fresh() {
+        spawned = now();
+        hitter = 0;
+    }
+    fun stop() {
+        for (m : mates) m.gone(this);
+        mates = {};
+        if (line != null) line.shut();
+        line = null;
+        status = "off";
+    }
+    priv fun clear() {
+        for (m : mates) m.gone(this);
+        mates = {};
+    }
+    priv Mate find(int number) {
+        for (m : mates) if (m.id == number) return m;
+        return null;
+    }
+    fun news(String t) {
+        var s = new Said();
+        s.text = t;
+        s.until = clock() + 5;
+        feed.add(s);
+        if (feed.length > 6) feed.remove(0);
+    }
+
+    // ---------- the connection ----------
+    priv fun lost(String text, double ms) {
+        status = "lost";
+        why = text;
+        line = null;
+        if (ms <= 0) {
+            again = 1e18;
+            return;
+        }
+        pause = min(15000.0, pause * 1.6);
+        again = now() + ms;
+    }
+    priv fun connection() {
+        double at = now();
+        if (begun < 0) {
+            begun = at;
+            spawned = at;
+            again = at + 1500;                           // (the first seconds of a flight are busy)
+            status = "wait";
+        }
+        if (line == null) {
+            if (at < again) return;
+            why = "";
+            retry = true;
+            joined = false;
+            timed = false;
+            pings = {};
+            since = at;
+            line = new wire.Wire("ws://" + (server != "" ? server : SERVERS[which]) + "/ws");
+            if (status != "lost") status = "wait";
+            return;
+        }
+        if (line.open && !joined) {
+            joined = true;
+            line.say("" + json.object().set("t", "join").set("v", 1).set("room", kind).set("name", name == "" ? "Pilot" : name).set("ac", ac).set("skin", skin).set("w", "earth").set("env", sheet()));
+        }
+        for (t : line.news()) {
+            try {
+                hear(json.parse(t));
+            } catch (Exception e) { println("room: ", errormsg()); }
+        }
+        if (line.over) {
+            bool was = line.ever;
+            clear();
+            if (!was && server == "") {
+                which = (which + 1) % SERVERS.length;
+                if (which == 1) {
+                    lost("Sunucuya bağlanılıyor", 300);
+                    return;
+                }
+            }
+            lost(why != "" ? why : "Sunucuya bağlanılamıyor, yeniden deneniyor", retry ? why != "" ? 10000 : pause : 0);
+            return;
+        }
+        if (!line.open) {
+            if (at - since > 25000) line.shut();
+            return;
+        }
+        if (at - pinged > 400) {
+            pinged = at;
+            pingnumber++;
+            if (pings.length < 6 || pingnumber % 8 == 0) line.say("\{\"t\":\"ping\",\"c\":" + say.fixed(at, 1) + "}");
+        }
+    }
+    priv fun hear(json.Json m) {
+        switch (m.get("t").text()) {
+            case "no":
+                String w = m.get("why").text();
+                why = w == "full" ? "Oda dolu (10/10), sıra bekleniyor" : w == "version" ? "Oyunun sürümü eski, güncelle" : w == "aircraft" ? "Bu uçak bu odada kullanılamaz" : "Bağlantı reddedildi";
+                retry = w == "full";
+            case "pong":
+                // the fastest of the last answers is the most exact one
+                double at = now();
+                double way = at - m.get("c").number();
+                pings.add({way, m.get("s").number() + way / 2 - at});
+                if (pings.length > 20) pings.remove(0);
+                double[] best = pings[0];
+                for (p : pings) if (p[0] < best[0]) best = p;
+                if (pings.length >= 3) {
+                    ahead = best[1];
+                    timed = true;
+                }
+            case "hi":
+                id = m.get("id").toint();
+                name = m.get("name").text();
+                status = "on";
+                pause = 2000;
+                downed = 0;
+                lost = 0;
+                clear();
+                var l = m.get("players");
+                for (i : 0..l.length() - 1) {
+                    var p = l.get(i);
+                    var one = add(p);
+                    if (one.here && p.has("s") && !p.get("s").isnull()) one.state(p.get("ts").number(), list(p.get("s")), this);
+                }
+                if (m.has("env")) takes(m.get("env"), "");
+            case "env":
+                var o3 = find(m.get("from").toint());
+                takes(m.get("env"), o3 == null ? "" : o3.name);
+            case "in":
+                add(m.get("p"));
+                news(m.get("p").get("name").text() + " katıldı");
+            case "out":
+                var o = find(m.get("id").toint());
+                if (o == null) return;
+                news(o.name + " ayrıldı");
+                o.gone(this);
+                mates.remove(mates.indexof(o));
+            case "s":
+                var q = m.get("p");
+                for (i : 0..q.length() - 1) {
+                    var e = q.get(i);
+                    var one = find(e.get(0).toint());
+                    if (one != null) one.state(e.get(1).number(), list(e.get(2)), this);
+                }
+            case "e": event(m);
+        }
+    }
+    priv double[] list(json.Json j) {
+        double[] l = {};
+        for (i : 0..11) l.add(j.get(i).number());
+        return l;
+    }
+    priv Mate add(json.Json p) {
+        var m = find(p.get("id").toint());
+        if (m != null) {
+            m.gone(this);
+            mates.remove(mates.indexof(m));
+        }
+        m = new Mate();
+        m.id = p.get("id").toint();
+        m.name = p.get("name").text();
+        m.ac = p.get("ac").text();
+        m.skin = p.has("skin") ? p.get("skin").text() : "";
+        m.here = p.get("w").text() == "earth";
+        m.k = p.has("k") ? p.get("k").toint() : 0;
+        m.d = p.has("d") ? p.get("d").toint() : 0;
+        m.b.name = m.name;
+        m.b.other = true;
+        m.b.craft = m.ac;
+        m.b.id = m.id;
+        m.b.alive = false;
+        mates.add(m);
+        return m;
+    }
+    priv fun event(json.Json m) {
+        int from = m.get("from").toint();
+        var o = find(from);
+        String k = m.get("k").text();
+        if (k == "die") {
+            int by = m.get("by").toint();
+            var killer = find(by);
+            var kd = m.get("kd");
+            if (from == id) {
+                downed = kd.get(0).toint();
+                lost = kd.get(1).toint();
+            } else if (o != null) {
+                o.k = kd.get(0).toint();
+                o.d = kd.get(1).toint();
+                o.die(this, by == id && fight != null ? fight.me : killer != null ? killer.b : null);
+            }
+            if (m.has("bk") && !m.get("bk").isnull()) {
+                var bk = m.get("bk");
+                if (by == id) {
+                    downed = bk.get(0).toint();
+                    lost = bk.get(1).toint();
+                } else if (killer != null) {
+                    killer.k = bk.get(0).toint();
+                    killer.d = bk.get(1).toint();
+                }
+            }
+            if (fight != null && o != null) {
+                String who = by == id ? "Sen" : killer != null ? killer.name : "";
+                fight.news(who != "" ? who + " → " + o.name : o.name + " düştü", by == id ? "kill" : "info");
+            }
+            return;
+        }
+        if (fight == null || o == null || !o.shown) return;
+        switch (k) {
+            case "m":
+                int to = m.get("to").toint();
+                var goal = find(to);
+                fight.theirmissile(o.b, m.get("w").text(), to == id ? fight.me : goal != null ? goal.b : null);
+            case "cm": fight.theirflare(o.b);
+            case "hit":
+                if (me.ground || now() - spawned < 8000) return;       // no shooting on the ground or right after a start
+                hitter = from;
+                hitat = now();
+                String how = m.get("how").text();
+                fight.damage(fight.me, m.get("dmg").number(), o.b, how == "ir" ? "KM-2" : how == "rdr" ? "OM-7" : "top");
+        }
+    }
+
+    // ---------- what this player does ----------
+    fun missile(String weapon, combat.Body target) { if (status == "on") line.say("\{\"t\":\"e\",\"k\":\"m\",\"w\":\"" + weapon + "\",\"to\":" + (target != null && target.other ? target.id : 0) + "}"); }
+    fun flare() { if (status == "on") line.say("\{\"t\":\"e\",\"k\":\"cm\"}"); }
+    fun hit(combat.Body b, double much, String how) {
+        String w = how == "KM-2" ? "ir" : how == "OM-7" ? "rdr" : "gun";
+        for (o : hits) if (o.to == b.id && w == "gun") {
+            o.much += much;
+            return;
+        }
+        var n = new Hit();
+        n.to = b.id;
+        n.much = much;
+        n.how = w;
+        hits.add(n);
+    }
+    priv fun tell() {
+        double at = now();
+        if (status != "on" || line == null) return;
+        if (at - hitssent > 100 && hits.length > 0) {
+            hitssent = at;
+            for (o : hits) line.say("\{\"t\":\"e\",\"k\":\"hit\",\"to\":" + o.to + ",\"dmg\":" + say.fixed(min(200.0, o.much), 1) + ",\"how\":\"" + o.how + "\"}");
+            hits = {};
+        }
+        if (me.crashed && !wasdead) line.say("\{\"t\":\"e\",\"k\":\"die\",\"to\":" + (at - hitat < 25000 ? hitter : 0) + "}");
+        if (!me.crashed && wasdead) fresh();
+        wasdead = me.crashed;
+        if (at - sent < (me.paused ? 900 : 64)) return;
+        sent = at;
+        var (a, b) = geo.tolatlon(me.pos[0], me.pos[2]);
+        double go = me.paused || me.crashed ? 0 : 1;
+        int f = (fight != null && fight.firing ? GUN : 0) + (me.crashed ? DEAD : 0) + (me.paused ? PAUSED : 0) + (me.ground ? GROUND : 0) + (me.burner > 0.1 ? BURNER : 0) + (me.gear > 0.3 ? GEAR : 0);
+        String s = "\{\"t\":\"s\",\"ts\":" + say.whole(at + ahead) + ",\"s\":[" + say.fixed(a, 7) + "," + say.fixed(b, 7) + "," + say.fixed(me.pos[1], 2);
+        for (i : 0..3) s += "," + say.fixed(me.q[i], 4);
+        for (i : 0..2) s += "," + say.fixed(me.vel[i] * go, 2);
+        line.say(s + "," + say.fixed(me.h, 2) + "," + f + "]}");
+    }
+
+    // ---------- once for every picture ----------
+    fun update(double dt) {
+        connection();
+        tell();
+        watch();
+        for (m : mates) {
+            m.update(dt, this);
+            if (fight == null || !m.shown) cont;
+            if (!m.b.gone && fight.bandits.indexof(m.b) < 0) fight.bandits.add(m.b);
+            if (m.has(GUN) && m.b.alive && dt > 0) fight.theirgun(m.b, dt);
+        }
+    }
+    // Names over the others (tags; the marks of a fighter have names themselves), how the room is, who is there, who came and went.
+    fun draw(paint.Paint g, frame.Cam c, u32 target, int w, int h, bool tags, bool night) {
+        double k = mx.clamp(h / 900.0, 0.75, 3);
+        if (high != h) {
+            high = h;
+            if (text != null) for (f : {text, strong}) f.forget();
+            text = new font.Font("Segoe UI", (int) (12 * k + 0.5), 400);
+            strong = new font.Font("Segoe UI", (int) (12 * k + 0.5), 600);
+        }
+        g.begin(target, w, h, false);
+        for (m : mates) {
+            if (!m.shown || !m.seen || m.has(DEAD)) cont;
+            double dx = m.pos[0] - eye[0];
+            double dy = m.pos[1] - eye[1];
+            double dz = m.pos[2] - eye[2];
+            double off = mx.hypot3(dx, dy, dz);
+            if (off > 40000) cont;
+            // its lamps from far away: red on the left wing, green on the right one
+            if (off < 25000 && (night || off > 1500)) {
+                double[] o = {0, 0, 0};
+                for (i : 0..1) {
+                    mx.turn(m.q, i == 0 ? m.box[0] : m.box[3], (m.box[1] + m.box[4]) * 0.35 - m.h, m.box[5] * 0.2, o);
+                    if (!project(c, m.pos[0] + o[0], m.pos[1] + o[1], m.pos[2] + o[2], w, h)) cont;
+                    for (n : 0..1) {
+                        g.start();
+                        g.arc(px, py, (n == 0 ? 2.6 : 1.2) * k, 0, 2 * mx.PI);
+                        g.area = (u32) (i == 0 ? n == 0 ? (u32) 0x502A3CFF : (u32) 0xFF8A96FF : n == 0 ? (u32) 0x5050FF20 : (u32) 0xFFA0FF90);
+                        g.fill();
+                    }
+                }
+            }
+            if (!tags || !project(c, m.pos[0], m.pos[1] + m.box[4] * 0.8, m.pos[2], w, h)) cont;
+            String t = m.name + " · " + called(m.ac);
+            if (off > 400) t += " · " + say.fixed(off / 1000, 1) + " km";
+            double y = py - 8 * k;
+            for (a : {-1, 1}) g.write(text, t, px + a, y + 1, SHADE, paint.CENTER);
+            g.write(text, t, px, y, WHITE, paint.CENTER);
+        }
+        // the room
+        String s = status == "on" ? titleof(kind) + " · " + (mates.length + 1) + "/10" : status == "lost" ? why : "Bağlanıyor…";
+        wide = text.wide(s) + 20 * k;
+        left = w - 12 * k - wide;
+        rowhigh = 24 * k;
+        double y = 12 * k;
+        bool o = mouse.x >= left && mouse.x < left + wide && mouse.y >= y && mouse.y < y + rowhigh;
+        if (o && mouse.left && !held) open = !open;
+        held = mouse.left;
+        g.panel(left, y, wide, rowhigh, 3 * k, PANEL, o ? (u32) 0x60FFFFFF : LINE);
+        g.write(text, s, left + 10 * k, y + 16 * k, status == "lost" ? WARN : TEXT);
+        y += rowhigh + 4 * k;
+        if (open && status == "on") {
+            double lw = 260 * k;
+            double lx = w - 12 * k - lw;
+            g.panel(lx, y, lw, rowhigh * (mates.length + 1), 3 * k, PANEL, LINE);
+            line_(g, lx, y, lw, k, name, ac, downed, lost, true);
+            for (m : mates) {
+                y += rowhigh;
+                g.area = LINE;
+                g.fillbox(lx, y, lw, 1);
+                line_(g, lx, y, lw, k, m.name, m.ac, m.k, m.d, m.here);
+            }
+            y += rowhigh + 4 * k;
+        }
+        Said[] still = {};
+        for (n : feed) if (n.until > clock()) still.add(n);
+        feed = still;
+        for (n : feed) {
+            g.write(text, n.text, w - 12 * k + 1, y + 15 * k + 1, SHADE, paint.RIGHT);
+            g.write(text, n.text, w - 12 * k, y + 15 * k, WHITE, paint.RIGHT);
+            y += 18 * k;
+        }
+        g.end();
+    }
+    priv fun line_(paint.Paint g, double x, double y, double w, double k, String who, String aircraft, int ups, int downs, bool here) {
+        g.write(strong, who, x + 10 * k, y + 16 * k, WHITE);
+        double at = x + w - 10 * k;
+        if (kind == "mil") {
+            g.write(text, ups + " / " + downs, at, y + 16 * k, DIM, paint.RIGHT);
+            at -= 52 * k;
+        }
+        g.write(text, called(aircraft) + (here ? "" : " · Tenby"), at, y + 16 * k, DIM, paint.RIGHT);
+    }
+    // Is the mouse at the button of the room?
+    bool pointed() { return mouse.x >= left && mouse.y < 12 * high / 900.0 + rowhigh && mouse.y >= 0 && status != "off"; }
+    priv double px; priv double py;
+    priv bool project(frame.Cam c, double x, double y, double z, int w, int h) {
+        double a = c.view[0] * x + c.view[4] * y + c.view[8] * z + c.view[12];
+        double b = c.view[1] * x + c.view[5] * y + c.view[9] * z + c.view[13];
+        double d = -(c.view[2] * x + c.view[6] * y + c.view[10] * z + c.view[14]);
+        if (d < 1) return false;
+        px = (c.projection[0] * a / d + 1) / 2 * w;
+        py = (1 - c.projection[5] * b / d) / 2 * h;
+        return px > -0.03 * w && px < 1.03 * w && py > -0.03 * h && py < 1.03 * h;
+    }
+}

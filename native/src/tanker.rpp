@@ -1,0 +1,868 @@
+// Refuelling in the air (port of sim/f22/aar.js and of the hoses in sim/f22/a400aircraft.js).
+//   F-22: Shift+T calls an A400M that flies a long racetrack with a hose behind each wing. The probe has to go into a basket with one or two
+//     metres a second; then 17 kg of fuel flow every second, and pulling back lets go. Shift+A does all of it alone.
+//   A400M: Shift+M trails the hoses. F-22s come up from behind, plug in, take their fuel and leave as long as the aircraft flies calmly.
+// Tanker and receivers follow paths, they have no flight model. Everything moves on with the time of the player's flight model, so
+// that nothing trembles between two aircraft that fly at 140 m/s side by side.
+// Models (tools/native/fly.mjs tanker): tanker, tk_left and tk_right (propellers), tk_hose (one metre along z), tk_basket, probe; f22.
+pack combat;
+pack dust;
+pack fleet;
+pack frame;
+pack mx;
+pack numbers;
+pack paint;
+pack pilot;
+pack sound;
+
+priv final double FLOW = 17; priv final double CONTACT = 0.6; priv final double CLOSING = 3.5; priv final double GIVE = 5;     // kg/s; m to the coupling; m/s; m the drum gives
+priv final double HIGH = 4572; priv final double PACE = 140; priv final double G = 9.81;                                        // the racetrack: m, m/s
+priv final double[] TIP = {0.66, 0.74, -9.55};                                                                                  // the end of the F-22's probe
+priv final double[] EXITS = {-16.4, 0.9, 4.2, 16.4, 0.9, 4.2};                                                                  // where the hoses leave the pods
+priv final double[] HUBS = {-12.735, 0.795, 5.4, -6.825, 1.125, 5.4, 6.825, 1.125, 5.4, 12.735, 0.795, 5.4};                    // the propellers; ways round: 1, -1, 1, -1
+// what the tanker is made of (from, to: right, up, back) and the points of the F-22 that may not touch it
+priv final double[] BOXES = {-2.9, -2.6, -17, 2.9, 3.3, 22.5, -21.3, 0.9, -4.6, 21.3, 3.4, 5.2, -15.4, -1.7, -6.3, -4.1, 3.8, -3.2, 4.1, -1.7, -6.3, 15.4, 3.8, -3.2, -0.5, 3, 12, 0.5, 11.2, 27, -9.5, 9.5, 19, 9.5, 10.5, 28.3};
+priv final double[] POINTS = {0, 0, -10.5, 0, 1.1, -6, 0, 0.4, 8.5, -6.7, 0, 2, 6.7, 0, 2, -2.5, 2.8, 5.5, 2.5, 2.8, 5.5, 0.66, 0.74, -9.55};
+double FADE = 1.0; double EAGER = 0.4; double TRIM = 0.04; double PUSH = 0.06;                                                  // the automatic refuelling: twice the slowing down (m/s2), how it asks for speed and moves the throttle
+priv final int BITS = 14;                                                                                                       // straight pieces of a hose
+priv final u32 PALE = 0xFFE8E7E6; priv final u32 DIM = 0xD9F0F0F0; priv final u32 GOOD = 0xFF7AFF5D; priv final u32 AMBER = 0xFF20B0FF;
+
+priv double wrap(double d) { return ((d % 360) + 540) % 360 - 180; }
+// Back into the axes of something turned by q.
+priv fun into(double[] q, double x, double y, double z, double[] out) {
+    double[] back = {-q[0], -q[1], -q[2], q[3]};
+    mx.turn(back, x, y, z, out);
+}
+// heading and bank to the right in degrees, nose up in degrees
+priv fun aim(double heading, double up, double bank, double[] out) {
+    double[] a = {0, 0, 0, 1};
+    double[] b = {0, 0, 0, 1};
+    double[] c = {0, 0, 0, 1};
+    mx.axisangle(0, 1, 0, -heading * mx.DEG, a);
+    mx.axisangle(1, 0, 0, up * mx.DEG, b);
+    mx.axisangle(0, 0, 1, -bank * mx.DEG, c);
+    mx.qmul(a, b, a);
+    mx.qmul(a, c, out);
+}
+
+// Two hoses with their baskets behind an aircraft.
+class Hoses {
+    double open;                                        // 0 wound up ... 1 all the way out
+    double[] at = EXITS.copy();                         // the couplings, seen from the aircraft
+    double[] kick = {0, 0, 0, 0, 0, 0}; bool[] tied = {false, false}; double[] held = {0, 0, 0, 0, 0, 0};       // held = where a probe has it
+    priv fleet.Fleet fleet; priv fleet.Plane[] bits = {}; priv fleet.Plane[] baskets = {}; priv bool taken; priv bool shown;
+    priv double[] a = {0, 0, 0}; priv double[] r = {0, 0, 0};
+
+    Hoses(fleet.Fleet models) { fleet = models; }
+    // Where a basket trails when nothing holds it.
+    fun free(int i, double length, double t, double[] out) {
+        double bob = 1.7 + i * 2.9;
+        out[0] = EXITS[i * 3] + sin(t * 0.9 + bob) * 0.18 * length;
+        out[1] = EXITS[i * 3 + 1] - 6.2 * length + sin(t * 1.3 + bob * 2) * 0.12 * length;
+        out[2] = EXITS[i * 3 + 2] + 23 * length;
+    }
+    fun move(double dt, bool out, double t) {
+        open = mx.clamp(open + (out ? dt : -dt) / 7, 0, 1);
+        double length = mx.smooth(0, 1, open);
+        for (i : 0..1) {
+            free(i, length, t, a);
+            for (k : 0..2) {
+                int n = i * 3 + k;
+                kick[n] *= mx.exp(-dt * 2.5);
+                if (tied[i] && length > 0.01) at[n] = held[n];
+                else at[n] += (a[k] + kick[n] - at[n]) * min(1.0, dt * 6);
+            }
+        }
+    }
+    fun hide() {
+        if (!shown) return;
+        shown = false;
+        for (p : bits) fleet.hide(p);
+        for (p : baskets) fleet.hide(p);
+    }
+    // At an aircraft with this place and turn.
+    fun show(double[] pos, double[] q) {
+        if (open < 0.01) {
+            hide();
+            return;
+        }
+        if (!taken) {
+            taken = true;
+            for (i : 1..BITS * 2) bits.add(fleet.take("tk_hose"));
+            for (i : 0..1) baskets.add(fleet.take("tk_basket"));
+        }
+        shown = true;
+        for (i : 0..1) {
+            // a sagging curve from the pod to the coupling
+            double[] p0 = {EXITS[i * 3], EXITS[i * 3 + 1], EXITS[i * 3 + 2]};
+            double[] p2 = {at[i * 3], at[i * 3 + 1], at[i * 3 + 2]};
+            double[] p1 = {(p0[0] + p2[0]) / 2, p0[1] - 0.4 - 0.025 * abs(p2[2] - p0[2]), p0[2] + (p2[2] - p0[2]) * 0.45};
+            double[] from = p0.copy();
+            double[] to = {0, 0, 0};
+            for (n : 1..BITS) {
+                double u = (double) n / BITS;
+                for (k : 0..2) to[k] = (1 - u) * (1 - u) * p0[k] + 2 * (1 - u) * u * p1[k] + u * u * p2[k];
+                piece(bits[i * BITS + n - 1], pos, q, {(from[0] + to[0]) / 2, (from[1] + to[1]) / 2, (from[2] + to[2]) / 2}, {to[0] - from[0], to[1] - from[1], to[2] - from[2]}, true);
+                for (k : 0..2) from[k] = to[k];
+            }
+            piece(baskets[i], pos, q, p2, {p2[0] - (0.0009 * p0[0] + 0.0582 * p1[0] + 0.9409 * p2[0]), p2[1] - (0.0009 * p0[1] + 0.0582 * p1[1] + 0.9409 * p2[1]), p2[2] - (0.0009 * p0[2] + 0.0582 * p1[2] + 0.9409 * p2[2])}, false);
+        }
+    }
+    // A model whose z axis points along `way`; long = stretched to its length.
+    priv fun piece(fleet.Plane p, double[] pos, double[] q, double[] mid, double[] way, bool long_) {
+        double l = max(0.001, mx.hypot3(way[0], way[1], way[2]));
+        double[] z = {way[0] / l, way[1] / l, way[2] / l};
+        double flat = max(0.001, mx.hypot2(z[0], z[2]));
+        double[] x = {z[2] / flat, 0, -z[0] / flat};
+        double[] y = {z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]};
+        double s = long_ ? l + 0.02 : 1;
+        double[] w = {0, 0, 0};
+        double[] ax = {0, 0, 0};
+        double[] ay = {0, 0, 0};
+        double[] az = {0, 0, 0};
+        mx.turn(q, mid[0], mid[1], mid[2], w);
+        mx.turn(q, x[0], x[1], x[2], ax);
+        mx.turn(q, y[0], y[1], y[2], ay);
+        mx.turn(q, z[0] * s, z[1] * s, z[2] * s, az);
+        fleet.pose(p, pos[0] + w[0], pos[1] + w[1], pos[2] + w[2], ax[0], ax[1], ax[2], ay[0], ay[1], ay[2], az[0], az[1], az[2], false);
+    }
+}
+
+// A computer-flown F-22 behind the player's tanker.
+class Guest { String name; int side; String state = "join"; double[] pos = {0, 0, 0}; double[] vel = {0, 0, 0}; double[] q = {0, 0, 0, 1}; double t; double got; double want; bool gone; double asked = -99; fleet.Plane plane; fleet.Plane probe; }
+
+class Refuel {
+    bool serving;                                       // the player flies the tanker
+    bool active;                                        // the tanker is on its racetrack / the mission goes on
+    bool out;                                           // the player's hoses are to be out
+    String phase = "away";                              // away, join, track, leave
+    String step = ""; double brake; bool good; bool busy;       // the automatic refuelling: "", join, contact, refuel, out; busy = close behind the tanker
+    String log = "";                                    // for tests
+    double[] pos = {0, -500, 0}; double[] q = {0, 0, 0, 1}; double[] vel = {0, 0, 0};       // of the tanker flown by the computer
+    double received; double given; int served; Hoses hoses;
+    numbers.Airport goal = new numbers.Airport();
+    priv pilot.Pilot p; priv fleet.Fleet fleet; priv combat.Combat fight; priv sound.Sound sound;
+    priv double heading; priv double pace; priv double climb; priv double bank; priv double u; priv double clock; priv double t;
+    priv double course; priv double leg = 26000; priv double lean = 25; priv double radius; priv double[] mid = {0, 0, 0}; priv double[] drift = {0, 0}; priv double[] meet = {0, 0, 0};
+    priv double tx; priv double tz; priv double th; priv double tb;
+    priv int tied = -1; priv double cool; priv bool full; priv bool near; priv int best; priv double far; priv double closure; priv double[] gap = {0, 0, 0};
+    priv double lever; priv double steady; priv int pod = -1; priv double was; priv bool first; priv double apt; priv double since; priv double rest; priv double pitch; priv double roll;
+    priv Guest[] guests = {}; priv double next = 6; priv int called; priv bool calm;
+    priv bool taken; priv fleet.Plane body; priv fleet.Plane[] props = {}; priv double spin;
+    priv double[] a = {0, 0, 0}; priv double[] b = {0, 0, 0}; priv double[] v = {0, 0, 0};
+
+    Refuel(pilot.Pilot who, fleet.Fleet models, combat.Combat war, sound.Sound noise, bool tanker) {
+        p = who;
+        fleet = models;
+        fight = war;
+        sound = noise;
+        serving = tanker;
+        hoses = new Hoses(models);
+        good = models == null || models.has("tanker") && models.has("tk_hose") && models.has("tk_basket") && models.has("tk_left") && models.has("tk_right") && models.has("probe") && models.has("f22");
+        goal.code = "TKR";
+        goal.name = "Tanker";
+        goal.kind = "tanker";
+    }
+
+    // ---- a flight begins ----
+    fun clear() {
+        phase = "away";
+        active = false;
+        stop();
+        tied = -1;
+        cool = 0;
+        received = 0;
+        given = 0;
+        served = 0;
+        for (g : guests) goodbye(g);
+        guests = {};
+        next = 6;
+        out = false;
+        hoses.open = 0;
+        hoses.tied[0] = false;
+        hoses.tied[1] = false;
+        for (i : 0..5) {
+            hoses.at[i] = EXITS[i];
+            hoses.kick[i] = 0;
+        }
+        clock = 0;
+        near = false;
+        busy = false;
+        pos[1] = -500;
+        t = 0;
+        full = false;
+    }
+    // The F-22 650 m behind the tanker and 35 m lower; x, y, z, heading, speed. (x, z) = the middle of the racetrack.
+    double[] behind(double x, double z) {
+        clear();
+        ready();
+        lay(70, {x, HIGH, z}, 26000, 25);
+        u = 3000;
+        phase = "track";
+        active = true;
+        hoses.open = 1;
+        for (i : 0..1) {
+            hoses.free(i, 1, 0, a);
+            for (k : 0..2) hoses.at[i * 3 + k] = a[k];
+        }
+        bank = 0;
+        track(0);
+        double k = th * mx.DEG;
+        return {pos[0] - sin(k) * 650, pos[1] - 35, pos[2] + cos(k) * 650, th, PACE};
+    }
+    // The player's A400M goes to work.
+    fun work() {
+        clear();
+        ready();
+        active = true;
+    }
+    fun ready() { if (fleet != null) for (id : {"tanker", "tk_left", "tk_right", "tk_hose", "tk_basket", "probe", "f22"}) if (serving ? id != "tanker" && !id.startswith("tk_l") && !id.startswith("tk_r") : id != "f22" && id != "probe") fleet.ready(id); }
+
+    // ---- the racetrack: turns to the right ----
+    priv fun lay(double way, double[] middle, double length, double tilt) {
+        course = way;
+        mid = middle.copy();
+        leg = length;
+        lean = tilt;
+        radius = PACE * PACE / (G * tan(tilt * mx.DEG));
+        drift[0] = 0;
+        drift[1] = 0;
+    }
+    priv fun find(double s) {
+        double half = mx.PI * radius;
+        double whole = 2 * leg + 2 * half;
+        double w = s % whole;
+        if (w < 0) w += whole;
+        double along = 0;
+        double side = 0;
+        double turned = 0;
+        tb = 0;
+        if (w < leg) {
+            along = w - leg / 2;
+            side = -radius;
+        } else if (w < leg + half) {
+            double f = (w - leg) / radius;
+            along = leg / 2 + radius * sin(f);
+            side = -radius * cos(f);
+            turned = f;
+            tb = lean;
+        } else if (w < 2 * leg + half) {
+            along = leg / 2 - (w - leg - half);
+            side = radius;
+            turned = mx.PI;
+        } else {
+            double f = (w - 2 * leg - half) / radius;
+            along = -leg / 2 - radius * sin(f);
+            side = radius * cos(f);
+            turned = mx.PI + f;
+            tb = lean;
+        }
+        double k = course * mx.DEG;
+        tx = mid[0] + sin(k) * along + cos(k) * side;
+        tz = mid[2] - cos(k) * along + sin(k) * side;
+        th = (course + turned / mx.DEG) % 360;
+    }
+    priv fun track(double dt) {
+        u += PACE * dt;
+        double blow = p.windspeed * 0.514444;
+        double wx = -sin(p.windfrom * mx.DEG) * blow;
+        double wz = cos(p.windfrom * mx.DEG) * blow;
+        drift[0] += wx * dt;
+        drift[1] += wz * dt;
+        find(u);
+        bank += mx.clamp(tb - bank, -8 * dt, 8 * dt);
+        double k = th * mx.DEG;
+        pos[0] = tx + drift[0];
+        pos[1] = mid[1];
+        pos[2] = tz + drift[1];
+        vel[0] = sin(k) * PACE + wx;
+        vel[1] = 0;
+        vel[2] = -cos(k) * PACE + wz;
+        heading = th;
+        pace = PACE;
+        aim(th, 2.2, bank, q);
+    }
+    // To a point, a height and a speed with calm turns.
+    priv fun travel(double dt, double x, double z, double h, double fast) {
+        double want = (atan2(x - pos[0], -(z - pos[2])) / mx.DEG + 360) % 360;
+        bank += mx.clamp(mx.clamp(wrap(want - heading) * 1.2, -25, 25) - bank, -8 * dt, 8 * dt);
+        heading = (heading + G * tan(bank * mx.DEG) / max(pace, 30.0) / mx.DEG * dt + 360) % 360;
+        climb = mx.clamp((h - pos[1]) * 0.08, -12, 15);
+        pace += mx.clamp(fast - pace, -1.5 * dt, 1.5 * dt);
+        double k = heading * mx.DEG;
+        vel[0] = sin(k) * pace;
+        vel[1] = climb;
+        vel[2] = -cos(k) * pace;
+        for (i : 0..2) pos[i] += vel[i] * dt;
+        aim(heading, 2.5 + atan2(climb, pace) / mx.DEG, bank, q);
+    }
+
+    // ---- keys ----
+    // Shift+T: calls the tanker or sends it away.
+    fun call() {
+        if (serving || !good) return;
+        if (sound != null) sound.click();
+        if (phase == "track" || phase == "join") {
+            phase = "leave";
+            active = false;
+            stop();
+            p.say("Tanker ayrılıyor, hortumlar toplanıyor", 3);
+            return;
+        }
+        if (p.f.onground || p.f.crashed != "") {
+            p.say("Tankeri havadayken çağır", 2);
+            return;
+        }
+        ready();
+        double way = atan2(p.f.vel[0], -p.f.vel[2]);
+        meet = {p.f.pos[0] + sin(way) * 4000, mx.clamp(p.f.pos[1], 1500, 9000), p.f.pos[2] - cos(way) * 4000};
+        if (phase == "away") {
+            // it comes from twelve kilometres to the right of the meeting point
+            double k = way + 60 * mx.DEG;
+            pos = {meet[0] + sin(k) * 12000, meet[1] + 300, meet[2] - cos(k) * 12000};
+            heading = (way / mx.DEG + 240 + 360) % 360;
+            pace = 160;
+            bank = 0;
+            hoses.open = 0;
+        }
+        phase = "join";
+        p.say("Tanker çağrıldı: A400M 16 km uzakta\nBuluşma noktası 4 km önünde", 5);
+    }
+    // Shift+A with a tanker up; false = there is none (then the key belongs to the carrier).
+    bool auto() {
+        if (serving || phase == "away") return false;
+        if (step != "") {
+            stop();
+            p.say("Otomatik ikmal ayrıldı", 2);
+        } else if (!active) p.say("Tanker henüz ikmal rotasında değil", 2);
+        else if (p.f.crashed == "" && !p.f.onground) {
+            step = "join";
+            p.steered = true;
+            p.grabbed = false;
+            p.ap.reset();
+            lever = p.f.throttle;
+            pod = -1;
+            steady = 0;
+            first = true;
+            apt = 0;
+            rest = 0;
+            pitch = 0;
+            roll = 0;
+            p.say("Otomatik ikmal: tankere yaklaşılıyor\nLövyeye dokununca ayrılır", 4);
+        }
+        return true;
+    }
+    fun stop() {
+        if (step == "") return;
+        step = "";
+        brake = 0;
+        p.slow = 0;
+        p.steered = false;
+    }
+    // Shift+M: the hoses of the player's tanker.
+    fun trail() {
+        if (!serving) return;
+        if (!active) {
+            p.say("Hortumlar yalnız tanker görevinde", 2);
+            return;
+        }
+        out = !out;
+        if (sound != null) sound.click();
+        p.say(out ? "İkmal hortumları uzatılıyor" : "İkmal hortumları toplanıyor", 2);
+    }
+
+    // ---- every picture ----
+    fun update(double dt) {
+        if (!good) return;
+        double d = p.f.time - clock;
+        clock = p.f.time;
+        if (d < 0 || d > 0.5) d = 0;
+        t += d;
+        since = 0;
+        if (serving) {
+            if (active) serve(d);
+            hoses.move(d, active && out, t);
+            return;
+        }
+        p.probe = mx.approach(p.probe, phase == "track" || phase == "join" ? 1 : 0, d / 2);
+        if (phase == "away") return;
+        if (phase == "join") {
+            travel(d, meet[0], meet[2], meet[1], 160);
+            if (mx.hypot2(meet[0] - pos[0], meet[2] - pos[2]) < 1800 && abs(meet[1] - pos[1]) < 250) {
+                // from here on a racetrack with long legs and gentle turns
+                double k = heading * mx.DEG;
+                double r = PACE * PACE / (G * tan(12 * mx.DEG));
+                lay(heading, {pos[0] + sin(k) * 20000 + cos(k) * r, pos[1], pos[2] - cos(k) * 20000 + sin(k) * r}, 40000, 12);
+                u = 0;
+                phase = "track";
+                active = true;
+                tied = -1;
+                received = 0;
+                full = false;
+                p.say("Tanker ikmal rotasında, hortumlar açılıyor\nShift+A otomatik ikmal", 5);
+            }
+        } else if (phase == "leave") {
+            double dx = pos[0] - p.f.pos[0];
+            double dz = pos[2] - p.f.pos[2];
+            double l = max(1.0, mx.hypot2(dx, dz));
+            travel(d, pos[0] + dx / l * 20000, pos[2] + dz / l * 20000, pos[1], 170);
+            if (l > 30000) {
+                phase = "away";
+                pos[1] = -500;
+            }
+        } else track(d);
+        goal.x = pos[0];
+        goal.z = pos[2];
+        goal.height = pos[1];
+        receive(d);
+        spin += d * 11.5 * 2 * mx.PI;
+    }
+    // The player behind the tanker.
+    priv fun receive(double d) {
+        var f = p.f;
+        mx.turn(f.q, TIP[0], TIP[1], TIP[2], a);
+        double[] tip = {f.pos[0] + a[0] - pos[0], f.pos[1] + a[1] - pos[1], f.pos[2] + a[2] - pos[2]};
+        into(q, tip[0], tip[1], tip[2], b);                 // the probe, seen from the tanker
+        double[] probe = b.copy();
+        for (i : 0..1) hoses.tied[i] = tied == i;
+        if (tied >= 0) for (k : 0..2) hoses.held[tied * 3 + k] = probe[k];
+        hoses.move(d, phase == "track", t);
+        near = false;
+        busy = phase == "track" && (step != "" || tied >= 0 || mx.hypot3(f.pos[0] - pos[0], f.pos[1] - pos[1], f.pos[2] - pos[2]) < 1500);
+        cool = max(0, cool - d);
+        if (f.crashed == "" && touches()) {
+            f.destroy("Tankere çarptın");
+            if (fight != null) fight.explosion(new combat.V(f.pos[0], f.pos[1], f.pos[2]), 1.5, false);
+            stop();
+            tied = -1;
+            return;
+        }
+        if (phase != "track") {
+            tied = -1;
+            return;
+        }
+        mx.turn(q, 0, 0, -1, v);
+        closure = (f.vel[0] - vel[0]) * v[0] + (f.vel[1] - vel[1]) * v[1] + (f.vel[2] - vel[2]) * v[2];
+        if (tied >= 0) {
+            hoses.free(tied, 1, 0, a);
+            double off = mx.hypot3(probe[0] - a[0], probe[1] - a[1], probe[2] - a[2]);
+            if (off > GIVE || f.crashed != "") {
+                p.say("Bağlantı koptu: hortumun payı aşıldı", 3);
+                hoses.kick[tied * 3] = dust.between(-0.75, 0.75);
+                hoses.kick[tied * 3 + 1] = -0.6;
+                hoses.kick[tied * 3 + 2] = 0.8;
+                hoses.tied[tied] = false;
+                tied = -1;
+                cool = 2;
+            } else {
+                double more = min(FLOW * d, p.s.maxfuel - p.e.fuel);
+                if (more > 0) {
+                    p.e.fuel += more;
+                    received += more;
+                } else if (!full) {
+                    full = true;
+                    p.say("Depo dolu: geri çekilerek ayrıl", 4);
+                }
+            }
+        }
+        // the nearest basket
+        far = 1e9;
+        for (i : 0..1) {
+            double e = mx.hypot3(hoses.at[i * 3] - probe[0], hoses.at[i * 3 + 1] - probe[1], hoses.at[i * 3 + 2] - probe[2]);
+            if (e >= far) cont;
+            far = e;
+            best = i;
+        }
+        for (k : 0..2) gap[k] = hoses.at[best * 3 + k] - probe[k];
+        near = true;
+        double ahead = -gap[2];
+        // the basket leads the probe in: contact when its end reaches the coupling inside the mouth
+        if (tied >= 0 || cool > 0 || hoses.open < 0.98 || mx.hypot2(gap[0], gap[1]) > (step != "" ? 0.9 : CONTACT) || ahead > 0.35 || ahead < -1.2) return;
+        if (closure < CLOSING && closure > -0.3) {
+            tied = best;
+            full = false;
+            p.say("Temas: yakıt akıyor", 2.5);
+            if (sound != null) sound.thump(0.25);
+        } else {
+            p.say(closure >= CLOSING ? "Sepet sekti: çok hızlı ({closure:1} m/s)\n1-2 m/s ile gir" : "Sepet kaçtı", 2.5);
+            hoses.kick[best * 3] = dust.between(-1.2, 1.2);
+            hoses.kick[best * 3 + 1] = dust.between(-0.8, 0.8);
+            hoses.kick[best * 3 + 2] = 1.2;
+            cool = 1.5;
+        }
+    }
+    priv bool touches() {
+        var f = p.f;
+        if (mx.hypot3(f.pos[0] - pos[0], f.pos[1] - pos[1], f.pos[2] - pos[2]) > 60) return false;
+        for (i : 0..POINTS.length / 3 - 1) {
+            mx.turn(f.q, POINTS[i * 3], POINTS[i * 3 + 1], POINTS[i * 3 + 2], a);
+            into(q, f.pos[0] + a[0] - pos[0], f.pos[1] + a[1] - pos[1], f.pos[2] + a[2] - pos[2], b);
+            for (n : 0..BOXES.length / 6 - 1) {
+                bool in = true;
+                for (k : 0..2) if (b[k] < BOXES[n * 6 + k] || b[k] > BOXES[n * 6 + 3 + k]) in = false;
+                if (in) return true;
+            }
+        }
+        return false;
+    }
+
+    // ---- the automatic refuelling, before every step of the flight ----
+    // join (to twelve metres behind the basket), two calm seconds, contact with 1.5 m/s, refuel, back out
+    fun fly(double dt) {
+        if (step == "") return;
+        if (p.grabbed) {
+            stop();
+            p.say("Lövye hareketi: otomatik ikmal ayrıldı", 3);
+            return;
+        }
+        if (!active || p.f.crashed != "") {
+            stop();
+            return;
+        }
+        rest += dt;
+        since += dt;
+        if (rest > 1 / 60.0 - 1e-9) {
+            steer(rest);
+            rest = 0;
+            if (step == "") return;
+        }
+        p.pitch = pitch;
+        p.roll = roll;
+        p.yaw = 0;
+    }
+    priv fun steer(double dt) {
+        var f = p.f;
+        apt += dt;
+        f.read(p.dials);
+        into(q, f.pos[0] - pos[0], f.pos[1] - pos[1], f.pos[2] - pos[2], a);
+        if (pod < 0) pod = a[0] < 0 ? 0 : 1;
+        double[] trail = {0, 0, 0};
+        hoses.free(pod, 1, 0, trail);
+        double back = step == "join" ? 12 : step == "out" ? 18 : step == "refuel" ? -1 : 0;
+        // where the middle of the F-22 has to go, seen from the tanker; it has flown on since the last picture
+        mx.turn(f.q, TIP[0], TIP[1], TIP[2], a);
+        into(q, f.pos[0] + a[0] - pos[0] - vel[0] * since, f.pos[1] + a[1] - pos[1] - vel[1] * since, f.pos[2] + a[2] - pos[2] - vel[2] * since, b);
+        double ex = trail[0] - b[0];
+        double ey = trail[1] - b[1];
+        double along = b[2] - trail[2] - back;              // how far the goal is ahead
+        into(q, f.vel[0] - vel[0], f.vel[1] - vel[1], f.vel[2] - vel[2], a);
+        double rx = a[0];
+        double ry = a[1];
+        double now = -a[2];
+        double most = step == "contact" ? 1.6 : step == "refuel" ? 0.6 : 22;
+        double way = along < 0 ? -1 : 1;
+        double want = mx.clamp(way * min(sqrt(FADE * abs(along)), 0.15 * abs(along)), -15, most);
+        if (step == "contact" && along > -1.5) want = 1.4;                  // straight into the basket
+        if (step == "contact" || step == "refuel") {
+            // holds its place in the basket: the slow engines would pump the probe out of the reach of the hose
+            mx.turn(q, 0, 0, -1, v);
+            double dv = (want - now) * min(1.0, dt * 0.9);
+            for (i : 0..2) f.vel[i] += v[i] * dv;
+        }
+        double gain = first ? 0.0 : (now - was) / max(dt, 0.001);
+        first = false;
+        was = now;
+        // a wanted change of speed, never more than the engines and the speed brake can do: so nothing winds up on the long way
+        double ask = mx.clamp((want - now) * EAGER, -1.4, 1.4);
+        lever = mx.clamp(lever + (ask - gain) * TRIM * dt, 0, 0.78);
+        f.throttle = mx.clamp(lever + (ask - gain) * PUSH, 0, 0.78);
+        brake = mx.approach(brake, mx.clamp((now - want - 1.2) * 0.3, 0, 1), 2 * dt);
+        p.slow = brake;
+        log = "{step} along {along:1} want {want:1} now {now:1} gain {gain:2} lever {lever:2} throttle {f.throttle:2} brake {brake:2} miss {ex:2} {ey:2} bank {p.dials.bank:1}";
+        double lift = mx.clamp(ey * 0.35, -7, 7);
+        pitch = mx.clamp((lift - ry) * 0.05 + ey * 0.004, -0.45, 0.45);
+        bool wide = abs(ex) > 60 || abs(along) > 400;
+        double side = mx.clamp(ex * 0.3, wide ? -60 : -9, wide ? 60 : 9);
+        double tilt = mx.clamp((side - rx) * (wide ? 1.2 : 2.2) + bank, wide ? -45 : -30, wide ? 45 : 30);
+        double lean2 = tilt - p.dials.bank;
+        roll = mx.clamp(lean2 * 0.035, -0.5, 0.5);
+        if (abs(lean2) > 0.12 && abs(roll) < 0.032) roll = lean2 > 0 ? 0.032 : -0.032;          // (the control system does not feel less than 0.03)
+        double miss = mx.hypot2(ex, ey);
+        if (tied >= 0 && step != "out" && step != "refuel") step = "refuel";
+        if (step == "join") {
+            steady = miss < 2 && abs(along) < 5 && abs(now) < 2 ? steady + dt : 0;
+            if (steady > 2 && hoses.open > 0.98) {
+                step = "contact";
+                p.say("Sabit: sepete giriliyor", 2);
+            }
+        } else if (step == "contact") {
+            if (along < -1.5) {
+                step = "join";
+                steady = 0;
+            }
+        } else if (step == "refuel") {
+            if (tied < 0 || p.e.fuel >= p.s.maxfuel - 1) {
+                step = "out";
+                apt = 0;
+                p.say("İkmal tamam: geri çekiliyor", 2.5);
+            }
+        } else if (along > -1 && abs(along) < 3 && tied < 0 && apt > 1) {
+            stop();
+            p.say("Otomatik ikmal bitti, kontrol sende", 3);
+        }
+    }
+
+    // ---- the player is the tanker ----
+    priv fun goodbye(Guest g) {
+        if (g.plane != null) fleet.leave(g.plane);
+        if (g.probe != null) fleet.leave(g.probe);
+    }
+    priv fun serve(double d) {
+        var f = p.f;
+        calm = abs(p.dials.bank) < 30 && p.c.nz > 0.7 && p.c.nz < 1.3 && p.dials.ias > 170 && p.dials.ias < 285 && !f.onground;
+        bool open = hoses.open > 0.98;
+        next -= d;
+        if (next <= 0 && !f.onground && f.crashed == "") {
+            next = 18;
+            bool[] busy = {false, false};
+            for (g : guests) if (g.state != "leave") busy[g.side] = true;
+            int side = !busy[0] ? 0 : !busy[1] ? 1 : -1;
+            if (side >= 0 && guests.length < 3) {
+                var g = new Guest();
+                g.side = side;
+                called++;
+                g.name = "Raptor {(called - 1) % 6 + 1}";
+                g.want = 1200 + dust.between(0, 1000);
+                mx.turn(f.q, side == 0 ? -70 : 70, -40, 900, a);
+                for (k : 0..2) {
+                    g.pos[k] = f.pos[k] + a[k];
+                    g.vel[k] = f.vel[k];
+                }
+                g.plane = fleet.take("f22");
+                g.probe = fleet.take("probe");
+                guests.add(g);
+                p.say("{g.name} ikmal için yaklaşıyor ({side == 0 ? "sol" : "sağ"} hortum)", 3);
+            }
+        }
+        hoses.tied[0] = false;
+        hoses.tied[1] = false;
+        Guest[] still = {};
+        for (g : guests) {
+            guest(g, d, open);
+            if (g.gone) goodbye(g);
+            else still.add(g);
+        }
+        guests = still;
+    }
+    priv fun guest(Guest g, double d, bool open) {
+        var f = p.f;
+        g.t += d;
+        double sign = g.side == 0 ? -1 : 1;
+        double[] free = {0, 0, 0};
+        hoses.free(g.side, 1, t, free);
+        double[] to = {free[0] - TIP[0], free[1] - TIP[1], free[2] - TIP[2]};         // its middle with the probe in the coupling
+        double most = 1;
+        switch (g.state) {
+            case "join": {
+                to[2] += 9;
+                most = 22;
+            }
+            case "pre": {
+                to[2] += 9;
+                most = 3;
+            }
+            case "contact": most = 1.3;
+            case "refuel": to[2] -= 1.2;
+            case "back": {
+                to[2] += 12;
+                most = 3;
+            }
+            def: {
+                to[0] += sign * 60;
+                to[1] -= 35;
+                to[2] += 80;
+                most = 9;
+            }
+        }
+        mx.turn(f.q, to[0], to[1], to[2], a);
+        double[] miss = {f.pos[0] + a[0] - g.pos[0], f.pos[1] + a[1] - g.pos[1], f.pos[2] + a[2] - g.pos[2]};
+        double e = mx.hypot3(miss[0], miss[1], miss[2]);
+        double fast = min(e * 0.6, most);
+        double k1 = min(1.0, d * 2.5);
+        for (k : 0..2) {
+            g.vel[k] += (f.vel[k] + (e > 0.001 ? miss[k] / e * fast : 0) - g.vel[k]) * k1;
+            g.pos[k] += g.vel[k] * d;
+        }
+        if (g.state == "join" && e < 3) {
+            g.state = "pre";
+            g.t = 0;
+        } else if (g.state == "pre") {
+            if (!open) {
+                if (t - g.asked > 12) {
+                    g.asked = t;
+                    p.say("{g.name}: hortumu aç (Shift+M)", 3);
+                }
+            } else if (calm && g.t > 2.5) {
+                g.state = "contact";
+                g.t = 0;
+            }
+        } else if (g.state == "contact") {
+            if (!calm || !open) {
+                g.state = "back";
+                g.t = 0;
+                p.say("{g.name} geri çekildi: sabit uç\nYatış 30° altında, 170-285 kt", 3);
+            } else if (e < 0.3) {
+                g.state = "refuel";
+                g.t = 0;
+                p.say("{g.name} temasta: yakıt veriliyor", 2.5);
+            }
+        } else if (g.state == "refuel") {
+            if (!calm || !open) {
+                g.state = "back";
+                g.t = 0;
+                hoses.kick[g.side * 3] = sign * 0.8;
+                hoses.kick[g.side * 3 + 1] = -0.5;
+                hoses.kick[g.side * 3 + 2] = 0.6;
+                p.say("{g.name} bağlantıyı kesti: sabit uç", 3);
+            } else {
+                hoses.tied[g.side] = true;
+                for (k : 0..2) hoses.held[g.side * 3 + k] = free[k] - (k == 2 ? 1.2 : 0);
+                double more = min(min(FLOW * d, g.want - g.got), max(0.0, p.e.fuel - 1500));
+                g.got += more;
+                given += more;
+                p.e.fuel -= more;
+                if (g.got >= g.want - 0.5 || p.e.fuel <= 1500) {
+                    g.state = "leave";
+                    g.t = 0;
+                    served++;
+                    hoses.tied[g.side] = false;
+                    p.say("{g.name} {g.got:0} kg aldı, ayrılıyor", 3.5);
+                }
+            }
+        } else if (g.state == "back" && g.t > 4) g.state = "pre";
+        else if (g.state == "leave" && g.t > 25) g.gone = true;
+        // turned like the tanker, banked a little when it moves sideways
+        into(f.q, g.vel[0] - f.vel[0], g.vel[1] - f.vel[1], g.vel[2] - f.vel[2], b);
+        double[] tilt = {0, 0, 0, 1};
+        mx.axisangle(0, 0, 1, mx.clamp(-b[0] * 0.04, -0.5, 0.5), tilt);
+        mx.qmul(f.q, tilt, g.q);
+    }
+
+    // ---- to look at ----
+    priv fun put(fleet.Plane m, double[] at, double[] turn, double dx, double dy, double dz, bool close) {
+        double[] w = {0, 0, 0};
+        double[] x = {0, 0, 0};
+        double[] y = {0, 0, 0};
+        double[] z = {0, 0, 0};
+        mx.turn(turn, dx, dy, dz, w);
+        mx.turn(turn, 1, 0, 0, x);
+        mx.turn(turn, 0, 1, 0, y);
+        mx.turn(turn, 0, 0, 1, z);
+        fleet.pose(m, at[0] + w[0], at[1] + w[1], at[2] + w[2], x[0], x[1], x[2], y[0], y[1], y[2], z[0], z[1], z[2], close);
+    }
+    fun show(double[] eye) {
+        if (!good) return;
+        if (serving) {
+            hoses.show(p.f.pos, p.f.q);
+            for (g : guests) {
+                bool close = mx.hypot3(g.pos[0] - eye[0], g.pos[1] - eye[1], g.pos[2] - eye[2]) < 300;
+                put(g.plane, g.pos, g.q, 0, 0, 0, close);
+                put(g.probe, g.pos, g.q, 0, 0, 0, false);
+            }
+            return;
+        }
+        double away = mx.hypot3(pos[0] - eye[0], pos[1] - eye[1], pos[2] - eye[2]);
+        if (phase == "away" || away > 40000) {
+            if (taken) {
+                fleet.hide(body);
+                for (m : props) fleet.hide(m);
+            }
+            hoses.hide();
+            return;
+        }
+        if (!taken) {
+            taken = true;
+            body = fleet.take("tanker");
+            for (i : 0..3) props.add(fleet.take(i % 2 == 0 ? "tk_left" : "tk_right"));
+        }
+        put(body, pos, q, 0, 0, 0, away < 400);
+        for (i : 0..3) {
+            double[] s = {0, 0, 0, 1};
+            mx.axisangle(0, 0, 1, (i % 2 == 0 ? -spin : spin) + i, s);
+            mx.qmul(q, s, s);
+            mx.turn(q, HUBS[i * 3], HUBS[i * 3 + 1], HUBS[i * 3 + 2], v);
+            put(props[i], {pos[0] + v[0], pos[1] + v[1], pos[2] + v[2]}, s, 0, 0, 0, false);
+        }
+        if (away < 6000) hoses.show(pos, q);
+        else hoses.hide();
+    }
+    priv String arrow(double d, String plus, String minus) { return abs(d) < 0.25 ? "·" : "{d > 0 ? plus : minus} {abs(d):1}"; }
+    // A small panel on the left, like the one of the automatic landing; part = how full the tank is.
+    priv fun board(paint.Paint g, double k, double h, String title, u32 colour, String[] lines, u32[] colours, double part) {
+        double wide = max(236 * k, fight.strong.wide(title) + 24 * k);
+        for (t : lines) wide = max(wide, fight.small.wide(t) + 24 * k);
+        double x = 14 * k;
+        double y = h * 0.34;
+        g.panel(x, y, wide, (46 + lines.length * 20) * k, 3 * k, 0xE61E1C1B, 0xFF44403E);
+        fight.say(g, fight.strong, title, x + 12 * k, y + 22 * k, colour, paint.LEFT);
+        for (i : 0..lines.length - 1) fight.say(g, fight.small, lines[i], x + 12 * k, y + (44 + i * 20) * k, colours[i], paint.LEFT);
+        double low = y + (34 + lines.length * 20) * k;
+        g.area = 0x2EFFFFFF;
+        g.fillbox(x + 12 * k, low, wide - 24 * k, 4 * k);
+        g.area = (u32) (part > 0.95 ? GOOD : part < 0.25 ? 0xFF6070FF : PALE);
+        g.fillbox(x + 12 * k, low, (wide - 24 * k) * mx.clamp(part, 0, 1), 4 * k);
+    }
+    fun draw(paint.Paint g, frame.Cam c, u32 where, int w, int h) {
+        if (!good || (serving ? !active : phase == "away")) return;
+        double k = mx.clamp(h / 900.0, 0.75, 3);
+        double part = p.e.fuel / p.s.maxfuel;
+        g.begin(where, w, h, false);
+        fight.fonts(h);
+        if (serving) {
+            for (q1 : guests) {
+                fight.where(new combat.V(q1.pos[0], q1.pos[1], q1.pos[2]), c, w, h);
+                if (fight.behind) cont;
+                String what = q1.state == "join" ? "yaklaşıyor" : q1.state == "pre" ? "bekliyor" : q1.state == "contact" ? "sepete giriyor" : q1.state == "refuel" ? "yakıt alıyor {q1.got:0} / {q1.want:0} kg" : q1.state == "back" ? "geri çekildi" : "ayrılıyor";
+                fight.say(g, fight.small, "{q1.name} · {what}", fight.px, fight.py - 16 * k, (u32) (q1.state == "refuel" ? GOOD : PALE), paint.CENTER);
+            }
+            bool open = hoses.open > 0.98;
+            String hose = open ? "Hortumlar açık" : out ? "Hortumlar uzatılıyor" : "Hortumlar kapalı · Shift+M ile aç";
+            String fly = calm ? "Sabit uçuş: uçaklar bağlanabilir" : "Sabit uç: yatış 30° altında, 170-285 kt";
+            board(g, k, h, "Tanker görevi", PALE, {hose, fly, "Verilen {given:0} kg · {served} uçak", "Kalan yakıt {p.e.fuel:0} kg"}, {(u32) (open ? GOOD : AMBER), (u32) (calm ? PALE : AMBER), DIM, DIM}, part);
+            g.end();
+            return;
+        }
+        double away = mx.hypot3(pos[0] - p.f.pos[0], pos[1] - p.f.pos[1], pos[2] - p.f.pos[2]);
+        String range = away > 1000 ? "{away / 1000:1} km" : "{away:0} m";
+        fight.where(new combat.V(pos[0], pos[1], pos[2]), c, w, h);
+        if (!fight.behind && away > 60) fight.say(g, fight.small, "TANKER {range}", fight.px, fight.py - 30 * k, PALE, paint.CENTER);
+        String fuel = "Yakıt {p.e.fuel:0} / {p.s.maxfuel:0} kg · alınan {received:0} kg";
+        if (phase != "track") {
+            String meeting = phase == "join" ? "Tanker geliyor · buluşmaya {mx.hypot2(meet[0] - pos[0], meet[2] - pos[2]) / 1000:1} km" : "Tanker ayrılıyor";
+            board(g, k, h, meeting, PALE, {"Uzaklık {range}", fuel}, {DIM, DIM}, part);
+            g.end();
+            return;
+        }
+        double ahead = -gap[2];
+        for (i : 0..1) {
+            mx.turn(q, hoses.at[i * 3], hoses.at[i * 3 + 1], hoses.at[i * 3 + 2], a);
+            fight.where(new combat.V(pos[0] + a[0], pos[1] + a[1], pos[2] + a[2]), c, w, h);
+            if (fight.behind) cont;
+            bool mine = near && best == i;
+            fight.circle(g, fight.px, fight.py, (mine ? 12 : 8) * k, (u32) (tied == i ? GOOD : mine ? PALE : 0x80F0F0F0), 1.6 * k);
+            if (mine && tied < 0 && far < 400) fight.say(g, fight.small, "{far:1} m · {closure:1} m/s", fight.px, fight.py + 28 * k, (u32) (abs(closure) > CLOSING ? AMBER : PALE), paint.CENTER);
+        }
+        String title = "Yakıt ikmali";
+        if (step != "") title = "Otomatik ikmal · {step == "join" ? "yaklaşma" : step == "contact" ? "sepete giriliyor" : step == "refuel" ? "yakıt alınıyor" : "geri çekiliyor"}";
+        String[] lines = {};
+        u32[] colours = {};
+        if (tied >= 0) {
+            lines.add("Temas · dakikada {FLOW * 60:0} kg yakıt akıyor");
+            colours.add(GOOD);
+        } else if (!near || far > 400) {
+            lines.add("Tankerin arkasına gir · {range}");
+            colours.add(PALE);
+        } else {
+            lines.add("Sepet {far:1} m · yaklaşma {closure:1} m/s");
+            colours.add((u32) (abs(closure) > CLOSING ? AMBER : PALE));
+            lines.add("{arrow(gap[1], "↑", "↓")}   {arrow(gap[0], "→", "←")}   ileri {ahead:1} m");
+            colours.add(PALE);
+        }
+        lines.add(fuel);
+        colours.add(DIM);
+        lines.add(step != "" ? "Shift+A ya da lövye bırakır" : "Shift+A otomatik · 1-2 m/s ile gir");
+        colours.add(DIM);
+        board(g, k, h, title, (u32) (step != "" || tied >= 0 ? GOOD : PALE), lines, colours, part);
+        g.end();
+    }
+}

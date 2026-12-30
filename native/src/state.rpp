@@ -1,0 +1,287 @@
+// What a cockpit from FlightGear reads: every needle, drum, lamp and switch follows a property with a name. Three sources: values worked
+// out from the flight for every picture (COMMON and those of the aircraft), whole families of names (warning lights), and switches that
+// keep their own position. Port of sim/f22/fgstate.js.
+pack engine;
+pack mx;
+pack numbers;
+pack pilot;
+
+// What the radar sees: distances in metres, angles in degrees, height in feet, speeds in knots.
+class Track { String name; double x; double z; double alt; double hdg; double kts; double dist; double brg; double off; double el; double vc; bool lock; }
+class Site { String name = ""; double x; double z; double range; bool alive = true; }           // a place to be bombed, a gun
+class Round { double x; double z; double hdg; double dist; bool mine; bool coming; }
+
+class State {
+    // flight: knots, feet, feet per minute, degrees
+    double t; double ias; double tas; double mach; double alt; double agl; double pitch; double roll; double hdg; double vs; double alpha; double slip; double ball; double turn;
+    double nz = 1; double qnh; double clock; double gmax = 1; double gmin = 1; double gs; double beta;
+    // engines: percent, degrees C, pounds per hour, psi; fuel in pounds
+    int n = 2; double fuel; double fuelmax = 1; double[] n1 = {0, 0, 0, 0}; double[] n2 = {0, 0, 0, 0}; double[] egt = {15, 15, 15, 15}; double[] ff = {0, 0, 0, 0}; double[] oil = {0, 0, 0, 0}; double nozzle = 1; int[] engstates = {0, 0, 0, 0}; double ab;
+    double pull; double lean; double feet;               // stick and pedals
+    double brg; double dist; bool on; String goal = "";                    // the place to fly to
+    double gear = 1; double gearhandle = 1; bool wow = true; double flap; double sb; double hook; double canopy; double bay; double throttle; bool power; bool gen; bool night;
+    bool parking; bool lights; bool landlight; bool hookhandle; bool battery = true; int apu; double brake;
+    bool master; bool arm = true;
+    double[] pos = {0, 0, 0}; double[] vel = {0, 0, 0};
+    double x; double z;
+    // weapons
+    bool active; String sel = ""; int ir; int rdr; int gun; int cm; int kills; bool seek; Track lock; Track[] bandits = {}; Round[] msl = {};
+    int bombs; int bombmax = 24; double[] impact = {}; Site[] sites = {}; Site[] guns = {};       // impact = where a bomb would fall now
+    int camera = -1;                                    // the cameras of the SR-71: on, off, -1 = nothing to photograph
+    numbers.Airport[] fields = {};
+    String[] warn = {};
+    // the autopilot
+    bool ap; bool at; double apalt; double apspd; double aphdg; bool apaltset; bool apspdset; bool aphdgset; bool apclimbs; double apclimb; bool apnav;
+    // the plan of the flight, the landing courses on this map; what else the transports show
+    numbers.Point[] plan = {}; numbers.Beacon[] beacons = {}; String mission = "";
+    double weight; double windfrom; double windspeed; double elevator; double aileron; double rudder; double reverse;       // kilograms, degrees, knots
+    Map<String, double> store = new Map();
+    double get(String name) { return store.getor(name, 0.0); }
+    bool sw(String name) { return store.getor(name, 0.0) != 0; }
+    double hot() {
+        double m = 0;
+        for (i : 0..n - 1) m = max(m, n2[i]);
+        return m;
+    }
+    double cold() {
+        double m = 1e9;
+        for (i : 0..n - 1) m = min(m, n2[i]);
+        return m;
+    }
+    double lowoil() {
+        double m = 1e9;
+        for (i : 0..n - 1) m = min(m, oil[i]);
+        return m;
+    }
+}
+
+class Family { String head; String tail; fun(State, String) -> double f; }
+
+double rel(double a) { return ((a + 540) % 360 + 360) % 360 - 180; }
+
+class Props {
+    State c = new State();
+    Map<String, fun(State) -> double> live = new Map();
+    Family[] families = {};
+    String[] words = {};                             // texts that properties can have; as a value 1000000 + their number
+
+    fun on(String name, fun(State) -> double f) { live[name] = f; }
+    // Every name that begins and ends like this; the function gets what is between.
+    fun all(String head, fun(State, String) -> double f, String tail = "") {
+        var a = new Family();
+        a.head = head;
+        a.tail = tail;
+        a.f = f;
+        families.add(a);
+    }
+    fun keep(String name, double v) { c.store[name] = v; }
+    double word(String w) {
+        int i = words.indexof(w);
+        if (i < 0) {
+            words.add(w);
+            i = words.length - 1;
+        }
+        return 1e6 + i;
+    }
+    String said(double v) {
+        int i = (int) (v - 1e6);
+        return i >= 0 && i < words.length ? words[i] : "";
+    }
+    bool islive(String n) {
+        if (live.has(n)) return true;
+        for (a : families) if (n.startswith(a.head) && n.endswith(a.tail)) return true;
+        return false;
+    }
+    // Where a value comes from; null = the switch itself.
+    fun(State) -> double source(String n) {
+        if (live.has(n)) return live[n];
+        for (i : 0..3) {
+            String head = i == 0 ? "engines/engine/" : "engines/engine[{i}]/";
+            if (!n.startswith(head)) cont;
+            int k = i;
+            switch (n.substring(head.length, n.length)) {
+                case "n2": return s -> s.n2[k];
+                case "n1": return s -> s.n1[k];
+                case "egt-degC": return s -> s.egt[k];
+                case "egt-degf": return s -> s.egt[k] * 1.8 + 32;
+                case "egt-norm": return s -> mx.clamp(s.egt[k] / 1000, 0, 1.2);
+                case "fuel-flow_pph": return s -> s.ff[k];
+                case "fuel-flow-pph": return s -> s.ff[k];
+                case "fuel-flow-gph": return s -> s.ff[k] / 6.7;
+                case "oil-pressure-psi": return s -> s.oil[k];
+                case "nozzle-pos-norm": return s -> s.nozzle;
+                case "nozzle-pos-norm-damped": return s -> s.nozzle;
+                case "running": return s -> s.n2[k] > 55 ? 1.0 : 0.0;
+                case "rpm": return s -> s.n2[k];
+                case "epr": return s -> 1 + s.n2[k] / 80;
+            }
+        }
+        for (a : families) if (n.startswith(a.head) && n.endswith(a.tail) && n.length >= a.head.length + a.tail.length) {
+            var g = a.f;
+            String m = n.substring(a.head.length, n.length - a.tail.length);
+            return s -> g(s, m);
+        }
+        return null;
+    }
+    double value(String n) {
+        var f = source(n);
+        return f == null ? c.get(n) : f(c);
+    }
+
+    // bare = nothing but values that are set by hand (the outside of an aircraft)
+    Props(bool bare = false) {
+        if (bare) return;
+        String i = "instrumentation/";
+        on(i + "airspeed-indicator/indicated-speed-kt", c -> c.ias);
+        on(i + "airspeed-indicator/indicated-mach", c -> c.mach);
+        on("velocities/airspeed-kt", c -> c.ias);
+        on("velocities/mach", c -> c.mach);
+        on(i + "airspeed-indicator/true-speed-kt", c -> c.tas);
+        on(i + "altimeter/indicated-altitude-ft", c -> c.alt);
+        on(i + "altimeter/setting-inhg", c -> 29.92 + c.qnh);
+        on(i + "altimeter/setting-hpa", c -> 1013 + c.qnh * 33.86);
+        on("position/altitude-ft", c -> c.alt);
+        on("position/altitude-agl-ft", c -> c.agl);
+        on("position/gear-agl-ft", c -> c.agl);
+        on(i + "radar-altimeter/radar-altitude-ft", c -> c.agl);
+        on(i + "attitude-indicator/indicated-pitch-deg", c -> c.pitch);
+        on(i + "attitude-indicator/indicated-roll-deg", c -> c.roll);
+        on("orientation/pitch-deg", c -> c.pitch);
+        on("orientation/roll-deg", c -> c.roll);
+        on("orientation/heading-deg", c -> c.hdg);
+        on("orientation/heading-magnetic-deg", c -> c.hdg);
+        on("orientation/alpha-indicated-deg", c -> c.alpha);
+        on("orientation/alpha-deg", c -> c.alpha);
+        on("orientation/side-slip-deg", c -> c.slip);
+        on(i + "heading-indicator-fg/indicated-heading-deg", c -> c.hdg);
+        on(i + "heading-indicator/indicated-heading-deg", c -> c.hdg);
+        on(i + "magnetic-compass/indicated-heading-deg", c -> c.hdg);
+        on(i + "gps/indicated-vertical-speed", c -> c.vs);
+        on(i + "vertical-speed-indicator/indicated-speed-fpm", c -> c.vs);
+        on(i + "slip-skid-ball/indicated-slip-skid", c -> c.ball);
+        on(i + "turn-indicator/indicated-turn-rate", c -> c.turn / 3);
+        on("accelerations/pilot-gdamped", c -> c.nz);
+        on("accelerations/pilot-g", c -> c.nz);
+        on("accelerations/nlf", c -> c.nz);
+        on(i + "clock/indicated-sec", c -> c.clock);
+        on(i + "clock/elapsed-sec", c -> c.t);
+        on(i + "clock/indicated-hour", c -> c.clock / 3600);
+        on(i + "clock/indicated-min", c -> c.clock / 60 % 60);
+        on("consumables/fuel/total-fuel-lbs", c -> c.fuel);
+        on("consumables/fuel/total-fuel-kg", c -> c.fuel / 2.20462);
+        on("consumables/fuel/total-fuel-norm", c -> c.fuel / c.fuelmax);
+        on("controls/flight/aileron", c -> c.lean);
+        on("controls/flight/elevator", c -> -c.pull);
+        on("controls/flight/rudder", c -> c.feet);
+        on("controls/gear/gear-down", c -> c.gearhandle);
+        for (k : {"gear/gear", "gear/gear[1]", "gear/gear[2]"}) {
+            on(k + "/position-norm", c -> c.gear);
+            on(k + "/wow", c -> c.wow ? 1.0 : 0.0);
+        }
+        on("surface-positions/flap-pos-norm", c -> c.flap);
+        on("surface-positions/speedbrake-pos-norm", c -> c.sb);
+        on("gear/tailhook/position-norm", c -> c.hook);
+        on("canopy/position-norm", c -> c.canopy);
+        on("controls/flight/flaps", c -> c.flap);
+        on(i + "tacan/in-range", c -> c.on ? 1.0 : 0.0);
+        on(i + "tacan/indicated-distance-nm", c -> c.dist);
+        on(i + "tacan/indicated-bearing-true-deg", c -> c.brg);
+        on(i + "tacan/indicated-mag-bearing-deg", c -> c.brg);
+    }
+
+    // The state for this picture.
+    priv double rate(double dt, double time) { return 1 - mx.exp(-dt / time); }
+    fun tick(double dt, pilot.Pilot p, numbers.Numbers d) {
+        var e = p.e;
+        c.t = p.time;
+        c.power = d.power;
+        c.night = d.night;
+        c.throttle = d.throttle;
+        c.wow = d.ground;
+        c.gear = d.gear;
+        c.flap = d.flap;
+        c.sb = d.slow;
+        c.hook = d.hook;
+        c.canopy = d.canopy;
+        c.bay = d.bay;
+        c.gearhandle = d.gearhandle ? 1 : 0;
+        c.parking = d.parking;
+        c.lights = p.lights;
+        c.landlight = p.landinglight;
+        c.hookhandle = p.hookgoal > 0.5;
+        c.battery = e.battery;
+        c.apu = e.apu;
+        c.brake = p.f.brake;
+        double k = rate(dt, 0.05);
+        c.pull += (mx.clamp(p.pitch, -1, 1) - c.pull) * k;
+        c.lean += (mx.clamp(p.roll, -1, 1) - c.lean) * k;
+        c.feet += (mx.clamp(p.yaw, -1, 1) - c.feet) * k;
+        c.ab = d.ab;
+        c.warn = d.warn;
+        c.ias = max(0.0, d.cas);
+        c.mach = d.mach;
+        c.tas = p.dials.tas;
+        c.gs = d.gs;
+        c.alt = d.altitude;
+        c.agl = max(0.0, d.radio);
+        c.pitch = d.pitch;
+        c.roll = d.bank;
+        c.hdg = (d.heading % 360 + 360) % 360;
+        c.vs = d.vs;
+        c.alpha = max(-5.0, d.alpha);
+        c.slip = p.c.beta;
+        c.nz += (d.nz - c.nz) * rate(dt, 0.12);
+        c.gmax = max(c.gmax, c.nz);
+        c.gmin = min(c.gmin, c.nz);
+        c.turn += (p.dials.turnrate - c.turn) * rate(dt, 0.3);
+        c.ball += (mx.clamp(-p.dials.slip * 5, -1, 1) - c.ball) * rate(dt, 0.25);
+        c.clock = ((d.clock * 3600 + c.t) % 86400 + 86400) % 86400;
+        c.gen = e.generator();
+        c.fuel = e.fuel * 2.20462;
+        c.fuelmax = max(1.0, p.s.maxfuel * 2.20462);
+        c.nozzle = e.nozzle;
+        c.n = e.n;
+        int burning = 0;
+        for (i : 0..e.n - 1) if (e.e[i].state == engine.RUN || e.e[i].state == engine.LIGHT) burning++;
+        for (i : 0..min(e.n, 4) - 1) {
+            var q = e.e[i];
+            bool on = q.state == engine.RUN || q.state == engine.LIGHT;
+            c.engstates[i] = q.state;
+            c.n2[i] = q.n2;
+            c.n1[i] = mx.clamp(q.n2 * 1.55 - 58, q.n2 > 15 ? q.n2 * 0.35 : 0, 104);
+            c.egt[i] += ((on ? e.ftit : q.n2 > 5 ? 60.0 : 18.0) - c.egt[i]) * rate(dt, 1.2);
+            c.ff[i] = on ? e.flow / max(1, burning) * 2.20462 * 3600 : 0.0;
+            c.oil[i] += ((q.n2 > 8 ? 18 + q.n2 * 0.42 : 0.0) - c.oil[i]) * rate(dt, 0.8);
+        }
+        c.pos = p.f.pos;
+        c.vel = p.f.vel;
+        c.x = p.f.pos[0];
+        c.z = p.f.pos[2];
+        c.on = d.goal != null && c.power;
+        c.brg = d.brg;
+        c.dist = d.dist;
+        c.goal = d.goal == null ? "" : d.goal.code;
+        c.fields = d.fields;
+        c.ap = d.ap;
+        c.at = d.at;
+        c.apalt = d.apheight;
+        c.apspd = d.apspeed;
+        c.aphdg = d.apheading;
+        c.apaltset = d.heightset;
+        c.apspdset = d.speedset;
+        c.aphdgset = d.headingset;
+        c.apclimbs = d.climbset;
+        c.apclimb = d.apclimb;
+        c.apnav = d.apnav && d.plan.length > 0;
+        c.plan = d.plan;
+        c.beacons = d.beacons;
+        c.mission = d.mission;
+        c.weight = d.weight;
+        c.windfrom = d.windfrom;
+        c.windspeed = d.windspeed;
+        c.elevator = d.elevator;
+        c.aileron = d.aileron;
+        c.rudder = d.rudder;
+        c.reverse = p.reverse;
+    }
+}

@@ -1,0 +1,392 @@
+// The terrain in pieces: a quadtree over every loaded tile, near pieces with every height of the map, far ones with every second,
+// fourth ... Port of EarthTerrainLOD (sim/world/earth/terrain.js). A piece has 129 x 129 points and a skirt that hides the gaps to
+// its neighbours. The shader lifts what lies below the sea to its surface.
+pack earth;
+pack files;
+pack mx;
+pack opengl;
+
+final int SIDE = 128;           // cells along a piece
+final int ROW = 129;            // points along a piece
+final int POINTS = 17157;       // ROW * ROW + 4 * ROW for the skirt
+final int DEEPEST = 4;          // level where a piece has every height of the tile
+final double SEAFAR = -23;      // below this the open sea hides the ground
+final int SIZE = 16;            // bytes per point: place 3 x float, normal 3 x i8, by the sea u8
+
+class Piece {
+    earth.Tile tile; int stamp;
+    int level; int ix; int iz;
+    double x0; double z0; double w; double h;
+    double least; double most;          // height
+    bool sea;                           // nothing to draw: open water
+    double off2; double off4;           // by how much the coarser sets of triangles are wrong, metres
+    int set;                            // which set: 0 all, 1 every second point, 2 every fourth
+    double away; int used = -1;
+    u32 buffer; u32 vao;
+    int slot = -1;                      // what the picture knows it as (land.rpp)
+    double[] world = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+}
+
+class Ground {
+    earth.Earth earth;
+    Piece[] pieces = {};                // all that exist
+    Piece[] shown = {};                 // to be drawn now
+    int[] counts = {0, 0, 0};           // indices in the three sets
+    double detail = 1.45;               // a square is split when it is nearer than this times its size
+    double pixels;                      // pixels per radian of the picture
+    double budget = 0.004;              // seconds per frame for new pieces
+    int most = 480;
+    int placeat; int normalat = 1; int seaat = 2;       // attribute numbers of the shader
+    priv u32[] sets = {0, 0, 0};
+    priv int frame;
+    priv float* pos; priv i8* nrm; priv u8* mark; priv u8* s0; priv u8* s1; priv u8* packed;
+    priv Piece[] want = {};
+
+    Ground(earth.Earth e) {
+        earth = e;
+        unsafe {
+            pos = alloc(POINTS * 3);
+            nrm = alloc(POINTS * 3);
+            mark = alloc(POINTS);
+            s0 = alloc((ROW + 4) * (ROW + 4));
+            s1 = alloc((ROW + 4) * (ROW + 4));
+            packed = alloc(POINTS * SIZE);
+        }
+    }
+
+    // ---- triangles ----
+    fun triangles() {
+        for (k : 0..2) {
+            int q = 1 << k;
+            u32[] l = {};
+            for (i : 0..SIDE / q - 1) for (j : 0..SIDE / q - 1) {
+                int a = i * q * ROW + j * q;
+                three(l, a, a + ROW * q, a + q);
+                three(l, a + q, a + ROW * q, a + ROW * q + q);
+            }
+            int s = ROW * ROW;
+            for (n : 0..SIDE / q - 1) {
+                int j = n * q;
+                int a = SIDE * ROW + j;
+                three(l, j, j + q, s + j);
+                three(l, j + q, s + j + q, s + j);
+                three(l, a, s + ROW + j, a + q);
+                three(l, a + q, s + ROW + j, s + ROW + j + q);
+                int left = s + 2 * ROW + j;
+                int right = s + 3 * ROW + j;
+                int c = j * ROW;
+                int d = (j + q) * ROW;
+                three(l, c, left, d);
+                three(l, d, left, left + q);
+                three(l, c + SIDE, d + SIDE, right);
+                three(l, d + SIDE, right + q, right);
+            }
+            counts[k] = l.length;
+            unsafe {
+                u32 b = 0;
+                glCreateBuffers(1, &b);
+                glNamedBufferStorage(b, (long) l.length * 4, &l[0], 0);
+                sets[k] = b;
+            }
+        }
+    }
+    priv fun three(u32[] l, int a, int b, int c) {
+        l.add((u32) a);
+        l.add((u32) b);
+        l.add((u32) c);
+    }
+    u32 trianglesof(Piece p) { return sets[p.set]; }
+
+    // ---- which pieces ----
+    priv double distance(earth.Tile t, int l, int ix, int iz, double x, double y, double z) {
+        double w = t.w / (1 << l);
+        double h = t.h / (1 << l);
+        double x0 = t.x0 + ix * w;
+        double z0 = t.z0 + iz * h;
+        double dx = max(max(x0 - x, 0.0), x - (x0 + w));
+        double dz = max(max(z0 - z, 0.0), z - (z0 + h));
+        int k = t.level(l) + iz * (1 << l) + ix;
+        unsafe {
+            double lo = t.low[k];
+            double hi = t.high[k];
+            double dy = max(max(max(lo, 0.0) - 20 - y, 0.0), y - hi - 20);
+            return mx.hypot3(dx, dy, dz);
+        }
+    }
+    priv fun choose(earth.Tile t, int l, int ix, int iz, double[] eye, double[] focus) {
+        double size = max(t.w, t.h) / (1 << l);
+        double d = min(distance(t, l, ix, iz, eye[0], eye[1], eye[2]), distance(t, l, ix, iz, focus[0], focus[1], focus[2]));
+        bool sea = false;
+        unsafe { sea = t.high[t.level(l) + iz * (1 << l) + ix] < SEAFAR; }
+        if (!sea && l < DEEPEST && d < size * detail) {
+            for (c : 0..3) choose(t, l + 1, ix * 2 + (c & 1), iz * 2 + (c >> 1), eye, focus);
+            return;
+        }
+        if (sea) {
+            t.open += 1.0 / (1 << 2 * l);
+            return;
+        }
+        var p = find(t, l, ix, iz);
+        p.away = d;
+        want.add(p);
+    }
+    priv Map<int, Piece> index = new Map();
+    priv int number(earth.Tile t, int l, int ix, int iz) { return ((t.lat + 90) * 360 + t.lon + 180) * 341 + t.level(l) + iz * (1 << l) + ix; }
+    priv Piece find(earth.Tile t, int l, int ix, int iz) {
+        int k = number(t, l, ix, iz);
+        if (index.has(k)) return index[k];
+        var p = new Piece();
+        p.tile = t;
+        p.level = l;
+        p.ix = ix;
+        p.iz = iz;
+        p.w = t.w / (1 << l);
+        p.h = t.h / (1 << l);
+        p.x0 = t.x0 + ix * p.w;
+        p.z0 = t.z0 + iz * p.h;
+        p.world[12] = p.x0;
+        p.world[14] = p.z0;
+        index[k] = p;
+        pieces.add(p);
+        return p;
+    }
+    priv bool covers(Piece a, Piece b) {
+        if (a.tile != b.tile || a.level > b.level) return false;
+        int s = b.level - a.level;
+        return b.ix >> s == a.ix && b.iz >> s == a.iz;
+    }
+    // All pieces of a tile that is dropped.
+    fun drop(earth.Tile t) {
+        Piece[] rest = {};
+        for (p : pieces) {
+            if (p.tile == t) forget(p);
+            else rest.add(p);
+        }
+        pieces = rest;
+        Piece[] seen = {};
+        for (p : shown) if (p.tile != t) seen.add(p);
+        shown = seen;
+    }
+    // eye = the camera, focus = the aircraft; all = build everything that is missing now. Gives how many pieces are still missing.
+    int update(double[] eye, double[] focus, bool all) {
+        frame++;
+        want = {};
+        for (t : earth.tiles) {
+            if (!t.loaded || !t.seen) cont;
+            t.open = 0;
+            choose(t, 0, 0, 0, eye, focus);
+        }
+        want.sortby((a, b) -> a.away < b.away);
+        double t0 = clock();
+        Piece[] missing = {};
+        for (p : want) {
+            if (p.buffer == 0 && (all || clock() - t0 < budget)) build(p);
+            if (p.buffer == 0) missing.add(p);
+            else p.used = frame;
+        }
+        Piece[] next = {};
+        for (p : want) if (p.buffer != 0) next.add(p);
+        // what is missing keeps being covered by the pieces that were there
+        if (missing.length > 0) {
+            for (p : shown) {
+                if (p.used == frame || !p.tile.loaded) cont;
+                for (m : missing) {
+                    if (!covers(p, m) && !covers(m, p)) cont;
+                    p.used = frame;
+                    next.add(p);
+                    break;
+                }
+            }
+        }
+        shown = next;
+        for (p : shown) {
+            if (pixels <= 0) cont;
+            double k = pixels / max(p.away, 1.0);
+            int set = 0;
+            if (p.away > 700) {
+                if (p.off4 * k < (p.set >= 2 ? 3 : 2.4)) set = 2;
+                else if (p.off2 * k < (p.set >= 1 ? 3 : 2.4)) set = 1;
+            }
+            if (set == p.set) cont;
+            p.set = set;
+            unsafe { glVertexArrayElementBuffer(p.vao, sets[set]); }
+        }
+        if (pieces.length > most) clean();
+        return missing.length;
+    }
+    // How much of a tile the pieces that are shown cover, 0 to 1; open water counts as well.
+    double there(earth.Tile t) {
+        double a = t.open;
+        for (p : shown) if (p.tile == t) a += 1.0 / (1 << 2 * p.level);
+        return a;
+    }
+    priv fun clean() {
+        pieces.sortby((a, b) -> a.used > b.used);
+        Piece[] stay = {};
+        for (p : pieces) {
+            if (p.used == frame || p.used >= 0 && p.tile.loaded && stay.length < most * 85 / 100) {
+                stay.add(p);
+                cont;
+            }
+            forget(p);
+        }
+        pieces = stay;
+    }
+    fun(Piece) gone;                    // told when a piece is taken away
+    priv fun forget(Piece p) {
+        if (gone != null) gone(p);
+        unsafe {
+            if (p.buffer != 0) glDeleteBuffers(1, &p.buffer);
+            if (p.vao != 0) glDeleteVertexArrays(1, &p.vao);
+        }
+        p.buffer = 0;
+        p.vao = 0;
+        index.remove(number(p.tile, p.level, p.ix, p.iz));
+    }
+
+    // ---- one piece ----
+    // Fills the points; apart from build() so that it can be tested without a window.
+    fun shape(Piece p) {
+        unsafe {
+            var t = p.tile;
+            int n = t.n;
+            float* h = t.height;
+            int cells = (n - 1) >> p.level;
+            int step = cells / SIDE;
+            int j0 = p.ix * cells;
+            int i0 = p.iz * cells;
+            double sx = t.dx * step;
+            double sz = t.dz * step;
+            double least = 1e9;
+            double most = -1e9;
+            for (i : 0..SIDE) {
+                int gi = i0 + i * step;
+                int up = max(0, gi - step) * n;
+                int down = min(n - 1, gi + step) * n;
+                int row = gi * n;
+                for (j : 0..SIDE) {
+                    int gj = j0 + j * step;
+                    int k = (i * ROW + j) * 3;
+                    double y = h[row + gj];
+                    pos[k] = j * sx;
+                    pos[k + 1] = y;
+                    pos[k + 2] = i * sz;
+                    if (y < least) least = y;
+                    if (y > most) most = y;
+                    double nx = ((double) h[row + max(0, gj - step)] - h[row + min(n - 1, gj + step)]) * sz;
+                    double ny = 2 * sx * sz;
+                    double nz = ((double) h[up + gj] - h[down + gj]) * sx;
+                    double il = 127 / sqrt(nx * nx + ny * ny + nz * nz);
+                    nrm[k] = (i8) (int) (nx * il);
+                    nrm[k + 1] = (i8) (int) (ny * il);
+                    nrm[k + 2] = (i8) (int) (nz * il);
+                }
+            }
+            // by the sea: points in the sea and up to two points away from them
+            int m = ROW + 4;
+            bool any = false;
+            for (i : 0..m - 1) for (j : 0..m - 1) {
+                bool wet = h[min(n - 1, max(0, i0 + (i - 2) * step)) * n + min(n - 1, max(0, j0 + (j - 2) * step))] < 0;
+                s0[i * m + j] = (u8) (wet ? 1 : 0);
+                any = any || wet;
+            }
+            for (k : 0..POINTS - 1) mark[k] = 0;
+            if (any) {
+                for (i : 0..m - 1) for (j : 2..m - 3) {
+                    int k = i * m + j;
+                    s1[k] = (u8) (s0[k - 2] | s0[k - 1] | s0[k] | s0[k + 1] | s0[k + 2]);
+                }
+                for (i : 0..SIDE) for (j : 0..SIDE) {
+                    int k = (i + 2) * m + j + 2;
+                    if ((s1[k - 2 * m] | s1[k - m] | s1[k] | s1[k + m] | s1[k + 2 * m]) != 0) mark[i * ROW + j] = 255;
+                }
+            }
+            double skirt = max(sx, sz) * 0.5 + 4;
+            p.off2 = wrong(2);
+            p.off4 = p.off2 + wrong(4);
+            for (j : 0..SIDE) {
+                ring(j, j, skirt);
+                ring(ROW + j, SIDE * ROW + j, skirt);
+                ring(2 * ROW + j, j * ROW, skirt);
+                ring(3 * ROW + j, j * ROW + SIDE, skirt);
+            }
+            p.least = least - skirt;
+            p.most = most;
+        }
+    }
+    // for the test
+    fun dump(files.File to) {
+        unsafe {
+            to.write(pos, POINTS * 12);
+            to.write(nrm, POINTS * 3);
+            to.write(mark, POINTS);
+        }
+    }
+    priv fun ring(int r, int from, double skirt) {
+        unsafe {
+            int k = (ROW * ROW + r) * 3;
+            int f = from * 3;
+            for (i : 0..2) {
+                pos[k + i] = pos[f + i];
+                nrm[k + i] = nrm[f + i];
+            }
+            pos[k + 1] = (double) pos[f + 1] - skirt;
+            mark[ROW * ROW + r] = mark[from];
+        }
+    }
+    // Largest height difference between the ground and the triangles on every q-th point.
+    priv double wrong(int q) {
+        double e = 0;
+        int h = q / 2;
+        unsafe {
+            for (n : 0..SIDE / q - 1) for (m : 0..SIDE / q - 1) {
+                int i = n * q;
+                int j = m * q;
+                double a = pos[(i * ROW + j) * 3 + 1];
+                double b = pos[(i * ROW + j + q) * 3 + 1];
+                double c = pos[((i + q) * ROW + j) * 3 + 1];
+                double u = abs(pos[(i * ROW + j + h) * 3 + 1] - (a + b) / 2);
+                double v = abs(pos[((i + h) * ROW + j) * 3 + 1] - (a + c) / 2);
+                double w = abs(pos[((i + h) * ROW + j + h) * 3 + 1] - (b + c) / 2);
+                e = max(e, max(u, max(v, w)));
+            }
+        }
+        return e;
+    }
+    priv fun build(Piece p) {
+        shape(p);
+        unsafe {
+            for (k : 0..POINTS - 1) {
+                float* f = (float*) &packed[k * SIZE];
+                f[0] = pos[k * 3];
+                f[1] = pos[k * 3 + 1];
+                f[2] = pos[k * 3 + 2];
+                i8* b = (i8*) &packed[k * SIZE + 12];
+                b[0] = nrm[k * 3];
+                b[1] = nrm[k * 3 + 1];
+                b[2] = nrm[k * 3 + 2];
+                packed[k * SIZE + 15] = mark[k];
+            }
+            u32 b = 0;
+            glCreateBuffers(1, &b);
+            glNamedBufferStorage(b, (long) POINTS * SIZE, packed, 0);
+            u32 v = 0;
+            glCreateVertexArrays(1, &v);
+            glBindVertexArray(v);
+            glBindBuffer(GL_ARRAY_BUFFER, b);
+            attribute(placeat, 3, GL_FLOAT, false, 0);
+            attribute(normalat, 4, GL_BYTE, true, 12);       // (three would have to be written anew by the driver for every draw)
+            attribute(seaat, 1, GL_UNSIGNED_BYTE, true, 15);
+            glBindVertexArray(0);
+            glVertexArrayElementBuffer(v, sets[p.set]);
+            p.buffer = b;
+            p.vao = v;
+        }
+    }
+    // (In the old way on purpose, see kit.rpp.)
+    priv fun attribute(int at, int n, u32 type, bool part, int offset) {
+        if (at < 0) return;
+        glEnableVertexAttribArray((u32) at);
+        unsafe { glVertexAttribPointer((u32) at, n, type, part, SIZE, (void*) (u64) offset); }
+    }
+}

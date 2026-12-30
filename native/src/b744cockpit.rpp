@@ -1,0 +1,46 @@
+// Boeing 747-400 flight deck: the FlightGear 747-400 deck (GPL-2.0, github.com/Gijsrooy/747-400, Models/Cockpit)
+// converted by tools/gltf/pack_b744pit.mjs -> assets/models/b744_pit.glb.
+// Pit frame = the exterior's frame (pit = (FG y, FG z, FG x), the FG cockpit offsets kept by the converter):
+//   body = pit + (0, -CGZ, -CGX)  (real size: the FG deck sits on the upper deck of the FG nose as in FlightGear).
+// Eyes: FG view 0 (x -24.05, y -0.55, z 3.80), 4 cm forward (~0.82 m to the PFD).
+// The cockpit logic is the 777's (B779Cockpit -> B737FgCockpit -> B737Cockpit: MCP targets, A/T SPD / THR, FLCH /
+// V/S / ALT / HDG / LNAV-to-destination / LOC / APP on the shared autopilot, autobrake, speedbrake arming) with the
+// 747 systems / FG pick bindings of b744Deck.js. FG animation groups (switch bats, pushbutton legends, knobs, levers,
+// covers, MCP digit windows, mode lamps, yokes, pedals, seats, standby ASI / ADI / altimeter, clocks, brake pressure)
+// run through the Concorde FG machinery (fgProps.js + ConcordeCockpit pivot chains / batched live parts). Live
+// canvases (b744Displays.js) on the FG display faces: 2 PFD, 2 ND, upper EICAS (4 engines), lower EICAS (ENG / STAT /
+// ELEC / FUEL / ECS / HYD / DRS / GEAR / CHKL pages), 3 CDU. Own part: the parking brake lever (FG has none).
+pack b744deck;
+pack b779cockpit;
+pack flight;
+pack mx;
+pack outer;
+pack systems;
+
+// pit frame
+final double DEG = mx.PI / 180;
+
+class B744Cockpit extends b779cockpit.B779Cockpit {
+    b744deck.B744Deck db;
+    double etKnob; double et;
+    bool vnav;
+
+    B744Cockpit(outer.Craft ac, systems.Systems sys, flight.Flight fm, outer.World world) {
+        super(ac, sys, fm, world);
+        mfdPage = "eng";
+        ndMode = {2.0, 2};
+        ndRange = {40.0, 40};
+        mcp.spd = 170;
+        toFlaps = 20;
+    }
+    bool duOn(String n) { return db.duOn(n); }
+    bool hudOn() { return false; }
+    String thrRefMode() { return fm.onground ? "TO" : r.vsi > 500 ? "CLB" : "CRZ"; }
+    double thrRef() { return fm.onground ? 97.5 : r.vsi > 500 ? 95.5 : 91.5; }
+    fun update(double dt, systems.Readings r, bool inside) {
+        super.update(dt, r, inside);
+        if (!inside) return;
+        // panel / flood light knobs follow into the look (night backlighting needs power)
+        panelLight = r.powered ? mx.clamp(nightK * (0.4 + db.s.liPanel), 0, 1) : 0.0;
+    }
+}

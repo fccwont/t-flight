@@ -1,0 +1,138 @@
+// Screens of the FlyByWire A380X deck: the A380 pages of a380Displays.js on the source's screen faces, plus the small ones
+// the FlightGear deck did not have: baro windows, second ISIS (heading), radio panels, onboard information terminals,
+// battery voltage, rudder trim indicator, chronometer.
+pack a380displays;
+pack lists;
+pack mx;
+pack navaid;
+pack say;
+pack systems;
+pack web;
+
+class Row {
+    String n = ""; navaid.Signal q;
+    Row(String n = "", navaid.Signal q = null) {
+        this.n = n;
+        this.q = q;
+    }
+}
+class Row2 {
+    String n = ""; double rel; String id = ""; double d = mx.NIL;
+    Row2(String n = "", double rel = 0, String id = "", double d = mx.NIL) {
+        this.n = n;
+        this.rel = rel;
+        this.id = id;
+        this.d = d;
+    }
+}
+
+String F(double sz, String b = "") { return b + say.num(sz) + "px \"Arial Narrow\", Arial, sans-serif"; }
+final u32 WHITE = 0xFFF4F4F4; final u32 GREEN = 0xFF4AE028; final u32 CYAN = 0xFFFFC833; final u32 AMBER = 0xFF10AAFF; final u32 GREY = 0xFF9A918B;
+final u32 YELLOW = 0xFF30EEFF;
+String pad(double n, double w) { return say.padded(say.whole(mx.round(n)), (int) w, "0"); }
+
+class A380XDisplays extends a380displays.A380Displays {
+
+    // bearing pointers of the VOR / ADF keys on the EFIS panel: NAV 1 single, NAV 2 double, ADF green; station below
+    fun nd(web.Web g, systems.Readings r, bool fo) {
+        super.nd(g, r, fo);
+        double v = pit.db.s.efis[fo ? 1 : 0].lh;
+        if (v == 0) return;
+        double hdg = r.heading;
+        fun(double) -> double w = a -> (a + 540) % 360 - 180;
+        Row2[] v2 = null;
+        if (v > 0) {
+            Row2[] all = {};
+            for (q8 : {new Row("VOR1", r.nav1), new Row("VOR2", r.nav2)}) {
+                String n = q8.n;
+                navaid.Signal q = q8.q;
+                all.add(q.valid && !q.loc ? new Row2(n, w(q.radial + 180 - hdg), q.ident, mx.known(q.distance) / 1852) : new Row2(n));
+            }
+            v2 = all;
+        } else v2 = {r.adf.valid ? new Row2("ADF1", w(r.adf.brg), r.adf.ident, mx.known(r.adf.distance)) : new Row2("ADF1")};
+        var L = v2;
+        for (i : 0..L.length - 1) {
+            var q = L[i];
+            String n = q.n;
+            double rel = q.rel;
+            String id = q.id;
+            double d = q.d;
+            u32 c = v > 0 ? WHITE : GREEN;
+            double x = i != 0 ? 502.0 : 10.0;
+            g.pen(c);
+            g.paint(g.line());
+            g.side(i != 0 ? web.RIGHT : web.LEFT);
+            g.css(F(19, ""));
+            g.say(n, x, 430);
+            g.say(say.either(id, "---"), x, 452);
+            if (d != mx.NIL) g.say(say.fixed(d, 1) + " NM", x, 474);
+            g.width(3);
+            for (q : {{rel, 1}, {w(rel + 180), 0}}) {
+                double a = q[0];
+                double head = q[1];
+                if (abs(a) > 48.5) cont;   // (outside the arc)
+                g.save();
+                g.shift(256, 420);
+                g.turn(a * mx.PI / 180);
+                g.begin();
+                for (o : i != 0 ? {-6.0, 6} : {0.0}) {
+                    g.moveto(o, -205);
+                    g.lineto(o, head != 0 ? -296 : -318);
+                }
+                if (head != 0) {
+                    g.moveto(-13, -296);
+                    g.lineto(0, -326);
+                    g.lineto(13, -296);
+                    if (i != 0) g.close();
+                }
+                g.stroke();
+                g.restore();
+            }
+        }
+    }
+    fun baro(web.Web g, int i, double H) {
+        var e = pit.db.s.efis[i];
+        double b = sys.st.baro;
+        g.paint(0xFF2E9AFF);
+        g.font(mx.round(H * 0.28), 400, "Arial");
+        g.say(e.baroStd ? "" : "QNH", 256, H * 0.18);
+        g.font(mx.round(H * 0.49), 700, "Courier New");
+        g.say(e.baroStd ? "Std" : e.hpa ? pad(b * 33.8639, 4) : say.fixed(b, 2), 256, H * 0.64);
+    }
+
+    // standby navigation: heading rose
+    fun hdg(web.Web g, systems.Readings r, double H) {
+        double h = r.heading;
+        double cx = 256;
+        double cy = H * 0.56;
+        double R = 185;
+        g.save();
+        g.shift(cx, cy);
+        g.turn(-h * mx.PI / 180);
+        g.pen(WHITE);
+        g.paint(WHITE);
+        g.width(3);
+        for (a : 0..359 step 10) {
+            g.save();
+            g.turn(a * mx.PI / 180);
+            g.begin();
+            g.moveto(0, -R);
+            g.lineto(0, -R + (a % 30 != 0 ? 12.0 : 22.0));
+            g.stroke();
+            if (a % 30 == 0) {
+                g.css(F(36, ""));
+                g.say(lists.item({"N", "3", "6", "E", "12", "15", "S", "21", "24", "W", "30", "33"}, (int) (a / 30.0)), 0, -R + 46);
+            }
+            g.restore();
+        }
+        g.restore();
+        g.paint(YELLOW);
+        g.area(cx - 3, cy - R - 26, 6, 30);
+        g.area(cx - 3, cy - 46, 6, 92);
+        g.area(cx - 44, cy - 8, 88, 6);
+        g.area(cx - 18, cy + 34, 36, 6);
+        g.paint(WHITE);
+        g.css(F(44, "bold "));
+        g.say(pad((h % 360 + 360) % 360, 3), cx, 30);
+    }
+}

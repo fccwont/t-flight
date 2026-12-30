@@ -1,0 +1,38 @@
+// Unpacks gzip files and compares them with the check number every one of them carries:  gzcheck <file> …
+pack files;
+pack gz;
+pack os;
+
+fun main() {
+    unsafe {
+        u32* table = alloc(256);
+        for (i : 0..255) {
+            u32 c = (u32) i;
+            for (k : 1..8) c = (c & 1) != 0 ? c >> 1 ^ 0xEDB88320 : c >> 1;
+            table[i] = c;
+        }
+        double spent = 0;
+        long bytes = 0;
+        int bad = 0;
+        for (path : os.args()) {
+            double a = clock();
+            var g = new gz.Unpacked(path);
+            spent += clock() - a;
+            bytes += g.size;
+            u32 c = 0xFFFFFFFF;
+            for (i : 0..g.size - 1) c = c >> 8 ^ table[(int) ((c ^ g.data[i]) & 255)];
+            c ^= 0xFFFFFFFF;
+            var f = new files.File(path);
+            f.skip(files.size(path) - 8);
+            u32 want = 0;
+            f.read(&want, 4);
+            f.close();
+            if (c != want) {
+                bad++;
+                println("different: {path}");
+            }
+            g.drop();
+        }
+        println("{os.args().length} files, {bytes / 1000000} MB, {bytes / 1e6 / spent:0} MB per second, {bad} wrong");
+    }
+}

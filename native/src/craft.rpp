@@ -1,0 +1,215 @@
+// The aircraft as it is seen: moving parts, flames, lamps and cockpit follow the flight. Port of what sim/f22/{aircraft,f22xpit}.js and
+// sim/aircraft/cabinLight.js do for every picture.
+pack engine;
+pack frame;
+pack mx;
+pack pilot;
+
+// The values of one lamp in the shaders.
+class Shine {
+    frame.Lamp lamp; frame.Live colour; frame.Live place; frame.Live reach; frame.Live decay; frame.Live way; frame.Live outer; frame.Live inner; bool lit; bool sent;
+}
+
+class Craft {
+    frame.Frame f; frame.Thing t; pilot.Pilot p;
+    double[] sun;                               // towards the sun
+    bool night; double panel = 0.6; double screens = 1; bool day = true; double sunshare = 0.35;       // switches for the light of the office; how much sun comes in
+    priv int[] gearlamps = {}; priv int batterylamp = -1; priv int warnlamp = -1; priv int cautlamp = -1; priv int[] lit = {-1, -1};
+    Shine[] lamps = {};
+    priv frame.Live cabup; priv frame.Live cabsun; priv frame.Live glow; double[] sunlight = {0, 0, 0};
+    priv double[] v = {0, 0, 0};
+
+    Craft(frame.Frame what, frame.Thing part, pilot.Pilot who, double[] light) {
+        f = what;
+        t = part;
+        p = who;
+        sun = light;
+        for (l : t.lamps) {
+            var s = new Shine();
+            s.lamp = l;
+            String n = l.spot ? "spotLights[{l.number}]" : "pointLights[{l.number}]";
+            s.colour = f.live(n + ".color", 3);
+            s.place = f.live(n + ".position", 3);
+            s.reach = f.live(n + ".distance", 1);
+            s.decay = f.live(n + ".decay", 1);
+            if (l.spot) {
+                s.way = f.live(n + ".direction", 3);
+                s.outer = f.live(n + ".coneCos", 1);
+                s.inner = f.live(n + ".penumbraCos", 1);
+            }
+            lamps.add(s);
+        }
+        for (n : {"on_nose", "on_left", "on_right"}) {
+            int i = f.find(n);
+            if (i >= 0) gearlamps.add(i);
+        }
+        batterylamp = f.find("on_battery");
+        warnlamp = f.find("lamp_warn");
+        cautlamp = f.find("lamp_caut");
+        sunlight = f.recorded("directionalLights[0].color", 3);
+        cabup = f.live("uCabUp", 3);
+        cabsun = f.live("uCabSun", 3);
+        glow = f.live("uGlow", 3);
+    }
+    fun lever(String name, double v) { t.moving.set(t.moving.find(name), v); }
+
+    // How bright the displays are.
+    double dim() { return (night ? 0.34 + 0.5 * panel : 1) * screens * (day ? 1 : 0.55); }
+    // Gear, battery, master warning and caution. seen = these warnings (Numbers.warn) are on.
+    fun shows(String[] warn, double time) {
+        bool power = p.e.powered();
+        for (i : gearlamps) f.nodes[i].visible = power && p.f.gearpos >= 0.99;
+        if (batterylamp >= 0) f.nodes[batterylamp].visible = p.e.battery;
+        bool blink = time * 2.5 % 1 < 0.6;
+        bool red = false;
+        bool amber = false;
+        for (w : warn) if (w == "PULL UP" || w == "ENGINE" || w == "OVERSPEED" || w == "FIRE") red = true;
+            else amber = true;
+        glows(0, warnlamp, red && blink && power, {1, 0.0176, 0.006});
+        glows(1, cautlamp, amber && blink && power, {1, 0.352, 0.006});
+    }
+    priv fun glows(int which, int node, bool on, double[] colour) {
+        int v = on ? 1 : 0;
+        if (node < 0 || lit[which] == v) return;
+        lit[which] = v;
+        double[] c = {colour[0] * 2.5 * v, colour[1] * 2.5 * v, colour[2] * 2.5 * v};
+        f.colour(node, "emissive", c);
+    }
+    // Before frame.move(). away = distance of the camera, inside = the eye is in the cockpit.
+    fun update(double dt, bool inside, double away) {
+        var e = p.e;
+        double burner = e.lit ? e.ab : 0.0;
+        lever("gear", p.f.gearpos);
+        lever("canopy", p.canopy);
+        lever("hook", p.hook);
+        lever("probe", p.probe);
+        bool air = t.moving.find("bayair") >= 0 && !p.f.onground;           // (the ramp stays higher in flight)
+        lever("bay", air ? 0.0 : p.bay);
+        lever("bayair", air ? p.bay : 0.0);
+        lever("reverse", p.reverse);
+        lever("crew", mx.smooth(0, 1, p.door));
+        lever("prop", e.n2() / 70);
+        lever("brake", p.f.brakepos);
+        lever("flap", p.f.flap);
+        lever("elevator", p.f.elevator);
+        lever("aileron", p.f.aileron);
+        lever("rudder", p.f.rudder);
+        lever("nozzle", e.nozzle);
+        lever("tvc", p.c.tvc);
+        lever("burner", burner);
+        lever("dry", (e.n2() - 70) / 30);
+        lever("lights", p.lights ? 1.0 : 0.0);
+        lever("strobe", p.lights && p.time % 1.2 < 0.06 ? 1.0 : 0.0);
+        lever("night", night ? 1.0 : 0.0);
+        lever("lamp", p.landinglight ? 1.0 : 0.0);
+        lever("inside", inside ? 1.0 : 0.0);
+        f.put(t.moving.root, p.f.pos, p.f.q);
+        for (i : 0..t.looks.length - 1) if (t.looks[i].name == (inside ? "inside" : "outside")) t.look = i;
+        if (t.moving.cockpit >= 0) f.nodes[t.moving.cockpit].visible = inside || away < 15;
+        if (t.bones != null) {
+            office(dt);
+            t.bones.flush(f.textures[t.bonepicture]);
+        }
+        cabin();
+    }
+    bool armed;
+    // Hands, feet, handles and switches of the F-22's office.
+    priv fun office(double dt) {
+        var b = t.bones;
+        b.go(71, mx.clamp(p.roll, -1, 1) * 0.8, dt, 24);
+        b.go(74, mx.clamp(p.pitch, -1, 1) * 0.8, dt, 24);
+        b.go(500, mx.clamp(p.yaw, -1, 1), dt, 18);
+        double toes = mx.clamp(p.f.brake, 0, 1) * 2 - 1;
+        b.go(761, toes, dt);
+        b.go(762, toes, dt);
+        double lever = 1 - 2 * mx.clamp(p.f.throttle, 0, 1);
+        b.go(766, lever, dt, 20);
+        b.go(768, lever, dt, 20);
+        double left = p.e.running() ? 1.0 : 0.0;
+        b.go(767, left, dt);
+        b.go(765, left, dt);
+        b.go(702, left, dt);
+        b.go(703, left, dt);
+        b.go(83, p.gear > 0 ? 0.0 : 1.0, dt, 9);
+        b.set(181, mx.clamp(p.canopy, 0, 1) * 0.99);
+        b.go(710, p.f.parking ? 1.0 : 0.0, dt);
+        b.go(709, p.landinglight ? 1.0 : 0.0, dt);
+        b.go(715, p.lights ? 0.3 : 0.0, dt);
+        b.go(714, p.lights ? 0.7 : 0.0, dt);
+        b.go(708, armed ? 1.0 : 0.0, dt);
+        b.go(700, p.e.battery ? 1.0 : 0.0, dt);
+        b.go(701, p.e.apu == engine.OFF ? -1.0 : p.e.apu == engine.READY ? 0.0 : 1.0, dt);
+        b.go(718, day ? 0.0 : 1.0, dt);
+        b.go(706, panel * 0.8 + 0.1, dt);
+        b.go(707, panel * 0.8 + 0.1, dt);
+        b.go(704, screens * 0.8, dt);
+        b.go(705, screens * 0.8, dt);
+    }
+    // Light in the cabin: which part of the sky its windows show, and how much sun comes in.
+    fun cabin() {
+        mx.turn(p.f.q, 0, 1, 0, v);
+        double h = max(0.0, v[0] * sun[0] + v[1] * sun[1] + v[2] * sun[2]);
+        double g = night ? 0.25 + 1.5 * panel : 0.1 * panel;
+        double[] lit = {0.74, 1.0, 0.72};
+        unsafe {
+            for (i : 0..2) {
+                cabup.data[i] = v[i];
+                if (sunlight.length == 3) cabsun.data[i] = sunlight[i] * sunshare * (0.35 + 0.65 * h);
+                glow.data[i] = lit[i] * g;
+            }
+        }
+        cabup.stamp++;
+        cabsun.stamp++;
+        glow.stamp++;
+    }
+    // After frame.move(): the lamps as the camera sees them.
+    // For tests: what every lamp of the shaders gets.
+    fun tell() {
+        for (s : lamps) told(s);
+    }
+    fun told(Shine s) {
+        unsafe {
+            println("lamp {s.lamp.spot ? "spot" : "point"} {s.lamp.number}: {s.lit ? "lit" : "dark"}, node {s.lamp.node}, colour {(double) s.colour.data[0]:3} {(double) s.colour.data[1]:3} {(double) s.colour.data[2]:3}, seen at {(double) s.place.data[0]:2} {(double) s.place.data[1]:2} {(double) s.place.data[2]:2}, reach {(double) s.reach.data[0]:1}");
+        }
+    }
+    fun shine(frame.Cam c) {
+        for (s : lamps) {
+            var l = s.lamp;
+            double strength = t.moving.shining(l.node, "intensity", l.strength);
+            bool on = strength > 0 && f.nodes[l.node].shown;
+            if (!on && !s.lit && s.sent) cont;
+            s.lit = on;
+            s.sent = true;
+            var m = f.nodes[l.node].world;
+            var w = c.view;
+            unsafe {
+                for (i : 0..2) {
+                    s.colour.data[i] = on ? l.colour[i] * strength : 0.0;
+                    s.place.data[i] = w[i] * m[12] + w[4 + i] * m[13] + w[8 + i] * m[14] + w[12 + i];
+                }
+                s.reach.data[0] = l.reach;
+                s.decay.data[0] = l.decay;
+                if (l.spot && l.aim >= 0) {
+                    var a = f.nodes[l.aim].world;
+                    double x = m[12] - a[12];
+                    double y = m[13] - a[13];
+                    double z = m[14] - a[14];
+                    double n = mx.hypot3(x, y, z);
+                    if (n == 0) n = 1;
+                    for (i : 0..2) s.way.data[i] = (w[i] * x + w[4 + i] * y + w[8 + i] * z) / n;
+                    s.outer.data[0] = cos(l.angle);
+                    s.inner.data[0] = cos(l.angle * (1 - l.soft));
+                }
+            }
+            s.colour.stamp++;
+            s.place.stamp++;
+            s.reach.stamp++;
+            s.decay.stamp++;
+            if (l.spot) {
+                s.way.stamp++;
+                s.outer.stamp++;
+                s.inner.stamp++;
+            }
+        }
+    }
+}

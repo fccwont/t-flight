@@ -1,0 +1,515 @@
+// What the wheels and the body leave behind: smoke and rubber of the tyres, dust and furrows in the grass, sparks, spray, small pieces, the
+// smoke of a damaged engine and the oil smoke of the aerobatic aircraft. Port of sim/aircraft/effects.js, sim/aircraft/skidmarks.js and of
+// the contacts in sim/f22/crash.js.
+pack dust;
+pack flight;
+pack frame;
+pack kit;
+pack mx;
+pack opengl;
+
+priv final int MARKS = 1600; priv final int POINT = 9;                      // furrows kept; numbers per corner: place 3, colour 4, along and across
+priv final int SPARKS = 420;
+priv class Track {                                                          // the line a wheel is drawing
+    bool on; double seen = -9; int kind; int leg; double x; double z; double cx; double cz; bool fresh;
+    double lx; double lz; double rx; double rz; double ly; double ry; double v; double a;
+}
+priv double any(double a, double b) { return a + mx.chance() * (b - a); }
+
+class Wear {
+    double oil;                                                             // 1 = the smoke of the aerobatic aircraft is on
+    double[] exhaust = {0, -0.6, -1.1}; bool dense;                         // where it comes out; dense = with a thick stream at the pipe
+    priv frame.Frame f; priv flight.Flight x; priv dust.Dust smoke; priv dust.Dust fire; priv bool own; priv double grow = 1;
+    priv flight.Ground g = new flight.Ground(); priv double time; priv double heard = -1; priv double boost; priv double smoking; priv double[] left = {};
+    priv double scrapes; priv double impacts; priv double splashes; priv int prop; priv int engine;
+    priv Track[] tracks = {}; priv dust.Lines lines; priv double[] sparks = {};
+    priv kit.Kind kind; priv kit.Draw draw; priv u32 buffer; priv float* o; priv int head; priv int count; priv double bx; priv double by; priv double bz;
+    priv double[] last = {0, 0, 0}; priv bool laid; priv double far1; priv double far2;
+
+    // The military aircraft give the smoke and the fire of the fight, the others have their own.
+    Wear(frame.Frame scene, flight.Flight who, double mass, dust.Dust a = null, dust.Dust b = null) {
+        f = scene;
+        x = who;
+        smoke = a;
+        fire = b;
+        own = a == null;
+        grow = mx.clamp(pow(mass / 1100, 0.25), 1, 4);
+        if (own) {
+            smoke = new dust.Dust(f, 12, 3600);
+            fire = new dust.Dust(f, 13, 900);
+        }
+        lines = new dust.Lines(f, SPARKS);
+        for (i : 0..31) left.add(0);
+        for (i : 0..11) tracks.add(new Track());
+        var s = dust.like(f, 12, "aCol");
+        if (s == null) return;
+        // the points of the smoke, with another shape: strips on the ground with worn edges
+        int program = f.variant(s.program, {
+            "varying float vRot;", "varying float vRot; varying float vLong;",
+            "vCol.a *= clamp((d - 0.5) / (aSize.x * 0.8 + 0.5), 0.0, 1.0);", "vCol.a *= 1.0 - smoothstep(700.0, 2000.0, d); vLong = aSize.x;",
+            "gl_Position = projectionMatrix * mv;", "gl_Position = projectionMatrix * mv; gl_Position.z *= 1.0006;",
+            "vec2 c = gl_PointCoord - 0.5;", "vec2 c = vec2(floor(clamp(vRot, 0.0, 0.999) * 24.0), floor(vLong * 40.0));",
+            "float s = sin(vRot), k = cos(vRot);", "float s = fract(sin(c.x * 12.9898) * 43758.5453), k = fract(sin(dot(c, vec2(12.9898, 78.233))) * 43758.5453);",
+            "c = mat2(k, -s, s, k) * c + 0.5;", "",
+            "float a = texture2D(map, c).a * vCol.a;", "float a = min(1.0, 1.0 + texture2D(map, vec2(0.5)).a) * pow(max(0.0, sin(clamp(vRot, 0.0, 1.0) * 3.14159)), 0.6) * ((0.55 + 0.45 * s) * 0.8 + 0.2 * k) * vCol.a;"
+        });
+        var like = f.pattern(s, program);
+        like.order = 2000;
+        kind = new kit.Kind(f, like, kit.POINTS);
+        unsafe {
+            o = alloc(MARKS * 6 * POINT);
+            for (i : 0..MARKS * 6 * POINT - 1) o[i] = 0.0;
+            glCreateBuffers(1, &buffer);
+            glNamedBufferStorage(buffer, (long) MARKS * 6 * POINT * 4, null, GL_DYNAMIC_STORAGE_BIT);
+        }
+        draw = kind.take();
+        kind.borrow(draw, buffer);
+        kind.stream(draw, 0, 0, POINT * 4);
+        kind.field(draw, 0, kind.place("position"), 3, GL_FLOAT, false, 0);
+        kind.field(draw, 0, kind.place("aCol"), 4, GL_FLOAT, false, 12);
+        kind.field(draw, 0, kind.place("aSize"), 2, GL_FLOAT, false, 28);
+        kind.show(draw, false);
+    }
+    // A new flight.
+    fun clear() {
+        if (own) {
+            smoke.clear();
+            fire.clear();
+        }
+        sparks = {};
+        for (t : tracks) t.on = false;
+        for (i : 0..31) left[i] = 0;
+        count = 0;
+        head = 0;
+        heard = -1;
+        smoking = 0;
+        boost = 0;
+        prop = flight.FINE;
+        engine = flight.FINE;
+        laid = false;
+        oil = 0;
+        if (draw != null) kind.show(draw, false);
+    }
+    // light = how bright the surroundings are, angle = of the camera.
+    fun update(double dt, double light, double angle) {
+        time += dt;
+        if (dt > 0) {
+            for (i : 0..2) smoke.wind[i] = x.wind[i];
+            if (x.time < heard) heard = -1;
+            for (e : x.events) if (e.time > heard) happens(e);
+            heard = x.time;
+            touching(dt);
+            failing(dt);
+            showing(dt);
+            boost = max(0.0, boost - dt);
+        }
+        flying(dt);
+        if (own) {
+            smoke.update(dt, light, angle);
+            fire.update(dt, 1, angle);
+        }
+        if (draw != null && count > 0) f.set(f.steps[draw.main], "uLight", {light, light, light});
+    }
+    // ---- what happened ----
+    priv bool ground(double px, double pz) {
+        if (x.ground == null) return false;
+        x.ground(px, pz, g);
+        return true;
+    }
+    priv bool paved() { return !g.water && !g.grass && (g.kind == flight.ASPHALT || g.kind == flight.CONCRETE || g.kind == flight.NONE); }
+    priv fun happens(flight.Event e) {
+        double s = mx.clamp(e.severity, 0, 1);
+        int what = e.what;
+        if (what == flight.SCRAPE && s < 0.6) {
+            if (time < scrapes) return;
+            scrapes = time + 0.12;
+        } else if (what == flight.IMPACT && s < 0.6) {
+            if (time < impacts) return;
+            impacts = time + 0.08;
+        } else if (what == flight.SPLASH) {
+            if (time < splashes) return;
+            splashes = time + 0.2;
+        }
+        if (!ground(e.x, e.z)) return;
+        double y = g.height;
+        bool hard = paved();
+        switch (what) {
+            case 1:                                                         // touchdown
+                boost = max(boost, 0.08 + 0.2 * s);
+                if (g.water) splash(e.x, y, e.z, s * 0.5, e.vx, e.vz);
+                else if (hard) rubber(e.x, y, e.z, 0.35 + s, e.vx, e.vz);
+                else burst(e.x, y, e.z, 0.2 + 0.5 * s, e.vx, e.vz);
+            case 3:                                                         // impact
+                if (g.water) {
+                    splash(e.x, y, e.z, s, e.vx, e.vz);
+                    return;
+                }
+                burst(e.x, y, e.z, s, e.vx, e.vz);
+                if (hard && s > 0.15) shower(e.x, y, e.z, 0.4 + s, e.vx, e.vz);
+                if (s > 0.25) pieces(e.x, e.y, e.z, y, s, e.vx, e.vz);
+            case 6:                                                         // a leg collapsed
+                if (!g.water) {
+                    burst(e.x, y, e.z, 0.4 + 0.4 * s, e.vx, e.vz);
+                    if (hard) shower(e.x, y, e.z, 0.6, e.vx, e.vz);
+                }
+                pieces(e.x, e.y, e.z, y, 0.25 + 0.3 * s, e.vx, e.vz);
+            case 7:                                                         // the propeller struck
+                smoking = max(smoking, 5.0);
+                if (g.water) {
+                    splash(e.x, y, e.z, 0.4 + 0.4 * s, e.vx, e.vz);
+                    return;
+                }
+                if (hard) shower(e.x, y, e.z, 1 + s, e.vx, e.vz);
+                burst(e.x, y, e.z, 0.35 + 0.4 * s, e.vx, e.vz);
+                pieces(e.x, e.y, e.z, y, 0.3 * s, e.vx, e.vz);
+            case 8:                                                         // a part came off
+                if (!g.water && e.y - y < 1.5) burst(e.x, y, e.z, 0.3 + 0.4 * s, e.vx, e.vz);
+                pieces(e.x, e.y, e.z, y, 0.4, e.vx, e.vz);
+            case 4:                                                         // scraping
+                if (g.water) return;
+                if (hard) shower(e.x, y, e.z, 0.25 + 0.5 * s, e.vx, e.vz);
+                else burst(e.x, y, e.z, 0.15 + 0.3 * s, e.vx, e.vz);
+            case 5: splash(e.x, y, e.z, max(0.2, s), e.vx, e.vz);
+        }
+    }
+    // ---- clouds ----
+    priv fun puff(double px, double py, double pz, double vx, double vy, double vz, double life, double s0, double s1, double a, double r, double q, double b, double drag, double fall, double floor) {
+        smoke.spawn(px, py, pz, vx, vy, vz, life, s0 * 2, s1 * 2, a, r, q, b, r, q, b, drag, -9.81 * fall, floor);
+    }
+    priv fun rubber(double px, double py, double pz, double much, double vx, double vz) {
+        int n = (int) mx.round(5 + 14 * much) + 2;
+        double big = 0.6 + 0.4 * grow;
+        for (i : 1..n) {
+            double c = any(1.0, 1.15);
+            double back = any(0, 0.05);
+            puff(px - vx * back + any(-0.25, 0.25) * grow, py + any(0.05, 0.25) * grow, pz - vz * back + any(-0.25, 0.25) * grow, vx * any(0.03, 0.15) + any(-0.9, 0.9), any(0.2, 1.0), vz * any(0.03, 0.15) + any(-0.9, 0.9),
+                any(1.8, 4) * (0.7 + much * 0.5), any(0.15, 0.3) * big, any(0.7, 1.9) * (0.6 + much * 0.5) * big, any(0.1, 0.26) * min(1.0, 0.45 + much), c, c, c * 1.02, 1.3, -0.012, py);
+        }
+    }
+    priv fun burst(double px, double py, double pz, double much, double vx, double vz) {
+        bool hard = paved();
+        bool earthy = g.kind == flight.DIRT || g.kind == flight.SAND;
+        int n = (int) mx.round(8 + 50 * much) + 2;
+        double big = 0.6 + 0.4 * grow;
+        for (i : 1..n) {
+            double a = mx.chance() * 6.2832;
+            double sp = any(0.5, 1) * (2 + 7 * much);
+            double r = hard ? any(0.62, 0.77) : earthy ? any(0.52, 0.65) : any(0.45, 0.55);
+            puff(px + any(-0.5, 0.5), py + any(0.05, 0.4), pz + any(-0.5, 0.5), cos(a) * sp + vx * 0.3, any(0.5, 2.5) * (0.5 + much), sin(a) * sp + vz * 0.3,
+                any(3, 7) * (0.7 + much), any(0.3, 0.6) * big, any(1.6, 4) * (0.6 + much) * big, any(0.18, 0.4) * (0.75 + 0.6 * min(1.0, much)) * (hard ? 0.6 : 1.0), r, r * (hard ? 0.98 : earthy ? 0.82 : 0.88), r * (hard ? 0.95 : 0.62), 1.4, 0.05, py);
+        }
+        if (!hard && !g.water && much > 0.3) for (i : 1..(int) (much * 10) + 1) {
+            double c = earthy ? 0.24 : 0.16;
+            smoke.spawn(px, py + 0.2, pz, vx * 0.4 + any(-4, 4), any(2, 6), vz * 0.4 + any(-4, 4), any(2, 4), any(0.1, 0.25), 0.1, 1, c, c, c * 0.45, c, c, c * 0.45, 0.3, -9.81, py + 0.05);
+        }
+    }
+    priv fun cloud(double px, double py, double pz, double k) {
+        bool hard = paved();
+        bool earthy = g.kind == flight.DIRT || g.kind == flight.SAND;
+        double r = hard ? any(0.65, 0.77) : earthy ? any(0.55, 0.67) : any(0.45, 0.55);
+        double big = (0.6 + 0.4 * grow) * k;
+        puff(px + any(-0.2, 0.2), py + 0.1, pz + any(-0.2, 0.2), x.vel[0] * any(0.1, 0.4) + any(-1, 1), any(0.3, 1.6), x.vel[2] * any(0.1, 0.4) + any(-1, 1),
+            any(2.5, 5) * k, any(0.25, 0.5) * big, any(1.3, 2.8) * big, any(0.15, 0.32) * (hard ? 0.5 : 1.0), r, r * (hard ? 1.0 : earthy ? 0.82 : 0.88), r * (hard ? 1.0 : 0.62), 1.3, 0.04, py);
+    }
+    priv fun splash(double px, double py, double pz, double s, double vx, double vz) {
+        double fast = mx.hypot2(vx, vz);
+        double fx = fast > 0.5 ? vx / fast : 0.0;
+        double fz = fast > 0.5 ? vz / fast : 0.0;
+        for (i : 1..(int) (50 + 200 * s)) {
+            double a = mx.chance() * 6.2832;
+            double away = any(1, 5) * (0.5 + s);
+            double ahead = any(0.15, 0.6) * fast;
+            double c = any(1.0, 1.15);
+            bool drop = i % 3 != 0;
+            puff(px + any(-0.8, 0.8), py + 0.05, pz + any(-0.8, 0.8), cos(a) * away + fx * ahead, any(2, 7) * (0.5 + 0.6 * s), sin(a) * away + fz * ahead, drop ? any(0.8, 1.7) : any(0.9, 2.0),
+                drop ? any(0.03, 0.07) : any(0.08, 0.2), drop ? any(0.05, 0.09) : any(0.4, 1.1) * (0.6 + s), drop ? any(0.35, 0.7) : any(0.12, 0.3), c, c * 1.02, c * 1.05, 0.4, 1, py - 0.1);
+        }
+        for (i : 1..(int) (3 + 6 * s)) puff(px + any(-2, 2), py + any(0.5, 2), pz + any(-2, 2), fx * fast * 0.3 + any(-1, 1), any(0, 1.2), fz * fast * 0.3 + any(-1, 1), any(2.5, 5), any(1, 2), any(3, 5.5) * (0.6 + s), any(0.04, 0.09), 1.1, 1.14, 1.2, 1.2, -0.005, py);
+    }
+    // Bits of the skin that fly off, fall and stay where they are for a while.
+    priv fun pieces(double px, double py, double pz, double floor, double s, double vx, double vz) {
+        for (i : 1..(int) mx.round(4 + 26 * s)) {
+            double pick = mx.chance();
+            double r = pick < 0.5 ? 0.5 : pick < 0.8 ? 0.3 : 0.05;
+            double b = pick < 0.5 ? 0.5 : pick < 0.8 ? 0.33 : 0.05;
+            smoke.spawn(px + any(-0.4, 0.4), py + any(0.1, 0.5), pz + any(-0.4, 0.4), vx * any(0.3, 0.9) + any(-5, 5) * s, any(1, 7) * s + 1, vz * any(0.3, 0.9) + any(-5, 5) * s, any(4, 9), any(0.07, 0.2), 0.07, 1, r, r, b, r, r, b, 0.35, -9.81, floor + 0.05);
+        }
+    }
+    // ---- sparks: short glowing lines along their way ----
+    priv fun shower(double px, double py, double pz, double much, double vx, double vz) { for (i : 1..(int) (15 + 40 * much)) spark(px, py, pz, vx, vz); }
+    priv fun spark(double px, double py, double pz, double vx, double vz) {
+        if (sparks.length >= SPARKS * 9) return;
+        double fast = any(0.5, 1.1);
+        double[] one = {px + any(-0.15, 0.15), py + 0.03, pz + any(-0.15, 0.15), vx * fast + any(-3, 3), any(0.5, 4.5), vz * fast + any(-3, 3), any(0.25, 0.8), py + 0.01, mx.chance()};
+        for (v : one) sparks.add(v);
+    }
+    priv fun flying(double dt) {
+        lines.begin();
+        double[] stay = {};
+        int i = 0;
+        while (i < sparks.length) {
+            double life = sparks[i + 6] - dt;
+            if (life > 0) {
+                double slow = max(0.0, 1 - 0.9 * dt);
+                double vx = sparks[i + 3] * slow;
+                double vy = sparks[i + 4] * slow - 9.81 * dt;
+                double vz = sparks[i + 5] * slow;
+                double y = sparks[i + 1] + vy * dt;
+                if (y < sparks[i + 7]) {
+                    y = sparks[i + 7];
+                    vy = abs(vy) * 0.35;
+                }
+                double px = sparks[i] + vx * dt;
+                double pz = sparks[i + 2] + vz * dt;
+                double h = sparks[i + 8];
+                lines.add(px, y, pz, px - vx * 0.035, y - vy * 0.035, pz - vz * 0.035, 9, 3.2 + 3.5 * h, 0.6 + 1.6 * h * h, min(1.0, life * 4) * 0.5);
+                double[] one = {px, y, pz, vx, vy, vz, life, sparks[i + 7], h};
+                for (v : one) stay.add(v);
+            }
+            i += 9;
+        }
+        sparks = stay;
+        lines.end();
+    }
+    // ---- wheels, belly, floats: all the time they touch ----
+    priv fun touching(double dt) {
+        double vx = x.vel[0];
+        double vz = x.vel[2];
+        double fast = mx.hypot2(vx, vz);
+        double wide = 0.17 + 0.13 * (grow - 1) / 1.3;
+        for (i : 0..min(x.touching, 14) - 1) {
+            var c = x.contacts[i];
+            double slip = abs(c.slip);
+            if (c.what == flight.WET || c.kind == flight.NONE && c.what == flight.WET) {
+                left[i] += min(90.0, fast * 4) * dt;
+                while (left[i] >= 1) {
+                    left[i] -= 1;
+                    double a = mx.chance() < 0.5 ? -1 : 1;
+                    double k = any(1.0, 1.15);
+                    bool drop = mx.chance() < 0.85;
+                    double[] side = {0, 0, 0};
+                    mx.turn(x.q, a * any(1, 3), 0, 0, side);
+                    puff(c.x, c.y + 0.05, c.z, vx * any(0.3, 0.7) + side[0], any(1, 4) * min(1.5, fast / 12), vz * any(0.3, 0.7) + side[2], any(0.6, 1.4), drop ? 0.04 : any(0.08, 0.18), drop ? 0.07 : any(0.4, 1.0), drop ? any(0.35, 0.65) : any(0.12, 0.25), k, k, k * 1.04, 0.6, 1, c.y - 0.1);
+                }
+                cont;
+            }
+            bool hard = c.kind == flight.ASPHALT || c.kind == flight.CONCRETE || c.kind == flight.NONE;
+            g.kind = c.kind;
+            g.grass = !hard;
+            g.water = false;
+            if (c.what == flight.TYRE) {
+                double skid = max(0.0, (slip - 2.5) / 14);
+                if (hard) {
+                    double rate = skid > 0 ? 4 + 28 * min(1.0, skid) : 0.0;
+                    if (boost > 0) rate = max(rate, 24.0);
+                    left[i] += rate * dt;
+                    while (left[i] >= 1) {
+                        left[i] -= 1;
+                        double k = any(0.97, 1.12);
+                        double big = 0.6 + 0.4 * grow;
+                        puff(c.x + any(-0.1, 0.1), c.y + 0.1, c.z + any(-0.1, 0.1), vx * any(0.05, 0.2) + any(-0.6, 0.6), any(0.2, 0.9), vz * any(0.05, 0.2) + any(-0.6, 0.6), any(1.5, 3.2), any(0.15, 0.3) * big, any(0.7, 1.7) * big, any(0.1, 0.24), k, k, k, 1.3, -0.01, c.y);
+                    }
+                    if (skid > 0 || boost > 0) mark(c.part, c.x, c.y, c.z, 0, wide, min(0.95, 0.4 + skid * 1.5 + (boost > 0 ? 0.5 : 0.0)), 0.025, 0.025, 0.025);
+                } else {
+                    double rate = (fast > 6 ? min(12.0, fast * 0.4) : 0.0) + (skid > 0 ? 25 * min(1.0, skid) : 0.0);
+                    left[i] += rate * (c.kind == flight.DIRT || c.kind == flight.SAND ? 1.6 : 0.6) * dt;
+                    while (left[i] >= 1) {
+                        left[i] -= 1;
+                        cloud(c.x, c.y, c.z, 0.6);
+                    }
+                    if (skid > 0.15) mark(c.part, c.x, c.y, c.z, 0, wide * 1.06, min(0.45, 0.15 + skid * 0.5), 0.05, 0.05, 0.025);
+                }
+            } else if (c.what == flight.METALLIC && slip >= 0.4) {
+                if (hard) {
+                    left[i] += min(260.0, 10 + slip * 14) * dt;
+                    double part = fast > 0.1 ? min(1.0, slip / fast) : 1.0;
+                    while (left[i] >= 1) {
+                        left[i] -= 1;
+                        spark(c.x, c.y, c.z, vx * part, vz * part);
+                    }
+                    left[i + 16] += min(46.0, slip * 1.4) * dt;               // evenly along the way, not in balls
+                    while (left[i + 16] >= 1) {
+                        left[i + 16] -= 1;
+                        double back = mx.chance() * dt;
+                        cloud(c.x - vx * back, c.y, c.z - vz * back, 0.5);
+                    }
+                    mark(-1, c.x, c.y, c.z, 1, 0.14, 0.45, 0.5, 0.5, 0.48);
+                } else {
+                    left[i] += min(60.0, 4 + slip * 3) * 1.5 * dt;
+                    while (left[i] >= 1) {
+                        left[i] -= 1;
+                        cloud(c.x, c.y, c.z, 1);
+                    }
+                    if (mx.chance() < dt * slip * 0.6) smoke.spawn(c.x, c.y + 0.1, c.z, vx * 0.5 + any(-2, 2), any(1, 4), vz * 0.5 + any(-2, 2), any(2, 4), any(0.1, 0.22), 0.1, 1, 0.2, 0.17, 0.09, 0.2, 0.17, 0.09, 0.3, -9.81, c.y + 0.05);
+                    mark(-1, c.x, c.y, c.z, 2, 0.4, 0.7, 0.07, 0.05, 0.03);
+                }
+            }
+        }
+    }
+    // ---- rubber and furrows ----
+    priv fun mark(int leg, double px, double py, double pz, int sort, double wide, double alpha, double r, double q, double b) {
+        if (draw == null) return;
+        // the line this wheel or this corner of the body drew in the picture before
+        double reach = 0.3 + mx.hypot2(x.vel[0], x.vel[2]) * 0.05;
+        double best = reach * reach;
+        Track t = null;
+        for (k : tracks) {
+            if (!k.on || k.kind != sort || k.leg != leg || time - k.seen > 0.25) cont;
+            double d = (k.cx - px) * (k.cx - px) + (k.cz - pz) * (k.cz - pz);
+            if (d < best) {
+                best = d;
+                t = k;
+            }
+        }
+        double gy = py + 0.025;
+        if (t == null) {
+            t = tracks[0];
+            for (k : tracks) if (!k.on || time - k.seen > 0.25) {
+                t = k;
+                break;
+            }
+            t.on = true;
+            t.leg = leg;
+            t.kind = sort;
+            t.x = px;
+            t.z = pz;
+            t.cx = px;
+            t.cz = pz;
+            t.seen = time;
+            t.v = mx.chance() * 4;
+            t.a = 0;
+            t.ly = gy;
+            t.ry = gy;
+            t.fresh = true;
+            return;
+        }
+        t.seen = time;
+        t.cx = px;
+        t.cz = pz;
+        double dx = px - t.x;
+        double dz = pz - t.z;
+        double l = mx.hypot2(dx, dz);
+        if (l < 0.4) return;
+        double sx = -dz / l * wide * 0.5;
+        double sz = dx / l * wide * 0.5;
+        if (t.fresh) {
+            t.lx = t.x - sx;
+            t.lz = t.z - sz;
+            t.rx = t.x + sx;
+            t.rz = t.z + sz;
+            t.fresh = false;
+        }
+        double v1 = t.v + l / (wide * 6);
+        double a1 = alpha * (0.85 + 0.3 * mx.chance());
+        double a0 = t.a > 0 ? t.a : a1 * 0.3;
+        strip(t.lx, t.ly, t.lz, t.rx, t.ry, t.rz, px - sx, gy, pz - sz, px + sx, gy, pz + sz, r, q, b, a0, a1, t.v, v1);
+        t.lx = px - sx;
+        t.lz = pz - sz;
+        t.rx = px + sx;
+        t.rz = pz + sz;
+        t.ly = gy;
+        t.ry = gy;
+        t.x = px;
+        t.z = pz;
+        t.v = v1 % 64;
+        t.a = a1;
+    }
+    // From the edge (a, b) to the edge (c, d).
+    priv fun strip(double ax, double ay, double az, double b0, double b1, double b2, double cx, double cy, double cz, double d0, double d1, double d2, double r, double q, double b, double a0, double a1, double v0, double v1) {
+        if (count == 0 || mx.hypot2(cx - bx, cz - bz) > 6000) {             // the points are counted from a place nearby
+            bx = floor(cx);
+            by = floor(cy);
+            bz = floor(cz);
+            count = 0;
+            head = 0;
+        }
+        double[] p = {ax, ay, az, 0, b0, b1, b2, 1, cx, cy, cz, 0, b0, b1, b2, 1, d0, d1, d2, 1, cx, cy, cz, 0};
+        bool[] end = {false, false, true, false, true, true};
+        unsafe {
+            for (i : 0..5) {
+                float* w = &o[(head * 6 + i) * POINT];
+                w[0] = p[i * 4] - bx;
+                w[1] = p[i * 4 + 1] - by;
+                w[2] = p[i * 4 + 2] - bz;
+                w[3] = r;
+                w[4] = q;
+                w[5] = b;
+                w[6] = end[i] ? a1 : a0;
+                w[7] = end[i] ? v1 : v0;
+                w[8] = p[i * 4 + 3];
+            }
+            glNamedBufferSubData(buffer, (long) head * 6 * POINT * 4, (long) 6 * POINT * 4, &o[head * 6 * POINT]);
+        }
+        head = (head + 1) % MARKS;
+        if (count < MARKS) count++;
+        kind.put(draw, bx, by, bz, 1, 0, 0, 0, 7000);
+        kind.call(draw, 0, count * 6);
+        kind.show(draw, true);
+    }
+    // ---- a damaged engine ----
+    priv fun failing(double dt) {
+        if (x.prop != prop) {
+            prop = x.prop;
+            if (prop == flight.BENT) smoking = max(smoking, 6.0);
+        }
+        if (x.engine != engine) {
+            engine = x.engine;
+            if (engine == flight.SEIZED) smoking = max(smoking, 25.0);
+        }
+        bool burns = engine == flight.FIRE;
+        if (smoking > 0) smoking -= dt;
+        double rate = smoking > 0 ? 4 + 18 * min(1.0, smoking / 10) : 0.0;
+        if (engine == flight.SEIZED) rate = max(rate, 3.0);
+        if (burns) rate = 30;
+        if (rate <= 0) return;
+        double[] at = {0, 0, 0};
+        mx.turn(x.q, 0, -0.3, grow > 1.7 ? 0.0 : -1.6, at);
+        double px = x.pos[0] + at[0];
+        double py = x.pos[1] + at[1];
+        double pz = x.pos[2] + at[2];
+        if (ground(px, pz) && g.water && py < g.height + 0.1) return;
+        left[31] += rate * dt;
+        while (left[31] >= 1) {
+            left[31] -= 1;
+            double c = burns ? any(0.03, 0.08) : any(0.28, 0.45);
+            puff(px + any(-0.3, 0.3) * grow, py + any(0, 0.4), pz + any(-0.3, 0.3) * grow, x.vel[0] * 0.4 + any(-0.4, 0.4), x.vel[1] * 0.4 + any(0.2, 1.2), x.vel[2] * 0.4 + any(-0.4, 0.4), burns ? any(6, 10) : any(4, 7), any(0.25, 0.5), burns ? any(4, 9) : any(1.6, 3.4), burns ? any(0.3, 0.55) : any(0.2, 0.38), c, c, c, 0.9, burns ? -any(0.2, 0.4) : -0.03, -1e9);
+        }
+        if (!burns) return;
+        left[30] += 120 * dt;
+        while (left[30] >= 1) {
+            left[30] -= 1;
+            fire.spawn(px + any(-0.5, 0.5) * grow, py + any(-0.3, 0.6), pz + any(-0.5, 0.5) * grow, x.vel[0] * 0.5 + any(-0.6, 0.6), x.vel[1] * 0.5 + any(1, 3), x.vel[2] * 0.5 + any(-0.6, 0.6), any(0.35, 0.85), any(0.4, 0.8) * grow, any(1.2, 2.8) * grow, any(0.3, 0.65), 6, 3, 0.8, 1.4, 0.2, 0.02, 1.5, 4.4);
+        }
+    }
+    // ---- the oil smoke of an air show: puffs along the way flown since the last picture, so that there are no gaps ----
+    priv fun showing(double dt) {
+        double[] at = {0, 0, 0};
+        mx.turn(x.q, exhaust[0], exhaust[1], exhaust[2], at);
+        for (i : 0..2) at[i] += x.pos[i];
+        double l = mx.hypot3(at[0] - last[0], at[1] - last[1], at[2] - last[2]);
+        if (oil > 0 && laid && l < 40) {
+            if (dense) {
+                far1 += l;
+                while (far1 > 0.55) {
+                    far1 -= 0.55;
+                    lay(at, 1 - far1 / max(l, 0.001), 0.6, 0.75, 0.22, 1.3, 0.85, 1.6);
+                }
+            }
+            double step1 = dense ? 1.35 : 1.9;
+            far2 += l;
+            while (far2 > step1) {
+                far2 -= step1;
+                lay(at, 1 - far2 / max(l, 0.001), 1.1, dense ? any(8, 12) : any(9, 13), 0.35, dense ? any(3.4, 4.8) : any(3.2, 4.6), 0.6, 1.4);
+            }
+        } else {
+            far1 = 0;
+            far2 = 0;
+        }
+        for (i : 0..2) last[i] = at[i];
+        laid = true;
+    }
+    priv fun lay(double[] to, double t, double wild, double life, double s0, double s1, double a, double drag) {
+        double c = any(1.12, 1.22);
+        puff(last[0] + (to[0] - last[0]) * t, last[1] + (to[1] - last[1]) * t, last[2] + (to[2] - last[2]) * t, x.vel[0] * 0.05 + any(-wild, wild) * 0.5, x.vel[1] * 0.05 + any(-wild, wild) * 0.5, x.vel[2] * 0.05 + any(-wild, wild) * 0.5, life, s0, s1, a, c, c, c, drag, 0, -1e9);
+    }
+}

@@ -1,0 +1,302 @@
+// Pushback (Shift+P): a towbarless tug drives up to the nose, takes the nose wheel into the cradle at its rear and clamps it. The pilot releases
+// the parking brake, it pushes the aircraft back while Q / E swing the tail; Shift+P stops it, and once the parking brake is set the clamps
+// open and it drives away. Port of sim/aircraft/jet/pushback.js; the forces are in flight.rpp (towed, towsteer, towspeed).
+// Model: "Towing Tractor" by Swissport Academy, CC-BY-4.0 (tools/native/fly.mjs tug): front = +z.
+pack captain;
+pack fleet;
+pack kit;
+pack mx;
+pack ramp;
+pack routes;
+
+priv final double CX = -0.5; priv final double CZ = -3.32;                          // where the nose wheel sits in the tug
+priv final double SPEED = 1.3; priv final double MOST = 60 * mx.DEG; priv final double SHEAR = 2.2;     // m/s backwards, angle of the nose wheel, m/s forwards that open the clamps
+final int IDLE = 0; final int COMES = 1; final int HOLDS = 2; final int PUSHES = 3; final int STOPS = 4; final int LEAVES = 5;
+
+class Tug {
+    int state = IDLE; fun(String, double) say; fun(double, double) -> double ground; fun() -> ramp.Place spot; bool can = true;
+    priv captain.Captain who; priv fleet.Fleet models; priv kit.Glows lamp; priv fleet.Plane body; priv fleet.Plane[] wheels = {}; priv fleet.Plane[] clamps = {}; priv double[][] sits = {}; priv bool tried;
+    priv double t; priv double steer; priv double speed; priv double roll; priv double angle; priv double turned; priv double grip; priv bool asked; priv routes.Drive ride; priv double base = 4;
+    priv routes.Flat at; priv routes.Flat look; priv routes.Flat wheel; priv routes.Flat heading; priv double[] last = {}; priv bool seen; priv routes.Flat home; priv routes.Flat homelook;
+
+    Tug(captain.Captain c, fleet.Fleet f, kit.Glows points, bool nosewheel) {
+        who = c;
+        models = f;
+        lamp = points;
+        can = nosewheel && f.has("tug");
+    }
+    bool active() { return state != IDLE; }
+    fun reset() {
+        state = IDLE;
+        who.f.towed = false;
+        ride = null;
+        hide();
+    }
+    priv fun hide() {
+        seen = false;
+        if (body == null) return;
+        models.hide(body);
+        for (w : wheels) models.hide(w);
+        for (c : clamps) models.hide(c);
+    }
+    priv bool built() {
+        if (body != null) return true;
+        if (!tried) {
+            for (n : {"tug", "tug_w0", "tug_w1", "tug_w2", "tug_w3", "tug_c0", "tug_c1"}) models.soon(n);
+            tried = true;
+        }
+        for (n : {"tug", "tug_w0", "tug_w1", "tug_w2", "tug_w3", "tug_c0", "tug_c1"}) if (!models.arrived(n)) return false;
+        body = models.take("tug");
+        double lo = 1e9;
+        double hi = -1e9;
+        for (n : {"tug_w0", "tug_w1", "tug_w2", "tug_w3", "tug_c0", "tug_c1"}) {
+            var b = models.box(n);
+            double[] c = {(b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2};
+            sits.add(c);
+            if (n.contains("_w")) {
+                wheels.add(models.take(n));
+                lo = min(lo, c[2]);
+                hi = max(hi, c[2]);
+            } else clamps.add(models.take(n));
+        }
+        base = max(2, hi - lo);
+        hide();
+        return true;
+    }
+
+    // Where the nose wheel touches the ground and which way it points.
+    priv fun hitch() {
+        var f = who.f;
+        var g = who.s.legs[0];
+        for (l : who.s.legs) if (l.steer) {
+            g = l;
+            break;
+        }
+        double[] v = {0, 0, 0};
+        mx.turn(f.q, g.px, g.py, g.pz, v);
+        wheel = new routes.Flat(v[0] + f.pos[0], v[2] + f.pos[2]);
+        mx.turn(f.q, sin(g.steerangle), 0, -cos(g.steerangle), v);
+        heading = new routes.Flat(v[0], v[2]).unit();
+    }
+    // The tug with its cradle there and its cab that way; dt > 0: its front wheels follow from how it has moved.
+    priv fun stand(routes.Flat cradle, routes.Flat way, double dt) {
+        var side = way.right().back();                                                  // +x of the tug
+        at = cradle.go(side, -CX).go(way, -CZ);
+        look = way;
+        double yaw = atan2(way.x, way.z);
+        if (last.length == 3 && dt > 0) {
+            double ds = (at.x - last[0]) * sin(last[2]) + (at.z - last[1]) * cos(last[2]);
+            double dy = yaw - last[2];
+            dy = atan2(sin(dy), cos(dy));
+            if (abs(ds) > 1e-4) turned = mx.clamp(mx.atan(base * dy / ds), -0.7, 0.7);
+            angle += (turned - angle) * min(1, dt * 5);
+        }
+        last = {at.x, at.z, yaw};
+    }
+    priv fun show() {
+        if (at == null || !built()) return;
+        seen = true;
+        double y = ground(at.x, at.z);
+        double yaw = atan2(look.x, look.z);
+        double s = look.x;
+        double c = look.z;
+        models.pose(body, at.x, y, at.z, c, 0, -s, 0, 1, 0, s, 0, c, true);
+        for (i : 0..sits.length - 1) {
+            var p = sits[i];
+            bool isclamp = i >= wheels.length;
+            double x = p[0];
+            if (isclamp) x += mx.sign(CX - p[0]) * 0.12 * grip;
+            double wx = at.x + c * x + s * p[2];
+            double wz = at.z - s * x + c * p[2];
+            if (isclamp) {
+                models.pose(clamps[i - wheels.length], wx, y + p[1], wz, c, 0, -s, 0, 1, 0, s, 0, c, true);
+                cont;
+            }
+            double a = yaw + (p[2] > 0 ? angle : 0);
+            double cr = cos(roll);
+            double sr = sin(roll);
+            models.pose(wheels[i], wx, y + p[1], wz, cos(a), 0, -sin(a), sr * sin(a), cr, sr * cos(a), cr * sin(a), -sr, cr * cos(a), true);
+        }
+    }
+
+    // ---- its ways ----
+    // From its waiting place on the apron (or, without one, from ahead of the aircraft) round the nose, then backwards onto the wheel.
+    priv routes.Stretch[] comes(routes.Flat d, routes.Flat h) {
+        var left = h.right().back();
+        var ref = home != null ? home.go(homelook, 7.6) : d.go(h, 50).go(left, 30);
+        var side = ref.from(d).dot(left) < 0 ? left.back() : left;
+        routes.Stretch[] l = {};
+        var e = d.go(h, 13.5).go(side, -1);
+        if (home != null) {
+            routes.Flat[] way = {};
+            if (home.from(d).dot(h) < 12) way.add(d.go(h, 12).go(side, 15));
+            way.add(d.go(h, 15).go(side, 7));
+            way.add(e);
+            var first = way[0].from(home).unit();
+            var from = home;
+            if (homelook.dot(first) < 0.5) {
+                var b = from.go(first, -5).go(homelook, -3);
+                l.add(routes.backwards(from, homelook, b, first, 4, 4, 1.6));
+                from = b;
+            }
+            routes.Flat[] points = {from};
+            for (p : way) points.add(p);
+            l.add(routes.through(points, 6));
+        } else l.add(routes.through({d.go(h, 55).go(side, 28), d.go(h, 40).go(side, 22), d.go(h, -2).go(side, 16), d.go(h, 11).go(side, 12), e}, 9));
+        l.add(routes.backwards(e, l[l.length - 1].leaves(), d, h, 5, 7, 1.4));
+        return l;
+    }
+    priv routes.Stretch[] goes(routes.Flat d, routes.Flat h) {
+        var left = h.right().back();
+        var ref = home != null ? home.go(homelook, 7.6) : d.go(h, 50).go(left, 30);
+        var side = ref.from(d).dot(left) < 0 ? left.back() : left;
+        if (home != null) return {routes.through({d, d.go(h, 9), d.go(h, 15).go(side, 7), home}, 6)};
+        return {routes.through({d, d.go(h, 9), d.go(h, 16).go(side, 9), d.go(h, 4).go(side, 17), d.go(h, 40).go(side, 22), d.go(h, 55).go(side, 28)}, 9)};
+    }
+    priv bool drives(double dt) {
+        if (ride == null) return true;
+        ride.step(dt);
+        stand(ride.at, ride.front, dt);
+        roll += ride.v * dt / 0.455;
+        if (!ride.over) return false;
+        ride = null;
+        return true;
+    }
+
+    // ---- control ----
+    // One word for the window: what it does, and what a click would do.
+    (String, String) about() {
+        switch (state) {
+            case 1: return ("Geliyor", "İptal");
+            case 2: return ("Bağlı: park frenini bırak (V)", "Durdur");
+            case 3: return ("İtiyor: Q / E ile yönlendir", "Durdur");
+            case 4: return ("Duruyor: park frenini çek (V)", "");
+            case 5: return ("Ayrılıyor", "");
+        }
+        return ("Bekliyor", "Çağır");
+    }
+    fun toggle() {
+        var f = who.f;
+        if (!can) {
+            say("Kuyruk tekerlekli uçakta pushback yok", 2.5);
+            return;
+        }
+        if (state == IDLE) {
+            if (!f.onground || f.crashed != "") {
+                say("Pushback sadece yerde yapılabilir", 2);
+                return;
+            }
+            if (mx.hypot2(f.vel[0], f.vel[2]) > 0.5) {
+                say("Pushback için önce dur", 2);
+                return;
+            }
+            hitch();
+            var p = spot();
+            home = p != null && p.p.far(wheel) < 160 ? p.p : null;
+            if (home != null) homelook = p.d;
+            state = COMES;
+            t = 0;
+            steer = 0;
+            speed = 0;
+            grip = 0;
+            last = {};
+            ride = new routes.Drive(comes(wheel, heading));
+            say("Pushback tug'ı yola çıktı, ~{(int) mx.round(ride.left())} sn{f.parking ? "" : " (bağlanırken park freni çekili olmalı: V)"}", 4);
+        } else if (state == PUSHES || state == HOLDS) {
+            state = STOPS;
+            asked = false;
+            say("Pushback duruyor…", 1.5);
+        } else if (state == COMES) leave("Pushback iptal edildi, tug yerine dönüyor");
+    }
+    priv fun leave(String text) {
+        bool early = state == COMES;
+        who.f.towed = false;
+        state = LEAVES;
+        t = 0;
+        var side = look.right().back();
+        ride = new routes.Drive(goes(at.go(side, CX).go(look, CZ), look), early ? 0.3 : 1.3);       // (the clamps open first)
+        if (text != "") say(text, 3);
+    }
+    fun update(double dt) {
+        if (!can) return;
+        var f = who.f;
+        lamp.begin(f.pos[0], f.pos[2]);
+        if (state == IDLE) {
+            var p = spot();
+            if (p == null) {
+                if (seen) hide();
+                home = null;
+            } else if (home == null || home.far(p.p) > 0.5 || !seen) {
+                home = p.p;
+                homelook = p.d;
+                last = {};
+                grip = 0;
+                stand(home, homelook, 0);
+                show();
+            }
+            lamp.end();
+            return;
+        }
+        t += dt;
+        works(dt);
+        show();
+        if (state != IDLE && t * 1.6 % 1 < 0.5 && at != null) {
+            double y = ground(at.x, at.z);
+            lamp.add(at.x + look.z * CX + look.x * 2.38, y + 1.68, at.z - look.x * CX + look.z * 2.38, 1, 0.55, 0.08, 0.3, 5);
+        }
+        lamp.end();
+    }
+    priv fun works(double dt) {
+        var f = who.f;
+        if ((f.crashed != "" || !f.onground) && state != LEAVES) {
+            if (at == null) reset();
+            else leave("");
+            return;
+        }
+        if (state == COMES) {
+            if (!drives(dt)) return;
+            state = HOLDS;
+            grip = 0;
+            f.towed = true;
+            f.towsteer = 0;
+            f.towspeed = 0;
+            say(f.parking ? "Tug bağlandı. Park frenini bırak (V) · Q / E: kuyruğu çevir · Shift+P: dur" : "Tug bağlandı, pushback başlıyor · Q / E: kuyruğu çevir · Shift+P: dur", 6);
+            return;
+        }
+        if (state == LEAVES) {
+            grip = mx.clamp(1 - t, 0, 1);
+            if (!drives(dt)) return;
+            state = IDLE;
+            if (home != null) homelook = look;
+            else hide();
+            return;
+        }
+        hitch();
+        double[] v = {0, 0, 0};
+        mx.turn(f.q, 0, 0, -1, v);
+        if (f.vel[0] * v[0] + f.vel[2] * v[2] > SHEAR) {
+            leave("Tug kelepçesi açıldı! Pushback sırasında gaz verme");
+            return;
+        }
+        if (state == HOLDS && !f.parking) {
+            state = PUSHES;
+            say("Pushback başladı", 1.5);
+        }
+        speed = mx.approach(speed, state == PUSHES && !f.parking ? SPEED : 0, dt * 0.45);
+        steer = mx.approach(steer, state == PUSHES ? mx.clamp(f.yaw, -1, 1) * MOST : 0, dt * 22 * mx.DEG);
+        f.towsteer = steer;
+        f.towspeed = speed;
+        if (state == STOPS && mx.hypot2(f.vel[0], f.vel[2]) < 0.05 && speed < 0.01) {
+            if (f.parking) {
+                leave("Pushback tamam, tug ayrılıyor. Motorları çalıştırıp taksiye başlayabilirsin");
+                return;
+            }
+            if (!asked) say("Pushback durdu. Park frenini çek (V), tug ayrılsın", 4);
+            asked = true;
+        }
+        double[] before = last;
+        stand(wheel, heading, dt);
+        if (before.length == 3) roll += ((at.x - before[0]) * look.x + (at.z - before[1]) * look.z) / 0.455;
+        grip = min(1, grip + dt);
+    }
+}

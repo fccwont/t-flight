@@ -1,0 +1,365 @@
+// The real world: one tile per degree (scenery/earth/N40E028), read from the same files as the browser game. A tile is a grid of
+// 2049 x 2049 heights, 10 to 13 m apart. Port of sim/world/earth/geo.js and tiles.js; what the browser game works out when it loads
+// a tile (airfields levelled, harbours, bridges) comes ready made from tools/native/earth.mjs (native/data/earth/<tile>.fix).
+pack files;
+pack gz;
+pack mx;
+
+final double METRES = 6371008.8 * mx.DEG;       // per degree of latitude
+final double SEABED = -60;                      // where there is no tile
+
+// The flat map around a place: x to the east, z to the south, in metres.
+class Geo {
+    double lat0; double lon0;
+    double south = METRES; double east;     // metres per degree
+    Geo(double lat, double lon) {
+        lat0 = lat;
+        lon0 = lon;
+        east = METRES * cos(lat * mx.DEG);
+    }
+    (double, double) toxz(double lat, double lon) { return ((lon - lon0) * east, -(lat - lat0) * south); }
+    (double, double) tolatlon(double x, double z) { return (lat0 - z / south, lon0 + x / east); }
+}
+
+String two(int n, int digits) {
+    String s = "" + n;
+    while (s.length < digits) s = "0" + s;
+    return s;
+}
+String tilename(int lat, int lon) { return (lat >= 0 ? "N" : "S") + two(abs(lat), 2) + (lon >= 0 ? "E" : "W") + two(abs(lon), 3); }
+
+class Tile {
+    String name; int lat; int lon;
+    int n = 2049; int cells = 2048;     // heights per side, land cover per side
+    double offset; double scale;
+    double x0; double z0; double w; double h; double dx; double dz;
+    bool loaded; bool loading; bool failed;
+    bool seen;                          // its pictures are on the graphics chip
+    float* height;                      // n x n, from north to south, each row from west to east
+    u8* water;                          // cells x cells, 255 = only water
+    u8* cover;                          // cells x cells x 4: trees, houses, fields, bare ground
+    u8* relief;                         // cells x cells x 4: water, slope to the east and to the south, 0 below a bridge
+    priv int[] bridges = {};            // runs of cells below bridges: first, count
+    float* low; float* high;            // lowest and highest point of every square: level 0 is the whole tile, level 5 has 32 x 32
+    int stamp;                          // counts up when the heights are new
+    double open;                        // how much of it is open water without a piece of ground, 0 to 1 (ground.rpp)
+    int users;                          // threads that read it now: it must not go away
+    u8* trees;                          // cells x cells, how much of the ground is under trees
+
+    Tile(int la, int lo, double off, double sc, Geo g) {
+        lat = la;
+        lon = lo;
+        offset = off;
+        scale = sc;
+        name = tilename(la, lo);
+        var (x, z) = g.toxz(la + 1, lo);
+        x0 = x;
+        z0 = z;
+        w = g.east;
+        h = g.south;
+        dx = w / (n - 1);
+        dz = h / (n - 1);
+    }
+    bool contains(double x, double z) { return x >= x0 && x < x0 + w && z >= z0 && z < z0 + h; }
+    double away(double x, double z) { return mx.hypot2(max(max(x0 - x, 0.0), x - x0 - w), max(max(z0 - z, 0.0), z - z0 - h)); }
+
+    // Takes a quarter of a second; may run on a thread of its own. onlyheight: no water, no land cover (17 instead of 38 MB).
+    fun load(String scenery, String fixes, bool onlyheight = false) {
+        var e = new gz.Unpacked("{scenery}/{name}/elev.u16.gz");
+        unsafe {
+            float* hh = alloc(n * n);
+            u16* q = (u16*) e.data;
+            for (i : 0..n - 1) {
+                int p = 0;
+                int row = i * n;
+                for (j : 0..n - 1) {
+                    p = p + q[row + j] & 65535;
+                    hh[row + j] = p * scale - offset;
+                }
+            }
+            height = hh;
+        }
+        e.drop();
+        if (!onlyheight) covers(scenery);
+        String fix = "{fixes}/{name}.fix";
+        if (files.there(fix)) mend(fix, onlyheight);
+        if (!onlyheight) slopes();
+        squares();
+        stamp++;
+        loaded = true;
+    }
+    priv fun covers(String scenery) {
+        var c = new gz.Unpacked("{scenery}/{name}/landcover.u8.gz");
+        unsafe {
+            int area = cells * cells;
+            u8* wat = alloc(area);
+            u8* cov = alloc(area * 4);
+            u8* wood = alloc(area);
+            u8* l = c.data;
+            for (k : 0..area - 1) {
+                cov[k * 4] = l[k];
+                cov[k * 4 + 1] = l[area + k];
+                cov[k * 4 + 2] = l[area * 2 + k];
+                cov[k * 4 + 3] = l[area * 4 + k];
+                wat[k] = l[area * 3 + k];
+                wood[k] = l[k];
+            }
+            water = wat;
+            cover = cov;
+            trees = wood;
+        }
+        c.drop();
+    }
+    // The changes: runs of heights, of water and of land cover, each [first place, count, values].
+    priv fun mend(String path, bool onlyheight) {
+        var f = new files.File(path);
+        unsafe {
+            int* head = alloc(2);
+            for (kind : 0..(onlyheight ? 0 : 3)) {
+                if (!f.read(head, 4)) break;
+                int runs = head[0];
+                for (r : 1..runs) {
+                    f.read(head, 8);
+                    int at = head[0];
+                    int count = head[1];
+                    if (kind == 0) f.read(&height[at], (long) count * 4);
+                    else if (kind == 1) f.read(&water[at], count);
+                    else if (kind == 2) f.read(&cover[at * 4], (long) count * 4);
+                    else {
+                        bridges.add(at);
+                        bridges.add(count);
+                    }
+                }
+            }
+            free(head);
+        }
+        f.close();
+    }
+    // Which way every cell faces, for the light on ground that is too far away for all its heights.
+    priv fun slopes() {
+        unsafe {
+            u8* d = alloc(cells * cells * 4);
+            for (i : 0..cells - 1) {
+                float* a = &height[i * n];
+                float* b = &height[(i + 1) * n];
+                u8* o = &d[i * cells * 4];
+                u8* wet = &water[i * cells];
+                for (j : 0..cells - 1) {
+                    double h00 = a[j];
+                    double h01 = a[j + 1];
+                    double h10 = b[j];
+                    double h11 = b[j + 1];
+                    double gx = (h01 - h00 + h11 - h10) * 0.5 / dx;
+                    double gz = (h10 - h00 + h11 - h01) * 0.5 / dz;
+                    double il = 1 / sqrt(gx * gx + gz * gz + 1);
+                    o[j * 4] = wet[j];
+                    o[j * 4 + 1] = (u8) (int) ((0.5 - 0.5 * gx * il) * 255 + 0.5);
+                    o[j * 4 + 2] = (u8) (int) ((0.5 - 0.5 * gz * il) * 255 + 0.5);
+                    o[j * 4 + 3] = 255;
+                }
+            }
+            for (k : 0..bridges.length / 2 - 1) for (i : 0..bridges[k * 2 + 1] - 1) d[(bridges[k * 2] + i) * 4 + 3] = 0;
+            relief = d;
+        }
+    }
+    // The land cover and the slopes have reached the graphics chip.
+    fun lighter() {
+        unsafe {
+            if (cover != null) free(cover);
+            if (relief != null) free(relief);
+            cover = null;
+            relief = null;
+        }
+    }
+    // Where level l begins in `low` and `high`.
+    int level(int l) { return ((1 << 2 * l) - 1) / 3; }
+    priv fun squares() {
+        unsafe {
+            float* lo = alloc(level(6));
+            float* hi = alloc(level(6));
+            int side = 32;
+            int step = (n - 1) / side;
+            int at = level(5);
+            for (a : 0..side - 1) for (b : 0..side - 1) {
+                double least = 1e9;
+                double most = -1e9;
+                for (i : 0..step / 2) for (j : 0..step / 2) {           // (every second height, as in the browser game)
+                    double v = height[(a * step + i * 2) * n + b * step + j * 2];
+                    if (v < least) least = v;
+                    if (v > most) most = v;
+                }
+                lo[at + a * side + b] = least;
+                hi[at + a * side + b] = most;
+            }
+            for (k : 1..5) {
+                int l = 5 - k;
+                int s = 1 << l;
+                int me = level(l);
+                int sub = level(l + 1);
+                for (a : 0..s - 1) for (b : 0..s - 1) {
+                    int c = sub + 2 * a * 2 * s + 2 * b;
+                    int d = c + 2 * s;
+                    lo[me + a * s + b] = min(min(lo[c], lo[c + 1]), min(lo[d], lo[d + 1]));
+                    hi[me + a * s + b] = max(max(hi[c], hi[c + 1]), max(hi[d], hi[d + 1]));
+                }
+            }
+            low = lo;
+            high = hi;
+        }
+    }
+    fun drop() {
+        loaded = false;
+        seen = false;
+        unsafe {
+            if (height != null) free(height);
+            if (water != null) free(water);
+            if (cover != null) free(cover);
+            if (relief != null) free(relief);
+            if (trees != null) free(trees);
+            if (low != null) free(low);
+            if (high != null) free(high);
+            height = null;
+            water = null;
+            cover = null;
+            relief = null;
+            trees = null;
+            low = null;
+            high = null;
+        }
+    }
+
+    // Height on the finest mesh, on the same triangles that are drawn (cut from corner b to corner c).
+    double at(double x, double z) {
+        double fx = min(n - 1.000001, max(0.0, (x - x0) / dx));
+        double fz = min(n - 1.000001, max(0.0, (z - z0) / dz));
+        int j = (int) fx;
+        int i = (int) fz;
+        double tx = fx - j;
+        double tz = fz - i;
+        int k = i * n + j;
+        unsafe {
+            double a = height[k];
+            double b = height[k + 1];
+            double c = height[k + n];
+            double d = height[k + n + 1];
+            if (tx + tz <= 1) return a + (b - a) * tx + (c - a) * tz;
+            return d + (c - d) * (1 - tx) + (b - d) * (1 - tz);
+        }
+    }
+    int place(double x, double z) { return cell(x, z); }        // number of the cell of water and land cover
+    priv int cell(double x, double z) {
+        int j = min(cells - 1, max(0, (int) floor((x - x0) / w * cells)));
+        int i = min(cells - 1, max(0, (int) floor((z - z0) / h * cells)));
+        return i * cells + j;
+    }
+    double waterat(double x, double z) { unsafe { return water == null ? 0.0 : water[cell(x, z)] / 255.0; } }
+    // Water and trees blended between the cells.
+    priv double mix(u8* p, double x, double z) {
+        double fx = min(cells - 1.001, max(0.0, (x - x0) / w * cells - 0.5));
+        double fz = min(cells - 1.001, max(0.0, (z - z0) / h * cells - 0.5));
+        int j = (int) fx;
+        int i = (int) fz;
+        double tx = fx - j;
+        double tz = fz - i;
+        int k = i * cells + j;
+        unsafe { return ((p[k] * (1 - tx) + p[k + 1] * tx) * (1 - tz) + (p[k + cells] * (1 - tx) + p[k + cells + 1] * tx) * tz) / 255; }
+    }
+    double watermix(double x, double z) { unsafe { return water == null ? 0.0 : mix(water, x, z); } }
+    double treeat(double x, double z) { unsafe { return trees == null ? 0.0 : mix(trees, x, z); } }
+    double coverat(double x, double z, int what) { unsafe { return cover == null ? 0.0 : cover[cell(x, z) * 4 + what] / 255.0; } }
+}
+
+class Earth {
+    Geo geo;
+    Tile[] tiles = {};
+    String scenery; String fixes;
+    double reach = 60000;               // tiles this near are loaded
+    bool onlyheight;                    // for the wheels alone: no water, no land cover
+    priv Tile last;
+    priv Thread worker;
+
+    // index = native/data/earth/index.bin: number of tiles, then latitude, longitude, height offset and step of each
+    Earth(String where, String data, double lat, double lon) {
+        scenery = where;
+        fixes = data;
+        geo = new Geo(floor(lat * 4 + 0.5) / 4, floor(lon * 4 + 0.5) / 4);
+        var f = new files.File("{data}/index.bin");
+        unsafe {
+            int* count = alloc(2);
+            f.read(count, 8);
+            double* v = alloc(4);
+            for (i : 1..count[0]) {
+                f.read(v, 32);
+                int la = (int) floor(v[0] + 0.5);
+                int lo = (int) floor(v[1] + 0.5);
+                if (files.there("{where}/{tilename(la, lo)}/elev.u16.gz")) tiles.add(new Tile(la, lo, v[2], v[3], geo));
+            }
+            free(count);
+            free(v);
+        }
+        f.close();
+    }
+    // Another middle of the map: all tiles go and have to be read again. Threads that still use one end first.
+    fun move(double lat, double lon) {
+        geo = new Geo(floor(lat * 4 + 0.5) / 4, floor(lon * 4 + 0.5) / 4);
+        Tile[] next = {};
+        for (t : tiles) {
+            while (t.loading && !t.loaded && !t.failed || t.users > 0) sleep(2);
+            t.drop();
+            next.add(new Tile(t.lat, t.lon, t.offset, t.scale, geo));
+        }
+        tiles = next;
+        last = null;
+    }
+    Tile tileat(double x, double z) {
+        if (last != null && last.loaded && last.contains(x, z)) return last;
+        for (t : tiles) {
+            if (!t.loaded || !t.contains(x, z)) cont;
+            last = t;
+            return t;
+        }
+        return null;
+    }
+    double height(double x, double z) {
+        var t = tileat(x, z);
+        return t == null ? SEABED : t.at(x, z);
+    }
+    // Everything near this place, all at once (before a flight).
+    fun begin(double x, double z) {
+        Thread[] work = {};
+        for (t : tiles) {
+            if (t.loaded || t.away(x, z) > reach) cont;
+            var one = t;
+            var w = new Thread(() -> one.load(scenery, fixes, onlyheight));
+            w.start();
+            work.add(w);
+        }
+        for (w : work) w.join();
+    }
+    // One more tile in the background when it is needed; those far behind are dropped. True when something has changed.
+    bool stream(double x, double z) {
+        bool changed = false;
+        for (t : tiles) {
+            if (!t.loaded || t.users > 0 || t.away(x, z) < reach * 1.75) cont;
+            t.drop();
+            changed = true;
+        }
+        Tile next = null;
+        for (t : tiles) {
+            if (t.loading && t.loaded) {
+                t.loading = false;
+                changed = true;
+            }
+            if (t.loading) return changed;
+            if (t.loaded || t.failed || t.away(x, z) > reach) cont;
+            if (next == null || t.away(x, z) < next.away(x, z)) next = t;
+        }
+        if (next != null) {
+            next.loading = true;
+            var one = next;
+            worker = new Thread(() -> one.load(scenery, fixes, onlyheight));
+            worker.start();
+        }
+        return changed;
+    }
+}

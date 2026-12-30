@@ -1,0 +1,178 @@
+// Runs the systems of a civil aircraft without pictures, for the comparison with the browser's (_dbg/civ/sys.mjs).
+//   syscheck <id> <cold|air|ready> <seconds> [file with actions, m/s of a start in the air]
+// A line of the file: second set path value | press button | release path | toggle path | adjust path value | stick p r y | throttle v | flaps v | park v | gear v | trim v
+pack flight;
+pack mx;
+pack navaid;
+pack os;
+pack small;
+pack spec;
+pack systems;
+
+fun station(int type, String id, double freq, double x, double z, double elev, double range, double course, bool path, double tx, double ty, double tz) {
+    var s = new navaid.Station();
+    s.type = type;
+    s.id = id;
+    s.freq = freq;
+    s.x = x;
+    s.z = z;
+    s.elev = elev;
+    s.range = range;
+    s.course = course;
+    s.path = path;
+    s.tx = tx;
+    s.ty = ty;
+    s.tz = tz;
+    navaid.stations.add(s);
+}
+class Act { double at; String[] word; bool done; }
+fun perform(systems.Systems y, flight.Flight f, String[] w) {
+    String p = w.length > 2 ? w[2] : "";
+    double v = 0;
+    bool number = false;
+    if (w.length > 3) {
+        String t = w[3];
+        number = "0123456789-.".contains(t.substring(0, 1));
+        if (number) v = t.todouble();
+    }
+    switch (w[1]) {
+        case "set": if (number) y.set(p, v); else y.set(p, w[3]);
+        case "press": y.press(p);
+        case "release": y.release(p);
+        case "toggle": y.toggle(p);
+        case "adjust": y.adjust(p, v);
+        case "stick": {
+            f.pitch = p.todouble();
+            f.roll = w[3].todouble();
+            f.yaw = w[4].todouble();
+        }
+        case "throttle": f.throttle = p.todouble();
+        case "flaps": f.flaps = p.todouble();
+        case "park": f.parking = p == "1";
+        case "gear": f.gear = p.todouble();
+        case "trim": f.trim = p.todouble();
+    }
+}
+fun main() {
+    var a = os.args();
+    String id = a.length > 0 ? a[0] : "a320";
+    String how = a.length > 1 ? a[1] : "cold";
+    int seconds = a.length > 2 ? a[2].toint() : 60;
+    station(navaid.ILS, "ITES", 110.30, 0, -4000, 10, 33000, 0, true, 0, 10, -300);
+    station(navaid.VORDME, "TST", 113.90, 9000, -9000, 40, 74000, 0, false, 0, 0, 0);
+    station(navaid.NDB, "TS", 350, -5000, -15000, 40, 46000, 0, false, 0, 0, 0);
+    var s = spec.load(readfile("native/data/aircraft/{id}.json"));
+    var f = new flight.Flight(s);
+    f.ground = (x, z, g) -> {
+        g.height = 10;
+        g.water = false;
+        g.grass = false;
+        g.kind = 1;
+    };
+    bool air = how == "air";
+    var y = small.plant(id, f);
+    Act[] acts = {};
+    double fast = 125;
+    if (a.length > 3) {
+        for (line : readfile(a[3]).split("\n")) {
+            String t = line.trim();
+            if (t == "" || t.startswith("#")) cont;
+            if (t.startswith("speed ")) {
+                fast = t.substring(6).todouble();
+                cont;
+            }
+            var x = new Act();
+            x.word = t.split(" ");
+            x.at = x.word[0].todouble();
+            acts.add(x);
+        }
+    }
+    f.gear = air ? 0 : 1;
+    f.reset(air ? 300.0 : 0.0, air ? 900.0 : 10 + s.restheight, air ? 16000.0 : 0.0, air ? 340.0 : 0.0, air ? fast : 0.0, !air, air ? 3.0 : 0.0, 0);
+    y.reset(how == "cold" ? systems.COLD : air ? systems.AIR : systems.READY);
+    double dt = 1.0 / 60;
+    int frames = seconds * 60;
+    for (k : 0..frames - 1) {
+        double t = k * dt;
+        for (x : acts) if (!x.done && t >= x.at - 1e-9) {
+            x.done = true;
+            perform(y, f, x.word);
+        }
+        if (how == "cold" && acts.length == 0) {
+            if (k == 60) y.set("electrical.battery", 1);
+            if (k == 90) y.set("hydraulics.auxPump", 1);
+            if (k == 120) {
+                y.set("electrical.gen1", 1);
+                y.set("electrical.gen2", 1);
+                y.set("engine1.fuel", 1);
+                y.set("engine2.fuel", 1);
+                y.press("engine1.start");
+            }
+            if (k == 60 * 35) y.press("engine2.start");
+            if (k == 60 * 50) {
+                y.set("electrical.avionics", 1);
+                y.set("fuel.crossfeed", 1);
+                f.flaps = 0.4;
+            }
+            if (k == 60 * 75) {
+                y.set("engine.throttle", 0.7);
+                f.parking = true;
+            }
+            if (k == 60 * 90) {
+                y.set("engine.throttle", 0);
+                y.set("engine.reverse", 0.8);
+            }
+            if (k == 60 * 100) y.set("engine.reverse", 0);
+            if (k == 60 * 110) y.set("engine2.fuel", 0);
+        }
+        if (how == "ready" && acts.length == 0) {
+            if (k == 60) {
+                f.parking = false;
+                y.set("engine.throttle", 1);
+            }
+            if (k == 60 * 28) f.pitch = 0.3;
+            if (k == 60 * 34) {
+                f.pitch = 0;
+                y.set("gear.handle", 0);
+                y.press("ap.AP");
+                y.press("ap.HDG");
+                y.set("ap.hdgBug", 30);
+                y.set("ap.altTarget", 4000);
+                y.set("ap.vsTarget", 1200);
+            }
+        }
+        if (air && acts.length == 0) {
+            if (k == 30) {
+                y.press("ap.AP");
+                y.press("ap.APR");
+            }
+        }
+        y.update(dt);
+        for (n : 1..4) f.advance(dt / 4);
+        if (a.length > 5 && k >= a[4].toint() && k <= a[5].toint()) {
+            double ground = f.onground ? 1 : 0;
+            double load = s.legs[0].load;
+            println("# {k} yaw {f.yaw:6} roll {f.roll:6} rud {f.rudder:6} w1 {f.w[1]:6} ground {ground:0} load {load:3} v {f.vel[2]:5} y {f.pos[1]:5}");
+        }
+        if (k % 60 == 59) {
+            y.read();
+            var r = y.r;
+            double sec = (k + 1) / 60;
+            double onoff = y.ap.on ? 1 : 0;
+            double lat = y.ap.lateral;
+            double ver = y.ap.vertical;
+            double lit = r.lit[0] ? 1 : 0;
+            double horn = r.gearhorn ? 1 : 0;
+            double warn = r.warning ? 1 : 0;
+            double caut = r.caution ? 1 : 0;
+            double mk = r.markers;
+            double[] v = {sec, r.n1[0], r.n1[1], r.n2[0], r.n2[1], r.itt[0], r.itt[1], r.ff[0], r.ff[1], r.oilpress[0], r.oiltemp[0], r.thrust[0], r.thrust[1], r.rev[0], r.volts, r.amps, r.soc * 1000, r.hydpress, r.totalfuel, r.leftfuel, r.pitch, r.bank, r.heading, r.compass, r.altitude, r.vsi, r.ias, r.gearpos, r.flapdeg, r.nav1.raw, r.nav1.gsraw, r.nav1.dme, r.nav2.raw, r.adf.brg, onoff, lat, ver, f.pitch, f.roll, f.trim, lit, horn, warn, caut, mk, y.st.gyrooffset, r.turnrate, r.agl, f.pos[0], f.pos[2], r.rpm, r.map, r.power[0], r.power[1], r.egt, r.cht, r.oiltempf, r.oilpressure, r.fuelflow, r.suction * 10, r.feather[0], r.feather[1], f.enginepower * 100, f.elevator, f.aileron, f.rudder, y.st.mixture, r.stallwarning ? 1.0 : 0.0, r.cabinfeet, r.torque[0], r.gmax, r.gmin};
+            String line = "";
+            for (q : v) {
+                double w = q;
+                line = line + (line == "" ? "" : " ") + "{w:5}";
+            }
+            println(line);
+        }
+    }
+}

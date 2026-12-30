@@ -1,0 +1,561 @@
+// B-2A Spirit: the crew station after the published photographs, put together from real parts (docs/B2_COCKPIT.md). The outside moves by
+// the recording. Port of sim/f22/b2office.js; the pages of the displays are in b2pages.rpp.
+pack b2pages;
+pack canvas;
+pack engine;
+pack mx;
+pack numbers;
+pack office;
+pack opengl;
+pack state;
+
+priv final String[] SELECT = {"EICAS", "PFD", "FCS", "HSD", "FUEL", "WPN", "SYS", "RNG+", "RNG-"};
+priv final String[] ENTRY = {"ALT", "HDG", "SPD", "A/P", "A/T", "LVL", "MENU", "A", "B", "C", "D", "1", "2", "3", "E", "F", "G", "H", "4", "5", "6", "I", "J", "K", "L", "7", "8", "9", "M", "N", "O", "P", ".", "0", "-", "Q", "R", "S", "T", "BK", "CLR", "ENT", "U", "V", "W", "X", "NAV", "COM", "WPN", "Y", "Z", "/", "SP", "<", ">", "TST"};
+priv final String[] RADIO = {"COM1", "COM2", "SAT", "HF", "L16", "A", "B", "C", "1", "2", "D", "E", "F", "3", "4", "G", "H", "J", "5", "6", "K", "L", "M", "7", "8", "N", "P", "R", "9", "0", "S", "T", "U", ".", "CLR", "PG-", "PG+", "TST", "KEY", "ENT"};
+priv final String[] AUDIO = {"COM 1", "COM 2", "SATCOM", "HF", "Dahili konuşma (ICS)", "Link 16", "Have Quick", "Guard", "Tehdit uyarı sistemi (DMS)", "EMCON (yayın sessizliği)", "Isı fişeği at", "Uyarıyı onayla"};
+priv final String[] TALK = {"ICS", "COM 1", "COM 2", "HF", "SATCOM", "Link 16"};
+priv final String[] CAUTIONS = {"gen1", "gen2", "gen3", "gen4", "batt", "hyd1", "hyd2", "hyd3", "hyd4", "fcs", "adc", "fuellow", "bingo", "oil", "bleed", "bayo", "apd", "cabalt", "oxy"};
+priv final String[] WARNINGS = {"fire1", "fire2", "fire3", "fire4", "gear", "stall", "pullup"};
+priv final String[] UNTESTED = {"ap", "at", "gearN", "gearL", "gearR", "ic0", "ic1", "ic2", "ic3", "ic4", "ic5", "dome", "flood"};
+
+priv double yes(bool b) { return b ? 1.0 : 0.0; }
+priv String what(String page) {
+    switch (page) {
+        case "EICAS": return "motorlar ve uyarılar";
+        case "ENG": return "motor çubukları";
+        case "PFD": return "uçuş verileri";
+        case "FCS": return "kumanda yüzeyleri";
+        case "HSD": return "harita";
+        case "FUEL": return "yakıt";
+        case "WPN": return "silahlar";
+        case "SYS": return "hidrolik ve elektrik";
+        case "MORE": return "sonraki sayfa";
+    }
+    return "";
+}
+priv double often(String page) {
+    switch (page) {
+        case "PFD": return 1.0 / 20;
+        case "HSD": return 1.0 / 8;
+        case "FCS": return 1.0 / 10;
+        case "EICAS": return 1.0 / 6;
+        case "ENG": return 1.0 / 6;
+        case "FUEL": return 1.0 / 2;
+        case "WPN": return 1.0 / 5;
+        case "SYS": return 1.0 / 3;
+    }
+    return 0.2;
+}
+// Drum of the altimeter: it rolls over the last tenth of the next lower digit.
+priv double drum(double v, double unit) {
+    double q = max(0.0, v) / unit;
+    double r = q - floor(q);
+    return floor(q) % 10 + (r > 0.9 ? (r - 0.9) * 10 : 0);
+}
+priv class Display { String id; String page; String[] pages = {}; }
+
+class Pit extends office.Office {
+    priv b2pages.Pages book; priv Display[] shown = {};
+    priv double[] lever = {0, 0, 0, 0}; priv double parks; priv double gears = 1; priv double high; priv double baro;
+    priv double tested = -99; priv double called = -99; priv double apoff = -99; priv bool apwas; priv int radio; priv int talk;
+    priv String[] lit = {}; priv String[] red = {}; priv bool seen = true; priv bool redseen = true;
+
+    priv double st(String name, double other) { return c.store.getor(name, other); }
+    priv bool warned(String a, String b = "") {
+        for (w : c.warn) if (w.contains(a) || b != "" && w.contains(b)) return true;
+        return false;
+    }
+    priv bool up(int i) { return c.engstates[i] == engine.RUN && c.n2[i] > 55; }
+    priv bool anyup() { return up(0) || up(1) || up(2) || up(3); }
+    priv bool blink() { return c.t * 2.5 % 1 < 0.6; }
+    priv bool master() { return lit.length > 0 && !seen; }
+    priv bool alarm() { return red.length > 0 && !redseen; }
+    priv bool power(int i) { return up(i) && c.sw("b2/sw/gen{i + 1}"); }
+    priv bool pumps(int i) { return c.n2[i] >= 45 && c.sw("b2/sw/hp{i + 1}"); }
+
+    // What each lamp is for.
+    priv bool lamp(String n) {
+        switch (n) {
+            case "gen1": return !power(0);
+            case "gen2": return !power(1);
+            case "gen3": return !power(2);
+            case "gen4": return !power(3);
+            case "batt": return c.battery && !anyup() && c.apu != engine.READY;
+            case "hyd1": return !pumps(0);
+            case "hyd2": return !pumps(1);
+            case "hyd3": return !pumps(2);
+            case "hyd4": return !pumps(3);
+            case "fcs": return warned("FCS", "FLT");
+            case "adc": return !c.sw("b2/sw/pit") && c.alt > 8000;
+            case "fuellow": return c.fuel < 6600;
+            case "bingo": return c.fuel < 13200;
+            case "oil":
+                for (i : 0..3) if (up(i) && c.oil[i] < 20) return true;
+                return false;
+            case "bleed": return !c.sw("b2/sw/bl1") || !c.sw("b2/sw/bl2");
+            case "bayo": return c.bay > 0.05;
+            case "bayopn": return c.bay > 0.05;
+            case "bayuns": return c.bay < 0.02;
+            case "apd": return c.t - apoff < 8;
+            case "cabalt": return c.sw("b2/sw/ram") && c.alt > 14000;
+            case "oxy": return !c.sw("fdm/jsbsim/systems/ecs/liquid-oxygen-activated") && c.alt > 10000;
+            case "fire1": return warned("FIRE");
+            case "fire2": return warned("FIRE");
+            case "fire3": return warned("FIRE");
+            case "fire4": return warned("FIRE");
+            case "gear": return c.gear > 0.01 && c.gear < 0.99;
+            case "gearred": return c.gear > 0.01 && c.gear < 0.99;
+            case "gearN": return c.gear > 0.99;
+            case "gearL": return c.gear > 0.99;
+            case "gearR": return c.gear > 0.99;
+            case "stall": return warned("AOA", "STALL");
+            case "pullup": return warned("PULL UP", "TERRAIN");
+            case "apuon": return c.apu == engine.READY || c.apu != engine.OFF && blink();
+            case "apurdy": return c.apu == engine.READY;
+            case "aice": return st("b2/n/fog", 0) > 0.9;
+            case "icing": return st("b2/n/fog", 0) > 0.9;
+            case "park": return c.parking;
+            case "parkb": return c.parking;
+            case "dragr": return c.sb > 0.1;
+            case "dragopn": return c.sb > 0.1;
+            case "warnP": return alarm() && blink();
+            case "warnM": return alarm() && blink();
+            case "cautP": return master();
+            case "cautM": return master();
+            case "b_mc": return master();
+            case "b_ap": return lamp("apd") && blink();
+            case "b_stall": return lamp("stall") && blink();
+            case "b_cfg": return c.wow && c.throttle > 0.7 && (c.sb > 0.1 || c.parking || c.bay > 0.05);
+            case "ap": return c.ap;
+            case "at": return c.at;
+            case "armed": return c.sw("b2/sw/marm");
+            case "rel": return c.sw("b2/sw/marm") && c.bay > 0.85 && c.bombs > 0;
+            case "antiskid": return !c.sw("b2/sw/antis");
+            case "batlt": return c.battery;
+            case "extpwr": return c.wow && c.sw("b2/ext");
+            case "gndair": return c.wow && c.sw("b2/air");
+            case "call": return c.t - called < 3 && blink();
+            case "nvis": return c.sw("b2/emer");
+            case "dome": return c.sw("b2/sw/dome");
+            case "flood": return st("b2/n/flood", 0) > 0.02;
+            case "com1": return radio == 0;
+            case "com2": return radio == 1;
+            case "l16": return c.sw("b2/l16");
+            case "emcon": return c.sw("b2/emcon");
+        }
+        if (n.startswith("ign")) {
+            int s = c.engstates[n.charat(3).toint() - 1];
+            return s == engine.LIGHT || s == engine.CRANK;
+        }
+        if (n.length == 3 && n.startswith("ic")) return n.charat(2).toint() == talk;
+        if (n.startswith("fp") || n.startswith("xf") || n.startswith("cg")) return c.sw("b2/sw/" + n);
+        // the strips on the brow, left and right
+        switch (n.contains("_") ? n.substring(3, n.length) : "") {
+            case "pull": return (lamp("pullup") || lamp("stall")) && blink();
+            case "gear": return lamp("gear");
+            case "fuel": return lamp("bingo");
+            case "hyd": return !(pumps(0) && pumps(1) && pumps(2) && pumps(3));
+            case "elec": return !(power(0) && power(1) && power(2) && power(3));
+            case "bay": return lamp("bayo");
+        }
+        return false;
+    }
+    priv double shine(String n) {
+        if (!c.power) return 0;
+        if (c.t - tested < 3 && UNTESTED.indexof(n) < 0) return 1;
+        if (n == "stall" || n == "pullup") return yes(lamp(n) && blink());
+        return yes(lamp(n));
+    }
+    priv fun display(String id, String[] pages) {
+        var d = new Display();
+        d.id = id;
+        d.pages = pages;
+        d.page = pages[0];
+        shown.add(d);
+    }
+    priv Display find(String id) {
+        for (d : shown) if (d.id == id) return d;
+        return null;
+    }
+    fun values() {
+        hudon = false;
+        book = new b2pages.Pages(x, c, p);
+        display("pO", {"FCS", "SYS", "FUEL", "WPN"});
+        display("pC", {"PFD", "HSD"});
+        display("pI", {"EICAS", "ENG", "FUEL", "SYS"});
+        display("pH", {"HSD", "WPN", "FUEL", "EICAS"});
+        display("mI", {"ENG", "EICAS", "SYS", "FUEL"});
+        display("mC", {"PFD", "HSD"});
+        display("mO", {"WPN", "FCS", "SYS", "FUEL"});
+        display("mH", {"HSD", "WPN", "FUEL", "EICAS"});
+        var a = props;
+        a.on("b2/i/ias", c -> c.ias);
+        a.on("b2/i/spitch", c -> c.pitch);
+        a.on("b2/i/sroll", c -> c.roll);
+        a.on("b2/i/alt", c -> (high % 1000 + 1000) % 1000);
+        a.on("b2/d/alt0", c -> drum(high, 10000));
+        a.on("b2/d/alt1", c -> drum(high, 1000));
+        a.on("b2/d/alt2", c -> max(0.0, high) / 100 % 10);
+        a.on("b2/i/hour", c -> c.clock / 3600 % 12);
+        a.on("b2/i/min", c -> c.clock / 60 % 60);
+        a.on("b2/i/sec", c -> c.clock % 60);
+        a.on("b2/i/aoa", c -> mx.clamp(c.alpha, -5, 15));
+        a.on("b2/i/ra", c -> mx.clamp(c.agl / 1000, 0, 5));
+        a.on("b2/i/g", c -> mx.clamp(c.nz, -1, 3));
+        a.on("b2/i/park", c -> parks);
+        a.on("b2/i/gear", c -> gears);
+        a.on("b2/stick/pitch", c -> c.pull);
+        a.on("b2/stick/roll", c -> c.lean);
+        a.on("b2/stick/yaw", c -> c.feet);
+        for (i : 0..3) {
+            int k = i;
+            a.on("b2/thr/{i + 1}", c -> lever[k]);
+            a.on("b2/sw/eng{i + 1}", c -> yes(c.engstates[k] != engine.OFF));
+        }
+        a.on("b2/sw/batt", c -> yes(c.battery));
+        a.on("b2/sw/apu", c -> yes(c.apu != engine.OFF));
+        a.on("b2/sw/bay", c -> yes(p.baygoal > 0.5));
+        a.on("b2/sw/drag", c -> yes(p.slow > 0.5));
+        a.on("b2/sw/dragb", c -> yes(p.slow > 0.5));
+        a.on("b2/sw/gear", c -> c.gearhandle);
+        a.on("b2/sw/nav", c -> yes(c.lights));
+        a.on("b2/sw/ldg", c -> yes(c.landlight));
+        a.on("b2/sw/park", c -> yes(c.parking));
+        a.on("sim/multiplay/generic/int[6]", c -> yes(c.landlight));
+        a.on("sim/multiplay/generic/int[3]", c -> yes(c.lights));
+        a.on("fdm/jsbsim/systems/ecs/oxygen-pressure-psi", c -> c.sw("fdm/jsbsim/systems/ecs/liquid-oxygen-activated") ? 72 : 0);
+        a.on("fdm/jsbsim/systems/ecs/oxygen-quantity-liters", c -> 8.2);
+        a.all("b2/lamp/", (c, n) -> shine(n));
+    }
+
+    // ---- displays ----
+    fun draw(String name, canvas.Canvas x, double w, double h) {
+        var d = find(name);
+        book.draw(w, h, d != null ? d.page : name == "eng" ? "ENG7" : name == "pos" ? "POS" : name == "dep" ? "DEP" : "COMM");
+    }
+    // What was changed is painted again at once.
+    priv fun again(String name = "") { for (s : screens) if (name == "" || s.name == name) s.last = -1e9; }
+    double dimmer() { return 0.05 + 0.95 * st("b2/n/panel", 0.7); }
+
+    // ---- keys ----
+    priv fun turn(Display d, String side, int i) {
+        String go = book.key(d.page, side, i);
+        if (go == "more") d.page = d.pages[(d.pages.indexof(d.page) + 1) % d.pages.length];
+        else if (go != "") d.page = go;
+        again();
+    }
+    priv fun target(String k, double v) {
+        var a = p.ap;
+        if (k == "ALT" && v >= 1000 && v <= 50000) {
+            a.alt = floor(v / 100 + 0.5) * 100;
+            p.say("DEP: ALT {a.alt:0} ft" + (a.on ? "" : " (otopilot kapalı)"), 1.5);
+        } else if (k == "HDG" && v >= 0 && v <= 360) {
+            a.hdg = floor(v + 0.5) % 360;
+            p.say("DEP: HDG " + numbers.three(a.hdg) + (a.on ? "" : " (otopilot kapalı)"), 1.5);
+        } else if (k == "SPD" && v >= 150 && v <= 480) {
+            a.spd = floor(v + 0.5);
+            p.say("DEP: SPD {a.spd:0} kt" + (a.at ? "" : " (otomatik gaz kapalı)"), 1.5);
+        } else p.say("DEP: geçersiz değer");
+    }
+    priv fun enter(String k) {
+        bool digit = k.length == 1 && k >= "0" && k <= "9";
+        if (digit) {
+            if (book.typed.length < 5) book.typed = book.typed + k;
+        } else switch (k) {
+            case "CLR": book.typed = "";
+            case "BK": if (book.typed != "") book.typed = book.typed.substring(0, book.typed.length - 1);
+            case "ENT":
+                if (book.typed != "") target(book.entry == "HDG" || book.entry == "SPD" ? book.entry : "ALT", book.typed.todouble());
+                book.typed = "";
+            case "A/P": p.act("ap");
+            case "LVL": p.act("ap");
+            case "A/T": p.act("at");
+            case "TST": tested = c.t;
+            def:
+                if (k == "ALT" || k == "HDG" || k == "SPD") {
+                    if (book.typed != "") target(k, book.typed.todouble());
+                    book.typed = "";
+                    book.entry = k;
+                } else if (k == "NAV" || k == "COM" || k == "WPN" || k == "MENU") book.entry = k;
+        }
+        again("dep");
+    }
+    priv fun tune(String k) {
+        bool digit = k.length == 1 && k >= "0" && k <= "9";
+        if (digit || k == ".") {
+            String s = book.tuned + k;
+            book.tuned = s.length > 7 ? s.substring(s.length - 7, s.length) : s;
+        } else switch (k) {
+            case "CLR": book.tuned = "";
+            case "ENT":
+                double f = book.tuned == "" || book.tuned == "." ? 0.0 : book.tuned.todouble();
+                if (f >= 30 && f < 400) {
+                    int whole = (int) floor(f);
+                    book.tunes[book.radio] = "{whole}." + numbers.padded(numbers.round((f - whole) * 1000), 3);
+                }
+                book.tuned = "";
+            case "COM1": book.radio = 0;
+            case "COM2": book.radio = 1;
+            case "HF": book.radio = 2;
+            case "SAT": book.radio = 3;
+            case "L16": book.radio = 4;
+            case "PG-": book.status = !book.status;
+            case "PG+": book.status = !book.status;
+        }
+        again("com");
+    }
+    priv fun hear(int i) {
+        if (i < 5 || i == 7) {
+            radio = i;
+            p.say("Ses paneli: " + AUDIO[i]);
+        } else if (i == 5) flip("b2/l16");
+        else if (i == 9) {
+            flip("b2/emcon");
+            p.say("EMCON " + (c.sw("b2/emcon") ? "açık: radar ve telsiz sessiz" : "kapalı"));
+        } else if (i == 10) order.add("cm");
+        else if (i == 11) silence();
+    }
+    priv fun silence() {
+        seen = true;
+        redseen = true;
+    }
+    priv fun press(String k) {
+        if (k.length == 5 && k.charat(2) == "_") {
+            var d = find(k.substring(0, 2));
+            if (d != null) turn(d, k.charat(3) + "", k.charat(4).toint() - 1);
+            return;
+        }
+        if (k.startswith("psel_") || k.startswith("msel_")) {
+            String t = SELECT[k.charat(5).toint()];
+            if (t == "RNG+") book.range(1);
+            else if (t == "RNG-") book.range(-1);
+            else find(k.charat(0) + "H").page = t;
+            again();
+            return;
+        }
+        if (k.startswith("dep_L")) {
+            String[] rows = {"ALT", "HDG", "SPD", "MENU"};
+            enter(rows[k.charat(5).toint() - 1]);
+            return;
+        }
+        if (k.startswith("dep_")) {
+            enter(ENTRY[k.substring(4, k.length).toint()]);
+            return;
+        }
+        if (k.startswith("com_")) {
+            tune(RADIO[k.substring(4, k.length).toint()]);
+            return;
+        }
+        if (k.startswith("au_")) {
+            hear(k.substring(3, k.length).toint());
+            return;
+        }
+        if (k.length == 3 && k.startswith("ic")) {
+            talk = k.charat(2).toint();
+            return;
+        }
+        switch (k) {
+            case "warnP": silence();
+            case "warnM": silence();
+            case "cautP": silence();
+            case "cautM": silence();
+            case "silence": silence();
+            case "lamptest": tested = c.t;
+            case "firetest": tested = c.t;
+            case "engtest": tested = c.t;
+            case "ap": p.act("ap");
+            case "at": p.act("at");
+            case "rel": order.add("fire");
+            case "park": p.act("park");
+            case "extpwr": flip("b2/ext");
+            case "gndair": flip("b2/air");
+            case "domek": flip("b2/sw/dome");
+            case "nvis": flip("b2/emer");
+            case "call":
+                called = c.t;
+                p.say("Mürettebat çağrısı");
+            case "btlL": p.say("Yangın söndürme 1-2: yangın yok, şişe kapalı");
+            case "btlR": p.say("Yangın söndürme 3-4: yangın yok, şişe kapalı");
+        }
+    }
+
+    // ---- switches ----
+    bool hook(String n, double v, int dir) {
+        if (n.startswith("b2/k/")) {
+            store(n, v);
+            if (v == 0) return true;
+            after(0.17, n, 0);
+            press(n.substring(5, n.length));
+            return true;
+        }
+        int way = dir > 0 ? 1 : -1;
+        switch (n) {
+            case "b2/sw/marm":
+                c.arm = v != 0;
+                p.say("MASTER ARM " + (v != 0 ? "ARM" : "SAFE"), 1);
+                return false;
+            case "b2/g/marm":
+                if (v == 0 && c.sw("b2/sw/marm")) set("b2/sw/marm", 0);
+                return false;
+            case "b2/sw/bay": p.act("bay");
+            case "b2/sw/drag": p.act("slow");
+            case "b2/sw/dragb": p.act("slow");
+            case "b2/sw/gear": p.act("gear");
+            case "b2/sw/batt": p.act("battery");
+            case "b2/sw/apu": p.act("apu");
+            case "b2/sw/nav": p.act("lights");
+            case "b2/sw/ldg": p.act("landing");
+            case "b2/sw/park": p.act("park");
+            case "sim/multiplay/generic/int[3]": p.act("lights");
+            case "b2/sw/eng1": p.act("engine0");
+            case "b2/sw/eng2": p.act("engine1");
+            case "b2/sw/eng3": p.act("engine2");
+            case "b2/sw/eng4": p.act("engine3");
+            case "b2/sw/jett":
+                if (v != 0 && p.baygoal > 0.5) p.act("bay");
+                if (v != 0) after(0.5, n, 0);
+                return false;
+            case "b2/sw/sync":
+                if (v != 0) {
+                    for (e : p.e.e) e.split = 0;
+                    p.say("Gaz kolları eşitlendi", 1);
+                    after(0.5, n, 0);
+                }
+                return false;
+            case "b2/sw/hatch":
+                if (v != 0) {
+                    p.say("Kapak fırlatma: emniyet pimi takılı");
+                    after(0.5, n, 0);
+                }
+                return false;
+            case "b2/n/alt":
+                p.say(p.ap.height(way * 100) ? "ALT {p.ap.alt:0} ft" : "ALT: önce otopilotu aç", 1);
+                round(n, v, way);
+            case "b2/n/hdg":
+                p.say(p.ap.heading(way) ? "HDG " + numbers.three(p.ap.hdg) : "HDG: önce otopilotu aç", 1);
+                round(n, v, way);
+            case "b2/n/spd":
+                p.say(p.ap.speed(way) ? "SPD {p.ap.spd:0} kt" : "SPD: önce otomatik gazı aç", 1);
+                round(n, v, way);
+            case "b2/n/store":
+                order.add("cycle");
+                return false;
+            case "b2/n/panel":
+                p.say("Panel ışıkları %{numbers.round(v * 100)}", 1);
+                return false;
+            case "b2/n/trimp":
+                p.trim = mx.clamp(p.trim + way * 0.02, -1, 1);
+                return false;
+            case "b2/n/baro":
+                baro = v;
+                return false;
+            def: return false;
+        }
+        return true;
+    }
+    // A knob without end stops.
+    priv fun round(String n, double v, int way) { store(n, way > 0 && v >= 1 ? -1.0 : way < 0 && v <= -1 ? 0.98 : v); }
+    fun nasal(String s, int dir) {
+        String n = "sim/model/f15/instrumentation/tacan/";
+        if (s.contains("int[6]")) p.act("landing");
+        else if (s.contains("set_tacan_mode")) store(n + "mode", mx.clamp(c.get(n + "mode") + dir, 0, 4));
+        else if (s.contains("XYtoggle")) flip(n + "xy-switch");
+    }
+    // A click on the glass: the next page of this display.
+    fun act(office.Zone z, int dir) {
+        if (!z.key.startswith("glass_")) return;
+        var d = find(z.key.substring(6, z.key.length));
+        if (d != null) turn(d, "b", 4);
+    }
+    fun drag(office.Zone z, double dx, double dy) {
+        double d = (-dy + dx * 0.3) / 260;
+        if (p.ap.at) p.act("at");
+        if (!opengl.key("shift") || !z.key.contains("lever_")) {
+            p.f.throttle = mx.clamp(p.f.throttle + d, 0, 1);
+            return;
+        }
+        var e = p.e.e[z.key.charat(z.key.length - 1).toint() - 1];
+        e.split = mx.clamp(e.split + d, -p.f.throttle, 1 - p.f.throttle);
+    }
+    String state(office.Zone z) {
+        if (z.drag) {
+            int i = z.key.charat(z.key.length - 1).toint();
+            return "%{numbers.round(lever[i - 1] * 100)} (sürükle: dördü birden, Shift: yalnız {i}. motor)";
+        }
+        if (z.key.startswith("glass_")) {
+            var d = find(z.key.substring(6, z.key.length));
+            return d == null ? "" : "{d.page} ({what(d.page)}), tıkla: sonraki sayfa";
+        }
+        if (z.name == "b2/n/baro") return numbers.fixed(29.92 + value(z.name), 2);
+        if (z.name.startswith("b2/n/")) return "%{numbers.round(value(z.name) * 100)}";
+        if (z.key.contains("ldg-light")) return c.landlight ? "AÇIK" : "KAPALI";
+        if (z.name == "instrumentation/radar/el-scan") {
+            int[] bars = {1, 2, 4, 6, 8};
+            int i = numbers.round(value(z.name));
+            return "{i >= 0 && i < 5 ? bars[i] : i} bar";
+        }
+        if (!z.name.startswith("b2/k/")) return "";
+        String k = z.name.substring(5, z.name.length);
+        if (k.length == 5 && k.charat(2) == "_") {
+            var d = find(k.substring(0, 2));
+            String t = d == null ? "" : book.label(d.page, k.charat(3) + "", k.charat(4).toint() - 1);
+            return t == "" ? "boş" : what(t) == "" ? t : "{t} ({what(t)})";
+        }
+        if (k.startswith("psel_") || k.startswith("msel_")) {
+            String t = SELECT[k.charat(5).toint()];
+            return "{t} ({t.startswith("RNG") ? "harita menzili" : what(t)})";
+        }
+        if (k.startswith("dep_L")) {
+            String[] rows = {"ALT", "HDG", "SPD", "MENU"};
+            return rows[k.charat(5).toint() - 1];
+        }
+        if (k.startswith("dep_")) {
+            String t = ENTRY[k.substring(4, k.length).toint()];
+            switch (t) {
+                case "ALT": return "ALT (irtifayı gönder)";
+                case "HDG": return "HDG (başı gönder)";
+                case "SPD": return "SPD (hızı gönder)";
+                case "ENT": return "ENT (onayla)";
+                case "CLR": return "CLR (sil)";
+                case "BK": return "BK (son rakamı sil)";
+                case "A/P": return "otopilot";
+                case "A/T": return "otomatik gaz";
+            }
+            return t;
+        }
+        if (k.startswith("com_")) return RADIO[k.substring(4, k.length).toint()];
+        if (k.length == 3 && k.startswith("ic")) return TALK[k.charat(2).toint()];
+        return "";
+    }
+
+    fun tick(double dt) {
+        double k = 1 - mx.exp(-dt * 9);
+        for (i : 0..3) lever[i] += (p.e.lever(i, p.f.throttle) - lever[i]) * k;
+        parks += (yes(c.parking) - parks) * k * 0.6;
+        gears += (c.gearhandle - gears) * k;
+        high = c.alt + baro * 920;
+        if (apwas && !c.ap) apoff = c.t;
+        if (c.ap) apoff = -99;
+        apwas = c.ap;
+        // anything new lights the master lamps until one of them is pressed
+        String[] now = {};
+        String[] hot = {};
+        if (c.power) {
+            for (n : CAUTIONS) if (lamp(n)) now.add(n);
+            for (n : WARNINGS) if (lamp(n)) hot.add(n);
+        }
+        for (n : now) if (lit.indexof(n) < 0) seen = false;
+        for (n : hot) if (red.indexof(n) < 0) redseen = false;
+        lit = now;
+        red = hot;
+        c.master = master();
+        for (s : screens) {
+            var d = find(s.name);
+            if (d == null) cont;
+            s.every = often(d.page);
+            double b = st("b2/n/{s.name}_brt", 0.8) * st("b2/n/{s.name.charat(0)}disp", 0.8) / 0.64;
+            s.day = 1.25 * b;
+            s.night = 0.5 * b;
+        }
+    }
+}

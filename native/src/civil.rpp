@@ -1,0 +1,107 @@
+// The civil aircraft: which systems, which flight deck and which outside each of them has.
+pack a320pit;
+pack an225pit;
+pack a380pit;
+pack b737pit;
+pack b744pit;
+pack b779pit;
+pack b58pit;
+pack c172pit;
+pack c402pit;
+pack pa18pit;
+pack sr22pit;
+pack ea300pit;
+pack sf50pit;
+pack g120tppit;
+pack cap10pit;
+pack g115pit;
+pack b350pit;
+pack concordepit;
+pack lj35pit;
+pack cab;
+pack captain;
+pack checks;
+pack checksairliners;
+pack checkssingles;
+pack flight;
+pack plain;
+pack small;
+pack systems;
+
+systems.Systems plant(String id, flight.Flight f) { return small.plant(id, f); }
+cab.Face face(String id, captain.Captain who) {
+    if (id == "a320") return new a320pit.Pit(who);
+    if (id == "a380") return new a380pit.Pit(who);
+    if (id == "b737") return new b737pit.Pit(who);
+    if (id == "b744") return new b744pit.Pit(who);
+    if (id == "b779" || id == "b77f") return new b779pit.Pit(who);
+    if (id == "c172") return new c172pit.Pit(who);
+    if (id == "pa18") return new pa18pit.Pit(who);
+    if (id == "c402") return new c402pit.Pit(who);
+    if (id == "b58") return new b58pit.Pit(who);
+    if (id == "sr22") return new sr22pit.Pit(who);
+    if (id == "sf50") return new sf50pit.Pit(who);
+    if (id == "g120tp") return new g120tppit.Pit(who);
+    if (id == "ea300") return new ea300pit.Pit(who);
+    if (id == "cap10") return new cap10pit.Pit(who);
+    if (id == "g115") return new g115pit.Pit(who);
+    if (id == "b350") return new b350pit.Pit(who);
+    if (id == "concorde") return new concordepit.Pit(who);
+    if (id == "lj35") return new lj35pit.Pit(who);
+    if (id == "an225") return new an225pit.Pit(who);
+    return new plain.Plain(who);
+}
+// Its check lists; those of the airliners also look at what only their own flight deck has. null = none.
+checks.Checks lists(String id, captain.Captain who, cab.Face face) {
+    switch (id == "b77f" ? "b779" : id == "b737" ? "lj35" : id) {
+        case "a320": {
+            var c = new checksairliners.A320(who);
+            var p = (a320pit.Pit) face;
+            c.D = p.deck;
+            return c;
+        }
+        case "a380": {
+            var c = new checksairliners.A380(who);
+            var p = (a380pit.Pit) face;
+            c.D = p.deck;
+            return c;
+        }
+        case "b744": {
+            var c = new checksairliners.B744(who);
+            var p = (b744pit.Pit) face;
+            c.D = p.deck;
+            return c;
+        }
+        case "b779": {
+            var c = new checksairliners.B779(who);
+            var p = (b779pit.Pit) face;
+            c.D = p.deck;
+            return c;
+        }
+        case "concorde": {
+            var c = new checksairliners.Concorde(who);
+            var p = (concordepit.Pit) face;
+            c.D = p.deck;
+            return c;
+        }
+        case "an225": {
+            var c = new checksairliners.An225(who);
+            var p = (an225pit.Pit) face;
+            c.D = p.pit;
+            return c;
+        }
+        case "lj35": return new checksairliners.Lj35(who);
+        case "c172": return new checkssingles.C172(who);
+        case "sr22": return new checkssingles.Sr22(who);
+        case "pa18": return new checkssingles.Pa18(who);
+        case "g115": return new checkssingles.G115(who);
+        case "cap10": return new checkssingles.Cap10(who);
+        case "ea300": return new checkssingles.Ea300(who);
+        case "g120tp": return new checkssingles.G120tp(who);
+        case "sf50": return new checkssingles.Sf50(who);
+        case "b58": return new checkssingles.B58(who);
+        case "b350": return new checkssingles.B350(who);
+        case "c402": return new checkssingles.C402(who);
+        def: return null;
+    }
+}

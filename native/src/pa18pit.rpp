@@ -1,0 +1,327 @@
+// The cabin of the Piper Super Cub (the J3Cub team's PA-18 for FlightGear). Port of sim/aircraft/pa18/pa18Cockpit.js and pa18Props.js.
+pack captain;
+pack lighter;
+pack match;
+pack mx;
+pack navaid;
+pack pistons;
+pack props;
+pack say;
+pack systems;
+
+// Electrical switches: name, name for the guide, label, what they switch, their breaker. The ALT breaker cuts the alternator only.
+final String[] SWITCHES = {"master", "avionics", "nav", "beacon", "strobe", "landing", "taxi", "pitot"};
+final String[] GUIDES = {"Master", "Avionics", "NAV", "BEACON", "STROBE", "LAND", "TAXI", "Pitot heat"};
+final String[] LABELS = {"MASTER (akü + alternatör)", "AVION (telsizler)", "NAV LT (seyir ışıkları)", "BEACON", "STROBE", "LAND LT (iniş ışığı)", "TAXI LT (taksi ışığı)", "PITOT HEAT"};
+final String[][] PATHS = {{"electrical.battery", "electrical.bat2", "electrical.gen1", "electrical.gen2"}, {"electrical.avionics"}, {"lights.nav"}, {"lights.beacon"}, {"lights.strobe"}, {"lights.landing"}, {"lights.taxi"}, {"pitotHeat"}};
+final String[] FUSES = {"", "avionics", "navlt", "bcnlt", "strobe", "landing", "landing", "pitot-heat"};
+final String[] GENS = {"electrical.gen1", "electrical.gen2"};
+final String[] BREAKERS = {"master", "turn-coordinator", "pitot-heat", "instr", "intlt", "avionics", "navlt", "landing", "bcnlt", "strobe"};
+final String[] CALLED = {"ALT", "GYRO", "PITOT", "INSTR", "PANEL", "RADIO", "NAV", "LAND", "BCN", "STRB"};
+final String[] TANKS = {"KAPALI", "SOL", "SAĞ"};
+final double[] QUARTER = {0, 1, 3};
+final String[] SOURCES = {"", "N1 (NAV1)", "HLD (tut)", "N2 (NAV2)"};
+// Knobs and buttons: property, name.
+final String[][] KNOBS = {
+    {"instrumentation/comm/frq-swap-btn", "comSwap"}, {"instrumentation/nav/frq-swap-btn", "navSwap"}, {"instrumentation/comm/channel-button", "comChan"},
+    {"instrumentation/comm/frequencies/dial-khz", "comK"}, {"instrumentation/comm/frequencies/dial-mhz", "comM"}, {"instrumentation/nav/frequencies/dial-khz", "navK"}, {"instrumentation/nav/frequencies/dial-mhz", "navM"},
+    {"instrumentation/comm/volume-selected", "comVol"}, {"instrumentation/nav/volume", "navVol"}, {"instrumentation/nav/ident-audible", "navIdent"},
+    {"instrumentation/adf/frequencies/dial-1-khz", "adfK"}, {"instrumentation/adf/frequencies/dial-100-khz", "adfH"}, {"instrumentation/adf/volume-norm", "adfVol"},
+    {"instrumentation/adf/frq-btn", "adfFrq"}, {"instrumentation/adf/flt-btn", "adfFlt"}, {"instrumentation/adf/set-btn", "adfSet"},
+    {"instrumentation/dme/power-btn", "dmeOn"}, {"instrumentation/dme/switch-position", "dmeSrc"}, {"instrumentation/dme/switch-min-kts", "dmeKts"},
+    {"instrumentation/attitude-indicator/horizon-offset-deg", "horizon"}, {"controls/thermometer/temp-mode/?", "tempMode"}, {"controls/switches/dome-light", "domeSw"}};
+final String[][] LEVERS = {{"controls/switches/master-bat", "master"}, {"controls/switches/master-avionics", "avionics"}, {"controls/switches/panel-lights", "panel"}, {"controls/lighting/nav-lights", "nav"}, {"controls/lighting/beacon-light", "beacon"}, {"controls/lighting/strobe-lights", "strobe"}, {"controls/lighting/landing-light", "landing"}, {"controls/lighting/taxi-light", "taxi"}, {"controls/anti-ice/pitot-heat", "pitot"}};
+
+// Timers: mm:ss, after an hour hh:mm.
+double timed(double s) { return s < 3600 ? floor(s / 60) * 100 + floor(s % 60) : (floor(s / 3600) % 100) * 100 + floor((s % 3600) / 60); }
+
+class Pit extends lighter.Lighter {
+    Map<String, double> chosen = new Map(); Map<String, double> knobs = new Map(); Map<String, double> pressed = new Map(); Map<String, bool> pulled = new Map(); Map<String, bool> levers = new Map();
+    double adfon = 1; double bfo; int adfmode; double flight; double elapsed; double needle = 90; double tank; double priming; double dimmed; double cabin = -300; double dme = -1; double dmewait; double dmefreq; double thumb; double park;
+    navaid.Signal held = new navaid.Signal();
+
+    Pit(captain.Captain flyer) {
+        super(flyer);
+        strict = true;
+        for (k : {"comVol", "navVol", "adfVol"}) chosen[k] = 0.6;
+        for (k : {"dmeOn", "dmeSrc", "dmeKts", "tempMode"}) chosen[k] = 1;
+        for (k : chosen) knobs[k] = chosen[k];
+    }
+    fun start() {
+        pulled.clear();
+        levers.clear();
+    }
+    double set(String k) { return chosen.getor(k, 0); }
+    double knobat(String k) { return knobs.getor(k, 0); }
+    bool out(String b) { return pulled.getor(b, false); }
+    priv fun flick(String k) { chosen[k] = set(k) > 0 ? 0 : 1; }
+    priv fun spin(String k, double by) { knobs[k] = knobat(k) + by; }
+    fun pushed(String k) {
+        knobs[k] = 1;
+        pressed[k] = 0.18;
+    }
+    bool flying() { return sys.avionics; }
+    double panel() { return out("intlt") ? 0.0 : st.panel; }
+
+    // ---- switches and breakers: with its breaker pulled no current flows, whatever the lever says ----
+    priv bool lies(int k) { return out(FUSES[k]) ? levers.getor(SWITCHES[k], false) : on(PATHS[k][0]); }
+    priv fun flip(int k) {
+        bool v = !lies(k);
+        if (out(FUSES[k])) levers[SWITCHES[k]] = v;
+        else for (p : PATHS[k]) sys.set(p, v && !(out("master") && GENS.indexof(p) >= 0));
+    }
+    priv fun breaker(String b) {
+        bool v = !out(b);
+        pulled[b] = v;
+        if (b == "master") for (p : GENS) sys.set(p, !v && st.battery);
+        for (k : 0..SWITCHES.length - 1) if (FUSES[k] == b) {
+            if (v) levers[SWITCHES[k]] = on(PATHS[k][0]);
+            for (p : PATHS[k]) sys.set(p, v ? false : levers.getor(SWITCHES[k], false));
+        }
+    }
+
+    // ---- properties ----
+    fun feed() {
+        for (k : KNOBS) {
+            String name = k[1];
+            P.add(k[0], (m) -> knobat(name));
+        }
+        for (k : LEVERS) {
+            String name = "sw." + k[1];
+            P.add(k[0], (m) -> at(name));
+        }
+        P.add("controls/circuit-breakers/([\\w-]+)", (m) -> 1 - at("cb." + m[1]));
+        P.add("sim/model/j3cub/pa-18", (m) -> 1.0);
+        P.add("sim/model/(preload|variant|j3cub/fg1000)", (m) -> 0.0);
+        // handles and levers
+        P.add("pa18/door", (m) -> mx.smooth(0, 1, who.outside.door));
+        P.add("pa18/primer", (m) -> sin(priming / 0.5 * mx.PI));
+        P.add("pa18/cabin-heat", (m) -> at("heat"));
+        P.add("pa18/defrost", (m) -> at("defrost"));
+        P.add("pa18/alt-static", (m) -> at("altStatic"));
+        P.add("controls/engines/current-engine/throttle", (m) -> at("thr"));
+        P.add("controls/engines/current-engine/mixture", (m) -> at("mix"));
+        P.add("controls/engines/current-engine/carb-heat", (m) -> at("carb"));
+        P.add("controls/flight/flaps", (m) -> at("flap"));
+        P.add("controls/flight/elevator-trim", (m) -> at("trim"));
+        P.add("controls/flight/elevator", (m) -> -lighter.unit1(pitch));
+        P.add("controls/flight/aileron", (m) -> lighter.unit1(roll));
+        P.add("controls/gear/brake-(left|right)", (m) -> at("brake"));
+        P.add("sim/model/j3cub/brake-parking-step2", (m) -> at("park"));
+        P.add("sim/model/j3cub/brake-parking-step1", (m) -> thumb);
+        // fuel: float gauges in the wing roots (18 US gallons a side), selector in quarter turns
+        P.add("consumables/fuel/tank\\[1\\]/level-gal_us", (m) -> mx.clamp(r.fuelleft, 0, 18));
+        P.add("consumables/fuel/tank\\[2\\]/level-gal_us", (m) -> mx.clamp(r.fuelright, 0, 18));
+        P.add("consumables/fuel/tanks/selected", (m) -> tank);
+        // instruments; with the alternate static source (cabin air, slightly lower pressure) they read a little more
+        P.add("instrumentation/altimeter/indicated-altitude-ft", (m) -> r.altitude + 40 * at("altStatic"));
+        P.add("instrumentation/airspeed-indicator/indicated-speed-kt", (m) -> r.ias + (r.ias > 25 ? 3 * at("altStatic") : 0.0));
+        P.add("controls/flight/speedbrake", (m) -> r.rpm);                // (the source's tachometer reads the engine speed from this odd place)
+        P.add("systems/electrical/amps", (m) -> at("cb.instr") > 0.5 ? 0.0 : mx.clamp(r.amps, -60, 60));
+        P.add("instrumentation/turn-indicator/spin", (m) -> at("tc"));
+        P.add("instrumentation/turn-indicator/indicated-turn-rate", (m) -> mx.clamp(r.turnrate / 3, -1.6, 1.6) * at("tc"));
+        P.add("instrumentation/iat/power", (m) -> flag(cp.powered() && at("cb.instr") <= 0.5));
+        P.add("fdm/jsbsim/heat/air-temperature-powered", (m) -> at("temp"));
+        P.add("it-stec55x/input/hdg", (m) -> st.hdgbug);
+        P.add("instrumentation/heading-indicator/offset-deg", (m) -> st.gyrooffset);
+        P.add("sim/model/pa-18/lightmap/dome/factor", (m) -> at("dome"));
+        // radios. The converter drops the source's rounding bias of the digit drums: added here
+        P.add("sim/model/pa-18/lighting/comm0-power", (m) -> flag(flying() && knobat("comVol") > 0.02));
+        P.add("sim/model/pa-18/lighting/dme-power", (m) -> flag(flying() && knobat("dmeOn") > 0.5));
+        P.add("instrumentation/comm/frequencies/selected-mhz", (m) -> st.com1.active + 1e-4);
+        P.add("instrumentation/comm/frequencies/standby-mhz", (m) -> st.com1.standby + 1e-4);
+        P.add("instrumentation/nav/frequencies/selected-mhz", (m) -> st.nav1.active + 1e-4);
+        P.add("instrumentation/nav/frequencies/standby-mhz", (m) -> st.nav1.standby + 1e-4);
+        P.add("instrumentation/adf/operable", (m) -> flag(flying() && knobat("adfVol") > 0.02));
+        P.add("instrumentation/adf/adf-btn", (m) -> adfon);
+        P.add("instrumentation/adf/bfo-btn", (m) -> bfo);
+        P.add("instrumentation/adf/display-mode", (m) -> adfmode);
+        P.add("instrumentation/adf/frequencies/selected-khz", (m) -> st.adf.active + 1e-3);
+        P.add("instrumentation/adf/right-display", (m) -> (adfmode == 1 ? timed(flight) : adfmode == 2 ? timed(elapsed) : st.adf.standby) + 1e-3);
+        P.add("instrumentation/adf/indicated-bearing-deg", (m) -> needle);
+        // KI 266: distance in tenths below 100 NM, speed or time to the station
+        P.add("instrumentation/dme/in-range", (m) -> flag(dme >= 0));
+        P.add("instrumentation/dme/left-dot", (m) -> flag(dme >= 0 && dme < 100));
+        P.add("instrumentation/dme/miles-display", (m) -> (dme < 0 ? 0.0 : dme < 100 ? floor(dme * 10 + 0.5) : min(389.0, dme)) + 1e-3);
+        P.add("instrumentation/dme/min-kts-display", (m) -> (dme < 0 ? 0.0 : knobat("dmeKts") > 0.5 ? mx.round(r.gs) : min(99.0, mx.round(dme / max(r.gs, 1.0) * 60))) + 1e-3);
+    }
+
+    // ---- controls ----
+    fun controls() {
+        // panel, left side: primer, alternate static, carburettor heat, mixture
+        add("Primer", () -> "El primeri: her tıklama bir strok (" + say.whole(((pistons.Shaft) sys.eng[0]).prime * 4) + " / 4)", (e) -> {
+            sys.press("engine.prime");
+            priming = 0.5;
+        });
+        add("Alternate static", () -> "Yedek statik (ALT STATIC) " + (set("altStatic") > 0 ? "AÇIK: kabin havası" : "KAPALI"), (e) -> { flick("altStatic"); });
+        add("Carb heat", () -> "Karbüratör ısısı " + (on("engine.carbHeat") ? "SICAK (çekili)" : "SOĞUK"), (e) -> { sys.toggle("engine.carbHeat"); });
+        along(lever("Mixture", () -> "Karışım (MIXTURE) %" + say.whole(st.mixture * 100) + ": içeri = zengin, dışarı = CUTOFF", () -> st.mixture, (v) -> { sys.set("engine.mixture", v); }, 0.1), "mixture_p18", {-0.1995, -0.5705, -0.095});
+        // right side: ignition key, cabin heat, defroster
+        key("Ignition", () -> "Kontak " + lighter.MAGS[(int) num("engine.magnetos")] + " (sağ yarı = ileri; BOTH'ta basılı tut = START)");
+        add("Cabin heat", () -> "Kabin ısıtması (CABIN HEAT) " + (set("heat") > 0 ? "AÇIK (çekili)" : "KAPALI"), (e) -> { flick("heat"); });
+        add("Defroster", () -> "Ön cam buğu çözücü (DEFROST) " + (set("defrost") > 0 ? "AÇIK (çekili)" : "KAPALI"), (e) -> { flick("defrost"); });
+        for (i : 0..SWITCHES.length - 1) {
+            int k = i;
+            add(GUIDES[k], () -> LABELS[k] + " " + lighter.onoff(lies(k)) + (out(FUSES[k]) ? " · sigortası çekik" : ""), (e) -> { flip(k); });
+        }
+        add("Panel lights", () -> "PANEL LT (panel lambası) %" + say.whole(st.panel * 100) + (out("intlt") ? " · sigortası çekik" : "") + " (teker: kıs / aç)", (e) -> {
+            if (st.panel > 0.02) {
+                dimmed = st.panel;
+                light(0);
+            } else light(dimmed > 0 ? dimmed : 0.8);
+        }, (s, far) -> { light(mx.round((st.panel + s * 0.1) * 20) / 20); });
+        for (i : 0..BREAKERS.length - 1) {
+            int k = i;
+            add("CB " + CALLED[k], () -> "Sigorta " + CALLED[k] + ": " + (out(BREAKERS[k]) ? "ÇEKİK" : "takılı"), (e) -> { breaker(BREAKERS[k]); });
+        }
+        add("Dome light", () -> "Kabin lambası " + lighter.onoff(set("domeSw") > 0), (e) -> { flick("domeSw"); });
+        // instruments
+        knob("Altimeter setting", () -> "Altimetre ayarı " + say.fixed(st.baro, 2) + " inHg · " + say.whole(st.baro * 33.8639) + " hPa", (s, far) -> { sys.set("altimeter.baro", st.baro + s * (far ? 0.1 : 0.01)); });
+        knob("Horizon", () -> "Suni ufuk çizgisi " + (set("horizon") > 0 ? "+" : "") + say.fixed(set("horizon"), 1) + "°", (s, far) -> { chosen["horizon"] = mx.clamp(set("horizon") + s * 0.5, -8, 8); });
+        knob("NAV1 OBS", () -> "NAV1 OBS " + lighter.deg3(st.nav1.obs) + "° (Shift: 10°)", (s, far) -> { course(0, s, far); });
+        knob("ADF card", () -> "ADF gülü " + lighter.deg3(st.card) + "° (Shift: 10°)", (s, far) -> { sys.set("adf.card", lighter.wrap(st.card + s * (far ? 10 : 1))); });
+        knob("Heading bug", () -> "Baş işareti (HDG) " + lighter.deg3(st.hdgbug) + "° (Shift: 10°)", (s, far) -> { bug(s, far); });
+        knob("Heading indicator set", () -> "Yön cayrosu " + lighter.deg3(r.heading) + "° · pusula " + lighter.deg3(r.compass) + "° (çevir: ayarla)", (s, far) -> { sys.set("dg.offset", st.gyrooffset + s * (far ? 10 : 1)); });
+        add("Thermometer", () -> "Termometre: " + (set("tempMode") > 0 ? "OAT (dış hava)" : "IAT (kabin)"), (e) -> { flick("tempMode"); });
+        // DME KI 266
+        knob("DME source", () -> "DME kaynağı " + SOURCES[(int) set("dmeSrc")], (s, far) -> { chosen["dmeSrc"] = mx.clamp(set("dmeSrc") + s, 1, 3); });
+        add("DME", () -> "DME " + lighter.onoff(set("dmeOn") > 0), (e) -> { flick("dmeOn"); });
+        add("DME mode", () -> "DME sağ gösterge: " + (set("dmeKts") > 0 ? "KTS (yer hızı)" : "MIN (istasyona dakika)"), (e) -> { flick("dmeKts"); });
+        // NAV / COM KX 165: the outer knob of a pair tunes MHz, the inner one kHz
+        for (which : {"com", "nav"}) {
+            String u = which;
+            String id = u + "1";
+            String G = id.toupper();
+            double small = u == "com" ? 0.025 : 0.05;
+            add(G, () -> G + " " + freq(id, false) + " ⇄ " + freq(id, true) + " (tıkla: değiştir)", (e) -> {
+                pushed(u + "Swap");
+                sys.press(id + ".swap");
+            });
+            knob(G + " MHz", () -> G + " bekleyen " + freq(id, true) + " (dış düğme: MHz)", (s, far) -> {
+                spin(u + "M", s * 60);
+                sys.adjust(id + ".standby", s);
+            });
+            knob(G + " kHz", () -> G + " bekleyen " + freq(id, true) + " (iç düğme: kHz)", (s, far) -> {
+                spin(u + "K", s * 60);
+                sys.adjust(id + ".standby", s * small);
+            });
+            volume(G + " volume", G, u + "Vol");
+        }
+        add("COM1 CHAN", () -> "CHAN: bekleyene 121,500 (acil durum) yaz", (e) -> {
+            pushed("comChan");
+            sys.set("com1.standby", 121.5);
+        });
+        // ADF KR 87
+        add("ADF mode", () -> "ADF " + (adfon > 0 ? "yön bulma (ADF)" : "yalnız dinleme (ANT)"), (e) -> { adfon = 1 - adfon; });
+        add("ADF BFO", () -> "ADF BFO " + lighter.onoff(bfo > 0), (e) -> { bfo = 1 - bfo; });
+        add("ADF FRQ", () -> "ADF " + say.num(st.adf.active) + " ⇄ " + say.num(st.adf.standby) + " kHz (tıkla: " + (adfmode > 0 ? "bekleyen frekansı göster" : "değiştir") + ")", (e) -> {
+            pushed("adfFrq");
+            if (adfmode > 0) adfmode = 0;
+            else sys.press("adf.swap");
+        });
+        add("ADF FLT", () -> "ADF saati: uçuş süresi / geçen süre (FLT / ET)", (e) -> {
+            pushed("adfFlt");
+            adfmode = adfmode == 1 ? 2 : 1;
+        });
+        add("ADF SET", () -> "ADF saati: geçen süreyi sıfırla (SET / RST)", (e) -> {
+            pushed("adfSet");
+            elapsed = 0;
+            adfmode = 2;
+        });
+        knob("ADF tune", () -> "ADF bekleyen " + say.num(st.adf.standby) + " kHz (dış düğme: 100 · Shift: 10)", (s, far) -> {
+            spin("adfH", s * 6);
+            sys.adjust("adf.standby", s * (far ? 10 : 100));
+        });
+        knob("ADF tune 1", () -> "ADF bekleyen " + say.num(st.adf.standby) + " kHz (iç düğme: 1 · Shift: 10)", (s, far) -> {
+            spin("adfK", s * 6);
+            sys.adjust("adf.standby", s * (far ? 10 : 1));
+        });
+        volume("ADF volume", "ADF", "adfVol");
+        // transponder KT 76A
+        for (i : 0..3) {
+            int k = i;
+            knob("XPDR {i + 1}", () -> "Transponder " + st.code + " ({k + 1}. hane)", (s, far) -> {
+                String c = say.padded(st.code, 4, "0");
+                int d = (say.count(c.charat(k)) + (int) s + 8) % 8;
+                sys.set("xpdr.code", c.substring(0, k) + "{d}" + c.substring(k + 1));
+            });
+        }
+        knob("XPDR mode", () -> "Transponder " + r.xpdr, (s, far) -> { sys.set("xpdr.mode", mx.clamp(st.mode + s, 0, 3)); });
+        add("IDENT", () -> "Transponder IDENT", (e) -> { sys.press("xpdr.ident"); });
+        // under the panel and on the left wall
+        along(add("Parking brake", () -> "Park freni " + (fm.parking ? "ÇEKİLİ" : "bırakıldı"), (e) -> { fm.parking = !fm.parking; }), "brakelever", {-0.085, -0.602, -0.168});
+        for (rear : {false, true}) along(lever(rear ? "Throttle rear" : "Throttle", () -> "Gaz kolu %" + say.whole(fm.throttle * 100) + " (sürükle / teker)", () -> fm.throttle, (v) -> { throttle(v); }), rear ? "throttle_back" : "throttle_front", {-0.302, -0.4685, rear ? 0.7675 : 0.1085});
+        add("Fuel selector", () -> "Yakıt seçici: " + TANKS[(int) mx.clamp(num("fuel.selector"), 0, 2)] + " (tıkla: sırayla KAPALI, SOL, SAĞ)", (e) -> { sys.set("fuel.selector", (num("fuel.selector") + 1) % 3); }, (s, far) -> { sys.set("fuel.selector", mx.clamp(num("fuel.selector") + s, 0, 2)); });
+        add("Elevator trim", () -> "Trim kolu %" + say.whole(fm.trim * 100) + " (teker / üst yarı = burun yukarı)", (e) -> { trim(e.y > 0 ? 0.04 : -0.04); }, (s, far) -> { trim(s * 0.02); }, (dy) -> { trim(dy / 300); }, "ns-resize");
+        along(add("Flaps", () -> "Flap kolu " + fm.s.flapnames[notch()] + " (üst yarı = çek, alt yarı = bırak)", (e) -> { flap(e.y > 0 ? 1 : -1); }, (s, far) -> { flap(s); }, null, "ns-resize"), "flap_handle_p18", {-0.281, -0.9815, -0.41});
+        // right side: the two halves of the door open together
+        for (up : {false, true}) along(add(up ? "Window" : "Door", () -> (who.outside.doorgoal ? "Kapı AÇIK" : "Kapı KAPALI") + " (U; yalnız yerde, dururken)", (e) -> { message = who.outside.cargodoor(); }), up ? "window_handle" : "door_handle", up ? {0.32, -0.482, 0.4985} : {0.318, -0.535, 0.496});
+    }
+    priv fun volume(String guide, String what, String k) {
+        knob(guide, () -> what + " ses %" + say.whole(set(k) * 100) + (set(k) > 0.02 ? "" : " (KAPALI)"), (s, far) -> { chosen[k] = mx.clamp(mx.round((set(k) + s * 0.1) * 10) / 10, 0, 1); });
+    }
+
+    // ---- every picture ----
+    fun glide(double dt) {
+        // breakers: a pulled one keeps its current off (a key pressed meanwhile only moves the lever)
+        if (out("master") && st.gen1) for (p : GENS) sys.set(p, false);
+        for (k : 0..SWITCHES.length - 1) if (out(FUSES[k]) && on(PATHS[k][0])) {
+            levers[SWITCHES[k]] = !levers.getor(SWITCHES[k], false);
+            for (p : PATHS[k]) sys.set(p, false);
+        }
+        bool pow = cp.powered();
+        ease("brake", fm.brake, dt, 10);
+        ease("thr", fm.throttle, dt, 14);
+        ease("mix", st.mixture, dt);
+        ease("carb", flag(on("engine.carbHeat")), dt, 9);
+        ease("flap", fm.flaps, dt, 8);
+        ease("trim", fm.trim, dt, 8);
+        ease("heat", set("heat"), dt, 9);
+        ease("defrost", set("defrost"), dt, 9);
+        ease("altStatic", set("altStatic"), dt, 14);
+        priming = max(0.0, priming - dt);
+        double pulling = ease("park", flag(fm.parking), dt, 8);
+        thumb = abs(flag(fm.parking) - pulling) > 0.05 ? 1 : thumb * (1 - min(1.0, dt * 10));
+        // fuel selector: quarter turns by the short way, left to right over the unmarked position between them
+        double q = QUARTER[(int) mx.clamp(num("fuel.selector"), 0, 2)];
+        double d = abs(q - tank) > 2.01 ? q - tank - 4 * mx.sign(q - tank) : q - tank;
+        tank += d * min(1.0, dt * 9);
+        if (abs(d) < 0.01) tank = q;
+        // knobs and switch levers glide, buttons spring back
+        for (k : pressed) if (pressed[k] > 0) {
+            pressed[k] = pressed[k] - dt;
+            if (pressed[k] <= 0) knobs[k] = 0;
+        }
+        for (k : {"comVol", "navVol", "adfVol", "dmeOn", "dmeSrc", "dmeKts", "tempMode", "domeSw", "horizon"}) knobs[k] = knobat(k) + (set(k) - knobat(k)) * min(1.0, dt * 18);
+        for (k : 0..SWITCHES.length - 1) ease("sw." + SWITCHES[k], flag(lies(k)), dt, 20);
+        ease("sw.panel", flag(st.panel > 0.02), dt, 20);
+        for (b : BREAKERS) ease("cb." + b, flag(out(b)), dt, 18);
+        // turn coordinator gyro, ADF, thermometer (cabin air: warmed by the engine through the heater)
+        ease("tc", flag(pow && !out("turn-coordinator") && !r.noturn), dt, 2);
+        bool hears = flying() && set("adfVol") > 0.02;
+        double to = r.adf.valid && hears && adfon > 0 ? r.adf.brg : 90.0;
+        needle = lighter.wrap(needle + navaid.wrap180(to - needle) * min(1.0, dt * 3));
+        flight = hears ? flight + dt : 0.0;
+        elapsed = hears ? elapsed + dt : 0.0;
+        // DME: N1 / N2 follow the NAV receivers, HLD stays with the station that was in use
+        dmewait -= dt;
+        if (dmewait <= 0) {
+            dmewait = 0.5;
+            int source = (int) set("dmeSrc");
+            var n = source == 3 ? r.nav2 : r.nav1;
+            if (source != 2) dmefreq = source == 3 ? st.nav2.active : st.nav1.active;
+            else {
+                held.listen(dmefreq, 0, fm.pos, true);
+                n = held;
+            }
+            dme = flying() && set("dmeOn") > 0 ? n.dme : -1.0;
+        }
+        double want = r.oat + 3 + (set("heat") > 0 && r.running ? 16 : 0);
+        cabin = cabin < -200 ? r.oat + 3 : cabin + (want - cabin) * min(1.0, dt * 0.03);
+        ease("temp", pow && !out("instr") ? set("tempMode") > 0 ? r.oat : cabin : 0.0, dt, 3);
+        // light: the dome lamps in the wing roots; the lamp that tells that the alternator does not charge
+        double dome = ease("dome", flag(pow && !out("intlt") && set("domeSw") > 0), dt, 20);
+        lamp("domeLight", dome < 0.01 ? 0.0 : dome * (0.05 + 0.16 * night));
+        burn("lowVolt", pow && r.volts < 0.93 * 14 ? 7 - 5 * night : 0.0);
+    }
+}

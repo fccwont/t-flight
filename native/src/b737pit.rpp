@@ -1,0 +1,489 @@
+// The flight deck of the 737-800: what every switch, knob and lever of the FlightGear deck does with our systems, and its displays.
+// Port of FG_BIND in sim/aircraft/b737/b737FgMap.js; the switches without code of their own are in b737table.rpp.
+pack basics;
+pack b737displays;
+pack b737fgcockpit;
+pack b737table;
+pack cab;
+pack captain;
+pack cockpit;
+pack frame;
+pack kap;
+pack match;
+pack mx;
+pack numbers;
+pack props;
+pack say;
+pack systems;
+pack web;
+
+// A lever that FlightGear does not move: it turns around a point of the quadrant.
+priv class Arm { int node; double[] at = {}; fun() -> double angle; double last = 1e9; }
+
+class Pit extends cab.Face {
+    b737fgcockpit.B737FgCockpit pit; b737displays.B737Displays pages = new b737displays.B737Displays(); captain.Captain who; systems.Systems sys; props.Props tree;
+    priv Set<int> used = new Set(); priv Arm[] arms = {}; priv Map<String, double> own = new Map(); priv double[] cranked = {-1, -1}; priv double seconds;
+    priv int bank = 2; priv bool winglight; priv bool welllight; priv bool pumps = true; priv double fltalt = 35000; priv double landalt = 50; priv double[] mins = {200, 200};
+    priv final String MCP = "AUTOPILOT"; priv final String TOP = "overhead";
+
+    Pit(captain.Captain flyer) {
+        who = flyer;
+        sys = who.sys;
+        pit = new b737fgcockpit.B737FgCockpit(who.outside, who.sys, who.f, who.world);
+        cp = pit;
+        common = new basics.Basics(pit);
+        tree = pit.tree;
+        pages.ctl = pit;
+        pages.fm = who.f;
+        pages.sys = who.sys;
+        pages.world = who.world;
+        who.automatic = () -> pit.at.on;
+    }
+
+    // ---- places ----
+    priv double[] body(double[] p) { return {p[0], p[1] - 0.465, p[2] - 17.03}; }
+    priv double[] box(String inst, String pattern) {
+        double[] b = {};
+        for (i : 0..pit.nodes.length - 1) {
+            var n = pit.nodes[i];
+            if (n.inst != inst || !match.test(pattern, n.obj)) cont;
+            b = cockpit.around(b, n.box);
+            used.add(i);
+        }
+        return b;
+    }
+    priv fun put(double[] b, cockpit.Control c, double pad = 0.004) { if (b.length == 6) pit.zone(cockpit.padded(b, pad), c); }
+    priv double wrap(double v) { return ((mx.round(v) % 360) + 360) % 360; }
+
+    // ---- kinds of controls ----
+    priv fun btn(String inst, String pattern, String label, fun() what, String[] guide = null) {
+        put(box(inst, pattern), new cockpit.Control(() -> label, guide, null, (at, e) -> {
+            what();
+            pit.click();
+        }));
+    }
+    priv fun knob(String inst, String pattern, String label, fun(double) step, String[] guide = null) {
+        put(box(inst, pattern), new cockpit.Control(() -> label, guide, "ew-resize", (at, e) -> {
+            step(at.x > 0 ? 1 : -1);
+            pit.click();
+        }, (d, e) -> step(d * (e != null && e.shift ? 10 : 1)), (dy, dx) -> { if (dy != 0) step(dy < 0 ? 1 : -1); }));
+    }
+    priv fun toggle(String inst, String pattern, String label, fun() -> bool get, fun(bool) change, String[] guide = null, String on = "ON", String off = "OFF") {
+        put(box(inst, pattern), new cockpit.Control(() -> label + ": " + (get() ? on : off), guide, null, (at, e) -> {
+            change(!get());
+            pit.click();
+        }));
+    }
+    // The node of the recording that turns this lever.
+    priv fun arm(double[] b, double y, double z, fun() -> double angle) {
+        double x = (b[0] + b[3]) / 2;
+        for (i : t.first..t.last) {
+            var n = f.nodes[i];
+            if (n.parent != t.moving.cockpit || n.kind != "Group" || n.name != "" && n.name != null) cont;
+            if (abs(n.own[12] - x) > 2e-3 || abs(n.own[13] - (y - 0.465)) > 2e-3 || abs(n.own[14] - (z - 17.03)) > 2e-3) cont;
+            bool taken = false;
+            for (a : arms) if (a.node == i) taken = true;
+            if (taken) cont;
+            var a = new Arm();
+            a.node = i;
+            a.at = {n.own[12], n.own[13], n.own[14]};
+            a.angle = angle;
+            arms.add(a);
+            return;
+        }
+        println("737: no pivot for a lever at {x:3}");
+    }
+    priv fun lever(String pattern, fun() -> String label, String guide, fun() -> double get, fun(double) change, double turn, double step = 0.05, fun(cockpit.Event, cockpit.Event) click = null) {
+        var b = box("pedestal", pattern);
+        if (b.length != 6) return;
+        arm(b, 0.62, 0.79, () -> get() * turn);
+        b[1] = b[4] - (b[4] - b[1]) * 0.4;                                  // the handle only: the arms of the quadrant overlap
+        put(b, new cockpit.Control(label, {guide}, "ns-resize", click, (d, e) -> change(get() + d * step), (dy, dx) -> change(get() - dy * 0.006)));
+    }
+
+    fun ready() {
+        pit.feed();
+        glareshield();
+        levers();
+        lights();
+        named();
+        rest();
+        start();
+    }
+    fun start() {
+        pit.mcp.hdg = mx.round(sys.st.hdgbug);
+        pit.mcp.alt = sys.st.altgoal != 0 ? sys.st.altgoal : 10000.0;
+        pit.sbArmed = false;
+        pit.cmd = "";
+    }
+
+    // ---- autopilot panel, warnings ----
+    priv fun glareshield() {
+        var mcp = pit.mcp;
+        var ap = sys.ap;
+        knob(MCP, "^CPT-COURSE_[01]$", "COURSE 1 (sol)", (d) -> sys.set("nav1.obs", wrap(sys.st.nav1.obs + d)), {"Course 1"});
+        knob(MCP, "^F/O-COURSE\\.00[13]$", "COURSE 2 (sağ)", (d) -> sys.set("nav2.obs", wrap(sys.st.nav2.obs + d)));
+        toggle(MCP, "^cap-fd$", "F/D (kaptan)", () -> pit.fd[0], (v) -> { pit.fd[0] = v; });
+        toggle(MCP, "^fo-fd$", "F/D (yardımcı)", () -> pit.fd[1], (v) -> { pit.fd[1] = v; });
+        toggle(MCP, "^at-arm$", "A/T ARM", () -> pit.at.arm, (v) -> {
+            pit.at.arm = v;
+            if (!v) pit.at.on = false;
+        }, {"A/T arm"}, "ARM");
+        btn(MCP, "^N1(-2)?$", "N1 (A/T tırmanış gücü)", () -> pit.atMode("N1"));
+        btn(MCP, "^SPEED(-2)?$", "SPEED (A/T hız)", () -> pit.atMode("SPD"), {"A/T speed"});
+        knob(MCP, "^(IAS|MACH)knb$", "IAS/MACH (tekerlek: ±1 kt, Shift ±10)", (d) -> { mcp.spd = mx.clamp(mcp.spd + d, 100, 340); }, {"MCP speed"});
+        put(cockpit.boxat(body({-0.085, 1.141, 0.529}), 0.022, 0.014, 0.02), new cockpit.Control(() -> "VNAV (LVL CHG gibi)", null, null, (at, e) -> {
+            pit.flch();
+            pit.click();
+        }));
+        btn(MCP, "^LVL-CHG", "LVL CHG (seçili irtifaya tırman / alçal)", () -> pit.flch(), {"LVL CHG"});
+        knob(MCP, "^HDG-SEL_[01]$", "HEADING (tekerlek: ±1°, Shift ±10)", (d) -> {
+            mcp.hdg = wrap(mcp.hdg + d);
+            sys.set("ap.hdgBug", mcp.hdg);
+        }, {"MCP heading"});
+        double[] limits = {10, 15, 20, 25, 30};
+        tree.add("it-autoflight/input/bank-limit-sw", (m) -> 2 + bank);
+        var bb = box(MCP, "^BANK$");
+        if (bb.length == 6) bb[4] = bb[1] + 0.009;                          // the ring under the heading knob
+        put(bb, new cockpit.Control(() -> "BANK ANGLE: " + say.whole(limits[bank]) + "°", null, "ew-resize", (at, e) -> {
+            bank = max(0, min(4, bank + (at.x > 0 ? 1 : -1)));
+            pit.click();
+        }, (d, e) -> { bank = max(0, min(4, bank + (d > 0 ? 1 : -1))); }));
+        btn(MCP, "^HDG-HLD2?$", "HDG SEL", () -> {
+            if (!ap.on) sys.press("ap.AP");
+            if (ap.lateral != kap.HDG) sys.press("ap.HDG");
+        }, {"HDG SEL"});
+        btn(MCP, "^L-NAV2?$", "LNAV (rota: varış havalimanı)", () -> pit.lnav());
+        btn(MCP, "^VOR-LOC2?$", "VOR LOC", () -> {
+            pit.lnav0 = false;
+            sys.press("ap.NAV");
+        });
+        btn(MCP, "^APP2?$", "APP (ILS: LOC + G/S)", () -> {
+            pit.lnav0 = false;
+            sys.press("ap.APR");
+        }, {"APP"});
+        knob(MCP, "^ALT-SEL_[01]$", "ALTITUDE (tekerlek: ±100 ft, Shift ±1000)", (d) -> {
+            mcp.alt = mx.clamp(mcp.alt + d * 100, 0, 41000);
+            sys.set("ap.altTarget", mcp.alt);
+        }, {"MCP altitude"});
+        btn(MCP, "^ALT-HLD2?$", "ALT HLD", () -> {
+            if (!ap.on) return;
+            pit.flch0 = false;
+            pit.vsMode0 = false;
+            if (ap.vertical != kap.ALT) sys.press("ap.ALT");
+        });
+        btn(MCP, "^V/S2?$", "V/S", () -> pit.vsMode());
+        knob(MCP, "^vswheel$", "V/S tekerleği (±100 fpm)", (d) -> {
+            if (!pit.vsMode0) pit.vsMode();
+            mcp.vs = mx.clamp(mcp.vs + d * 100, -1500, 1500);
+            sys.set("ap.vsTarget", mcp.vs);
+        });
+        btn(MCP, "^CMD-A2?$", "CMD A (otopilot)", () -> command("A"), {"CMD A"});
+        btn(MCP, "^CMD-B2?$", "CMD B (otopilot)", () -> command("B"));
+        btn(MCP, "^CWS-A2?$", "CWS A", () -> command("A"));
+        btn(MCP, "^CWS-B2?$", "CWS B", () -> command("B"));
+        btn(MCP, "^DISENGAGE$", "A/P DISENGAGE", () -> sys.press("ap.DISC"), {"A/P DISENGAGE"});
+        tree.add("it-autoflight/output/lat", (m) -> !ap.on ? -1.0 : ap.lateral == kap.HDG ? pit.lnav0 ? 1.0 : 0.0 : ap.lateral == kap.NAV || ap.lateral == kap.APR ? 2.0 : 0.0);
+        // both buttons on the thrust levers
+        for (i : 0..pit.nodes.length - 1) {
+            var n = pit.nodes[i];
+            if (n.inst != MCP || n.obj != "togabtn") cont;
+            used.add(i);
+            put(n.box, new cockpit.Control(() -> "TO/GA (A/T N1)", null, null, (at, e) -> {
+                if (pit.at.arm) {
+                    pit.at.on = true;
+                    pit.at.mode = "N1";
+                }
+                pit.click();
+            }));
+        }
+        btn("WARNINGS", "^LeftCtn", "MASTER CAUTION (sıfırla)", () -> { });
+        btn("WARNINGS", "^(LeftRecall|APU|ELEC|FLTCONT|FUEL|IRS|OVHT)", "Uyarı özeti (RECALL, kaptan)", () -> { });
+        btn("WARNINGS", "^(RightRecall|ACOND|ANTI-ICE|DOOR|ENG|HYD|OVHD)", "Uyarı özeti (RECALL, yardımcı)", () -> { });
+    }
+    priv fun command(String which) {
+        if (sys.ap.on) sys.press("ap.DISC");
+        else {
+            sys.press("ap.AP");
+            pit.cmd = which;
+        }
+    }
+
+    // ---- gear, thrust, speedbrake, flaps, brakes, trim ----
+    priv double thrust() { return sys.st.throttle; }
+    priv fun push(double v) {
+        pit.at.on = false;
+        sys.set("engine.throttle", mx.clamp(v, 0, 1));
+    }
+    priv int notch() {
+        var l = who.s.flapnotches;
+        int b = 0;
+        for (i : 0..l.length - 1) if (abs(l[i] - who.f.flaps) < abs(l[b] - who.f.flaps)) b = i;
+        return b;
+    }
+    priv fun levers() {
+        var c = who.f;
+        put(box("flightdesk", "^lghandle$"), new cockpit.Control(() -> "İniş takımı kolu: " + (c.gear >= 0.5 ? "DOWN" : "UP"), {"Gear lever"}, null, (at, e) -> {
+            if (c.onground && c.gear >= 0.5) return;                        // locked while the wheels carry
+            sys.set("gear.handle", c.gear >= 0.5 ? 0.0 : 1.0);
+            pit.click();
+        }), 0.03);
+        for (i : 0..1) {
+            int n = i + 1;
+            lever(i == 0 ? "^quadone$" : "^quadtwo$", () -> "Gaz kolu " + n + ": %" + say.whole(mx.round(thrust() * 100)), "Thrust levers", () -> thrust(), (v) -> push(v), -0.7);
+        }
+        lever("^sbarm$", () -> "Speedbrake: " + (pit.sbArmed && c.speedbrake == 0 ? "ARMED" : c.speedbrake >= 0.99 ? "UP" : c.speedbrake > 0.01 ? "FLIGHT DETENT" : "DOWN"), "Speedbrake",
+            () -> pit.sbArmed && c.speedbrake < 0.01 ? 0.08 : c.speedbrake, (v) -> {
+                pit.sbArmed = false;
+                c.speedbrake = v < 0.04 ? 0 : v < 0.75 ? 0.5 : 1;
+            }, 0.6, 0.05, (at, e) -> {
+                if (c.speedbrake == 0 && !pit.sbArmed) pit.sbArmed = true;
+                else if (pit.sbArmed) {
+                    pit.sbArmed = false;
+                    c.speedbrake = 0.5;
+                } else c.speedbrake = c.speedbrake < 0.99 ? 1 : 0;
+                pit.click();
+            });
+        var l = who.s.flapnotches;
+        int most = l.length - 1;
+        lever("^flaparm$", () -> "Flap kolu: " + (who.s.flapnames.length > notch() ? who.s.flapnames[notch()] : "") + " (tıkla: üst yarı yukarı / alt yarı aşağı)", "Flaps", () -> notch() * 1.0 / most, (v) -> { c.flaps = l[(int) mx.clamp(mx.round(v * most), 0, most)]; }, 0.75, 1.0 / most, (at, e) -> {
+            c.flaps = l[max(0, min(most, notch() + (at.y > 0 ? -1 : 1)))];
+            pit.click();
+        });
+        put(box("pedestal", "^parkbrake_[01]$"), new cockpit.Control(() -> "Park freni: " + (c.parking ? "SET" : "OFF"), {"Parking brake"}, null, (at, e) -> {
+            c.parking = !c.parking;
+            pit.click();
+        }), 0.01);
+        for (i : 0..1) {
+            int k = i;
+            int n = i + 1;
+            var b = box("pedestal", "^cutoffNo" + n + "_[01]$");
+            if (b.length != 6) cont;
+            arm(b, 0.56, 0.905, () -> sys.st.fuel[k] ? 0.0 : 0.5);
+            put(b, new cockpit.Control(() -> "Start kolu " + n + ": " + (sys.st.fuel[k] ? "IDLE" : "CUTOFF"), {"Fuel cutoff " + n}, null, (at, e) -> {
+                sys.set("engine" + n + ".fuel", !sys.st.fuel[k]);
+                pit.click();
+            }), 0.012);
+        }
+        put(box("pedestal", "^trimwheel(lh|rh)$"), new cockpit.Control(() -> "Stabilizer trim: " + say.fixed(c.trim * 100, 0), {"Elevator trim"}, "ns-resize", null, (d, e) -> { c.trim = mx.clamp(c.trim + d * 0.02, -1, 1); }, (dy, dx) -> { c.trim = mx.clamp(c.trim - dy * 0.002, -1, 1); }));
+        for (side : {"yokecapt", "yokefo"}) put(box(side, "^checklist$"), new cockpit.Control(() -> pit.yokesHidden ? "Yoke: göster" : "Yoke: gizle", null, null, (at, e) -> {
+            pit.yokesHidden = !pit.yokesHidden;
+            pit.click();
+        }), 0.02);
+        tree.add("controls/lighting/panel", (m) -> sys.st.panel);
+        btn("pedestal", "^AFDSbrt$", "Panel ışık parlaklığı", () -> sys.set("lights.panel", (sys.st.panel + 0.25) % 1.25));
+    }
+
+    // ---- outside lights, engine start ----
+    priv fun light(String pattern, String prop, String label, fun() -> bool get, fun(bool) change, String[] guide = null) {
+        tree.add(prop, (m) -> get() ? 1.0 : 0.0);
+        toggle(TOP, pattern, label, get, change, guide);
+    }
+    priv fun lights() {
+        var st = sys.st;
+        light("^thumbler landing lights\\.00[45]$", "controls/lighting/landing-lights", "LANDING lights", () -> st.landing, (v) -> sys.set("lights.landing", v), {"Landing lights"});
+        light("^thumbler long\\.06[56]$", "controls/lighting/RB-light", "RUNWAY TURNOFF", () -> st.taxi, (v) -> sys.set("lights.taxi", v));
+        light("^thumbler long\\.067$", "controls/lighting/Taxi-light", "TAXI light", () -> st.taxi, (v) -> sys.set("lights.taxi", v), {"Taxi light"});
+        light("^thumbler long\\.060$", "controls/lighting/logo-lights", "LOGO light", () -> pit.logo, (v) -> { pit.logo = v; });
+        tree.add("controls/lighting/strobe", (m) -> pit.posLights / 2);
+        String[] words = {"OFF", "STEADY", "STROBE & STEADY"};
+        put(box(TOP, "^thumbler long\\.061$"), new cockpit.Control(() -> "POSITION: " + words[(int) pit.posLights], {"Nav lights", "Strobe"}, null, (at, e) -> {
+            pit.posLights = (pit.posLights + 1) % 3;
+            sys.set("lights.nav", pit.posLights > 0);
+            sys.set("lights.strobe", pit.posLights == 2);
+            pit.click();
+        }));
+        light("^thumbler long\\.062$", "controls/lighting/beacon", "ANTI COLLISION (beacon)", () -> st.beacon, (v) -> sys.set("lights.beacon", v), {"Beacon"});
+        light("^thumbler long\\.063$", "controls/lighting/wing", "WING lights", () -> winglight, (v) -> { winglight = v; });
+        light("^thumbler long\\.064$", "controls/lighting/wheel", "WHEEL WELL lights", () -> welllight, (v) -> { welllight = v; });
+        for (i : 0..1) {
+            int k = i;
+            int n = i + 1;
+            tree.add("controls/engines/engine\\[" + k + "\\]/starter", (m) -> cranked[k] > seconds ? 1.0 : 0.0);
+            btn(TOP, i == 1 ? "^thumbler big\\.0(13|25)$" : "^thumbler big\\.0(14|24)$", "ENGINE START " + n + " (tıkla: GRD)", () -> {
+                sys.press("engine" + n + ".start");
+                sys.set("engine" + n + ".ign", true);
+                cranked[k] = seconds + 6;
+            }, {"Engine " + n + " start"});
+        }
+        tree.add("sim/input/selected/SelectedEngine738", (m) -> st.ign[0] ? 0.0 : -1.0);
+        toggle(TOP, "^thumbler long\\.069$", "IGNITION", () -> st.ign[0], (v) -> {
+            sys.set("engine1.ign", v);
+            sys.set("engine2.ign", v);
+        });
+        tree.add("controls/OH/batt-cover", (m) -> st.battery ? 1.0 : 0.0);
+        box(TOP, "^thumbler cover small\\.002$");
+    }
+
+    // ---- the switches of the table ----
+    priv double value(b737table.Row r) {
+        var st = sys.st;
+        switch (r.key) {
+            case "*battery": return st.battery ? 1 : 0;
+            case "*gen1": return st.gen1 ? 1 : 0;
+            case "*gen2": return st.gen2 ? 1 : 0;
+            case "*crossfeed": return st.crossfeed ? 1 : 0;
+            case "*pumps": return pumps ? 1 : 0;
+            case "*panel": return mx.round(st.panel * 4);
+            case "*pitot": return st.pitotheat ? 1 : 0;
+            case "*aux": return st.auxpump ? 1 : 0;
+            case "*autobrake": return pit.autobrake + 1;
+            case "*range0": return max(0, RANGES.indexof(pit.ndRange[0]));
+            case "*range1": return max(0, RANGES.indexof(pit.ndRange[1]));
+        }
+        return own.getor(r.key, r.first);
+    }
+    priv final double[] RANGES = {5, 10, 20, 40, 80, 160, 320, 640};
+    priv fun change(b737table.Row r, double v) {
+        switch (r.key) {
+            case "*battery": sys.set("electrical.battery", v > 0);
+            case "*gen1": sys.set("electrical.gen1", v > 0);
+            case "*gen2": sys.set("electrical.gen2", v > 0);
+            case "*crossfeed": sys.set("fuel.crossfeed", v > 0);
+            case "*pumps": pumps = v > 0;
+            case "*panel": sys.set("lights.panel", v / 4);
+            case "*pitot": sys.set("pitotHeat", v > 0);
+            case "*aux": sys.set("hydraulics.auxPump", v > 0);
+            case "*autobrake": pit.autobrake = v - 1;
+            case "*range0": pit.ndRange[0] = RANGES[(int) v];
+            case "*range1": pit.ndRange[1] = RANGES[(int) v];
+            def: own[r.key] = v;
+        }
+    }
+    priv fun turned(b737table.Row r, double d) {
+        switch (r.key) {
+            case "*baro": sys.set("altimeter.baro", sys.st.baro + d * 0.01);
+            case "*mins0": mins[0] = mx.clamp(mins[0] + d * 10, 0, 2500);
+            case "*mins1": mins[1] = mx.clamp(mins[1] + d * 10, 0, 2500);
+            case "*fltalt": fltalt = mx.clamp(fltalt + d * 500, 0, 42000);
+            case "*landalt": landalt = mx.clamp(landalt + d * 10, -1000, 14000);
+        }
+    }
+    priv String worded(b737table.Row r) {
+        switch (r.key) {
+            case "*baro": return say.fixed(sys.st.baro, 2) + " inHg (" + say.whole(mx.round(sys.st.baro * 33.8639)) + " hPa)";
+            case "*mins0": return say.whole(mins[0]) + " ft";
+            case "*mins1": return say.whole(mins[1]) + " ft";
+            case "*fltalt": return say.whole(fltalt) + " ft";
+            case "*landalt": return say.whole(landalt) + " ft";
+        }
+        return "";
+    }
+    priv fun named() {
+        for (q : b737table.all()) {
+            var r = q;
+            var b = r.at.length == 3 ? cockpit.boxat(body(r.at), 0.022, 0.026, 0.026) : box(r.inst, r.parts);
+            if (b.length != 6) {
+                println("737: {r.name} is missing");
+                cont;
+            }
+            cockpit.Control c = null;
+            if (r.kind == "endless") c = new cockpit.Control(() -> r.name + ": " + worded(r), r.guide, "ew-resize", (at, e) -> {
+                turned(r, at.x > 0 ? 1 : -1);
+                pit.click();
+            }, (d, e) -> turned(r, d * (e != null && e.shift ? 10 : 1)), (dy, dx) -> { if (dy != 0) turned(r, dy < 0 ? 1 : -1); });
+            else if (r.kind == "stops") c = new cockpit.Control(() -> r.name + ": " + r.stops[(int) mx.clamp(value(r), 0, r.stops.length - 1)], r.guide, "ew-resize", (at, e) -> {
+                change(r, mx.clamp(value(r) + (at.x > 0 ? 1 : -1), 0, r.stops.length - 1));
+                pit.click();
+            }, (d, e) -> change(r, mx.clamp(value(r) + (d > 0 ? 1 : -1), 0, r.stops.length - 1)));
+            else if (r.kind == "button") c = new cockpit.Control(() -> r.name, r.guide, null, (at, e) -> {
+                if (r.key == "*mach") pit.mcp.mach = !pit.mcp.mach;
+                pit.click();
+            });
+            else c = new cockpit.Control(() -> r.name + ": " + (value(r) > 0 ? r.on : r.off), r.guide, null, (at, e) -> {
+                change(r, value(r) > 0 ? 0 : 1);
+                pit.click();
+            });
+            put(b, c);
+            if (r.prop != null) tree.add(r.prop.replace("[", "\\[").replace("]", "\\]"), (m) -> r.kind == "endless" || r.kind == "button" ? 0.0 : value(r));
+        }
+    }
+
+    // ---- what is left: keys of the CDUs, seats, the door; they only keep a state of their own ----
+    priv String called(String inst, String obj) {
+        if (inst == "CDU1" || inst == "CDU2") {
+            if (obj == "Off") return "";
+            String k = obj.startswith("Btn.") ? obj.substring(4) : obj.startswith("Btn") ? obj.substring(3) : obj;
+            return "CDU (" + (inst == "CDU1" ? "kaptan" : "yardımcı") + "): " + k.toupper();
+        }
+        if (match.test("^(PFD|ND|EICAS)", inst)) return "";
+        if (inst.startswith("seat")) return "Koltuk (" + (inst == "seatcapt" ? "kaptan" : "yardımcı") + "): " + (obj == "Rotate" ? "sırtlık" : "kol dayama");
+        if (inst == "cockpit") return obj.tolower().contains("door") ? "Kokpit kapısı" : obj.contains("Tiller") ? "Tiller (burun tekeri yönlendirme)" : "";
+        if (inst.startswith("yoke")) return obj.contains("plane") ? "Yoke: stabilizer trim düğmesi" : obj.contains("apdisengage") ? "Yoke: A/P disconnect" : "";
+        if (inst == "STANDBY-AH") return obj.contains("Baro") ? "ISFD: baro" : "ISFD: parlaklık";
+        if (inst == "flightdesk" || inst == "overhead" || inst == "pedestal" || inst.contains("efis")) return obj.replace(".", " ").replace("_", " ");
+        return "";
+    }
+    priv fun rest() {
+        String[] keys = {};
+        Map<String, double[]> boxes = new Map();
+        Map<String, String[]> turns = new Map();
+        for (i : 0..pit.nodes.length - 1) {
+            var n = pit.nodes[i];
+            if (used.has(i)) cont;
+            bool any = false;
+            for (k : n.picks) if (k.kind == "p" || k.kind == "k") any = true;
+            if (!any) cont;
+            String obj = n.obj;
+            var m = match.find("^(.*)\\.\\d+$", obj);
+            if (m != null) obj = m[1];
+            String key = n.inst + "|" + obj;
+            if (!boxes.has(key)) {
+                keys.add(key);
+                boxes[key] = new double[0];
+                turns[key] = new String[0];
+            }
+            boxes[key] = cockpit.around(boxes[key], n.box);
+            for (p : n.turns) if (turns[key].indexof(p) < 0) turns[key].add(p);
+        }
+        for (q : keys) {
+            String key = q;
+            var b = boxes[key];
+            if (b.length != 6 || cockpit.sizeof(b) > 0.5) cont;
+            int cut = key.indexof("|");
+            String label = called(key.substring(0, cut), key.substring(cut + 1));
+            if (label == "") cont;
+            bool moves = turns[key].length > 0;
+            for (p : turns[key]) tree.add(p.replace("[", "\\[").replace("]", "\\]"), (m) -> own.getor(key, 0));
+            put(b, new cockpit.Control(() -> moves ? label + ": " + (own.getor(key, 0) > 0 ? "ON" : "OFF") : label, null, null, (at, e) -> {
+                own[key] = own.getor(key, 0) > 0 ? 0 : 1;
+                pit.click();
+            }));
+        }
+    }
+
+    // ---- every picture ----
+    fun tick(double dt) {
+        seconds += dt;
+        who.outside.logoon = pit.logo;
+        for (a : arms) {
+            double g = a.angle();
+            if (g == a.last) cont;
+            a.last = g;
+            var n = f.nodes[a.node];
+            double c = cos(g);
+            double s = sin(g);
+            double[] m = {1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, a.at[0], a.at[1], a.at[2], 1};
+            for (i : 0..15) n.own[i] = m[i];
+            n.moved = true;
+        }
+    }
+    String[] due(String[] all, int n) { return {all[n * 2 % all.length], all[(n * 2 + 1) % all.length]}; }
+    fun paint(String name, web.Web g, double w, double h) {
+        var r = pit.r;
+        double k = w / 512;
+        g.scale(k, k);
+        switch (name) {
+            case "pfdL": pages.pfd(g, r, false);
+            case "pfdR": pages.pfd(g, r, true);
+            case "ndL": pages.nd(g, r, false);
+            case "ndR": pages.nd(g, r, true);
+            case "eicas": pages.eicas(g, r);
+            case "lower": pages.lowerDu(g, r);
+            case "cduL": pages.cdu(g, r, 0, h / k);
+            case "cduR": pages.cdu(g, r, 1, h / k);
+            case "isfd": pages.isfd(g, r);
+            case "rmi": pages.rmi(g, r);
+        }
+    }
+}

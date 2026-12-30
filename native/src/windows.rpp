@@ -1,0 +1,308 @@
+// Windows that float over the picture of a flight: map, destination, autopilot, check list, ground services ... A bar with the title drags
+// them, the cross closes them. At the upper edge of the picture a bar with all commands comes out when the mouse goes there.
+// Sizes in points of a window 900 high; look of sim/ui/{theme,ui}.css: grey panels, one accent colour.
+pack font;
+pack mouse;
+pack mx;
+pack opengl;
+pack paint;
+pack web;
+
+final u32 BG0 = 0xFF161514; final u32 BG1 = 0xFF1E1C1B; final u32 BG2 = 0xFF262322; final u32 BG3 = 0xFF2F2B2A; final u32 BG4 = 0xFF3A3634;
+final u32 LINE = 0xFF33302E; final u32 LINE2 = 0xFF44403E; final u32 LINE3 = 0xFF5E5956;
+final u32 TXT = 0xFFE8E7E6; final u32 TXT2 = 0xFFCAC7C5; final u32 DIM = 0xFFA29D9A; final u32 MUTE = 0xFF76716E; final u32 WHITE = 0xFFFFFFFF;
+final u32 ACC = 0xFFD18F3D; final u32 ACC2 = 0xFFE09B4C; final u32 ACCBG = 0xFF3F3124; final u32 OK = 0xFF6CBB4C; final u32 WARN = 0xFF2EA9E8; final u32 BAD = 0xFF4B57E0;
+final int PLAIN = 0; final int STRONG = 1; final int ON = 2; final int DEAD = 3;           // how a button looks
+final double TITLE = 34; final double BAR = 40;
+
+// What a window draws with, and what the mouse does there. Everything in the window's own points: 0, 0 is the upper left corner of its inside.
+class Pane {
+    paint.Paint g; web.Web page; double k = 1;                                              // page: the words of a browser's canvas, for maps
+    bool signs;                                                                             // also Cyrillic letters
+    double px; double py; bool here; bool click; bool down; double wheel; double dx; double dy;
+    priv Map<String, font.Font> fonts = new Map(); priv int high;
+
+    Pane(paint.Paint painter) {
+        g = painter;
+        page = new web.Web(painter);
+    }
+    fun scaled(int h) {
+        k = mx.clamp(h / 900.0, 0.75, 3);
+        if (h == high) return;
+        high = h;
+        for (n : fonts) fonts[n].forget();
+        fonts = new Map();
+    }
+    font.Font letters(double size, int weight, String face) {
+        int points = max(6, (int) floor(size * k + 0.5));
+        String n = "{face}/{points}/{weight}/{signs}";
+        if (!fonts.has(n)) fonts[n] = new font.Font(face, points, weight, signs);
+        return fonts[n];
+    }
+    double wide(String s, double size = 13, int weight = 400, String face = "Segoe UI") { return letters(size, weight, face).wide(s) / k; }
+    // y = the line the letters stand on; gives the width
+    double text(String s, double x, double y, u32 colour = TXT, double size = 13, int weight = 400, int side = 0, String face = "Segoe UI") {
+        if (s == "") return 0;
+        return g.write(letters(size, weight, face), s, x, y, colour, side) / k;
+    }
+    // As much of it as fits.
+    String cut(String s, double room, double size = 13, int weight = 400) {
+        if (wide(s, size, weight) <= room) return s;
+        int n = s.length;
+        while (n > 1 && wide(s.substring(0, n) + "…", size, weight) > room) n--;
+        return s.substring(0, n).trim() + "…";
+    }
+    String[] wrapped(String s, double room, double size = 13, int weight = 400) {
+        String[] all = {};
+        for (part : s.split("\n")) {
+            String line = "";
+            for (w : part.split(" ")) {
+                String more = line == "" ? w : line + " " + w;
+                if (line != "" && wide(more, size, weight) > room) {
+                    all.add(line);
+                    line = w;
+                } else line = more;
+            }
+            all.add(line);
+        }
+        return all;
+    }
+    // Several lines; gives the y below them.
+    double block(String s, double x, double y, double room, u32 colour = DIM, double size = 12, double step = 18, int weight = 400) {
+        for (l : wrapped(s, room, size, weight)) {
+            text(l, x, y + step * 0.72, colour, size, weight);
+            y += step;
+        }
+        return y;
+    }
+    bool over(double x, double y, double w, double h) { return here && px >= x && px < x + w && py >= y && py < y + h; }
+    fun panel(double x, double y, double w, double h, u32 colour, u32 edge = 0, double r = 3) { g.panel(x, y, w, h, r, colour, edge); }
+    fun area(double x, double y, double w, double h, u32 colour) {
+        g.area = colour;
+        g.fillbox(x, y, w, h);
+    }
+    bool button(String name, double x, double y, double w, double h, int how = PLAIN, double size = 13) {
+        bool o = how != DEAD && over(x, y, w, h);
+        u32 back = how == STRONG ? o ? ACC2 : ACC : how == ON ? ACCBG : o ? BG4 : BG3;
+        panel(x, y, w, h, back, how == STRONG || how == ON ? ACC : o ? LINE3 : LINE2);
+        text(name, x + w / 2, y + h / 2 + size * 0.36, how == DEAD ? MUTE : how == STRONG || how == ON ? WHITE : TXT, size, 600, paint.CENTER);
+        return o && click;
+    }
+    bool ticked(String name, double x, double y, bool on) {
+        double w = 24 + wide(name);
+        bool o = over(x, y, w, 20);
+        panel(x, y + 2, 16, 16, on ? ACC : BG0, on ? ACC : o ? LINE3 : LINE2, 2);
+        if (on) {
+            g.pen = WHITE;
+            g.width = 2;
+            g.start();
+            g.move(x + 3.5, y + 10);
+            g.line(x + 7, y + 13.5);
+            g.line(x + 12.5, y + 6.5);
+            g.stroke();
+        }
+        text(name, x + 24, y + 14.5, o ? WHITE : TXT);
+        return o && click;
+    }
+}
+
+abstract class Window {
+    String id = ""; String title = ""; String about = ""; bool open; double w = 400; double h = 300;
+    double x = 16; double y = 60; int edge = web.LEFT;          // measured from this side of the picture
+    bool grab;                                                  // the mouse went down inside and is still down
+    abstract fun draw(Pane p);                                  // the inside, w points wide and h high
+    fun opened() { }
+    bool typing() { return false; }                             // letters go to it, not to the aircraft
+}
+
+// One command of the bar at the upper edge.
+class Command { String name; String act; String key; Command(String a, String b, String c) { name = a; act = b; key = c; } }
+
+class Desk {
+    Window[] all = {}; Command[] commands = {}; String about = ""; double barhigh; String did = "";     // did = what was chosen in the bar
+    bool pointed;                                               // the mouse belongs to a window now
+    fun(Pane) below;                                            // what is written on the picture under the windows
+    priv Pane p; priv paint.Paint g; priv Window dragged; priv double gx; priv double gy; priv bool held; priv double[] tapped = {}; priv double wheel; priv double barx = 1e9;
+    double wide1; double high1;
+
+    Desk(paint.Paint painter) {
+        g = painter;
+        p = new Pane(painter);
+    }
+    Window of(String id) {
+        for (w : all) if (w.id == id) return w;
+        return null;
+    }
+    bool isopen(String id) {
+        var w = of(id);
+        return w != null && w.open;
+    }
+    fun show(String id, bool on) {
+        var w = of(id);
+        if (w == null || w.open == on) return;
+        w.open = on;
+        if (!on) return;
+        all.remove(all.indexof(w));
+        all.add(w);
+        w.opened();
+    }
+    fun toggle(String id) { show(id, !isopen(id)); }
+    bool typing() {
+        for (w : all) if (w.open && w.typing()) return true;
+        return false;
+    }
+    // The uppermost window closes; false = there was none.
+    bool closed() {
+        for (i : all.length - 1..0 step -1) if (all[i].open) {
+            all[i].open = false;
+            return true;
+        }
+        return false;
+    }
+    // For tests: the next picture finds the mouse pressed here (points of the window 900 high).
+    fun tap(double x, double y) { tapped = {x, y}; }
+    priv double left(Window w) { return w.edge == web.RIGHT ? wide1 - w.w - w.x : w.edge == web.CENTER ? (wide1 - w.w) / 2 + w.x : w.x; }
+    // Before the cockpit gets the mouse: does it belong to a window?
+    fun look(int w, int h) {
+        double k = mx.clamp(h / 900.0, 0.75, 3);
+        double x = mouse.x / k;
+        double y = mouse.y / k;
+        wide1 = w / k;
+        high1 = h / k;
+        bool on = dragged != null;
+        for (q : all) {
+            if (q.grab) on = true;
+            if (q.open && x >= left(q) && x < left(q) + q.w && y >= q.y && y < q.y + q.h + TITLE) on = true;
+        }
+        bool top = mouse.y >= 0 && mouse.x >= 0 && mouse.x < w && y < (barhigh > 1 ? BAR : 26) && !(mouse.left && !pointed && barhigh < 1);
+        barhigh = mx.approach(barhigh, top && commands.length > 0 ? BAR : 0, 6);
+        pointed = on || top && barhigh > 0;
+    }
+    // Draws everything; clicks count only in the window itself (real), not in pictures for tests.
+    fun draw(u32 target, int w, int h, bool real) {
+        bool any = barhigh > 0 || below != null;
+        for (q : all) if (q.open) any = true;
+        did = "";
+        if (!any) {
+            held = mouse.left;
+            return;
+        }
+        p.scaled(h);
+        double k = p.k;
+        double x = mouse.x / k;
+        double y = mouse.y / k;
+        bool down = mouse.left;
+        bool click = down && !held;
+        if (real && tapped.length == 2) {
+            x = tapped[0];
+            y = tapped[1];
+            click = true;
+            down = true;
+            tapped = {};
+        }
+        if (real) held = mouse.left;
+        else click = false;
+        g.begin(target, w, h, false);
+        g.scale(k, k);
+        wide1 = w / k;
+        high1 = h / k;
+        if (below != null) {
+            p.here = false;
+            p.click = false;
+            below(p);
+        }
+        // the uppermost window under the mouse has it
+        Window mine = null;
+        for (q : all) if (q.open && x >= left(q) && x < left(q) + q.w && y >= q.y && y < q.y + q.h + TITLE) mine = q;
+        for (q : all) if (q.grab) mine = q;
+        if (dragged != null) mine = dragged;
+        if (barhigh > BAR / 2 && y < BAR && dragged == null) mine = null;
+        if (dragged != null && down) {
+            dragged.x += (dragged.edge == web.RIGHT ? gx - x : x - gx);
+            dragged.y = mx.clamp(dragged.y + y - gy, 0, high1 - TITLE);
+            double at = left(dragged);
+            if (at < 40 - dragged.w || at > wide1 - 40) dragged.x -= (dragged.edge == web.RIGHT ? gx - x : x - gx);
+        }
+        gx = x;
+        gy = y;
+        if (!down) dragged = null;
+        Window front = null;
+        Window[] list = {};
+        for (q : all) list.add(q);
+        for (q : list) {
+            if (!q.open) cont;
+            double a = left(q);
+            double b = q.y;
+            bool me = q == mine;
+            g.panel(a - 6, b - 2, q.w + 12, q.h + TITLE + 14, 8, 0x40000000);
+            p.panel(a, b, q.w, q.h + TITLE, BG1, LINE2, 4);
+            p.area(a + 1, b + 1, q.w - 2, TITLE - 2, BG2);
+            p.area(a + 1, b + TITLE - 1, q.w - 2, 1, LINE2);
+            p.here = me;
+            p.px = x;
+            p.py = y;
+            p.click = click && me;
+            double tw = p.text(q.title, a + 12, b + 22, TXT, 13, 600);
+            if (q.about != "") p.text(p.cut(q.about, q.w - tw - 64, 11), a + 22 + tw, b + 22, MUTE, 11);
+            bool cross = p.over(a + q.w - 32, b + 3, 28, 28);
+            if (cross) p.panel(a + q.w - 32, b + 3, 28, 28, BG4, 0, 2);
+            p.text("×", a + q.w - 18, b + 23, cross ? WHITE : DIM, 18, 400, paint.CENTER);
+            if (p.click) front = q;
+            if (cross && p.click) {
+                q.open = false;
+                cont;
+            }
+            if (p.click && y < b + TITLE) dragged = q;
+            // the inside
+            g.save();
+            g.start();
+            g.box(a + 1, b + TITLE, q.w - 2, q.h - 1);
+            g.clip();
+            g.shift(a, b + TITLE);
+            p.px = x - a;
+            p.py = y - b - TITLE;
+            p.here = me && dragged == null && (p.py >= 0 || q.grab);
+            p.click = p.click && p.here && p.py >= 0;
+            if (p.click) q.grab = true;
+            if (!down) q.grab = false;
+            p.down = down && q.grab;
+            p.wheel = p.here && real ? mouse.wheel : 0.0;
+            p.dx = real ? mouse.dx / k : 0.0;
+            p.dy = real ? mouse.dy / k : 0.0;
+            q.draw(p);
+            g.restore();
+        }
+        if (front != null && all.indexof(front) != all.length - 1) {
+            all.remove(all.indexof(front));
+            all.add(front);
+        }
+        if (barhigh > 0) strip(x, y, click && mine == null);
+        g.end();
+    }
+    priv fun strip(double x, double y, bool click) {
+        double top = barhigh - BAR;
+        p.here = true;
+        p.px = x;
+        p.py = y;
+        p.click = click;
+        p.area(0, top, wide1, BAR, BG1);
+        p.area(0, top + BAR - 1, wide1, 1, LINE2);
+        double at = 8 + p.text("T-Flight", 16, top + 25, TXT, 13, 600) + 24;
+        for (c : commands) {
+            if (c.act == "") {
+                p.area(at + 4, top + 10, 1, 20, LINE2);
+                at += 9;
+                cont;
+            }
+            bool wide2 = wide1 > 1400 && c.key != "";
+            double w = p.wide(c.name) + 24 + (wide2 ? p.wide(c.key, 11, 400, "Consolas") + 8 : 0);
+            bool o = p.over(at, top, w, BAR);
+            if (o) p.area(at, top, w, BAR - 1, BG3);
+            double tw = p.text(c.name, at + 12, top + 25, o ? WHITE : TXT2);
+            if (wide2) p.text(c.key, at + 20 + tw, top + 25, MUTE, 11, 400, 0, "Consolas");
+            if (o && click) did = c.act;
+            at += w;
+        }
+        if (wide1 - at > p.wide(about, 12) + 24) p.text(about, wide1 - 16, top + 25, DIM, 12, 400, paint.RIGHT, "Bahnschrift");
+    }
+}

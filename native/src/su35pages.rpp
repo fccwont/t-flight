@@ -1,0 +1,1290 @@
+// Displays of the Su-35S, drawn after photographs of the real MFI-35 pages: the two large displays (navigation, flight, air picture, radar,
+// infrared search, map, threats, weapons, systems), the panel above them, the standby display and the one at the left knee.
+// Port of sim/f22/su35pages.js.
+pack canvas;
+pack engine;
+pack jetpages;
+pack mx;
+pack numbers;
+pack pilot;
+pack state;
+pack su27;
+
+final String[] TOP = {"ТО", "ОВП", "ОЗП", "", "", "ТВВ", "ОПСВ", "РЛП", "ТВП", "", "", "ПИЛ"};
+final double[] RANGES = {10, 25, 50, 100, 200, 400};
+priv final String FACE = "Bahnschrift";
+priv final double KM = 1.852; priv final double FT = 3.28084; priv final double LB = 2.20462;
+priv final u32 GREEN = 0xFF4CE27F; priv final u32 YELLOW = 0xFF9AE4EC; priv final u32 WHITE = 0xFFF0EEE8; priv final u32 GREY = 0xFFAB9B8E; priv final u32 CYAN = 0xFFEAD65F;
+priv final u32 ORANGE = 0xFF2EA0FF; priv final u32 RED = 0xFF3A4AFF; priv final u32 BLUE = 0xFFFF9B4D; priv final u32 BLACK = 0xFF0C0705; priv final u32 INK = 0xFF201D1B; priv final u32 DIAL = 0xFFE2ECEF;
+
+// What the keys have chosen.
+class Side { String page; int rng = 2; bool north; bool up; }
+class Choice { Side left = new Side(); Side right = new Side(); String mode = "НАВ"; String typed = ""; int one = 7; int two = 12; String knee = "menu"; bool night; bool dim; bool mute; }
+
+// Names of the keys beside a display: r = 0 left, 1 right.
+String sidename(String page, int r, int i) {
+    if (r == 0) {
+        if (i == 0) return page == "ОПСВ" ? "ЛТЦ" : page == "ТО" || page == "ПИЛ" ? "" : "ВБР";
+        if (page == "НВГ" || page == "ОЗП") return i == 1 ? "ППМ" : i == 2 ? "ВОЗВ" : i == 3 ? "СЕВ" : "";
+        return page == "ОВП" && i == 1 ? "ППМ" : "";
+    }
+    if (page == "ТВВ") return i == 0 ? "ГЛАВН" : "";
+    if (page == "НВГ" || page == "ОВП" || page == "ОЗП" || page == "РЛП") return i == 0 ? "МСШ +" : i == 1 ? "МСШ −" : "";
+    return "";
+}
+String weapon(String sel) { return sel == "ir" ? "КМ-2" : sel == "rdr" ? "ОМ-7" : sel == "gun" ? "ГШ-301" : "—"; }
+priv String one(double v) { return numbers.fixed(v, 1); }
+priv String whole(double v) { return "{numbers.round(v)}"; }
+priv double near(double a) { return su27.circle(a); }
+priv double lowest(String sel) { return sel == "ir" ? 600 : sel == "gun" ? 150 : 2200; }
+priv double farthest(String sel) { return sel == "ir" ? 9000 : sel == "gun" ? 1200 : 34000; }
+
+class Pages {
+    canvas.Canvas x; state.State c; pilot.Pilot p; su27.Panel ru; Choice u;
+    Pages(canvas.Canvas where, state.State what, pilot.Pilot who, su27.Panel panel, Choice choice) {
+        x = where;
+        c = what;
+        p = who;
+        ru = panel;
+        u = choice;
+    }
+    priv fun font(double px, int w = 400) { x.font(px, w, FACE); }
+    priv fun say(String s, double a, double b, u32 col, int side = 0) {
+        x.paint(col);
+        x.text(s, a, b, side);
+    }
+    priv fun frame(double a, double b, double w, double h, u32 col, double wide = 2) {
+        x.pen(col);
+        x.width(wide);
+        x.box(a, b, w, h);
+    }
+    // A number in a box.
+    priv fun field(String s, double a, double b, double w, double h, u32 area = 0xFFEAF2F4, u32 ink = 0xFF111111, u32 edge = 0xFF5A5450, double px = 0) {
+        x.paint(area);
+        x.area(a, b, w, h);
+        frame(a, b, w, h, edge, 1.5);
+        font(px == 0 ? h * 0.86 : px, 500);
+        say(s, a + w / 2, b + h / 2 + 1, ink, canvas.CENTER);
+    }
+    priv bool blink(double times) { return (int) floor(c.t * times) % 2 != 0; }
+    priv double kg() { return c.fuel / LB; }
+    priv bool on(double n) { return n > 55; }
+
+    // ---- the keys around a display ----
+    priv fun names(double w, double h, Side s) {
+        font(24, 500);
+        for (i : 0..11) {
+            double m = x.measure(TOP[i]) / 2;
+            key(TOP[i], mx.clamp(42.6 + i * 85.34, m + 8, w - m - 8), 14, false, TOP[i] == s.page);
+        }
+        key("НВГ", 42.6, h - 13, false, s.page == "НВГ");
+        for (i : 0..7) {
+            double y = mx.clamp(48.6 + i * 95.9, 66, h - 60);
+            String l = sidename(s.page, 0, i);
+            key(l, 14, y, true, l == "СЕВ" && s.north);
+            key(sidename(s.page, 1, i), w - 14, y, true, false);
+        }
+    }
+    priv fun key(String s, double a, double b, bool up, bool now) {
+        if (s == "") return;
+        x.save();
+        x.shift(a, b);
+        if (up) x.turn(-mx.PI / 2);
+        double m = x.measure(s) / 2;
+        if (now) {
+            x.paint(GREEN);
+            x.area(-m - 6, -13, m * 2 + 12, 25);
+        }
+        say(s, 0, 1, now ? canvas.rgb(0x0a1206) : GREEN, canvas.CENTER);
+        x.restore();
+    }
+
+    // ---- flight page (left half) ----
+    // A white face with numbers and a needle.
+    priv fun dial(double X, double Y, double R, int n, double step, bool sparse, int sub, bool limit, double needle, u32 colour, double size = 0.24) {
+        x.paint(DIAL);
+        x.ring(X, Y, R, true);
+        x.pen(canvas.rgb(0x3c4046));
+        x.width(2);
+        x.ring(X, Y, R);
+        x.save();
+        x.shift(X, Y);
+        if (limit) {
+            x.pen(canvas.rgb(0xd5201a));
+            x.width(R * 0.05);
+            x.curve(0, 0, R * 0.95, (318 - 90) * mx.DEG, (342 - 90) * mx.DEG);
+        }
+        x.pen(INK);
+        font(R * size, 500);
+        for (i : 0..n - 1) {
+            for (k : 0..sub - 1) {
+                if (i == n - 1 && k > 0 && n * step < 359) break;
+                double a = (i * step + k * step / sub) * mx.DEG;
+                double s = sin(a);
+                double q = -cos(a);
+                double l = k > 0 ? 0.06 : 0.12;
+                x.width(k > 0 ? 1.4 : 2.4);
+                x.line({s * R * 0.96, q * R * 0.96, s * R * (0.96 - l), q * R * (0.96 - l)});
+            }
+            double g = i * step * mx.DEG;
+            if (!sparse || i % 2 == 0) say("{i}", sin(g) * R * 0.68, -cos(g) * R * 0.68, INK, canvas.CENTER);
+        }
+        x.turn(needle * mx.DEG);
+        x.paint(colour);
+        x.poly({0, -R * 0.9, R * 0.055, -R * 0.3, R * 0.05, R * 0.2, -R * 0.05, R * 0.2, -R * 0.055, -R * 0.3}, true);
+        x.ring(0, 0, R * 0.08, true);
+        x.restore();
+    }
+    priv fun pane(double X, double Y, double R, double hw) {
+        double a = mx.asin(hw / R);
+        x.begin();
+        x.arc(X, Y, R, -mx.PI / 2 - a, -mx.PI / 2 + a);
+        x.arc(X, Y, R, mx.PI / 2 - a, mx.PI / 2 + a);
+        x.close();
+    }
+    // Cyan over brown, a yellow line; the scale turns with the ground.
+    priv fun horizon(double X, double Y, double R, double hw, double k) {
+        x.save();
+        pane(X, Y, R, hw);
+        x.clip();
+        x.shift(X, Y);
+        x.turn(-c.roll * mx.DEG);
+        double at = mx.clamp(c.pitch, -89, 89) * k;
+        x.paint(canvas.rgb(0x35bfd4));
+        x.area(-R * 2, -R * 3, R * 4, R * 3 + at);
+        x.paint(canvas.rgb(0x8a4b18));
+        x.area(-R * 2, at, R * 4, R * 3);
+        x.pen(canvas.rgb(0xffe23c));
+        x.width(3);
+        x.line({-R * 2, at, R * 2, at});
+        x.ink(0xFFFFFFFF);
+        font(R * 0.155, 500);
+        for (i : -18..18) {
+            int d = i * 5;
+            double y = at - d * k;
+            if (d == 0 || abs(y) > R * 1.05) cont;
+            x.width(2.4);
+            if (d % 10 != 0) {
+                x.line({-R * 0.09, y, R * 0.09, y});
+                cont;
+            }
+            double l = R * 0.33;
+            double t = d > 0 ? 7 : -7;
+            x.line({-l, y, -R * 0.16, y, R * 0.16, y, l, y, -l, y, -l, y + t, l, y, l, y + t});
+            x.text("{abs(d)}", 0, y + 1, canvas.CENTER);
+        }
+        x.restore();
+        x.pen(canvas.rgb(0x1d2024));
+        x.width(2);
+        pane(X, Y, R, hw);
+        x.stroke();
+        // scale for the bank and the fixed aircraft
+        x.save();
+        x.shift(X, Y);
+        x.ink(0xFFFFFFFF);
+        for (q : {30, 45, 60, 90}) for (s : {-1, 1}) {
+            double g = (180 + s * q) * mx.DEG;
+            double a = sin(g);
+            double b = -cos(g);
+            double r0 = min(R, hw / max(0.01, abs(a)));
+            if (q == 45 || q == 90) x.ring(a * (r0 + 10), b * (r0 + 10), 6, true);
+            else {
+                x.width(3);
+                x.line({a * (r0 + 4), b * (r0 + 4), a * (r0 + 16), b * (r0 + 16)});
+            }
+        }
+        x.turn(-c.roll * mx.DEG);
+        double rb = min(R, hw / max(0.01, abs(sin(c.roll * mx.DEG))));
+        x.poly({0, rb + 3, 8, rb + 17, -8, rb + 17}, true);
+        x.restore();
+        x.pen(canvas.rgb(0xffe23c));
+        x.width(4);
+        x.line({X - hw * 0.62, Y, X - hw * 0.25, Y, X - hw * 0.25, Y, X - hw * 0.17, Y + 11, X + hw * 0.62, Y, X + hw * 0.25, Y, X + hw * 0.25, Y, X + hw * 0.17, Y + 11, X, Y - 8, X, Y + 8});
+    }
+    // Angle of attack on its bent scale, 0 .. 90 degrees.
+    priv double bent(double a) { return parts_along({0, -118, 10, -98, 20, -74, 30, -54, 40, -38, 60, -20, 90, -4}, mx.clamp(a, 0, 90)) * mx.DEG; }
+    priv double parts_along(double[] t, double v) {
+        int i = 0;
+        while (i < t.length / 2 - 2 && v > t[i * 2 + 2]) i++;
+        return t[i * 2 + 1] + (v - t[i * 2]) / (t[i * 2 + 2] - t[i * 2]) * (t[i * 2 + 3] - t[i * 2 + 1]);
+    }
+    priv double gy(double g) { return 268 - (mx.clamp(g, -3, 10) + 2) * 20; }
+    priv fun flight(double X, double Y, double w, double h) {
+        double kmh = c.ias * KM;
+        double m = c.alt / FT;
+        double climb = c.vs * 0.00508;
+        u32 red = canvas.rgb(0xd5201a);
+        u32 pale = canvas.rgb(0xf2f2ee);
+        x.save();
+        x.shift(X, Y);
+        x.clipbox(0, 0, w, h);
+        x.scale(w / 500, w / 500);
+        double H = h / (w / 500);
+        x.paint(canvas.rgb(0x868a92));
+        x.area(0, 0, 500, H);
+        x.paint(canvas.rgb(0xeceadf));
+        x.area(0, 0, 282, 326);
+        // load factor left, angle of attack on the bent scale
+        x.pen(INK);
+        x.width(2);
+        font(21, 500);
+        x.line({52, gy(-2), 52, gy(9)});
+        for (g : -2..9) {
+            x.line({52, gy(g), 42, gy(g)});
+            if (g % 3 == 0) say("{g}", 34, gy(g), INK, canvas.RIGHT);
+        }
+        x.pen(red);
+        x.width(5);
+        x.line({56, gy(9), 56, gy(7.6), 56, gy(-1.4), 56, gy(-2)});
+        x.paint(red);
+        x.poly({56, gy(c.nz), 76, gy(c.nz) - 8, 76, gy(c.nz) + 8}, true);
+        say("n", 52, 20, INK, canvas.CENTER);
+        x.save();
+        x.shift(270, 226);
+        x.pen(red);
+        x.width(4);
+        x.curve(0, 0, 190, bent(26) - mx.PI / 2, bent(90) - mx.PI / 2);
+        x.pen(INK);
+        x.width(2);
+        x.curve(0, 0, 190, bent(0) - mx.PI / 2, bent(26) - mx.PI / 2);
+        for (a : {0, 5, 10, 15, 20, 25, 30, 35, 40, 50, 60, 70, 80, 90}) {
+            double t = bent(a);
+            double s = sin(t);
+            double q = -cos(t);
+            bool big = a % 10 == 0 && a != 50 && a != 70 && a != 80;
+            double l = big ? 200 : 196;
+            x.line({s * 190, q * 190, s * l, q * l});
+            if (big) say("{a}", s * 214, q * 212, INK, canvas.CENTER);
+        }
+        x.turn(bent(c.alpha));
+        x.paint(red);
+        x.poly({0, -188, 9, -164, -9, -164}, true);
+        x.restore();
+        horizon(270, 226, 166, 136, 5.4);
+        // rate of climb: half a dial at the right edge
+        x.paint(DIAL);
+        x.ring(500, 232, 72, true);
+        x.pen(canvas.rgb(0x3c4046));
+        x.width(2);
+        x.ring(500, 232, 72);
+        x.save();
+        x.shift(500, 232);
+        x.pen(INK);
+        font(17, 500);
+        for (q : {-100, -60, -30, 0, 30, 60, 100}) {
+            double t = (180 + q * 0.72) * mx.DEG;
+            x.line({cos(t) * 70, sin(t) * 70, cos(t) * 60, sin(t) * 60});
+            if (q % 60 == 0 && q != 0) say("{abs(q)}", cos(t) * 46, sin(t) * 46, INK, canvas.CENTER);
+        }
+        x.turn((180 + mx.clamp(climb, -100, 100) * 0.72) * mx.DEG);
+        x.paint(INK);
+        x.poly({66, 0, 0, 4, 0, -4}, true);
+        x.restore();
+        font(24, 500);
+        say("Нрв", 44, 348, pale, canvas.CENTER);
+        field(c.agl < 5000 ? whole(c.agl / FT) : "—", 10, 362, 78, 30);
+        font(24, 500);
+        say("Vу м/с", 452, 330, pale, canvas.CENTER);
+        field(whole(climb), 410, 344, 84, 30);
+        dial(128, 494, 104, 12, 30, false, 5, true, mx.clamp(kmh, 0, 1190) * 0.3, red);
+        font(17, 500);
+        say("км/ч ×100", 128, 532, INK, canvas.CENTER);
+        dial(384, 494, 104, 10, 36, false, 5, false, m % 1000 / 1000 * 360, INK);
+        x.save();
+        x.shift(384, 494);
+        x.turn(mx.clamp(m, 0, 30000) / 10000 * 360 * mx.DEG);
+        x.paint(INK);
+        x.poly({0, -52, 6, -14, -6, -14}, true);
+        x.restore();
+        field(jetpages.pad(floor(m / 1000), 2), 350, 480, 68, 27, 0xFFEAF2F4, 0xFF111111, 0xFF5A5450, 25);
+        font(17, 500);
+        say("P {one(760 + c.qnh * 25.4)}", 384, 530, INK, canvas.CENTER);
+        // heading
+        double RX = 256;
+        double RY = H - 100;
+        double R = 88;
+        x.paint(DIAL);
+        x.ring(RX, RY, R, true);
+        x.pen(canvas.rgb(0x3c4046));
+        x.width(2);
+        x.ring(RX, RY, R);
+        x.save();
+        x.shift(RX, RY);
+        x.pen(INK);
+        font(19, 500);
+        for (i : 0..35) {
+            double g = (i * 10 - c.hdg) * mx.DEG;
+            double s = sin(g);
+            double q = -cos(g);
+            double l = i % 3 != 0 ? R - 7 : R - 11;
+            x.width(i % 3 != 0 ? 1.3 : 2.2);
+            x.line({s * R, q * R, s * l, q * l});
+            if (i % 3 != 0) cont;
+            x.save();
+            x.turn(g);
+            say("{i}", 0, -R + 22, INK, canvas.CENTER);
+            x.restore();
+        }
+        if (c.on) {
+            x.turn((c.brg - c.hdg) * mx.DEG);
+            x.paint(canvas.rgb(0xe08a00));
+            x.poly({0, -R + 34, 9, -R + 52, 4, -R + 52, 4, R - 40, -4, R - 40, -4, -R + 52, -9, -R + 52}, true);
+        }
+        x.restore();
+        x.pen(INK);
+        x.width(3);
+        x.line({RX - 12, RY, RX + 12, RY, RX, RY - 14, RX, RY + 12, RX - 5, RY + 10, RX + 5, RY + 10});
+        field(jetpages.pad(near(c.hdg), 3), RX - 27, RY - R - 25, 54, 25, 0xFFEAF2F4, 0xFF111111, 0xFF5A5450, 23);
+        x.paint(canvas.rgb(0xe08a00));
+        x.poly({RX, RY - R + 8, RX + 7, RY - R - 1, RX - 7, RY - R - 1}, true);
+        double f = kg();
+        font(22, 500);
+        say("М", 14, 628, pale);
+        say("Vи", 10, 664, pale);
+        say("α", 372, 628, pale);
+        say("n", 372, 664, pale);
+        field(numbers.fixed(c.mach, 2), 40, 614, 100, 28);
+        field(whole(c.tas * KM), 40, 650, 100, 28);
+        field(su27.hms(c.clock), 12, H - 36, 128, 28);
+        field(one(max(0.0, c.alpha)), 392, 614, 98, 28);
+        field(one(c.nz), 392, 650, 98, 28);
+        field("Gт {numbers.round(f / 10) * 10}", 364, H - 36, 126, 28, canvas.rgb(f < 1500 ? 0xff5a3c : 0xf4e23a));
+        x.restore();
+    }
+
+    // ---- systems page (right half): messages, engines, fuel ----
+    // A bar along a slanted line with marks and numbers.
+    priv fun scale(double x0, double y0, double x1, double y1, double v, int n, double side, bool lettered, int every, double lw, bool band) {
+        double dx = x1 - x0;
+        double dy = y1 - y0;
+        double l = mx.hypot2(dx, dy);
+        double nx = dy / l * side;
+        double ny = -dx / l * side;
+        x.pen(canvas.rgb(0x4d5a38));
+        x.width(lw);
+        x.line({x0, y0, x1, y1});
+        if (band) {
+            x.pen(CYAN);
+            x.width(3);
+            x.line({x0 + dx * 0.35 + nx * 9, y0 + dy * 0.35 + ny * 9, x0 + dx * 0.82 + nx * 9, y0 + dy * 0.82 + ny * 9});
+        }
+        x.pen(GREEN);
+        x.width(lw);
+        double t = mx.clamp(v, 0, 1);
+        x.line({x0, y0, x0 + dx * t, y0 + dy * t});
+        x.width(2);
+        font(19, 500);
+        x.pen(WHITE);
+        for (i : 0..n) {
+            double a = x0 + dx * i / n;
+            double b = y0 + dy * i / n;
+            x.line({a - nx * 6, b - ny * 6, a - nx * 14, b - ny * 14});
+            if (lettered && i % every == 0) say("{i}", a - nx * 25, b - ny * 25, WHITE, canvas.CENTER);
+        }
+    }
+    priv bool wrong(String n) {
+        if (!c.power) return false;
+        if (n == "ГИДР") return c.cold() < 45;
+        if (n == "ЭСО") return !c.gen;
+        if (n == "РУС") return !c.sw("su-27/SDU-10/active");
+        if (n == "ПОЖАР") return c.warn.indexof("FIRE") >= 0;
+        if (n == "ТОПЛ") return kg() < 1500;
+        if (n == "ШАССИ") return c.gear > 0.02 && c.gear < 0.98;
+        if (n == "ФОНАРЬ") return c.canopy > 0.02 && !c.wow;
+        return false;
+    }
+    priv String[] boxes = {"ГИДР", "ЭСО", "РУС", "САУ", "ПОЖАР", "ТОПЛ", "ШАССИ", "ФОНАРЬ"};
+    priv fun systems(double X, double Y, double w, double h) {
+        x.save();
+        x.shift(X, Y);
+        x.clipbox(0, 0, w, h);
+        double S = w / 520;
+        x.scale(S, S);
+        double H = h / S;
+        x.paint(BLACK);
+        x.area(0, 0, 520, H);
+        x.pen(YELLOW);
+        x.width(2);
+        x.line({0, 112, 520, 112, 0, 432, 520, 432, 400, 0, 400, 112});
+        // messages
+        bool bad = false;
+        for (n : boxes) if (wrong(n)) bad = true;
+        String[] msg = {};
+        for (s : c.warn) {
+            String t = s == "FIRE" ? "ПОЖАР ДВИГАТЕЛЯ" : s == "STALL" || s == "AOA" ? "α ПРЕДЕЛЬНЫЙ" : s == "PULL UP" ? "ОПАСНАЯ ВЫСОТА" : s == "GEAR" ? "ВЫПУСТИ ШАССИ" : s == "FUEL" || s == "BINGO" ? "АВАРИЙНЫЙ ОСТАТОК" : s == "CANOPY" ? "ФОНАРЬ НЕ ЗАКРЫТ" : "";
+            if (t != "") msg.add(t);
+        }
+        if (c.parking && c.wow) msg.add("СТОЯНОЧНЫЙ ТОРМОЗ");
+        if (c.engstates[0] == engine.OFF || c.engstates[1] == engine.OFF) msg.add("ДВИГАТЕЛЬ НЕ ЗАПУЩЕН");
+        if (c.gear > 0.98 && !c.wow) msg.add("ШАССИ ВЫПУЩЕНО");
+        if (c.sb > 0.1) msg.add("ТОРМОЗ ВЫПУЩЕН");
+        font(23, 500);
+        for (i : 0..min(msg.length, 3) - 1) say(msg[i], 14, 26 + i * 29, bad ? ORANGE : GREEN);
+        if (msg.length == 0) say("ОТКАЗОВ НЕТ", 14, 26, GREEN);
+        frame(418, 18, 86, 32, bad ? RED : GREEN);
+        font(24, 600);
+        say(bad ? "ОТКАЗ" : "КИС", 461, 35, bad ? RED : GREEN, canvas.CENTER);
+        font(21);
+        say("{c.hot() > 45 ? 280 : 0} кг/см²", 460, 84, WHITE, canvas.CENTER);
+        // engines: speed of the shaft above, temperature of the gas below, afterburner
+        u32 dark = canvas.rgb(0x0c1410);
+        for (s : 0..1) {
+            double m = s == 1 ? 1 : -1;
+            double n2 = c.n2[s];
+            double t = c.egt[s];
+            double u172 = 260 + m * 172;
+            scale(260 + m * 44, 300, 260 + m * 30, 134, n2 / 110, 11, m, s == 0, 2, 10, false);
+            scale(260 + m * 118, 412, 260 + m * 58, 318, t / 1000, 10, -m, true, 3, 9, true);
+            font(21);
+            say("N2 %", u172, 140, CYAN, canvas.CENTER);
+            field(one(n2), u172 - 46, 154, 92, 31, dark, GREEN, GREEN, 27);
+            font(21);
+            say("T °C", u172, 212, CYAN, canvas.CENTER);
+            u32 hot = t > 900 ? RED : GREEN;
+            field(whole(t), u172 - 46, 226, 92, 31, dark, hot, hot, 27);
+            int state = c.engstates[s];
+            if (c.ab > 0.02 && n2 > 80) field("ФОРСАЖ", u172 - 48, 272, 96, 29, ORANGE, canvas.rgb(0x160b00), ORANGE, 23);
+            else {
+                font(21);
+                say(state == engine.OFF ? "СТОП" : state == engine.RUN ? "РАБОТА" : "ЗАПУСК", u172, 287, state == engine.OFF ? GREY : state == engine.RUN ? GREEN : ORANGE, canvas.CENTER);
+            }
+        }
+        // fuel: all of it on the scale, the tanks as a stack
+        u32 col = kg() < 1500 ? ORANGE : GREEN;
+        font(21);
+        say("P", 252, 456, CYAN);
+        field(numbers.fixed(kg() / 1000, 2), 272, 441, 84, 30, dark, col, col, 26);
+        font(21);
+        say("T", 382, 456, CYAN);
+        field(one((c.ff[0] + c.ff[1]) / LB / 1000), 402, 441, 78, 30, dark, GREEN, GREEN, 26);
+        font(18);
+        say("т", 361, 460, GREY);
+        say("т/ч", 484, 460, GREY);
+        scale(288, H - 44, 288, 496, kg() / 12000, 12, 1, true, 2, 15, false);
+        String[] tanks = {"1", "2", "3", "4", "К"};
+        double[] part = {0.13, 0.31, 0.2, 0.18, 0.18};
+        for (i : 0..4) {
+            double y = 494 + i * 44;
+            double v = ru.tank(i);
+            frame(346, y, 150, 34, GREEN);
+            x.paint(canvas.rgb(0x2f6a1e));
+            x.area(348, y + 2, 146 * v / (part[i] * c.fuelmax / LB), 30);
+            font(23, 500);
+            say(tanks[i], 356, y + 18, WHITE);
+            say("{numbers.round(v / 10) * 10}", 488, y + 18, WHITE, canvas.RIGHT);
+        }
+        // boxes, dark when all is well
+        for (i : 0..7) {
+            double a = 12 + i % 2 * 112;
+            double b = 446 + i / 2 * 44;
+            bool q = wrong(boxes[i]);
+            frame(a, b, 102, 35, q ? RED : canvas.rgb(0x3a4650));
+            if (q) {
+                x.paint(canvas.rgb(0x7d1710));
+                x.area(a + 1, b + 1, 100, 33);
+            }
+            font(23, 500);
+            say(boxes[i], a + 51, b + 19, canvas.rgb(q ? 0xffd9d2 : 0x5c6b77), canvas.CENTER);
+        }
+        font(22);
+        say("ШАССИ", 12, 642, CYAN);
+        say(c.gear > 0.98 ? "ВЫП" : c.gear < 0.02 ? "УБР" : "ПЕР", 214, 642, c.gear > 0.98 ? GREEN : c.gear < 0.02 ? WHITE : ORANGE, canvas.RIGHT);
+        say("ЗАКР", 12, 670, CYAN);
+        say("{numbers.round(c.flap * 100)}%", 214, 670, c.flap > 0.02 ? GREEN : WHITE, canvas.RIGHT);
+        say("ТОРМ", 12, 698, CYAN);
+        say(c.sb > 0.05 ? "ВЫП" : "УБР", 214, 698, c.sb > 0.05 ? ORANGE : WHITE, canvas.RIGHT);
+        x.restore();
+    }
+
+    // ---- navigation, air picture, map ----
+    priv fun own() {
+        x.pen(WHITE);
+        x.width(3);
+        x.line({0, -16, 0, 14, -15, 0, 15, 0, -6, 12, 6, 12});
+    }
+    // Green compass ring, numbers in tens of degrees, an orange mark for the way the nose points.
+    priv fun rose(double X, double Y, double R, double hd) {
+        x.pen(GREEN);
+        x.width(3);
+        x.ring(X, Y, R);
+        font(27, 500);
+        for (i : 0..35) {
+            double g = (i * 10 - hd) * mx.DEG;
+            double s = sin(g);
+            double q = -cos(g);
+            double l = i % 3 != 0 ? 8 : 15;
+            x.width(i % 3 != 0 ? 2 : 3);
+            x.line({X + s * R, Y + q * R, X + s * (R + l), Y + q * (R + l)});
+            if (i % 3 == 0 && abs(state.rel(i * 10 - hd)) > 11) say("{i}", X + s * (R + 34), Y + q * (R + 34), GREEN, canvas.CENTER);
+        }
+        x.save();
+        x.shift(X, Y);
+        x.turn(state.rel(c.hdg - hd) * mx.DEG);
+        x.paint(ORANGE);
+        x.area(-15, -R - 13, 12, 12);
+        x.area(3, -R - 13, 12, 12);
+        x.restore();
+    }
+    priv fun target(double a, double b, double turn, bool lock, String t) {
+        u32 col = lock ? RED : ORANGE;
+        x.save();
+        x.shift(a, b);
+        x.turn(turn * mx.DEG);
+        x.ink(col);
+        x.width(3);
+        x.poly({0, -13, 10, 9, -10, 9}, lock);
+        x.line({0, -13, 0, -34});
+        x.restore();
+        if (lock) {
+            x.pen(RED);
+            x.width(2);
+            x.ring(a, b, 23);
+        }
+        if (t == "") return;
+        font(21, 500);
+        say(t, a + 20, b + 14, col);
+    }
+    priv fun plan(double w, double h, Side s) {
+        String kind = s.page;
+        double km = RANGES[s.rng];
+        bool air = kind == "ОВП";
+        bool map = kind == "ОЗП";
+        bool north = map ? !s.up : s.north;
+        double hd = north ? 0 : c.hdg;
+        double X = 512;
+        double Y = air ? 560 : 384;
+        double R = air ? 156 : 172;
+        double full = air ? 500 : 340;
+        double k = full / (km * 1000);
+        double L = 30;
+        double T = 28;
+        double B = h - 26;
+        double Q = w - 30;
+        double C = cos(hd * mx.DEG);
+        double S = sin(hd * mx.DEG);
+        double sx = c.x;
+        double sz = c.z;
+        fun(double, double) -> double px = (a, b) -> X + ((a - sx) * C + (b - sz) * S) * k;
+        fun(double, double) -> double py = (a, b) -> Y + (-(a - sx) * S + (b - sz) * C) * k;
+        x.clear(BLACK);
+        x.save();
+        x.clipbox(L, T, Q - L, B - T);
+        // cross lines, rings with their distances
+        x.pen(canvas.rgb(0x7d8996));
+        x.width(1.5);
+        x.line({X, T, X, B, L, Y, Q, Y});
+        if (map) {
+            x.pen(canvas.rgb(0x2b3742));
+            double st = km / 5 * 1000 * k;
+            x.save();
+            x.shift(X, Y);
+            x.turn(-hd * mx.DEG);
+            double ox = -(sx * k % st);
+            double oz = -(sz * k % st);
+            for (i : -7..7) x.line({ox + i * st, -900, ox + i * st, 900, -900, oz + i * st, 900, oz + i * st});
+            x.restore();
+        }
+        int rings = air ? 3 : 2;
+        x.pen(canvas.rgb(0x9aa7b5));
+        x.width(2);
+        font(22, 500);
+        for (i : 1..rings) {
+            double r = full * i / rings;
+            x.ring(X, Y, r);
+            say(numbers.fixed(km * i / rings, km * i % rings != 0 ? 1 : 0), X + sin(0.72) * r + 6, Y - cos(0.72) * r - 10, canvas.rgb(0xc3ccd4));
+        }
+        if (!map) {
+            x.pen(canvas.rgb(0x6d7987));
+            x.width(1.5);
+            for (i : 1..2) x.ring(X, Y, R * i / 3);
+            rose(X, Y, R, hd);
+        }
+        for (a : c.fields) {
+            double u = px(a.x, a.z);
+            double v = py(a.x, a.z);
+            if (u < L - 30 || u > Q + 30 || v < T - 30 || v > B + 30) cont;
+            x.pen(BLUE);
+            x.width(3);
+            x.ring(u, v, 13);
+            x.line({u - 5, v - 11, u - 5, v + 11, u + 5, v - 11, u + 5, v + 11, u, v - 13, u, v + 13});
+            font(23, 500);
+            say(a.code, u + 19, v - 3, WHITE);
+        }
+        // the way: from here to the place
+        if (c.on) {
+            double g = (c.brg - hd) * mx.DEG;
+            double r = c.dist * 1852 * k;
+            double a = X + sin(g) * r;
+            double b = Y - cos(g) * r;
+            x.pen(GREEN);
+            x.width(3);
+            x.line({X, Y, a, b});
+            x.paint(BLACK);
+            x.poly({a, b - 14, a + 14, b, a, b + 14, a - 14, b}, true);
+            x.poly({a, b - 14, a + 14, b, a, b + 14, a - 14, b});
+            font(23, 600);
+            say("01", a + 20, b - 16, GREEN);
+        }
+        double g = (c.hdg - hd) * mx.DEG;
+        if (!map || north) {
+            x.pen(WHITE);
+            x.width(1.6);
+            x.dash({10, 7});
+            x.line({X, Y, X + sin(g) * full, Y - cos(g) * full});
+            x.solid();
+        }
+        if (air) {
+            x.pen(canvas.rgb(0x4b7fae));
+            x.width(2);
+            for (a : {-60, 60}) x.line({X, Y, X + sin(g + a * mx.DEG) * full, Y - cos(g + a * mx.DEG) * full});
+            double az = g + (c.lock != null ? c.lock.off : 60 * sin(c.t * 1.1)) * mx.DEG;
+            x.pen(canvas.rgb(0x5fd6ea, 0.55));
+            x.width(4);
+            x.line({X, Y, X + sin(az) * full, Y - cos(az) * full});
+        }
+        for (i : 0..c.bandits.length - 1) {
+            var b = c.bandits[i];
+            target(px(b.x, b.z), py(b.x, b.z), b.hdg - hd, b.lock, air ? "{jetpages.pad(i + 1, 2)}  {one(b.alt / FT / 1000)}" : "");
+        }
+        for (m : c.msl) {
+            x.paint(m.coming ? RED : CYAN);
+            x.ring(px(m.x, m.z), py(m.x, m.z), 5, true);
+        }
+        x.save();
+        x.shift(X, Y);
+        x.turn(g);
+        own();
+        x.restore();
+        if (!map) field(jetpages.pad(near(hd), 3), X - 30, Y - R - 45, 60, 29, 0xFFEAF2F4, 0xFF111111, 0xFF5A5450, 28);
+        // wind: an arrow the way it blows
+        double wd = p.windfrom;
+        double wk = p.windspeed;
+        if (wk > 0) {
+            double a = (wd + 180 - hd) * mx.DEG;
+            double r = R * 0.6;
+            double u = X + sin(a) * -r * 0.35;
+            double v = Y + cos(a) * r * 0.35;
+            x.pen(WHITE);
+            x.width(3);
+            x.line({X - sin(a) * r, Y + cos(a) * r, u, v, u, v, u - sin(a - 0.5) * 16, v + cos(a - 0.5) * 16, u, v, u - sin(a + 0.5) * 16, v + cos(a + 0.5) * 16});
+        }
+        x.restore();
+        frame(L, T, Q - L, B - T, YELLOW, 2.5);
+        // texts in the corners
+        font(26, 500);
+        say(map ? "КАРТА" : air ? "ОБЗОР" : "МАРШ 01", X - 90, T + 24, GREEN, canvas.RIGHT);
+        say("W   {numbers.round(c.gs * KM)} км/ч", L + 14, T + 24, GREEN);
+        say("Vи  {numbers.round(c.tas * KM)} км/ч", L + 14, T + 54, GREEN);
+        say("ГЛ+GPS", L + 14, T + 84, GREEN);
+        say("Тист {su27.hms(c.clock)}", Q - 14, T + 24, GREEN, canvas.RIGHT);
+        say("Н {numbers.round(c.alt / FT)} м", Q - 14, T + 54, CYAN, canvas.RIGHT);
+        if (north) say("СЕВ", Q - 14, T + 84, WHITE, canvas.RIGHT);
+        if (wk > 0) say("U {jetpages.pad(wd, 3)}° {numbers.round(wk * KM)} км/ч", L + 14, B - 118, WHITE);
+        double by = B - 96;
+        if (c.on) {
+            x.paint(BLACK);
+            x.area(L + 10, by, 232, 86);
+            frame(L + 10, by, 232, 86, WHITE);
+            say("АЭР  {c.goal}", L + 20, by + 19, WHITE);
+            double d = c.dist * KM;
+            say("Ψ{jetpages.pad(c.brg, 3)}°  Д {d < 100 ? one(d) : whole(d)} км", L + 20, by + 45, WHITE);
+            say("Тост " + (c.gs > 40 ? su27.hms(c.dist / c.gs * 3600) : "—:——"), L + 20, by + 70, ORANGE);
+        }
+        if (!air) return;
+        var t = c.lock != null ? c.lock : c.bandits.length > 0 ? c.bandits[0] : null;
+        x.paint(BLACK);
+        x.area(Q - 256, by - 28, 246, 114);
+        frame(Q - 256, by - 28, 246, 114, t != null && t.lock ? RED : GREY);
+        font(25, 500);
+        say(t == null ? "ЦЕЛЕЙ НЕТ" : t.lock ? "ЗАХВАТ" : "ЦЕЛЬ 01", Q - 246, by - 8, t == null ? GREY : t.lock ? RED : ORANGE);
+        if (t == null) return;
+        say("Д {one(t.dist / 1000)} км", Q - 246, by + 20, WHITE);
+        say("Н {one(t.alt / FT / 1000)} км", Q - 124, by + 20, WHITE);
+        say("Vсбл {numbers.round(t.vc * KM)} км/ч", Q - 246, by + 47, WHITE);
+        say("Ψ {jetpages.pad(near(t.hdg), 3)}°", Q - 246, by + 73, WHITE);
+    }
+
+    // ---- weapons: the aircraft from above ----
+    // Outline in metres, nose up, right half; origin = middle of the length.
+    priv double[] hull = {0, -10.9, 0.28, -10.2, 0.62, -8.9, 0.82, -7.6, 0.92, -6.2, 1.1, -5.0, 1.5, -3.9, 1.95, -2.6, 2.25, -1.4, 2.45, -0.6, 7.35, 3.75, 7.35, 5.5, 2.75, 5.55, 2.75, 6.2, 4.95, 8.25, 4.95, 9.6, 3.0, 10.0, 2.55, 9.5, 2.45, 9.9, 2.1, 10.2, 1.0, 10.2, 0.9, 8.6, 0.42, 8.9, 0.3, 10.9, 0, 10.9};
+    priv double[] fin = {2.55, 6.0, 2.75, 7.9, 2.85, 9.3, 2.6, 9.3, 2.45, 6.6};
+    priv fun outline(double X, double Y, double k, u32 col, double lw) {
+        x.pen(col);
+        x.width(lw);
+        for (s : {-1, 1}) {
+            double[] a = {};
+            for (i : 0..hull.length / 2 - 1) {
+                a.add(X + s * hull[i * 2] * k);
+                a.add(Y + hull[i * 2 + 1] * k);
+            }
+            x.path(a);
+            double[] b = {};
+            for (i : 0..fin.length / 2 - 1) {
+                b.add(X + s * fin[i * 2] * k);
+                b.add(Y + fin[i * 2 + 1] * k);
+            }
+            x.poly(b);
+        }
+        x.width(lw * 0.6);
+        x.poly({X, Y - 8.4 * k, X + 0.5 * k, Y - 7.4 * k, X + 0.5 * k, Y - 5.6 * k, X, Y - 4.6 * k, X - 0.5 * k, Y - 5.6 * k, X - 0.5 * k, Y - 7.4 * k});
+    }
+    // Where they hang: x, y in metres, 0 = heat seeker 1 = radar, which shot (the last ones go first).
+    priv double[] stations = {7.35, 4.4, 0, 0, -7.35, 4.4, 0, 1, 6.2, 3.7, 0, 2, -6.2, 3.7, 0, 3, 4.6, 2.9, 1, 0, -4.6, 2.9, 1, 1, 1.35, 2.2, 1, 2, -1.35, 2.2, 1, 3, 0, 5.0, 1, 4, 0, 0.7, 1, 5};
+    priv fun weapons(double w, double h) {
+        x.clear(BLACK);
+        frame(30, 28, w - 60, h - 54, YELLOW, 2.5);
+        double X = 400;
+        double Y = 392;
+        double k = 31;
+        x.save();
+        x.clipbox(32, 30, w - 64, h - 58);
+        outline(X, Y, k, canvas.rgb(0x8fa0ae), 3);
+        for (i : 0..9) {
+            bool heat = stations[i * 4 + 2] == 0;
+            String kind = heat ? "ir" : "rdr";
+            int n = (int) stations[i * 4 + 3];
+            int left = heat ? c.ir : c.rdr;
+            bool there = left > n;
+            double a = X + stations[i * 4] * k;
+            double b = Y + stations[i * 4 + 1] * k;
+            double l = heat ? 40 : 54;
+            double t = heat ? 5 : 7;
+            x.width(2.5);
+            x.ink(!there ? canvas.rgb(0x475663) : left == n + 1 && c.sel == kind ? ORANGE : c.sel == kind ? GREEN : CYAN);
+            x.poly({a, b - l, a + t, b - l + 14, a + t, b + l - 16, a + t * 2.4, b + l, a - t * 2.4, b + l, a - t, b + l - 16, a - t, b - l + 14}, there);
+        }
+        x.restore();
+        font(30, 600);
+        say("ОРУЖИЕ", 60, 58, GREEN);
+        field(c.arm ? "ГЛАВН ВКЛ" : "ГЛАВН ОТКЛ", 812, 60, 158, 40, c.arm ? ORANGE : canvas.rgb(0x1a232b), c.arm ? canvas.rgb(0x170c00) : GREY, c.arm ? ORANGE : GREY, 27);
+        String[] kinds = {"ir", "rdr", "gun"};
+        String[] words = {"тепл", "радар", "снар"};
+        for (i : 0..2) {
+            double y = 140 + i * 104;
+            bool s = c.sel == kinds[i];
+            int q = i == 0 ? c.ir : i == 1 ? c.rdr : c.gun;
+            if (s) {
+                x.paint(canvas.rgb(0x12301a));
+                x.area(740, y, 230, 88);
+            }
+            frame(740, y, 230, 88, s ? GREEN : canvas.rgb(0x47596a), s ? 3 : 2);
+            font(31, 600);
+            say(weapon(kinds[i]), 756, y + 28, s ? GREEN : WHITE);
+            font(24);
+            say(words[i], 756, y + 63, GREY);
+            font(46, 600);
+            say("{q}", 956, y + 46, q == 0 ? RED : s ? GREEN : WHITE, canvas.RIGHT);
+        }
+        font(26, 500);
+        say("ЛТЦ", 756, 480, CYAN);
+        say("{c.cm}", 956, 480, WHITE, canvas.RIGHT);
+        say("ЦЕЛЬ", 756, 520, CYAN);
+        say(c.lock != null ? "ЗАХВАТ" : "НЕТ", 956, 520, c.lock != null ? RED : GREY, canvas.RIGHT);
+        if (c.lock != null) {
+            say("Д", 756, 556, CYAN);
+            say("{one(c.lock.dist / 1000)} км", 956, 556, WHITE, canvas.RIGHT);
+            if (c.arm && (c.sel == "ir" || c.sel == "rdr") && c.lock.dist > lowest(c.sel) && c.lock.dist < farthest(c.sel)) field("ПР", 740, 590, 230, 58, blink(4) ? GREEN : canvas.rgb(0x1d4a14), canvas.rgb(0x071004), GREEN, 44);
+        }
+        if (!c.active) {
+            font(26, 500);
+            say("ТРЕНАЖ", 60, 96, GREY);
+        }
+    }
+
+    // ---- threats around the aircraft ----
+    priv fun threats(double w, double h) {
+        x.clear(BLACK);
+        frame(30, 28, w - 60, h - 54, YELLOW, 2.5);
+        double X = 384;
+        double Y = 388;
+        double R = 300;
+        ru.look();
+        x.pen(canvas.rgb(0x7d8996));
+        x.width(2);
+        for (k : {0.34, 0.67, 1.0}) x.ring(X, Y, R * k);
+        for (i : 0..35) {
+            double s = sin(i * 10 * mx.DEG);
+            double q = -cos(i * 10 * mx.DEG);
+            double l = i % 3 != 0 ? R - 8 : R - 18;
+            x.width(i % 3 != 0 ? 1.5 : 3);
+            x.line({X + s * R, Y + q * R, X + s * l, Y + q * l});
+        }
+        outline(X, Y, 5.6, GREEN, 2);
+        font(27, 600);
+        var missile = ru.coming();
+        for (t : ru.all) threat(X, Y, R, t, false);
+        if (missile != null && ru.main != null && !blink(6)) threat(X, Y, R, ru.main, true);
+        font(30, 600);
+        say("ОБОРОНА", 60, 58, GREEN);
+        font(26, 500);
+        say("ОБЛУЧЕНИЕ", 740, 80, CYAN);
+        for (i : 0..min(ru.all.length, 7) - 1) {
+            var t = ru.all[i];
+            u32 col = t.lock ? RED : ORANGE;
+            say((t.kind == 1 ? "ИСТР" : t.kind == 3 ? "ЗРК" : "РЛС") + "  {jetpages.pad(near(t.az + c.hdg), 3)}°", 740, 118 + i * 34, col);
+            say(t.lock ? "СОПР" : "ОБЗОР", 976, 118 + i * 34, col, canvas.RIGHT);
+        }
+        if (ru.all.length == 0) say("НЕТ", 740, 118, GREY);
+        if (missile != null) field("РАКЕТА {one(missile.dist / 1000)} км", 736, 400, 244, 48, blink(4) ? RED : canvas.rgb(0x5a130c), 0xFFFFFFFF, RED, 30);
+        font(26, 500);
+        say("ЛТЦ", 740, 520, CYAN);
+        say("{c.cm}", 976, 520, WHITE, canvas.RIGHT);
+        say("ПОМЕХИ", 740, 558, CYAN);
+        say("АВТ", 976, 558, WHITE, canvas.RIGHT);
+    }
+    priv fun threat(double X, double Y, double R, su27.Threat t, bool missile) {
+        double g = t.az * mx.DEG;
+        double q = R * mx.clamp(1.12 - t.pwr, 0.22, 0.94);
+        double a = X + sin(g) * q;
+        double b = Y - cos(g) * q;
+        bool hot = t.lock || missile;
+        x.ink(hot ? RED : ORANGE);
+        x.width(3);
+        if (hot) {
+            x.fade(0.25);
+            x.begin();
+            x.moveto(X, Y);
+            x.arc(X, Y, R, g - mx.PI / 2 - 0.12, g - mx.PI / 2 + 0.12);
+            x.close();
+            x.fill();
+            x.fade(1);
+        }
+        x.poly({a, b - 22, a + 20, b + 14, a - 20, b + 14});
+        x.text(missile ? "Р" : t.kind == 1 ? "П" : t.kind == 3 ? "Х" : "?", a, b + 3, canvas.CENTER);
+    }
+
+    // ---- infrared search: direction against height ----
+    priv fun irst(double w, double h) {
+        x.clear(BLACK);
+        double L = 110;
+        double R = w - 60;
+        double T = 90;
+        double B = h - 90;
+        fun(double) -> double U = a -> L + (a + 90) / 180 * (R - L);
+        fun(double) -> double V = e -> B - (e + 15) / 75 * (B - T);
+        frame(30, 28, w - 60, h - 54, YELLOW, 2.5);
+        x.shade(L, T, R - L, B - T, canvas.rgb(0x15191c), canvas.rgb(0x3a4043), 32);
+        x.save();
+        x.clipbox(L, T, R - L, B - T);
+        x.shift(U(0), V(0));
+        x.turn(-c.roll * mx.DEG);
+        double at = c.pitch / 75 * (B - T);
+        x.paint(canvas.rgb(0x5b6366));
+        x.area(-1500, at, 3000, 1500);
+        x.pen(canvas.rgb(0xaab3b5));
+        x.width(2);
+        x.line({-1500, at, 1500, at});
+        x.restore();
+        x.pen(canvas.rgb(0x7d8996));
+        x.width(1.5);
+        font(23, 500);
+        for (i : -3..3) {
+            x.line({U(i * 30), B, U(i * 30), B + 12});
+            say("{i * 30}", U(i * 30), B + 28, WHITE, canvas.CENTER);
+        }
+        for (i : -1..4) {
+            x.line({L - 12, V(i * 15), L, V(i * 15)});
+            say("{i * 15}", L - 18, V(i * 15), WHITE, canvas.RIGHT);
+        }
+        frame(L, T, R - L, B - T, canvas.rgb(0x7d8996), 1.5);
+        if (c.lock == null) {
+            double az = U(70 * sin(c.t * 0.9));
+            x.pen(canvas.rgb(0x7fe24c, 0.4));
+            x.width(3);
+            x.line({az, T, az, B});
+        }
+        for (b : c.bandits) {
+            if (b.dist > 50000 || abs(b.off) > 90 || b.el < -15 || b.el > 60) cont;
+            double a = U(b.off);
+            double v = V(b.el);
+            double s = mx.clamp(26 - b.dist / 2500, 5, 22);
+            x.paint(0xFFFFFFFF);
+            x.ring(a, v, s * 0.45, true);
+            frame(a - s - 6, v - s - 6, s * 2 + 12, s * 2 + 12, b.lock ? RED : GREEN, 3);
+            if (!b.lock) cont;
+            font(25, 600);
+            say("{one(b.dist / 1000)} км", a, v + s + 24, RED, canvas.CENTER);
+        }
+        font(30, 600);
+        say("ОЛС", 60, 58, GREEN);
+        font(25, 500);
+        say(c.lock != null ? "СОПРОВОЖДЕНИЕ" : "ОБЗОР", w - 60, 58, GREEN, canvas.RIGHT);
+    }
+
+    // ---- the aircraft: surfaces, nozzles, tanks, power ----
+    priv fun bar(double a, double b, double d) {
+        double l = mx.clamp(d, -1, 1) * 34;
+        x.paint(abs(d) > 0.02 ? GREEN : canvas.rgb(0x47596a));
+        x.area(a - 13, l < 0 ? b + l : b, 26, max(3.0, abs(l)));
+        frame(a - 13, b - 34, 26, 68, canvas.rgb(0x6d7987), 1.5);
+    }
+    priv fun vessel(double a, double b, double f, double kilos) {
+        frame(a - 29, b - 24, 58, 48, GREEN, 2);
+        x.paint(canvas.rgb(0x2f6a1e));
+        x.area(a - 28, b + 23 - 46 * f, 56, 46 * f);
+        font(20, 500);
+        say("{numbers.round(kilos / 10) * 10}", a, b + 1, WHITE, canvas.CENTER);
+    }
+    priv fun aircraft(double w, double h) {
+        x.clear(BLACK);
+        frame(30, 28, w - 60, h - 54, YELLOW, 2.5);
+        double X = 292;
+        double Y = 392;
+        double k = 29;
+        double back = -c.pull;
+        outline(X, Y, k, canvas.rgb(0x8fa0ae), 3);
+        font(30, 600);
+        say("САМОЛЕТ", 60, 58, GREEN);
+        bar(X - 5 * k, Y + 5 * k, c.flap * 0.8 - c.lean * 0.6);
+        bar(X + 5 * k, Y + 5 * k, c.flap * 0.8 + c.lean * 0.6);
+        bar(X - 4.2 * k, Y + 8.9 * k, back * 0.8 - c.lean * 0.3);
+        bar(X + 4.2 * k, Y + 8.9 * k, back * 0.8 + c.lean * 0.3);
+        for (s : {-1, 1}) {
+            double a = mx.clamp(back * 15 + s * c.lean * 6, -15, 15);
+            x.save();
+            x.shift(X + s * 1.55 * k, Y + 10.2 * k);
+            x.turn(a * mx.DEG * -s);
+            x.pen(c.ab > 0.02 ? ORANGE : GREEN);
+            x.width(3);
+            x.poly({-13, 0, -9, 34, 9, 34, 13, 0});
+            x.restore();
+        }
+        double most = c.fuelmax / LB;
+        double[] part = {0.13, 0.31, 0.2, 0.18};
+        double[] place = {-4.2, -1.2, 2.2, 5.4};
+        for (i : 0..3) vessel(X, Y + place[i] * k, ru.tank(i) / (part[i] * most), ru.tank(i));
+        for (s : {-1, 1}) vessel(X + s * 3.5 * k, Y + 2.9 * k, ru.tank(4) / (0.18 * most), ru.tank(4) / 2);
+        // table
+        font(26, 500);
+        say("ЛЕВ", 818, 78, CYAN, canvas.RIGHT);
+        say("ПРАВ", 966, 78, CYAN, canvas.RIGHT);
+        String[] rows = {"N2 %", "T °C", "G т/ч", "Рм кг/см²", "СОПЛО %"};
+        for (i : 0..4) {
+            double y = 122 + i * 42;
+            font(26, 500);
+            say(rows[i], 596, y, CYAN);
+            font(30, 500);
+            for (s : 0..1) say(i == 0 ? one(c.n2[s]) : i == 1 ? whole(c.egt[s]) : i == 2 ? one(c.ff[s] / LB / 1000) : i == 3 ? one(c.oil[s] * 0.0703) : whole(c.nozzle * 100), 818 + s * 148, y, GREEN, canvas.RIGHT);
+        }
+        x.pen(YELLOW);
+        x.width(2);
+        x.line({580, 326, 992, 326, 580, 28, 580, 742});
+        font(26, 500);
+        line(0, "ТОПЛИВО", "{numbers.round(kg())} кг", kg() < 1500);
+        line(1, "ГИДР 1", on(c.n2[0]) ? "280" : "0", !on(c.n2[0]));
+        line(2, "ГИДР 2", on(c.n2[1]) ? "280" : "0", !on(c.n2[1]));
+        line(3, "ГЕНЕР", (on(c.n2[0]) ? "ВКЛ " : "ОТКЛ ") + (on(c.n2[1]) ? "ВКЛ" : "ОТКЛ"), !on(c.n2[0]) || !on(c.n2[1]));
+        line(4, "АККУМ", c.battery ? "ВКЛ" : "ОТКЛ", !c.battery);
+        line(5, "ВСУ", c.apu == engine.OFF ? "ОТКЛ" : c.apu == engine.READY ? "РАБОТА" : "ЗАПУСК", false);
+        line(6, "ШАССИ", c.gear > 0.98 ? "ВЫПУЩЕНО" : c.gear < 0.02 ? "УБРАНО" : "ПЕРЕХОД", c.gear > 0.02 && c.gear < 0.98);
+        line(7, "ФОНАРЬ", c.canopy > 0.02 ? "ОТКРЫТ" : "ЗАКРЫТ", c.canopy > 0.02);
+        line(8, "КИСЛОРОД", "НОРМА", false);
+    }
+    priv fun line(int i, String a, String b, bool bad) {
+        say(a, 596, 362 + i * 42, CYAN);
+        say(b, 966, 362 + i * 42, bad ? ORANGE : GREEN, canvas.RIGHT);
+    }
+
+    // ---- radar: distance against direction ----
+    priv fun put(String a, String b, double X, u32 col) {
+        say(a, X, 672, CYAN);
+        say(b, X, 708, col);
+    }
+    priv fun radar(double w, double h, Side s) {
+        frame(30, 28, w - 60, h - 54, YELLOW, 2.5);
+        if (!c.sw("su35/sw/pw_rls")) {
+            font(34, 500);
+            say("РЛС  ОТКЛ", w / 2, h / 2 - 10, GREEN, canvas.CENTER);
+            font(22);
+            say("ВЫКЛЮЧАТЕЛЬ «ПИТАНИЕ · РЛС»", w / 2, h / 2 + 34, GREEN, canvas.CENTER);
+            return;
+        }
+        double km = RANGES[s.rng];
+        double R = km * 1000;
+        var L = c.lock;
+        bool live = c.power && c.active;
+        double X0 = 158;
+        double X1 = 858;
+        double Y0 = 96;
+        double Y1 = 616;
+        double M = (X0 + X1) / 2;
+        fun(double) -> double U = a -> M + mx.clamp(a, -60, 60) / 60 * (X1 - X0) * 0.5;
+        fun(double) -> double V = d -> Y1 - mx.clamp(d / R, 0, 1) * (Y1 - Y0);
+        font(27, 500);
+        say("РЛСУ", 50, 56, GREEN);
+        say(live ? (L != null ? "ЗАХВАТ" : "ОБЗОР") : "ТРЕНАЖ", M, 56, GREEN, canvas.CENTER);
+        say("{km:0} км", 974, 56, GREEN, canvas.RIGHT);
+        x.pen(canvas.rgb(0x35505f));
+        x.width(2);
+        font(22, 500);
+        for (i : -2..2) {
+            x.line({U(i * 30), Y0, U(i * 30), Y1});
+            say("{abs(i * 30)}", U(i * 30), Y1 + 20, WHITE, canvas.CENTER);
+        }
+        for (i : 0..4) {
+            x.line({X0, V(R * i / 4), X1, V(R * i / 4)});
+            if (i > 0) say(numbers.fixed(km * i / 4, km * i / 4 % 1 != 0 ? 1 : 0), X0 - 10, V(R * i / 4), WHITE, canvas.RIGHT);
+        }
+        // own attitude
+        x.save();
+        x.clipbox(X0, Y0, X1 - X0, Y1 - Y0);
+        x.shift(M, (Y0 + Y1) / 2);
+        x.pen(CYAN);
+        x.width(2.5);
+        x.line({-46, 0, -16, 0, 16, 0, 46, 0, 0, -10, 0, 10});
+        x.turn(-c.roll * mx.DEG);
+        double at = mx.clamp(c.pitch, -30, 30) * 5;
+        x.line({-250, at, -70, at, 70, at, 250, at, -250, at, -250, at + 10, 250, at, 250, at + 10});
+        x.restore();
+        // the beam sweeps while it searches and stays on the target
+        double az = L != null ? L.off : sin(c.t * 1.1) * 58;
+        double el = L != null ? mx.clamp(L.el, -40, 40) : numbers.round(sin(c.t * 0.28)) * 5.0;
+        if (live) {
+            x.paint(GREEN);
+            x.poly({U(az), Y1 - 2, U(az) - 9, Y1 - 17, U(az) + 9, Y1 - 17}, true);
+            if (L == null) for (i : -11..11) {
+                double a = U(az) + i * 4;
+                if (a < X0 || a > X1 - 4) cont;
+                x.fade(0.2 * (1 - abs(i) / 12.0));
+                x.area(a, Y0, 4, Y1 - Y0);
+            }
+            x.fade(1);
+        }
+        double mid = (Y0 + Y1) / 2;
+        x.pen(GREY);
+        x.width(2);
+        x.line({62, mid - 150, 62, mid + 150});
+        for (i : -2..2) x.line({62, mid - i * 75, i != 0 ? 72 : 80, mid - i * 75});
+        double ey = mid - el / 40 * 150;
+        x.paint(live ? GREEN : GREY);
+        x.poly({64, ey, 82, ey - 9, 82, ey + 9}, true);
+        font(19);
+        say("ε", 62, mid - 168, GREY, canvas.CENTER);
+        // targets
+        int seen = 0;
+        if (live) for (i : 0..c.bandits.length - 1) {
+            var b = c.bandits[i];
+            if (abs(b.off) > 60 || b.dist > R) cont;
+            seen++;
+            double a = U(b.off);
+            double q = V(b.dist);
+            double t = state.rel(b.hdg - c.hdg) * mx.DEG;
+            x.ink(b.lock ? RED : ORANGE);
+            x.width(3);
+            x.line({a, q, a + sin(t) * 34, q - cos(t) * 34});
+            if (b.lock) {
+                x.ring(a, q, 17);
+                x.area(a - 5, q - 5, 10, 10);
+            } else x.area(a - 15, q - 4, 30, 8);
+            font(21, 500);
+            x.text("{jetpages.pad(i + 1, 2)}  {one(b.alt / FT / 1000)}", a + 24, q + 18);
+        }
+        x.paint(WHITE);
+        if (live) for (m : c.msl) if (!m.coming && m.dist < R) {
+            double a = U(state.rel(atan2(m.x - c.x, -(m.z - c.z)) / mx.DEG - c.hdg));
+            double q = V(m.dist);
+            x.poly({a, q - 9, a + 6, q + 7, a - 6, q + 7}, true);
+        }
+        // reach of the weapon on the scale, the target as an arrow
+        double least = lowest(c.sel);
+        double most = farthest(c.sel);
+        bool ok = L != null && L.dist > least && L.dist < most;
+        x.pen(GREY);
+        x.width(2);
+        x.line({892, Y0, 892, Y1});
+        x.pen(live ? GREEN : GREY);
+        x.width(7);
+        x.line({892, V(least), 892, V(min(R, most))});
+        x.width(3);
+        x.line({880, V(least), 904, V(least)});
+        if (most < R) x.line({880, V(most), 904, V(most)});
+        if (L != null) {
+            double q = V(L.dist);
+            x.paint(ok ? GREEN : ORANGE);
+            x.poly({898, q, 920, q - 11, 920, q + 11}, true);
+            font(23, 500);
+            x.text(one(L.dist / 1000), 926, q);
+        }
+        // below: the target and the weapon
+        u32 col = L != null ? WHITE : GREY;
+        font(26, 500);
+        put("Д км", L != null ? one(L.dist / 1000) : "—", 60, L != null ? RED : GREY);
+        put("Н км", L != null ? one(L.alt / FT / 1000) : "—", 172, col);
+        put("Vсбл км/ч", L != null ? whole(L.vc * KM) : "—", 284, col);
+        put("Ψ", L != null ? "{jetpages.pad(near(L.hdg), 3)}°" : "—", 440, col);
+        put("ЦЕЛЕЙ", live ? "{seen}" : "—", 540, WHITE);
+        int left = c.sel == "ir" ? c.ir : c.sel == "rdr" ? c.rdr : c.sel == "gun" ? c.gun : 0;
+        put("ОРУЖИЕ", "{weapon(c.sel)}  {left}", 660, live ? GREEN : GREY);
+        if (live && ok) {
+            x.paint(GREEN);
+            x.area(846, 656, 128, 66);
+            font(44, 600);
+            say("ПР", 910, 691, canvas.rgb(0x0a1206), canvas.CENTER);
+        } else frame(846, 656, 128, 66, GREY);
+    }
+
+    // One of the two large displays, 1024 x 768.
+    fun large(double w, double h, bool left) {
+        var s = left ? u.left : u.right;
+        x.clear(canvas.rgb(0x04060a));
+        switch (s.page) {
+            case "ПИЛ":
+                flight(0, 28, 500, h - 54);
+                systems(504, 28, 520, h - 54);
+            case "ТВВ": weapons(w, h);
+            case "ОПСВ": threats(w, h);
+            case "ТВП": irst(w, h);
+            case "ТО": aircraft(w, h);
+            case "РЛП": radar(w, h, s);
+            def: plan(w, h, s);
+        }
+        names(w, h, s);
+        double b = c.get(left ? "su35/n/mfiL_br" : "su35/n/mfiR_br");
+        if (b < 0.98) {
+            x.paint(canvas.rgb(0, mx.clamp(0.92 - b, 0, 0.92)));
+            x.area(0, 0, w, h);
+        }
+    }
+
+    // ---- the panel above the displays, 572 x 224 ----
+    priv fun rows(String[] t, double w) {
+        u32 q = canvas.rgb(0xd9f2e4);
+        x.pen(q);
+        x.width(2);
+        font(34, 500);
+        for (i : 0..4) {
+            double y = 32 + i * 45;
+            say(t[i * 2], 12, y, q);
+            say(t[i * 2 + 1], w - 12, y, q, canvas.RIGHT);
+            if (i < 4) x.line({6, y + 23, w - 6, y + 23});
+        }
+    }
+    fun front(double w, double h) {
+        x.clear(canvas.rgb(0x02060a));
+        String typed = u.typed == "" ? "" : "ВВОД {u.typed}";
+        if (u.mode == "Р/С") {
+            rows({"РАДИО 1  УКВ", "УКВ  РАДИО 2", "К{jetpages.pad(u.one, 2)}  124,000", "К{jetpages.pad(u.two, 2)}  121,500", "МОЩН  БОЛ", "ПРМ ГАРН", "ГРОМКОСТЬ", "", typed != "" ? typed : "СА  ОТКЛ", "ШП  АВТ"}, w);
+            for (i : 0..7) if (i < 6) x.area(w - 12 - (8 - i) * 16, 154, 11, 26);
+                else {
+                    x.width(1.5);
+                    x.box(w - 12 - (8 - i) * 16, 155, 10, 24);
+                }
+        } else if (u.mode == "В-В" || u.mode == "В-П") {
+            var t = c.lock;
+            int left = c.sel == "ir" ? c.ir : c.sel == "rdr" ? c.rdr : c.sel == "gun" ? c.gun : 0;
+            rows({u.mode == "В-В" ? "ВОЗДУХ-ВОЗДУХ" : "ВОЗДУХ-ПОВЕРХН", c.arm ? "ГЛАВН" : "ОТКЛ", weapon(c.sel), "ОСТ {left}", "ЦЕЛЬ", t == null ? "НЕТ" : "Д {one(t.dist / 1000)}  Н {one(t.alt / FT / 1000)}", "ЛТЦ", "{c.cm}", typed != "" ? typed : "РЛС  АВТ", "ОЛС  АВТ"}, w);
+        } else if (u.mode == "ГО") rows({"ГРУППА", "1", "ВЕДУЩИЙ", "01", "ДАЛЬН", "—", "КАНАЛ", "К{jetpages.pad(u.two, 2)}", typed != "" ? typed : "СВЯЗЬ  НОРМА", ""}, w);
+        else rows({"ППМ 01  " + (c.goal != "" ? c.goal : "—"), "Р {one(760 + c.qnh * 25.4)}", "Ψ {c.on ? jetpages.pad(c.brg, 3) : "———"}°", "Д {c.on ? one(c.dist * KM) : "—"} км", "Н {numbers.round(c.alt / FT)} м", "Vи {numbers.round(c.tas * KM)}", "ТОПЛ {numbers.round(kg())}", c.ap ? "САУ Н {numbers.round(c.apalt / FT)}" : "САУ ОТКЛ", typed != "" ? typed : su27.hms(c.clock), "ГЛ+GPS"}, w);
+    }
+
+    // ---- the standby display, 485 x 384: horizon, two dials, heading ----
+    fun standby(double w, double h) {
+        x.clear(canvas.rgb(0xe6e4da));
+        double X = w / 2;
+        double m = c.alt / FT;
+        double kmh = c.ias * KM;
+        u32 ink = 0xFF111111;
+        x.save();
+        x.clipbox(X - 104, 34, 208, 214);
+        horizon(X, 140, 128, 103, 4.6);
+        x.restore();
+        dial(78, h - 92, 74, 12, 30, true, 2, true, mx.clamp(kmh, 0, 1190) * 0.3, canvas.rgb(0xd5201a), 0.27);
+        dial(w - 78, h - 92, 74, 10, 36, true, 2, false, m % 1000 / 1000 * 360, INK, 0.27);
+        field(whole(kmh), 24, 46, 98, 42, 0xFFEAF2F4, ink, 0xFF5A5450, 37);
+        field(whole(m), w - 128, 46, 112, 42, 0xFFEAF2F4, ink, 0xFF5A5450, 37);
+        font(24, 500);
+        say("км/ч", 73, 106, INK, canvas.CENTER);
+        say("м", w - 72, 106, INK, canvas.CENTER);
+        field(numbers.fixed(c.mach, 2), 34, 140, 78, 36, 0xFFEAF2F4, ink, 0xFF5A5450, 31);
+        say("М", 73, 194, INK, canvas.CENTER);
+        field(whole(c.vs * 0.00508), w - 116, 140, 88, 36, 0xFFEAF2F4, ink, 0xFF5A5450, 31);
+        font(22, 500);
+        say("м/с", w - 72, 194, INK, canvas.CENTER);
+        // heading
+        x.paint(canvas.rgb(0x1c2024));
+        x.area(X - 74, h - 104, 148, 40);
+        x.save();
+        x.clipbox(X - 74, h - 104, 148, 40);
+        x.ink(0xFFFFFFFF);
+        x.width(2);
+        font(23, 500);
+        for (i : -8..8) {
+            int g = (numbers.round(c.hdg / 5) + i) * 5;
+            double a = X + state.rel(g - c.hdg) * 2.9;
+            x.line({a, h - 104, a, h - (g % 10 != 0 ? 98 : 93)});
+            if (g % 30 == 0) x.text(jetpages.pad(near(g) / 10, 2), a, h - 78, canvas.CENTER);
+        }
+        x.restore();
+        field(jetpages.pad(near(c.hdg), 3), X - 32, h - 54, 64, 36, 0xFFEAF2F4, ink, 0xFF5A5450, 32);
+        x.paint(ORANGE);
+        x.poly({X, h - 104, X + 8, h - 116, X - 8, h - 116}, true);
+        font(22, 500);
+        say("P {one(760 + c.qnh * 25.4)}", X, 18, INK, canvas.CENTER);
+    }
+
+    // ---- the display at the left knee, 404 x 504: menu and pages with keys L1 .. L6, R1 .. R6 ----
+    String title(String page) {
+        String[] k = {"menu", "asp", "sau", "kss", "eng", "light", "nav", "com", "test"};
+        String[] t = {"НАСТРОЙКА", "АСП", "САУ", "КСС", "ДВИГАТЕЛИ", "СВЕТ", "НАВИГАЦИЯ", "СВЯЗЬ", "КОНТРОЛЬ"};
+        return t[max(0, k.indexof(page))];
+    }
+    String kneeleft(int i) {
+        if (i == 5) return u.knee == "menu" ? "" : "МЕНЮ";
+        String[] l = {"АСП", "САУ", "КСС", "ДВИГ", "СВЕТ"};
+        switch (u.knee) {
+            case "asp": l = {"ВЫБОР", "ГЛАВН", "ЛТЦ", "", ""};
+            case "sau": l = {"РЕЖИМ", "Н", "Ψ", "V", "ДЕМПФЕР"};
+            case "kss": l = {"ШАССИ", "СТ ТОРМОЗ", "ФОНАРЬ", "ЗАКРЫЛКИ", "ТОРМОЗ"};
+            case "eng": l = {"АККУМ", "ВСУ", "ЛЕВЫЙ", "ПРАВЫЙ", ""};
+            case "light": l = {"АНО", "ФАРЫ", "ПУЛЬТЫ", "ЭКРАНЫ", ""};
+            case "nav": l = {"ППМ", "Ψ", "Д", "Тост", "Р"};
+            case "com": l = {"РС 1", "РС 2", "КАНАЛ 1", "КАНАЛ 2", ""};
+            case "test": l = {"ЭСО", "ГИДР", "КСУ", "РЛСУ", "ИНС"};
+        }
+        return l[i];
+    }
+    String kneeright(int i) {
+        if (i == 5) return "";
+        String[] l = {"КПрНО", "СВР", "КОНТРОЛЬ", "", ""};
+        switch (u.knee) {
+            case "asp": l = {weapon(c.sel), c.arm ? "ВКЛ" : "ОТКЛ", "{c.cm}", "", ""};
+            case "sau": l = {c.ap ? "ВКЛ" : "ОТКЛ", "{numbers.round(c.apalt / FT)} м", "{jetpages.pad(near(c.aphdg), 3)}°", whole(c.apspd * KM), "ВКЛ"};
+            case "kss": l = {c.gear > 0.98 ? "ВЫП" : c.gear < 0.02 ? "УБР" : "ПЕР", c.parking ? "ВКЛ" : "ОТКЛ", c.canopy > 0.02 ? "ОТКР" : "ЗАКР", "{numbers.round(c.flap * 100)}%", c.sb > 0.05 ? "ВЫП" : "УБР"};
+            case "eng": l = {c.battery ? "ВКЛ" : "ОТКЛ", c.apu == engine.OFF ? "ОТКЛ" : c.apu == engine.READY ? "РАБ" : "ЗАП", "{numbers.round(c.n2[0])}%", "{numbers.round(c.n2[1])}%", ""};
+            case "light": l = {c.lights ? "ВКЛ" : "ОТКЛ", c.landlight ? "ВКЛ" : "ОТКЛ", "{numbers.round(c.get("controls/lighting/instruments-norm") * 100)}%", u.night ? "НОЧЬ" : "АВТ", ""};
+            case "nav": l = {c.goal != "" ? c.goal : "—", c.on ? "{jetpages.pad(c.brg, 3)}°" : "—", c.on ? "{one(c.dist * KM)} км" : "—", c.gs > 40 && c.on ? su27.hms(c.dist / c.gs * 3600) : "—", one(760 + c.qnh * 25.4)};
+            case "com": l = {"УКВ", "УКВ", jetpages.pad(u.one, 2), jetpages.pad(u.two, 2), ""};
+            case "test": l = {c.gen ? "НОРМА" : "АККУМ", c.cold() > 45 ? "НОРМА" : "НЕТ", "НОРМА", c.active ? "РАБОТА" : "ГОТОВ", ru.up > 8 ? "НОРМА" : "ВЫСТ"};
+        }
+        return l[i];
+    }
+    // The page a key leads to, "" = none.
+    String kneegoes(String side, int i) {
+        if (u.knee != "menu") return side == "l" && i == 5 ? "menu" : "";
+        String[] l = {"asp", "sau", "kss", "eng", "light", ""};
+        String[] r = {"nav", "com", "test", "", "", ""};
+        return side == "l" ? l[i] : side == "r" ? r[i] : "";
+    }
+    fun knee(double w, double h) {
+        bool menu = u.knee == "menu";
+        x.clear(canvas.rgb(0x04070a));
+        x.pen(GREEN);
+        x.width(2);
+        font(24, 500);
+        say(title(u.knee), w / 2, 14, WHITE, canvas.CENTER);
+        x.line({0, 27, w, 27});
+        for (i : 0..5) {
+            double at = h / 2 - 208 + i * 83.2;
+            double y = at + (i > 0 ? 6 : 14);
+            String l = kneeleft(i);
+            String r = kneeright(i);
+            bool back = l == "МЕНЮ";
+            font(back ? 26 : 32, 500);
+            say(l, 12, y, back ? CYAN : WHITE);
+            font(32, 500);
+            say(r, w - 12, y, menu ? WHITE : r == "ОТКЛ" || r == "НЕТ" ? GREY : GREEN, canvas.RIGHT);
+            if (i < 5) x.line({8, at + 41, w - 8, at + 41});
+        }
+        if (menu) x.line({w / 2, 27, w / 2, h - 60});
+    }
+}

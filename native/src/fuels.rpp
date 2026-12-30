@@ -1,0 +1,97 @@
+// The automatic refuelling over and over, without pictures (for tests): how long it takes until the fuel flows, how fast the probe goes in.
+//   fuels.exe [log]   log = one refuelling with a line every second
+pack earth;
+pack flight;
+pack mx;
+pack os;
+pack pilot;
+pack spec;
+pack tanker;
+
+class Result { double joined = -1; double plugged = -1; double done = -1; double speed; double fastest; double nearest = 1e9; double got; int again; String crashed = ""; }
+
+priv Result trial(spec.Spec s, double behind, double side, double high, double faster, double knots, double fps, bool loud) {
+    var out = new Result();
+    var p = new pilot.Pilot(s, s.id);
+    p.f.ground = (x, z, g) -> {
+        g.height = 0.0;
+        g.water = false;
+        g.grass = true;
+        g.kind = flight.NONE;
+    };
+    p.f.rough = (x, z, g) -> 0;
+    var r = new tanker.Refuel(p, null, null, null, false);
+    p.steer = (dt) -> r.fly(dt);
+    p.windfrom = 300;
+    p.windspeed = knots;
+    var q = r.behind(0, 0);
+    double k = q[3] * mx.DEG;
+    p.begin(q[0] - sin(k) * (behind - 650) + cos(k) * side, q[1] + high, q[2] + cos(k) * (behind - 650) + sin(k) * side, q[3], q[4], false, 1600);
+    for (i : 0..2) p.f.vel[i] = r.vel[i];
+    p.f.vel[0] += sin(k) * faster;
+    p.f.vel[2] -= cos(k) * faster;
+    p.gear = 0;
+    p.probe = 1;
+    p.f.throttle = 0.5;
+    double t = 0;
+    double said = 0;
+    while (t < 700) {
+        double dt = 1 / fps;
+        p.advance(dt, true);
+        r.update(dt);
+        t += dt;
+        if (t > 0.5 && r.step == "" && t < 0.6) r.auto();
+        double fuel = p.e.fuel;
+        double gone = mx.hypot3(p.f.pos[0] - r.pos[0], p.f.pos[1] - r.pos[1], p.f.pos[2] - r.pos[2]);
+        out.nearest = min(out.nearest, gone);
+        if (loud && t > said) {
+            said += r.step == "contact" ? 0.25 : 1;
+            println("{t:1} s: {r.log}");
+        }
+        if (r.step == "contact" && out.joined < 0) out.joined = t;
+        if (r.received > 0 && out.plugged < 0) {
+            out.plugged = t;
+            out.got = fuel;
+            p.e.fuel = s.maxfuel - 400;                 // (the rest of the way in seconds)
+        }
+        if (p.f.crashed != "") {
+            out.crashed = p.f.crashed;
+            return out;
+        }
+        if (t > 1 && r.step == "") {
+            out.done = t;
+            return out;
+        }
+    }
+    out.crashed = "no end";
+    return out;
+}
+
+fun main() {
+    var w = os.args();
+    bool log = w.length == 1;
+    if (w.length > 3) {
+        tanker.FADE = w[0].todouble();
+        tanker.EAGER = w[1].todouble();
+        tanker.TRIM = w[2].todouble();
+        tanker.PUSH = w[3].todouble();
+    }
+    var s = spec.load(readfile("native/data/aircraft/f22.json"));
+    if (log) {
+        var r = trial(s, 650, 0, 0, 0, 22, 60, true);
+        println("calm after {r.joined:0} s, fuel after {r.plugged:0} s, end after {r.done:0} s, nearest {r.nearest:1} m {r.crashed}");
+        return;
+    }
+    for (fps : {60, 20}) for (k : {0, 22}) {
+        String line = "{fps} pictures a second, wind {k}:";
+        for (start : {1, 2, 3, 4, 5}) {
+            double behind = start == 1 ? 650 : start == 2 ? 200 : start == 3 ? 3000 : start == 4 ? 1500 : 60;
+            double side = start == 2 ? 60 : start == 3 ? 800 : start == 4 ? -300 : start == 5 ? -40 : 0;
+            double high = start == 3 ? -300 : start == 4 ? 150 : start == 5 ? -10 : 0;
+            double faster = start == 3 ? 40 : start == 4 ? -15 : 0;
+            var r = trial(s, behind, side, high, faster, k, fps, false);
+            line = line + "  {r.joined:0}/{r.plugged:0}/{r.done:0} s ({r.nearest:0} m)" + (r.crashed != "" ? " [{r.crashed}]" : "");
+        }
+        println(line);
+    }
+}

@@ -1,0 +1,200 @@
+// The cabin of the Cirrus Vision Jet: two big displays, three touch controllers and the standby display of the SR22.
+// Port of sim/aircraft/sf50/sf50Cockpit.js and sf50Props.js; what the displays show: sf50displays.rpp.
+pack captain;
+pack cockpit;
+pack kap;
+pack lighter;
+pack mx;
+pack say;
+pack sf50displays;
+pack sr22displays;
+pack systems;
+pack touch;
+pack web;
+
+final String[] WAYS = {"electrical.battery", "electrical.gen1", "electrical.gen2", "engine1.fuel", "electrical.avionics", "pitotHeat", "lights.nav", "lights.strobe", "lights.landing", "lights.taxi", "lights.beacon"};
+final String[] GUIDES = {"Battery", "Gen 1", "Gen 2", "Fuel valve", "Avionics", "Pitot heat", "Nav lights", "Strobe", "Landing lights", "Taxi light", "Beacon"};
+final String[] NAMES = {"BATARYA", "GEN 1", "GEN 2", "YAKIT VANASI", "AVIONICS", "PROBE HEAT", "NAV", "STROBE", "LANDING", "TAXI", "BEACON"};
+final String[] SLOW = {"bat", "gen1", "gen2", "fuel", "avi", "ice", "nav", "strobe", "land", "taxi", "beacon"};
+final double[] RANGES = {2.5, 5, 10, 20, 40, 80, 160};
+final String[] SHEETS = {"disp.pfd.tex", "disp.mfd.tex", "scr.2.emissiveMap", "scr.3.emissiveMap", "scr.4.emissiveMap", "disp.stby.tex"};
+final String[] SCREENS = {"pfd", "mfd", "gtc0", "gtc1", "gtc2", "stby"};
+// Where the glass of the three touch controllers lies: its middle and how far it leans back.
+final double[][] GLASS = {{-0.4085, -0.03815, -1.86893, -20}, {-0.2375, -0.03815, -1.86893, -20}, {-0.0075, 0.02893, -1.85246, -32.8}};
+
+class Pit extends lighter.Lighter {
+    sf50displays.SF50Displays disp = new sf50displays.SF50Displays(); sr22displays.SR22Displays spare = new sr22displays.SR22Displays(); touch.Turns turns = new touch.Turns();
+    double armed; double horned; double cranked; double way = 1; double dome;
+
+    Pit(captain.Captain flyer) {
+        super(flyer);
+        strict = true;
+        finest = 1024;
+        turns.has("pfd", 0.045);
+        turns.has("mfd", 0.2);
+        turns.has("stby", 0.12);
+        for (i : 0..2) turns.has("gtc{i}", 0.33);
+        disp.begin(sys, world);
+        spare.start(sys, world);
+        disp.again = () -> { for (i : 0..2) turns.now("gtc{i}"); };
+    }
+
+    fun feed() {
+        P.add("sim/multiplay/generic/bool", (m) -> 1.0);                  // the side yokes are there
+        P.add("controls/electric/battery2-switch-pos", (m) -> at("bat"));
+        P.add("controls/electric/battery1-switch-pos", (m) -> at("gen1"));
+        P.add("controls/engines/engine[n]/alt1-pos", (m) -> at("gen2"));
+        P.add("controls/engines/engine[n]/alt2-pos", (m) -> at("fuel"));
+        P.add("controls/electric/avionics-switch-pos", (m) -> at("avi"));
+        P.add("controls/anti-ice/pitot-heat-pos", (m) -> at("ice"));
+        P.add("controls/lighting/nav-lights-pos", (m) -> at("nav"));
+        P.add("controls/lighting/strobe-lights-pos", (m) -> at("strobe"));
+        P.add("controls/lighting/landing-light-pos", (m) -> at("land"));
+        P.add("sf50/taxi-pos", (m) -> at("taxi"));
+        P.add("sf50/beacon-pos", (m) -> at("beacon"));
+        P.add("sf50/horn-pos", (m) -> at("horn"));
+        P.add("sf50/gear-pos", (m) -> at("gear"));
+        P.add("controls/lighting/instruments-norm", (m) -> st.panel);
+        P.add("controls/fuel/boost-pump-pos", (m) -> at("ign"));
+        P.add("controls/fuel/tank-selector-pos", (m) -> at("eng"));       // 0 STOP, 1 RUN, 2 START
+        P.add("controls/engines/engine[n]/throttle", (m) -> at("thr"));
+        P.add("controls/flight/flaps-cmd-pos", (m) -> at("flap"));
+        P.add("instrumentation/fg1000/screen1/heading-bug-deg", (m) -> st.hdgbug);
+        P.add("surface-positions/aileron-pos-norm", (m) -> lighter.unit1(roll));
+        P.add("surface-positions/elevator-pos-norm", (m) -> -lighter.unit1(pitch));
+    }
+
+    priv fun dim(double d) { light(st.panel + d); }
+    priv fun mode(String name, String what) {
+        add("AP " + name, () -> what + " ({name})" + (name == "AP" ? " " + lighter.onoff(sys.ap.on) : ""), (e) -> { sys.press("ap." + name); });
+    }
+    priv String pressure() { return say.fixed(st.baro, 2) + " inHg · " + say.whole(st.baro * 33.8639) + " hPa"; }
+
+    fun controls() {
+        for (i : 0..WAYS.length - 1) toggle(WAYS[i], GUIDES[i], NAMES[i]);
+        add("Horn mute", () -> "İniş takımı kornası sustur", (e) -> {
+            horned = 0.5;
+            sys.press("gear.hornMute");
+        });
+        toggle("engine1.ign", "Ignition", "ATEŞLEME (sürekli)");
+        add("Panel lights", () -> "Panel ışığı %" + say.whole(st.panel * 100), (e) -> { dim(st.panel >= 0.99 ? -1 : e.x > 0 ? 0.25 : -0.25); }, (s, far) -> { dim(s * 0.1); }, null, "ew-resize");
+        add("Cabin lights", () -> "Kabin ışığı " + lighter.onoff(dome > 0), (e) -> { dome = 1 - dome; });
+        // pedestal
+        add("Fuel cutoff 1", () -> "ENGINE " + (st.fuel[0] ? "RUN (tıkla: yakıt kes)" : "STOP (tıkla: yakıt aç)"), (e) -> { sys.toggle("engine1.fuel"); });
+        add("Engine 1 start", () -> "ENGINE START " + (r.starter[0] ? "(marş dönüyor)" : r.engineon[0] ? "(motor çalışıyor)" : "(tıkla)"), (e) -> {
+            sys.press("engine1.start");
+            cranked = 1.2;
+        });
+        swing(lever("Thrust levers", () -> "Gaz kolu %" + say.whole(fm.throttle * 100) + " (sürükle / teker)", () -> fm.throttle, (v) -> { throttle(v); }), -0.2678, -1.5572, () -> fm.throttle, recorded("controls/engines/engine/throttle"), 46);
+        add("Flaps", () -> "Flap %" + say.whole(fm.s.flapnotches[notch()] * 100) + " (gerçek %" + say.whole(fm.flap * 100) + "; tıkla / teker)", (e) -> {
+            way = notch() == 2 ? -1 : notch() == 0 ? 1 : way;
+            flap(way);
+        }, (s, far) -> { flap(-s); }, null, "ns-resize");
+        add("Gear lever", () -> "İniş takımı kolu " + (st.geardown ? "AŞAĞI" : "YUKARI"), (e) -> { sys.toggle("gear.handle"); }, (s, far) -> { sys.set("gear.handle", s > 0 ? 0.0 : 1.0); }, null, "ns-resize");
+        parkingbrake();
+        add("CAPS", () -> on("caps") ? "CAPS paraşütü AÇILDI" : armed > 0 ? "CAPS: paraşütü açmak için TEKRAR tıkla" : "CAPS paraşüt kolu (iki kez tıkla)", (e) -> {
+            if (on("caps")) return;
+            if (armed > 0) sys.set("caps", true);
+            else armed = 4;
+        });
+        // side yoke
+        for (d : {1, -1}) {
+            double up = d;
+            add(up > 0 ? "Elevator trim" : "Trim down", () -> "Trim burun " + (up > 0 ? "yukarı" : "aşağı") + " (%" + say.whole(fm.trim * 100) + ")", (e) -> { trim(0.04 * up); }, (s, far) -> { trim(s * 0.02); }, (dy) -> { trim(dy / 300); }, "ns-resize");
+        }
+        add("AP disconnect", () -> "Otopilot kapat (AP DISC)", (e) -> { sys.press("ap.DISC"); });
+        // autopilot
+        mode("AP", "Otopilot");
+        mode("HDG", "Baş modu");
+        mode("NAV", "NAV modu");
+        mode("APR", "Yaklaşma modu");
+        mode("ALT", "İrtifa tutma");
+        add("AP VS btn", () -> "Dikey hız modu (VS)", (e) -> { if (sys.ap.on && sys.ap.vertical == kap.ALT) sys.press("ap.ALT"); });
+        add("AP LVL", () -> "LVL: kanatları düzle, irtifayı tut", (e) -> {
+            if (!sys.ap.on) sys.press("ap.AP");
+            if (sys.ap.lateral == kap.HDG) sys.press("ap.HDG");
+            else if (sys.ap.lateral != kap.ROL) sys.ap.lateral = kap.ROL;
+            if (sys.ap.vertical != kap.ALT) sys.press("ap.ALT");
+        });
+        knob("Heading bug", () -> "HDG bug " + lighter.deg3(st.hdgbug) + "° (Shift: 10°)", (s, far) -> { bug(s, far); });
+        add("AP VS", () -> "Dikey hız " + say.whole(st.vsgoal) + " fpm (teker)", (e) -> { sys.press(e.y > 0 ? "ap.UP" : "ap.DN"); }, (s, far) -> { sys.press(s > 0 ? "ap.UP" : "ap.DN"); }, null, "ns-resize");
+        // knobs of the touch controllers and of the standby display
+        knob("Altimeter setting", () -> "Altimetre ayarı " + pressure(), (s, far) -> { baro(s, far); });
+        knob("Map range", () -> "Harita menzili " + say.num(RANGES[disp.range]) + " NM", (s, far) -> { disp.range = (int) mx.clamp(disp.range + s, 0, 6); });
+        knob("NAV1 OBS", () -> "NAV1 OBS " + lighter.deg3(st.nav1.obs) + "° (Shift: 10°)", (s, far) -> { course(0, s, far); });
+        knob("Standby baro", () -> "Yedek altimetre ayarı " + pressure(), (s, far) -> { baro(s, far); });
+        for (i : 0..2) glass(i);
+    }
+    // What lies under the mouse on the glass of a touch controller is a key.
+    priv fun glass(int i) {
+        var c = new cockpit.Control();
+        double a = GLASS[i][3] * mx.DEG / 2;
+        c.put({GLASS[i][0], GLASS[i][1], GLASS[i][2], sin(a), 0, 0, cos(a), 0.134, 0.0806, 0.002});
+        c.does().within = (x, y) -> {
+            var q = disp.under(i, x + 0.5, 0.5 - y);
+            if (q == null) return null;
+            var k = new cockpit.Control(() -> q.name, null, "pointer");
+            k.does().click = (e, l) -> { q.act(); };
+            double u = q.x + q.w / 2 - 0.5;
+            double v = 0.5 - q.y - q.h / 2;
+            double[] m = {0, 0, 0};
+            for (n : 0..2) m[n] = c.mid[n] + c.axes[n] * u * c.size[0] + c.axes[3 + n] * v * c.size[1];
+            k.mid = m;
+            k.axes = c.axes;
+            k.size = {c.size[0] * q.w, c.size[1] * q.h, 0.002};
+            return k;
+        };
+        cp.hits.add(c);
+        beyond += 1;
+    }
+    // For tests: the key with this name on any of the three.
+    bool push(String label) {
+        for (l : disp.spots) for (q : l) if (q.name.startswith(label)) {
+            q.act();
+            return true;
+        }
+        return false;
+    }
+
+    fun glide(double dt) {
+        armed = max(0, armed - dt);
+        horned = max(0, horned - dt);
+        cranked = max(0, cranked - dt);
+        for (i : 0..WAYS.length - 1) ease(SLOW[i], on(WAYS[i]) ? 1.0 : 0.0, dt, 16);
+        ease("horn", horned > 0 ? 1.0 : 0.0, dt, 18);
+        ease("ign", flag(st.ign[0]), dt, 14);
+        ease("eng", cranked > 0 ? 2.0 : st.fuel[0] ? 1.0 : 0.0, dt, 9);
+        ease("thr", fm.throttle, dt, 14);
+        ease("flap", fm.flaps, dt, 9);
+        ease("gear", st.geardown ? 0.0 : 1.0, dt, 8);
+        place("capsHandle", 1, -0.11 * ease("caps", on("caps") ? 1.0 : armed > 0 ? 0.2 : 0.0, dt, 6));
+        place("pbKnob", 2, -1.873 + 0.022 * ease("pb", flag(fm.parking), dt, 8));
+        bool pow = cp.powered();
+        double dim = pow ? st.panel : 0;
+        double lit = pow ? dome : 0;
+        lamp("cabinLight", (0.008 + dim * 0.02) * night + lit * 0.22);
+        lamp("cabinLight2", 0.006 * night + lit * 0.22);
+        burn("lampMat", lit * 2);
+        for (i : 0..2) burn("leds.{i}", pow && r.green[i] ? 1.6 - 0.8 * night : 0.0);
+        disp.step(dt, r, 3);
+        turns.step(dt);
+    }
+    String sheet(String path) {
+        int i = SHEETS.indexof(path);
+        return i < 0 ? "" : SCREENS[i];
+    }
+    String[] due(String[] all, int n) { return turns.next(); }
+    fun paint(String name, web.Web g, double w, double h) {
+        if (name == "stby") {
+            g.scale(w / 512, h / 194);
+            spare.drawSTBY(g, r);
+        } else if (name.startswith("gtc")) {
+            g.scale(w / 560, h / 337);
+            disp.drawGTC(g, name.substring(3).toint(), r);
+        } else {
+            g.scale(w / 1024, h / 643);
+            if (name == "pfd") disp.drawPFD(g, r);
+            else disp.drawMFD(g, r);
+        }
+    }
+}

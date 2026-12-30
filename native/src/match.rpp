@@ -1,0 +1,363 @@
+// Patterns for texts, as far as the cockpits need them: letters, . [a-z] \d \w \s \b, groups, | * + ? {2,3} (also with ? behind them),
+// ^ and $, (?:...) (?=...) (?!...), and (?i) in front when capital letters do not matter.
+priv final int LETTER = 0;
+priv final int ANY = 1;
+priv final int SET = 2;
+priv final int FORK = 3;        // go on at a, and when that fails at b (both counted from here)
+priv final int GOTO = 4;
+priv final int KEEP = 5;        // remember this place under number a
+priv final int START = 6;
+priv final int END = 7;
+priv final int EDGE = 8;        // where a word begins or ends (a = 1: where not)
+priv final int AHEAD = 9;       // the next a steps must fit from here (b = 1: must not), nothing is used up
+priv final int SAME = 10;       // the text of group a once more
+priv final int DONE = 11;
+
+class Step {
+    int kind; int a; int b; int[] from = {}; int[] to = {}; bool other;
+    Step(int kind, int a = 0, int b = 0) {
+        this.kind = kind;
+        this.a = a;
+        this.b = b;
+    }
+}
+priv int lower(int c) { return c >= 65 && c <= 90 ? c + 32 : c; }
+priv bool wordy(int c) { return c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 || c == 95; }
+
+class Pattern {
+    Step[] steps = {}; int groups; bool small;
+    priv int[] src = {}; priv int at;
+    priv int[] s = {}; priv int[] kept = {}; priv int work;
+
+    Pattern(String text) {
+        String t = text;
+        if (t.startswith("(?i)")) {
+            small = true;
+            t = t.substring(4);
+        }
+        src = codes(t);
+        steps = either();
+        steps.add(new Step(DONE));
+    }
+    priv int[] codes(String t) {
+        int[] l = {};
+        for (i : 0..t.length - 1) l.add(small ? lower(t.code(i)) : t.code(i));
+        return l;
+    }
+    priv int peek() { return at < src.length ? src[at] : -1; }
+    priv bool next(int c) {
+        if (peek() != c) return false;
+        at += 1;
+        return true;
+    }
+
+    // --- reading ------------------------------------------------------------------------------------------------
+    priv Step[] either() {
+        var l = sequence();
+        while (next(124)) {
+            var r = sequence();
+            Step[] all = {new Step(FORK, 1, l.length + 2)};
+            for (x : l) all.add(x);
+            all.add(new Step(GOTO, r.length + 1));
+            for (x : r) all.add(x);
+            l = all;
+        }
+        return l;
+    }
+    priv Step[] sequence() {
+        Step[] all = {};
+        while (at < src.length && peek() != 124 && peek() != 41) {
+            var one = atom();
+            int lo = 1;
+            int hi = 1;
+            int c = peek();
+            if (c == 42 || c == 43 || c == 63) {
+                at += 1;
+                lo = c == 43 ? 1 : 0;
+                hi = c == 63 ? 1 : -1;
+            } else if (c == 123) {
+                at += 1;
+                lo = whole();
+                hi = lo;
+                if (next(44)) hi = peek() == 125 ? -1 : whole();
+                next(125);
+            }
+            bool lazy = (lo != 1 || hi != 1) && next(63);
+            for (k : 1..lo) for (x : one) all.add(copied(x));
+            if (hi < 0) {
+                all.add(lazy ? new Step(FORK, one.length + 2, 1) : new Step(FORK, 1, one.length + 2));
+                for (x : one) all.add(copied(x));
+                all.add(new Step(GOTO, -one.length - 1));
+            } else for (k : lo + 1..hi) {
+                all.add(lazy ? new Step(FORK, one.length + 1, 1) : new Step(FORK, 1, one.length + 1));
+                for (x : one) all.add(copied(x));
+            }
+        }
+        return all;
+    }
+    priv Step copied(Step x) {
+        var s = new Step(x.kind, x.a, x.b);
+        s.from = x.from;
+        s.to = x.to;
+        s.other = x.other;
+        return s;
+    }
+    priv int whole() {
+        int v = 0;
+        while (peek() >= 48 && peek() <= 57) {
+            v = v * 10 + peek() - 48;
+            at += 1;
+        }
+        return v;
+    }
+    priv Step[] atom() {
+        int c = peek();
+        at += 1;
+        if (c == 46) return {new Step(ANY)};
+        if (c == 94) return {new Step(START)};
+        if (c == 36) return {new Step(END)};
+        if (c == 91) return {set()};
+        if (c == 40) {
+            if (peek() == 63 && at + 1 < src.length) {
+                int k = src[at + 1];
+                at += 2;
+                var l = either();
+                next(41);
+                if (k == 58) return l;
+                Step[] all = {new Step(AHEAD, l.length + 1, k == 33 ? 1 : 0)};
+                for (x : l) all.add(x);
+                all.add(new Step(DONE));
+                return all;
+            }
+            groups += 1;
+            int g = groups;
+            Step[] all = {new Step(KEEP, g * 2)};
+            for (x : either()) all.add(x);
+            next(41);
+            all.add(new Step(KEEP, g * 2 + 1));
+            return all;
+        }
+        if (c == 92) {
+            int k = peek();
+            at += 1;
+            if (k == 98 || k == 66 && !small) return {new Step(EDGE, k == 98 ? 0 : 1)};
+            if (k >= 49 && k <= 57) return {new Step(SAME, k - 48)};
+            var s = new Step(SET);
+            if (family(s, k)) return {s};
+            return {new Step(LETTER, plain(k))};
+        }
+        return {new Step(LETTER, c)};
+    }
+    priv int plain(int k) { return k == 110 ? 10 : k == 116 ? 9 : k == 114 ? 13 : k; }
+    // \d \w \s and their opposites into a set
+    priv bool family(Step s, int k) {
+        int low = lower(k);
+        if (low != 100 && low != 119 && low != 115) return false;
+        if (k != low) s.other = true;
+        if (low == 100 || low == 119) add(s, 48, 57);
+        if (low == 119) {
+            add(s, 65, 90);
+            add(s, 97, 122);
+            add(s, 95, 95);
+        }
+        if (low == 115) {
+            add(s, 9, 13);
+            add(s, 32, 32);
+            add(s, 160, 160);
+        }
+        return true;
+    }
+    priv fun add(Step s, int a, int b) {
+        s.from.add(a);
+        s.to.add(b);
+    }
+    priv Step set() {
+        var s = new Step(SET);
+        if (next(94)) s.other = true;
+        bool first = true;
+        while (at < src.length && (peek() != 93 || first)) {
+            first = false;
+            int c = peek();
+            at += 1;
+            if (c == 92) {
+                int k = peek();
+                at += 1;
+                if (k == 100 || k == 119 || k == 115) {
+                    family(s, k);
+                    cont;
+                }
+                c = plain(k);
+            }
+            int d = c;
+            if (peek() == 45 && at + 1 < src.length && src[at + 1] != 93) {
+                at += 1;
+                d = peek();
+                at += 1;
+                if (d == 92) {
+                    d = plain(peek());
+                    at += 1;
+                }
+            }
+            add(s, c, d);
+        }
+        next(93);
+        return s;
+    }
+
+    // --- looking ------------------------------------------------------------------------------------------------
+    priv bool within(Step t, int c) {
+        for (i : 0..t.from.length - 1) if (c >= t.from[i] && c <= t.to[i]) return !t.other;
+        return t.other;
+    }
+    // Where it ends when it fits from here on, else -1.
+    priv int run(int from, int place) {
+        int pc = from;
+        int i = place;
+        while (true) {
+            work += 1;
+            if (work > 200000) return -1;
+            var t = steps[pc];
+            int k = t.kind;
+            if (k == LETTER) {
+                if (i >= s.length || s[i] != t.a) return -1;
+                i += 1;
+            } else if (k == ANY) {
+                if (i >= s.length || s[i] == 10) return -1;
+                i += 1;
+            } else if (k == SET) {
+                if (i >= s.length || !within(t, s[i])) return -1;
+                i += 1;
+            } else if (k == FORK) {
+                int e = run(pc + t.a, i);
+                if (e >= 0) return e;
+                pc += t.b;
+                cont;
+            } else if (k == GOTO) {
+                pc += t.a;
+                cont;
+            } else if (k == KEEP) {
+                int old = kept[t.a];
+                kept[t.a] = i;
+                int e = run(pc + 1, i);
+                if (e < 0) kept[t.a] = old;
+                return e;
+            } else if (k == START) {
+                if (i != 0) return -1;
+            } else if (k == END) {
+                if (i != s.length) return -1;
+            } else if (k == EDGE) {
+                bool a = i > 0 && wordy(s[i - 1]);
+                bool b = i < s.length && wordy(s[i]);
+                if ((a != b) == (t.a == 1)) return -1;
+            } else if (k == AHEAD) {
+                if ((run(pc + 1, i) >= 0) == (t.b == 1)) return -1;
+                pc += t.a + 1;
+                cont;
+            } else if (k == SAME) {
+                int a = kept[t.a * 2];
+                int b = kept[t.a * 2 + 1];
+                if (a >= 0) for (j : a..b - 1) {
+                    if (i >= s.length || s[i] != s[j]) return -1;
+                    i += 1;
+                }
+            } else return i;
+            pc += 1;
+        }
+        return -1;
+    }
+    // The first place from here on where it fits; the groups are in found.
+    int start; int end;
+    bool look(int[] text, int from) {
+        s = text;
+        for (i : from..text.length) {
+            kept = {};
+            for (k : 0..groups * 2 + 1) kept.add(-1);
+            work = 0;
+            int e = run(0, i);
+            if (e >= 0) {
+                start = i;
+                end = e;
+                return true;
+            }
+            if (steps[0].kind == START) return false;
+        }
+        return false;
+    }
+    int[] taken(String t) { return codes(t); }
+    String[] found(String t) {
+        String[] l = {t.substring(start, end)};
+        for (g : 1..groups) {
+            int a = kept[g * 2];
+            int b = kept[g * 2 + 1];
+            if (a < 0 || b < 0) l.add(null);
+            else l.add(t.substring(a, b));
+        }
+        return l;
+    }
+}
+
+priv Map<String, Pattern> known = new Map();
+priv Pattern pattern(String re) {
+    if (!known.has(re)) known[re] = new Pattern(re);
+    return known[re];
+}
+bool test(String re, String s) {
+    if (s == null) return false;
+    var p = pattern(re);
+    return p.look(p.taken(s), 0);
+}
+// Everything that fits and what stands in the groups (null = nothing); null = it fits nowhere.
+String[] find(String re, String s) {
+    if (s == null) return null;
+    var p = pattern(re);
+    return p.look(p.taken(s), 0) ? p.found(s) : null;
+}
+// Every place that fits becomes f(groups).
+String replaced(String s, String re, fun(String[]) -> String f, bool first = false) {
+    var p = pattern(re);
+    var t = p.taken(s);
+    String r = "";
+    int at = 0;
+    while (at <= s.length && p.look(t, at)) {
+        int a = p.start;
+        int b = p.end;
+        r += s.substring(at, a) + f(p.found(s));
+        at = b;
+        if (b == a) {
+            if (a < s.length) r += s.substring(a, a + 1);
+            at = a + 1;
+        }
+        if (first) break;
+    }
+    return at < s.length ? r + s.substring(at) : r;
+}
+// $1 in the new text stands for the first group.
+String replace(String s, String re, String with, bool first = false) {
+    if (!with.contains("$")) return replaced(s, re, w -> with, first);
+    return replaced(s, re, w -> {
+        String r = with;
+        for (g : 1..w.length - 1) r = r.replace("$" + g, w[g] == null ? "" : w[g]);
+        return r;
+    }, first);
+}
+String[] split(String s, String re) {
+    var p = pattern(re);
+    var t = p.taken(s);
+    String[] l = {};
+    int at = 0;
+    int from = 0;
+    while (from < s.length && p.look(t, from)) {
+        if (p.end == p.start) {
+            from = p.start + 1;
+            if (from >= s.length) break;
+            l.add(s.substring(at, from));
+            at = from;
+            cont;
+        }
+        l.add(s.substring(at, p.start));
+        at = p.end;
+        from = at;
+    }
+    l.add(at < s.length ? s.substring(at) : "");
+    return l;
+}

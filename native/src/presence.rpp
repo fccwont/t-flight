@@ -1,0 +1,130 @@
+// "T-Flight oynuyor" in the player's Discord program on this computer: which aircraft, where. Spoken over Discord's own named pipe; nothing
+// happens when Discord is not running or the setting is off. The number of the game at Discord is in discord.json. Port of
+// tools/app/Launcher/Discord.cs and sim/ui/presence.js.
+pack json;
+pack prefs;
+
+extern "kernel32" long CreateFileA(String name, u32 access, u32 share, void* safety, u32 how, u32 flags, long like);
+extern "kernel32" int WriteFile(long file, void* data, u32 n, u32* done, void* later);
+extern "kernel32" int ReadFile(long file, void* data, u32 n, u32* done, void* later);
+extern "kernel32" int PeekNamedPipe(long pipe, void* data, u32 n, u32* got, u32* there, u32* left);
+extern "kernel32" int CloseHandle(long h);
+extern "kernel32" u32 GetCurrentProcessId();
+extern "kernel32" void GetSystemTimeAsFileTime(long* t);
+extern "ucrtbase" u64 strlen(String s);
+
+priv String id = ""; priv String image = ""; priv String aircraft = ""; priv String place = ""; priv long since = 0; priv bool on = false; int first = 0;                     // first = number of the first pipe that is tried (tests)
+
+priv long seconds() {
+    long t = 0;
+    unsafe { GetSystemTimeAsFileTime(&t); }
+    return t / 10000000 - 11644473600;
+}
+// Once, when the program starts.
+fun start(String root) {
+    if (on || !fileexists("{root}/discord.json")) return;
+    var j = json.parse(readfile("{root}/discord.json"));
+    if (!j.has("clientId") || j.get("clientId").text().length < 15) return;
+    id = j.get("clientId").text();
+    image = j.has("image") ? j.get("image").text() : "";
+    since = seconds();
+    on = true;
+    var t = new Thread(() -> stay());
+    t.start();
+}
+// What the player does now: the aircraft ("" = still choosing) and the airport nearby.
+fun tell(String what, String where) {
+    aircraft = what;
+    place = where;
+}
+priv fun stay() {
+    while (true) {
+        if (prefs.discord) {
+            try {
+                long p = open();
+                if (p > 0) {
+                    talk(p);
+                    CloseHandle(p);
+                }
+            } catch (Exception e) { }
+        }
+        sleep(15000);
+    }
+}
+priv long open() {
+    for (i : first..9) {
+        long p = 0;
+        unsafe { p = CreateFileA("\\\\.\\pipe\\discord-ipc-{i}", 0xC0000000, 0, null, 3, 0, 0); }
+        if (p > 0) return p;
+    }
+    return 0;
+}
+priv bool write(long p, int kind, String text) {
+    bool good = false;
+    unsafe {
+        u32 n = (u32) strlen(text);
+        u8* b = alloc((int) n + 8);
+        u32* h = (u32*) b;
+        h[0] = (u32) kind;
+        h[1] = n;
+        u8* from = (u8*) text;
+        for (i : 0..(int) n - 1) b[8 + i] = from[i];
+        u32 done = 0;
+        good = WriteFile(p, b, n + 8, &done, null) != 0;
+        free(b);
+    }
+    return good;
+}
+// Until Discord closes the line or the player does not want it any more.
+priv fun talk(long p) {
+    if (!write(p, 0, "" + json.object().set("v", 1).set("client_id", id))) return;
+    bool ready = false;
+    String told = "";
+    int beat = 0;
+    while (true) {
+        int kind = -1;
+        String text = "";
+        unsafe {
+            u32 there = 0;
+            if (PeekNamedPipe(p, null, 0, null, &there, null) == 0) return;
+            if (there >= 8) {
+                u32[] h = {0, 0};
+                u32 n = 0;
+                if (ReadFile(p, &h[0], 8, &n, null) == 0 || h[1] > 1000000) return;
+                u8* b = alloc((int) h[1] + 1);
+                u32 got = 0;
+                while (got < h[1]) {
+                    if (ReadFile(p, &b[got], h[1] - got, &n, null) == 0) break;
+                    got += n;
+                }
+                b[h[1]] = 0;
+                kind = (int) h[0];
+                text = "" + (String) b;
+                free(b);
+            }
+        }
+        if (kind == 2) return;
+        if (kind == 3) write(p, 4, text);
+        if (kind == 1) ready = true;
+        if (kind >= 0) cont;
+        if (ready) {
+            String now = "";
+            var args = json.object().set("pid", (int) GetCurrentProcessId());
+            if (prefs.discord) {
+                var a = json.object().set("details", aircraft == "" ? "Menüde" : "Uçak: " + aircraft);
+                if (aircraft != "" && place != "") a.set("state", "Bölge: " + place);
+                if (image != "") a.set("assets", json.object().set("large_image", image).set("large_text", "T-Flight"));
+                a.set("timestamps", json.object().set("start", since));
+                args.set("activity", a);
+            }
+            now = "" + args;
+            if (now != told) {
+                told = now;
+                beat++;
+                if (!write(p, 1, "" + json.object().set("cmd", "SET_ACTIVITY").set("nonce", "{since}-{beat}").set("args", args))) return;
+            }
+            if (!prefs.discord) return;
+        }
+        sleep(1000);
+    }
+}

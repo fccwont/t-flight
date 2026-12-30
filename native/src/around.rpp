@@ -1,0 +1,178 @@
+// The light that comes from the whole sky: a cube picture of it that gets more and more blurred, for what matt and glossy things
+// mirror. Port of three's PMREMGenerator (GGX, six sizes) and of the dome it looks at in sim/world/sky.js.
+pack frame;
+pack mx;
+pack opengl;
+
+priv final int SIDE = 256; priv final int SIZES = 6;
+priv final String CORNERS = """#version 460 core
+out vec2 v; void main() { v = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0); gl_Position = vec4(v, 0.0, 1.0); }
+""";
+priv final String HEAD = """#version 460 core
+in vec2 v; out vec4 o; uniform int uFace;
+vec3 way() {
+  if (uFace == 0) return vec3(1.0, -v.y, -v.x); if (uFace == 1) return vec3(-1.0, -v.y, v.x);
+  if (uFace == 2) return vec3(v.x, 1.0, v.y); if (uFace == 3) return vec3(v.x, -1.0, -v.y);
+  return uFace == 4 ? vec3(v.x, -v.y, 1.0) : vec3(-v.x, -v.y, -1.0);
+}
+""";
+priv final String DOME = """
+layout(binding = 0) uniform sampler2D uSky; layout(binding = 1) uniform sampler2D uNoise; uniform vec4 uCl;
+void main() {
+  vec3 d = normalize(way());
+  float e = asin(clamp(d.y, -1.0, 1.0)) / 1.5707963;
+  vec3 c = textureLod(uSky, vec2(atan(d.z, d.x) * 0.15915494 + 0.5, 0.5 + 0.5 * sign(e) * sqrt(abs(e))), 0.0).rgb;
+  if (uCl.a > 0.0 && d.y > 0.0) {
+    float T = 0.69 - 0.4 * uCl.a, n = textureLod(uNoise, d.xz / (d.y + 0.25) * 0.13 + 0.62, 2.0).r;
+    c = mix(c, uCl.rgb, smoothstep(T - 0.05, T + 0.05, n) * smoothstep(0.02, 0.2, d.y));
+  }
+  o = vec4(mix(c, vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), 0.35), 1.0);
+}
+""";
+priv final String GLOSSY = """
+layout(binding = 0) uniform samplerCube uEnv; uniform float uRough; uniform float uBias;
+float vdc(uint b) {
+  b = (b << 16u) | (b >> 16u); b = ((b & 0x55555555u) << 1u) | ((b & 0xAAAAAAAAu) >> 1u); b = ((b & 0x33333333u) << 2u) | ((b & 0xCCCCCCCCu) >> 2u);
+  b = ((b & 0x0F0F0F0Fu) << 4u) | ((b & 0xF0F0F0F0u) >> 4u); b = ((b & 0x00FF00FFu) << 8u) | ((b & 0xFF00FF00u) >> 8u);
+  return float(b) * 2.3283064365386963e-10;
+}
+void main() {
+  vec3 N = normalize(way());
+  if (uRough < 0.001) { o = vec4(textureLod(uEnv, N, 0.0).rgb, 1.0); return; }
+  float a2 = uRough * uRough; a2 *= a2;
+  vec3 up = abs(N.z) < 0.999 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0), t = normalize(cross(up, N)), b = cross(N, t), sum = vec3(0.0);
+  float all = 0.0;
+  for (uint i = 0u; i < 256u; i++) {
+    float x = float(i) / 256.0, q = 1.0 / (1.0 - x + a2 * x), l = (1.0 - x - a2 * x) * q;
+    if (l <= 0.0) continue;
+    float p = 6.283185307 * vdc(i), s = 2.0 * sqrt(a2) * sqrt(x * (1.0 - x)) * q;
+    sum += textureLod(uEnv, N * l + (t * cos(p) + b * sin(p)) * s, max(log2(a2 * q) + uBias, 0.0)).rgb * l;
+    all += l;
+  }
+  o = vec4(sum / all, 1.0);
+}
+""";
+priv final String MATT = """
+layout(binding = 0) uniform samplerCube uEnv; uniform float uRough;
+void main() {
+  vec3 N = normalize(way()), sum = vec3(0.0);
+  float a2 = uRough * uRough, all = 0.0; a2 *= a2;
+  for (int f = 0; f < 3; f++) for (int y = 0; y < 16; y++) for (int x = 0; x < 16; x++) {
+    vec2 uv = (vec2(x, y) + 0.5) * 0.125 - 1.0;
+    vec3 d = f == 0 ? vec3(1.0, uv) : (f == 1 ? vec3(uv.x, 1.0, uv.y) : vec3(uv, 1.0));
+    float k = inversesqrt(1.0 + dot(uv, uv)), l = dot(N, d);
+    d *= l < 0.0 ? -1.0 : 1.0; l = abs(l) * k;
+    float q = 1.0 + a2 + (a2 - 1.0) * l, w = l * k * k * k / (q * q);
+    sum += textureLod(uEnv, d, 4.0).rgb * w; all += w;
+  }
+  o = vec4(sum / all, 1.0);
+}
+""";
+
+class Around {
+    priv frame.Frame f; priv u32 dome; priv u32 glossy; priv u32 matt; priv u32 points; priv u32 target; priv u32 source; priv u32 result; priv int noise = -1; priv int sky = -1;
+    int[] places = {};                                          // numbers of the pictures the recordings used for it
+    priv u32[] first = {};                                      // (those pictures themselves, for a check)
+
+    Around(frame.Frame what, int skypicture) {
+        f = what;
+        sky = skypicture;
+        for (s : f.steps) {
+            if (s.program <= 0 || !f.programs[s.program].index.has("envMap")) cont;
+            int p = f.picture(s, "envMap");
+            if (p <= 0 || places.indexof(p) >= 0 || f.kinds[p] != GL_TEXTURE_CUBE_MAP) cont;
+            places.add(p);
+            first.add(f.textures[p]);
+        }
+        var n = f.drawwith("uCl");
+        if (n != null) noise = f.picture(n, "uNoise");
+        dome = make(DOME);
+        glossy = make(GLOSSY);
+        matt = make(MATT);
+        unsafe {
+            glCreateVertexArrays(1, &points);
+            glCreateFramebuffers(1, &target);
+            glCreateTextures(GL_TEXTURE_CUBE_MAP, 1, &source);
+            glCreateTextures(GL_TEXTURE_CUBE_MAP, 1, &result);
+        }
+        glTextureStorage2D(source, 9, GL_RGBA16F, SIDE, SIDE);
+        glTextureStorage2D(result, SIZES, GL_RGBA16F, SIDE, SIDE);
+        for (t : {source, result}) {
+            glTextureParameteri(t, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+            glTextureParameteri(t, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTextureParameteri(t, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTextureParameteri(t, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        }
+    }
+    priv u32 make(String text) {
+        u32 p = glCreateProgram();
+        glAttachShader(p, f.shader(GL_VERTEX_SHADER, CORNERS, "around"));
+        glAttachShader(p, f.shader(GL_FRAGMENT_SHADER, HEAD + text, "around"));
+        glLinkProgram(p);
+        return p;
+    }
+    bool good() { return places.length > 0 && noise > 0; }
+    priv int at(u32 p, String name) { return glGetUniformLocation(p, name); }
+    priv fun faces(u32 picture, int level, u32 program) {
+        glViewport(0, 0, SIDE >> level, SIDE >> level);
+        for (i : 0..5) {
+            glNamedFramebufferTextureLayer(target, GL_COLOR_ATTACHMENT0, picture, level, i);
+            glUniform1i(at(program, "uFace"), i);
+            glDrawArrays(GL_TRIANGLES, 0, 3);
+        }
+    }
+    // cloud = colour of the clouds as a source of light and their share of the sky. Leaves the state of OpenGL changed.
+    fun bake(double[] cloud) {
+        if (!good()) return;
+        glBindFramebuffer(GL_FRAMEBUFFER, target);
+        for (k : {GL_BLEND, GL_DEPTH_TEST, GL_CULL_FACE, GL_SCISSOR_TEST, GL_STENCIL_TEST, GL_FRAMEBUFFER_SRGB}) glDisable((u32) k);
+        glColorMask(true, true, true, true);
+        glBindVertexArray(points);
+        glBindSampler(0, 0);
+        glBindSampler(1, 0);
+        glUseProgram(dome);
+        glUniform4f(at(dome, "uCl"), cloud[0], cloud[1], cloud[2], cloud[3]);
+        glBindTextureUnit(0, f.textures[sky]);
+        glBindTextureUnit(1, f.textures[noise]);
+        faces(source, 0, dome);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_CUBE_MAP, source);
+        glGenerateMipmap(GL_TEXTURE_CUBE_MAP);
+        glBindTextureUnit(0, source);
+        for (l : 0..SIZES - 1) {
+            double rough = 1 - sqrt(1 - l / (SIZES - 1.0));
+            u32 p = l > SIZES - 4 ? matt : glossy;
+            glUseProgram(p);
+            glUniform1f(at(p, "uRough"), rough);
+            if (p == glossy) glUniform1f(at(p, "uBias"), rough > 0 ? 8 + 0.5 * mx.log(6 / (256 * pow(rough, 4))) / mx.log(2) + 0.5 : 0.0);
+            faces(result, l, p);
+        }
+        for (p : places) f.textures[p] = result;
+    }
+    // For a check: how bright each size is, as recorded and as baked.
+    String compared(int place) {
+        String s = "";
+        unsafe {
+            for (which : 0..1) {
+                u32 t = which == 0 ? first[places.indexof(place)] : result;
+                int w = 0;
+                glGetTextureLevelParameteriv(t, 0, GL_TEXTURE_WIDTH, &w);
+                s += which == 0 ? "recorded {w}:" : " baked {w}:";
+                for (l : {0, 2, 5}) {
+                    int n = w >> l;
+                    if (n < 1) cont;
+                    float* d = alloc(n * n * 6 * 4);
+                    glGetTextureImage(t, l, GL_RGBA, GL_FLOAT, n * n * 6 * 16, d);
+                    for (face : {2, 3, 4}) {
+                        double[] c = {0, 0, 0};
+                        for (i : 0..n * n - 1) for (k : 0..2) c[k] += d[(face * n * n + i) * 4 + k];
+                        s += " {c[0] / (n * n):3}/{c[1] / (n * n):3}/{c[2] / (n * n):3}";
+                    }
+                    s += ",";
+                    free(d);
+                }
+            }
+        }
+        return s;
+    }
+}

@@ -1,0 +1,256 @@
+// Displays that several fighters share: the radar (range against direction), the threat scope, the moving map. Port of sim/f22/jetpages.js.
+// x = where it is drawn, w and h its size in the points of the design, c = the state of the aircraft (state.rpp).
+pack canvas;
+pack mx;
+pack numbers;
+pack state;
+
+// How a page looks; a colour of 0 means the usual one.
+class Style { u32 col; u32 dim; u32 back; double[] ranges = {10, 20, 40, 80, 160}; bool metric; String shoot = "SHOOT"; String stt = "STT"; String rws = "RWS"; String off = "TRNG"; String symbol = "29"; bool cm = true; double range = 40; double size = 20; u32 second; }
+
+String pad(double v, int n) { return numbers.padded(numbers.round(v), n); }
+priv bool blink(double t, double times) { return (int) floor(t * times) % 2 != 0; }
+
+// A line with a broad dim one under it, as on a tube.
+fun shine(canvas.Canvas x, u32 col, double wide, fun() what) {
+    x.pen(col);
+    x.fade(0.22);
+    x.width(wide * 3.2);
+    what();
+    x.fade(1);
+    x.width(wide);
+    what();
+}
+
+fun radar(canvas.Canvas x, double w, double h, state.State c, Style o) {
+    u32 col = o.col == 0 ? canvas.rgb(0x5dff93) : o.col;
+    u32 dim = o.dim == 0 ? canvas.rgb(0x1f8a45) : o.dim;
+    double L = 58;
+    double R = w - 54;
+    double T = 46;
+    double B = h - 62;
+    double W = R - L;
+    double H = B - T;
+    double cx = (L + R) / 2;
+    double my = (T + B) / 2;
+    x.clear(o.back == 0 ? canvas.rgb(0x04110a) : o.back);
+    var lock = c.lock;
+    double far = 18520;
+    for (b : c.bandits) if (abs(b.off) < 60) far = max(far, b.dist);
+    double unit = o.metric ? 1000.0 : 1852.0;
+    double S = o.ranges[o.ranges.length - 1];
+    for (r : o.ranges) if (r * unit >= (lock != null ? lock.dist : far) * 1.05) {
+        S = r;
+        break;
+    }
+    fun(double) -> double px = off -> cx + mx.clamp(off, -60, 60) / 60 * (W / 2);
+    fun(double) -> double py = d -> B - mx.clamp(d / (S * unit), 0, 1) * H;
+    // grid and scales
+    x.pen(dim);
+    x.width(1.3);
+    x.line({cx, T, cx, B});
+    x.dash({3, 7});
+    x.line({px(-30), T, px(-30), B, px(30), T, px(30), B});
+    x.solid();
+    for (i : 1..3) {
+        double y = B - H * i / 4;
+        x.line({L, y, L + 12, y, R - 12, y, R, y});
+    }
+    for (k : {-60, -30, 0, 30, 60}) x.line({px(k), B, px(k), B - 9});
+    x.paint(col);
+    x.font(25, 600);
+    x.text("{S:0}", R + 8, T + 6);
+    double az = lock != null ? lock.off : 60 * sin(c.t * 1.25);
+    double el = lock != null ? lock.el : 0.0;
+    double ax = px(az);
+    x.poly({ax - 7, B + 16, ax, B + 5, ax + 7, B + 16}, true);
+    double ey = my - mx.clamp(el / 30, -1, 1) * H * 0.4;
+    for (k : -2..2) x.line({L - 22, my - k * H * 0.2, L - 14, my - k * H * 0.2});
+    x.poly({L - 12, ey, L - 2, ey - 6, L - 2, ey + 6}, true);
+    if (lock == null) {
+        x.fade(0.16);
+        x.area(ax - 1.5, T, 3, H);
+        x.fade(1);
+    }
+    // own attitude
+    x.save();
+    x.clipbox(L, T, W, H);
+    x.shift(cx, my);
+    x.turn(-c.roll * mx.DEG);
+    x.shift(0, mx.clamp(c.pitch, -30, 30) * 4.2);
+    shine(x, col, 1.6, () -> {
+        x.path({-W * 0.42, 0, -46, 0, -46, 12});
+        x.path({W * 0.42, 0, 46, 0, 46, 12});
+    });
+    x.restore();
+    // targets
+    x.paint(col);
+    for (b : c.bandits) if (abs(b.off) <= 60 && b.dist <= S * unit && abs(b.el) <= 32 && !b.lock) x.area(px(b.off) - 8, py(b.dist) - 3, 16, 6);
+    if (lock != null) {
+        double X = px(lock.off);
+        double Y = py(lock.dist);
+        double vx = sin((lock.hdg - c.hdg) * mx.DEG);
+        double vy = -cos((lock.hdg - c.hdg) * mx.DEG);
+        shine(x, col, 2, () -> {
+            x.box(X - 9, Y - 9, 18, 18);
+            x.line({X + vx * 10, Y + vy * 10, X + vx * 30, Y + vy * 30});
+        });
+        x.font(23, 600);
+        x.paint(col);
+        x.text(numbers.fixed(lock.alt / 1000, 1).replace(".", "-"), R + 4, mx.clamp(Y, T + 34, B - 40));
+        x.text("{numbers.round(abs(lock.vc))}{lock.vc >= 0 ? "" : " –"}", R, T - 20, canvas.RIGHT);
+        x.text(numbers.fixed(lock.dist / unit, 1), cx + 40, B + 22);
+        x.text(pad((lock.hdg % 360 + 360) % 360, 3) + "°", L, T - 20);
+        if (c.sel == "ir" || c.sel == "rdr") {
+            double near = c.sel == "ir" ? 600.0 : 2200.0;
+            double most = c.sel == "ir" ? 9000.0 : 34000.0;
+            double a = py(near);
+            double b = py(most);
+            x.pen(col);
+            x.width(2);
+            x.line({R - 16, a, R - 4, a, R - 16, b, R - 4, b, R - 10, a, R - 10, b});
+            if (lock.dist > near && lock.dist < most && blink(c.t, 4)) {
+                x.font(26, 700);
+                x.text(o.shoot, cx, T + 30, canvas.CENTER);
+            }
+            x.ring(cx, my, 78 - 34 * mx.clamp(abs(lock.off) / 45, 0, 1));
+            x.ring(cx + mx.clamp(lock.off, -40, 40) * 2.2, my - mx.clamp(lock.el, -30, 30) * 2.2, 4, true);
+        }
+    } else {
+        state.Track n = null;
+        for (b : c.bandits) if (abs(b.off) < 60 && (n == null || b.dist < n.dist)) n = b;
+        if (n != null) {
+            double X = px(n.off);
+            double Y = py(n.dist);
+            x.pen(col);
+            x.width(2);
+            x.line({X - 13, Y - 10, X - 13, Y + 10, X + 13, Y - 10, X + 13, Y + 10});
+        }
+    }
+    x.paint(col);
+    x.font(23, 600);
+    x.text("G {numbers.round(c.gs)}", L - 40, h - 20);
+    x.text("T {numbers.round(c.tas)}", L + 70, h - 20);
+    x.text(lock != null ? o.stt : o.rws, cx + 26, h - 20);
+    x.text(c.sel == "ir" ? "SRM" : c.sel == "rdr" ? "MRM" : c.sel == "gun" ? "GUN" : "", R, h - 20, canvas.RIGHT);
+    if (!c.active) {
+        x.fade(0.7);
+        x.text(o.off, L, T + 14);
+        x.fade(1);
+    }
+}
+
+// Threats around the aircraft, nose up; missiles that are coming blink.
+fun threats(canvas.Canvas x, double w, double h, state.State c, Style o) {
+    u32 col = o.col == 0 ? canvas.rgb(0x66ff9c) : o.col;
+    u32 dim = o.dim == 0 ? canvas.rgb(0x23904c) : o.dim;
+    double X = w / 2;
+    double Y = h / 2;
+    double R = min(w, h) * 0.46;
+    x.clear(o.back == 0 ? canvas.rgb(0x03100a) : o.back);
+    x.pen(dim);
+    x.width(2);
+    for (i : 0..11) {
+        double s = sin(i * 30 * mx.DEG);
+        double k = -cos(i * 30 * mx.DEG);
+        double l = i % 3 != 0 ? 0.94 : 0.88;
+        x.line({X + s * R * l, Y + k * R * l, X + s * R, Y + k * R});
+    }
+    x.dash({4, 8});
+    x.ring(X, Y, R * 0.55);
+    x.solid();
+    x.pen(col);
+    x.line({X - 9, Y, X + 9, Y, X, Y - 9, X, Y + 9});
+    x.font(27, 700);
+    x.ink(col);
+    for (b : c.bandits) {
+        if (b.dist > 75000) cont;
+        double r = R * mx.clamp(0.22 + b.dist / 60000, 0.22, 0.82);
+        double a = b.off * mx.DEG;
+        double u = X + sin(a) * r;
+        double v = Y - cos(a) * r;
+        x.text(o.symbol, u, v, canvas.CENTER);
+        x.width(2);
+        x.line({u - 14, v - 15, u, v - 24, u, v - 24, u + 14, v - 15});
+        if (abs(state.rel(b.hdg + 180 - b.brg)) < 12 && b.dist < 25000) x.box(u - 19, v - 16, 38, 32);
+    }
+    if (blink(c.t, 6)) for (m : c.msl) if (m.coming) {
+        double a = state.rel(atan2(m.x - c.x, -(m.z - c.z)) / mx.DEG - c.hdg) * mx.DEG;
+        double r = R * mx.clamp(m.dist / 12000, 0.2, 0.8);
+        double u = X + sin(a) * r;
+        double v = Y - cos(a) * r;
+        x.width(3);
+        x.poly({u, v - 17, u + 17, v, u, v + 17, u - 17, v});
+        x.text("M", u, v + 1, canvas.CENTER);
+    }
+    if (o.cm) {
+        x.paint(dim);
+        x.font(20, 600);
+        x.text("CM {c.cm}", X, Y + R * 0.72, canvas.CENTER);
+    }
+}
+
+// The map around the aircraft, its nose up: airfields, targets, the place to fly to, a compass rose.
+fun map(canvas.Canvas x, double X, double Y, double R, state.State c, Style o) {
+    double k = R / (o.range * 1852);
+    double g = c.hdg * mx.DEG;
+    double C = cos(g);
+    double S = sin(g);
+    u32 col = o.col == 0 ? canvas.rgb(0x7dffb0) : o.col;
+    u32 second = o.second == 0 ? canvas.rgb(0x69c8ff) : o.second;
+    x.pen(o.dim == 0 ? canvas.rgb(0x3a6b52) : o.dim);
+    x.width(1.5);
+    x.ring(X, Y, R);
+    x.ring(X, Y, R / 2);
+    x.paint(col);
+    x.font(o.size, 600);
+    String letters = "NESW";
+    for (i : 0..35) {
+        double a = (i * 10 - c.hdg) * mx.DEG;
+        double s = sin(a);
+        double q = -cos(a);
+        double l = i % 3 != 0 ? 7 : 13;
+        x.line({X + s * R, Y + q * R, X + s * (R - l), Y + q * (R - l)});
+        if (i % 3 == 0) x.text(i % 9 != 0 ? "" + i : letters.charat(i / 9), X + s * (R + 15), Y + q * (R + 15), canvas.CENTER);
+    }
+    x.ink(second);
+    for (a : c.fields) {
+        double dx = a.x - c.x;
+        double dz = a.z - c.z;
+        if (abs(dx) > o.range * 1852 || abs(dz) > o.range * 1852) cont;
+        double u = X + (dx * C + dz * S) * k;
+        double v = Y + (-dx * S + dz * C) * k;
+        if (mx.hypot2(u - X, v - Y) >= R - 6) cont;
+        x.ring(u, v, 6);
+        x.line({u, v - 10, u, v + 10});
+        x.text(a.code, u + 11, v - 9);
+    }
+    if (c.on) {
+        double a = (c.brg - c.hdg) * mx.DEG;
+        double r = min(R, c.dist * 1852 * k);
+        double u = X + sin(a) * r;
+        double v = Y - cos(a) * r;
+        x.pen(canvas.rgb(0xffd34a));
+        x.width(2.5);
+        x.poly({u, v - 9, u + 9, v, u, v + 9, u - 9, v});
+        x.dash({5, 5});
+        x.line({X, Y, u, v});
+        x.solid();
+    }
+    for (b : c.bandits) {
+        double dx = b.x - c.x;
+        double dz = b.z - c.z;
+        double u = X + (dx * C + dz * S) * k;
+        double v = Y + (-dx * S + dz * C) * k;
+        if (mx.hypot2(u - X, v - Y) >= R - 6) cont;
+        x.ink(canvas.rgb(b.lock ? 0xff5a4a : 0xff9a6a));
+        x.save();
+        x.shift(u, v);
+        x.turn((b.hdg - c.hdg) * mx.DEG);
+        x.poly({0, -9, 7, 7, -7, 7}, b.lock);
+        x.restore();
+    }
+    x.pen(col);
+    x.width(2.5);
+    x.line({X, Y - 13, X, Y + 12, X - 12, Y - 1, X + 12, Y - 1, X - 6, Y + 10, X + 6, Y + 10});
+}

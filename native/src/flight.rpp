@@ -1,0 +1,1431 @@
+// How an aircraft flies, rolls and breaks: flight/fdm.js of the browser game, line by line in rpp (the reasons for every
+// number stand there). Every piece of wing, tail and fin works out its own airflow, the forces are summed into one rigid
+// body; tyres, metal on the ground and water push back. The order of the sums is kept, native/test proves that both
+// give the same flight to the last digit.
+//
+// World: y up, north = -z, east = +x, metres. Body: nose = -z, up = +y, right wing = +x.
+// Rates w: [0] > 0 nose up, [1] > 0 nose left, [2] > 0 roll left. Quaternion q = {x, y, z, w}, body -> world.
+pack mx;
+pack spec;
+
+final double G = 9.81;
+priv final double DEG = 3.141592653589793 / 180;
+priv final double PI = 3.141592653589793;
+priv final double WATER = 1000;
+
+// What the ground is made of.
+final int NONE = 0;
+final int ASPHALT = 1;
+final int CONCRETE = 2;
+final int GRASS = 3;
+final int DIRT = 4;
+final int SAND = 5;
+final int SNOW = 6;
+final int ICE = 7;
+final int ROCK = 8;
+final int FOREST = 9;
+// Tyre on it: highest grip, share of it that is left when sliding, rolling resistance, softness.
+priv double[] GRIP = {0.85, 0.85, 0.9, 0.52, 0.62, 0.48, 0.3, 0.1, 0.75, 0.55};
+priv double[] SLIDE = {0.82, 0.82, 0.82, 0.86, 0.86, 0.9, 0.8, 0.8, 0.85, 0.86};
+priv double[] ROLLING = {0.015, 0.015, 0.014, 0.065, 0.04, 0.13, 0.035, 0.012, 0.025, 0.08};
+priv double[] SOFT = {0, 0, 0, 0.6, 0.8, 1.3, 0.5, 0, 0, 1.0};
+// Metal on it: friction, ploughing.
+priv double[] METAL = {0.4, 0.4, 0.42, 0.55, 0.6, 0.6, 0.15, 0.08, 0.5, 0.6};
+priv double[] PLOUGH = {0.05, 0.05, 0.05, 0.9, 1.0, 1.4, 0.5, 0, 0.2, 1.3};
+
+// State of a part.
+final int FINE = 0;
+final int BENT = 1;         // damaged; a bent propeller
+final int GONE = 2;         // torn off; a collapsed leg
+final int SEIZED = 3;       // engine
+final int FIRE = 4;         // engine
+
+// Events
+final int TOUCHDOWN = 1;
+final int BOUNCE = 2;
+final int IMPACT = 3;
+final int SCRAPE = 4;
+final int SPLASH = 5;
+final int COLLAPSE = 6;
+final int STRIKE = 7;
+final int DETACHED = 8;
+class Event {
+    int what; int part; double x; double y; double z; double vx; double vy; double vz;
+    double severity; double time; double value; int at = -1;
+}
+final int TYRE = 0;
+final int METALLIC = 1;
+final int WET = 2;
+class Contact { int what; int part; int kind; double x; double y; double z; double slip; double load; }
+
+class Ground { double height; bool water; bool grass; int kind; }
+// A force from outside: catapult, arresting wire. World axes, newton, at a point of the body.
+class Push { double fx; double fy; double fz; double x; double y; double z; }
+
+double airdensity(double h) {
+    if (h <= 11000) return 1.225 * pow(max(0.1, 1 - 2.2558e-5 * h), 4.2559);
+    return 0.36390865 * mx.exp(-(h - 11000) / 6341.6);
+}
+double airtemp(double h) { return h <= 11000 ? 288.15 - 0.0065 * h : 216.65; }
+double airpressure(double h) {
+    if (h <= 11000) return 101325 * pow(max(0.1, 1 - 2.25577e-5 * h), 5.25588);
+    return 22632.03 * mx.exp(-(h - 11000) / 6341.6);
+}
+double speedofsound(double h) { return sqrt(401.874 * airtemp(h)); }
+// Airspeed as the pitot tube reads it (m/s) from the true airspeed.
+double calibrated(double tas, double h) {
+    double M = tas / speedofsound(h);
+    double p = airpressure(h);
+    double qc = p * (pow(1 + 0.2 * M * M, 3.5) - 1);
+    return 340.294 * sqrt(5 * (pow(qc / 101325 + 1, 2.0 / 7.0) - 1));
+}
+// Share of the thrust that is left at air density rho and Mach number M.
+double thrustlapse(int kind, double rho, double M) {
+    if (kind == 1) return 1;                                // the shaft power already contains height and speed
+    if (kind == 2) return pow(max(rho, 0) / 1.225, 0.75) * (1 - 0.35 * M + 0.45 * M * M);
+    if (kind == 3) return 0.875 * pow(rho / 1.225, 0.8) * max(0.4, 1 - M + 1.2 * M * M);
+    return pow(rho / 1.225, 0.65) * (1 - 0.45 * M + 0.12 * M * M);
+}
+
+priv class Point {
+    int i; double rx; double ry; double rz; double depth; double mu; double slop;
+    double kn; double kt1; double kt2; double bias; double ln; double l1; double l2; double vn0; double vt0;
+    double x; double y; double z; int kind;
+}
+
+class Dials {
+    double ias; double tas; double mach; double gs; double altitude; double vsi; double pitch; double bank; double heading;
+    double turnrate; double slip; double alpha; bool stall; double rpm; double gload;
+}
+
+class Flight {
+    spec.Spec s;
+    // the world around: height and kind of the ground at (x, z), unevenness of it, wind
+    fun(double, double, Ground) ground;
+    fun(double, double, Ground) -> double rough;
+    double[] wind = {0, 0, 0};
+    bool gusty; double[] gust = {0, 0, 0};
+    double wet;
+
+    // what the pilot (or the flight control system) asks for
+    double pitch; double roll; double yaw; double throttle; double flaps; double brake; double brakeleft; double brakeright;
+    bool parking; double trim; double gear; double speedbrake; double ailerontrim; double ruddertrim;
+
+    // what the systems of the aircraft hand over
+    bool enginesgiven; double[] jetthrust = {}; bool rpmgiven;
+    double enginepower; bool enginerunning = true; double startertorque;
+    bool shaft; double shaftpower; double shaftrpm;
+    bool flapmotor = true; bool hydraulics = true; double massdelta; double extracda;
+    double[] extramoment = {0, 0, 0};
+    Push[] pushes = {};
+    bool towed; double towsteer; double towspeed;
+
+    // where it is and how it moves
+    double[] pos = {0, 0, 0}; double[] vel = {0, 0, 0}; double[] w = {0, 0, 0}; double[] q = {0, 0, 0, 1};
+    double flap; double elevator; double aileron; double rudder; double gearpos; double brakepos;
+    double power; double rpm; double propangle; double thrust; double mach; double alpha; double wavecd;
+    double[] accel = {0, 0, 0};
+    double time; bool onground; bool wow; bool atrest; bool sunk; bool scraping; String crashed = "";
+    bool landed; double sink; double landedat;
+    // damage
+    int[] state = {}; int prop; int engine; double fuselage = 1; bool destroyed;
+    Event[] events = {}; Contact[] contacts = {}; int touching;
+
+    priv double[] F = {0, 0, 0}; priv double[] M = {0, 0, 0};
+    priv double[] Wg = {0, 0, 0}; priv double[] Wm = {0, 0, 0};
+    priv double[] qi = {0, 0, 0, 1}; priv double[] vb = {0, 0, 0}; priv double[] ww = {0, 0, 0};
+    priv double[] t = {0, 0, 0}; priv double[] t2 = {0, 0, 0};
+    priv double[] spool = {}; priv double[] partdmg = {}; priv double fusdmg; priv double lost;
+    priv double[] cg = {0, 0, 0}; double[] inertia = {0, 0, 0};
+    double steer; priv bool propdead; priv double propground; priv double[] wingload = {0, 0};
+    priv double rest; priv double touchedat; priv bool tyreground; priv bool wasonground; priv int nc;
+    priv bool inwater; priv bool waternear; priv double maximpact; priv double maxsink;
+    priv double[] lastpos = {0, 0, 0}; priv double[] lastq = {0, 0, 0, 1};
+    priv double swirl; priv double slipextra;
+    priv double cocl; priv double cocd; priv double costalled;
+    priv Point[] points = {};
+    priv Ground gc = new Ground(); priv Ground gr = new Ground();
+    priv double[] sb = {0, 0, 0}; priv double[] nb = {0, 0, 0}; priv double[] tx = {0, 0, 0}; priv double[] tz = {0, 0, 0};
+    priv double im; priv double i0; priv double i1; priv double i2;
+
+    Flight(spec.Spec what) {
+        s = what;
+        for (m : s.motors) {
+            spool.add(0);
+            jetthrust.add(0);
+        }
+        for (h : s.hull) points.add(new Point());
+        for (k : 0..spec.PARTS.length - 1) {
+            state.add(FINE);
+            partdmg.add(0);
+        }
+        if (s.geartransit != 0) gear = 1;
+        reset(0, 0, 0, 0, 0, false, 0, 0);
+    }
+
+    // A whole aircraft at (x, y, z). heading, nose up angle and flight path in degrees, speed in m/s.
+    fun reset(double x, double y, double z, double heading, double speed, bool ground, double nose, double path) {
+        pos[0] = x;
+        pos[1] = y;
+        pos[2] = z;
+        double[] yawq = {0, 0, 0, 1};
+        double[] a = {0, 0, 0, 1};
+        double[] b = {0, 0, 0, 1};
+        mx.axisangle(0, 1, 0, -heading * DEG, yawq);
+        mx.axisangle(1, 0, 0, nose * DEG, a);
+        mx.qmul(yawq, a, q);
+        mx.axisangle(1, 0, 0, path * DEG, a);
+        mx.qmul(yawq, a, b);
+        mx.turn(b, 0, 0, -1, vel);
+        for (k : 0..2) {
+            vel[k] = vel[k] * speed;
+            w[k] = 0;
+            accel[k] = 0;
+            cg[k] = 0;
+            inertia[k] = s.inertia[k];
+            lastpos[k] = pos[k];
+        }
+        for (k : 0..3) lastq[k] = q[k];
+        flap = flaps;
+        elevator = 0;
+        aileron = 0;
+        rudder = 0;
+        power = throttle;
+        rpm = ground ? 800 : 2300;
+        propangle = 0;
+        crashed = "";
+        onground = ground;
+        for (g : s.legs) {
+            g.gx = g.px;
+            g.gy = g.py;
+            g.gz = g.pz;
+            g.toe = 0;
+            g.drag = 0;
+            g.compression = 0;
+            g.load = 0;
+            g.contact = false;
+            g.omega = ground ? speed / g.radius : 0;
+            g.spin = 0;
+            g.steerangle = 0;
+            g.slip = 0;
+            g.air = ground ? 0 : 10;
+            g.loadf = 0;
+            g.weak = false;
+            g.anchored = false;
+        }
+        landed = false;
+        time = 0;
+        scraping = false;
+        for (k : 0..state.length - 1) {
+            state[k] = FINE;
+            partdmg[k] = 0;
+        }
+        prop = FINE;
+        engine = FINE;
+        fuselage = 1;
+        destroyed = false;
+        events = {};
+        touching = 0;
+        atrest = false;
+        towed = false;
+        sunk = false;
+        for (f : s.surfaces) {
+            f.detached = false;
+            f.damaged = false;
+        }
+        fusdmg = 0;
+        lost = 0;
+        for (h : s.hull) {
+            h.contact = false;
+            h.t = -10;
+            h.scrapet = -10;
+        }
+        for (f : s.floats) {
+            f.sub = 0;
+            f.flooded = 0;
+            f.t = -10;
+        }
+        steer = 0;
+        propdead = false;
+        propground = 0;
+        wingload[0] = 0;
+        wingload[1] = 0;
+        rest = 0;
+        touchedat = -10;
+        tyreground = ground;
+        wasonground = ground;
+        nc = 0;
+        inwater = false;
+        waternear = false;
+        maximpact = 0;
+        gearpos = 1;
+        if (s.geartransit != 0) {
+            if (ground) gear = 1;
+            gearpos = gear > 0.5 ? 1 : 0;
+        }
+        brakepos = s.speedbrake ? mx.clamp(speedbrake, 0, 1) : 0;
+        wow = ground;
+        mach = speed / speedofsound(pos[1]);
+        if (s.jet) {
+            thrust = 0;
+            power = 0;
+            double f0 = ground ? 0.04 : 0.04 + 0.96 * mx.clamp(throttle, 0, 1);
+            for (i : 0..spool.length - 1) spool[i] = f0;
+        }
+    }
+
+    priv Event event(int what, int part, double x, double y, double z, double vx, double vy, double vz, double severity) {
+        var e = new Event();
+        e.what = what;
+        e.part = part;
+        e.x = x;
+        e.y = y;
+        e.z = z;
+        e.vx = vx;
+        e.vy = vy;
+        e.vz = vz;
+        e.severity = mx.clamp(severity, 0, 1);
+        e.time = time;
+        if (events.length > 400) {                  // nobody listens: keep the last 300
+            Event[] last = {};
+            for (i : events.length - 300..events.length - 1) last.add(events[i]);
+            events = last;
+        }
+        events.add(e);
+        return e;
+    }
+    // An event at a point of the body, with the speed of that point.
+    priv Event eventat(int what, int part, double x, double y, double z, double severity) {
+        double[] r = {0, 0, 0};
+        double[] a = {0, 0, 0};
+        mx.turn(q, x, y, z, r);
+        mx.turn(q, w[0], w[1], w[2], a);
+        double vx = vel[0] + (a[1] * r[2] - a[2] * r[1]);
+        double vy = vel[1] + (a[2] * r[0] - a[0] * r[2]);
+        double vz = vel[2] + (a[0] * r[1] - a[1] * r[0]);
+        return event(what, part, pos[0] + r[0], pos[1] + r[1], pos[2] + r[2], vx, vy, vz, severity);
+    }
+    priv fun contact(int what, double x, double y, double z, double slip, double load, int kind, int part) {
+        if (touching >= contacts.length) contacts.add(new Contact());
+        var c = contacts[touching];
+        touching++;
+        c.what = what;
+        c.x = x;
+        c.y = y;
+        c.z = z;
+        c.slip = slip;
+        c.load = load;
+        c.kind = kind;
+        c.part = part;
+    }
+
+    // --- damage -----------------------------------------------------------------------------------------------------
+    priv fun setgear(int i, int now, double severity) {
+        int key = spec.NOSEGEAR + i;
+        if (state[key] == now || state[key] == GONE) return;
+        var g = s.legs[i];
+        bool wasfine = state[key] == FINE;
+        state[key] = now;
+        double sgn = g.px < 0 ? -1.0 : g.px > 0 ? 1.0 : 0.0;
+        if (now == BENT || (now == GONE && wasfine)) {
+            // bent strut: the wheel sits higher in the body, toes out and scrubs
+            g.gy += g.rise;
+            g.toe = sgn != 0 ? -sgn * 5 * DEG : 4 * DEG;
+            g.drag = 0.1;
+        }
+        if (now == GONE) {
+            g.contact = false;
+            eventat(COLLAPSE, key, g.gx, g.gy, g.gz, severity);
+        } else eventat(IMPACT, key, g.gx, g.gy, g.gz, severity);
+    }
+    priv fun strike(double severity, double x, double y, double z, double vx, double vy, double vz, bool hard) {
+        if (prop == FINE) {
+            prop = BENT;
+            event(STRIKE, 0, x, y, z, vx, vy, vz, severity);
+        }
+        if (hard && engine == FINE) engine = SEIZED;
+        propdead = true;
+    }
+    priv fun damage(int part, double eimp, double efric) {
+        if (part == spec.FUSELAGE || part >= spec.NOSEGEAR) {
+            fusdmg += eimp / s.fuscapimpact + efric / s.fuscapscrape;
+            fuselage = max(0, 1 - fusdmg);
+            return;
+        }
+        var p = s.panels[part];
+        if (!p.there || state[part] == GONE) return;
+        partdmg[part] += eimp / p.cap + efric / p.fcap;
+        double d = partdmg[part];
+        if (d >= 1) detach(part, mx.clamp(eimp / p.cap, 0.4, 1));
+        else if (d > 0.12 && state[part] == FINE) {
+            state[part] = BENT;
+            for (f : s.surfaces) if (f.part == part) f.damaged = true;
+            eventat(IMPACT, part, p.cx, p.cy, p.cz, mx.clamp(d, 0.1, 0.6));
+        }
+    }
+    fun detach(int part, double severity) {
+        var p = s.panels[part];
+        if (!p.there || state[part] == GONE) return;
+        if (p.child >= 0) detach(p.child, severity);        // the outer panel goes with the inner one
+        eventat(DETACHED, part, p.cx, p.cy, p.cz, severity);
+        state[part] = GONE;
+        for (f : s.surfaces) {
+            if (f.part == part) {
+                f.detached = true;
+                f.alpha = 0;
+                f.cl = 0;
+            }
+        }
+        double m0 = s.mass + massdelta - lost;
+        double m = p.mass;
+        double m1 = m0 - m;
+        cg[0] = (cg[0] * m0 - p.cx * m) / m1;
+        cg[1] = (cg[1] * m0 - p.cy * m) / m1;
+        cg[2] = (cg[2] * m0 - p.cz * m) / m1;
+        lost += m;
+        inertia[0] = max(0.4 * s.inertia[0], inertia[0] - m * (p.cy * p.cy + p.cz * p.cz));
+        inertia[1] = max(0.4 * s.inertia[1], inertia[1] - m * (p.cx * p.cx + p.cz * p.cz));
+        inertia[2] = max(0.4 * s.inertia[2], inertia[2] - m * (p.cx * p.cx + p.cy * p.cy));
+    }
+    fun destroy(String reason) {
+        if (destroyed) return;
+        destroyed = true;
+        crashed = reason;
+        if (maximpact > s.fireimpact) engine = FIRE;
+        else if (engine == FINE) engine = SEIZED;
+        propdead = true;
+        event(IMPACT, spec.FUSELAGE, pos[0], pos[1], pos[2], vel[0], vel[1], vel[2], 1);
+    }
+
+    // --- one step of dt seconds -------------------------------------------------------------------------------------
+    priv fun force(double fx, double fy, double fz, double rx, double ry, double rz) {
+        F[0] += fx;
+        F[1] += fy;
+        F[2] += fz;
+        M[0] += ry * fz - rz * fy;
+        M[1] += rz * fx - rx * fz;
+        M[2] += rx * fy - ry * fx;
+    }
+
+    fun advance(double dt) {
+        if (atrest) return;
+        time += dt;
+        qi[0] = -q[0];
+        qi[1] = -q[1];
+        qi[2] = -q[2];
+        qi[3] = q[3];
+        double rho = airdensity(pos[1]);
+
+        // --- control surfaces, flaps, gear, speedbrake ---
+        double want = s.stabtrim != 0 ? mx.clamp(pitch, -1, 1) : mx.clamp(pitch + trim, -1, 1);
+        elevator = mx.approach(elevator, want, 5 * dt);
+        aileron = mx.approach(aileron, s.trimtabs ? mx.clamp(roll + ailerontrim * s.tabaileron, -1, 1) : roll, 5 * dt);
+        rudder = mx.approach(rudder, s.trimtabs ? mx.clamp(yaw + ruddertrim * s.tabrudder, -1, 1) : yaw, 4 * dt);
+        if (flapmotor) flap = mx.approach(flap, flaps, dt / s.flaptime);
+        if (s.geartransit != 0 && hydraulics) {
+            double target = gear > 0.5 ? 1.0 : 0.0;
+            if (!(target < gearpos && wow)) gearpos = mx.approach(gearpos, target, dt / s.geartransit);
+        }
+        if (s.speedbrake && hydraulics) brakepos = mx.approach(brakepos, mx.clamp(speedbrake, 0, 1), dt / s.sbtime);
+
+        for (k : 0..2) {
+            F[k] = 0;
+            M[k] = 0;
+            Wg[k] = 0;
+            Wm[k] = 0;
+        }
+        mx.turn(qi, vel[0] - wind[0], vel[1] - wind[1], vel[2] - wind[2], vb);     // speed through the air, body axes
+        double tas = mx.hypot3(vb[0], vb[1], vb[2]);
+        mach = tas / speedofsound(pos[1]);
+
+        swirl = 0;
+        slipextra = 0;
+        if (s.jet) {
+            jets(dt, rho);
+            if (s.turboprop && shaft) slipstream(dt, rho);
+        } else propeller(dt, rho);
+
+        // --- wings, tail, fins ---
+        ground(pos[0], pos[2], gc);
+        double agl = pos[1] - s.geh - gc.height;
+        double ge = mx.clamp(1 - agl / s.gespan, 0, 1);
+        ge = ge * ge;
+        surfaces(rho, tas, ge, dt);
+
+        // --- drag of the fuselage ---
+        if (tas > 0.1) {
+            double k = -0.5 * rho * tas;
+            force(k * vb[0] * s.cdax, k * vb[1] * s.cday, k * vb[2] * (s.cdaz + extracda), s.fusx, s.fusy, s.fusz);
+            if (s.jet) airframe(rho, tas);
+        }
+
+        // --- ground and water ---
+        mx.turn(q, w[0], w[1], w[2], ww);
+        bool near = pos[1] - gc.height < 12;
+        touching = 0;
+        nc = 0;
+        scraping = false;
+        double m = s.mass + massdelta - (lost > 0 ? lost : 0);
+        double sinking = 0;
+        bool tyre = false;
+        if (near) {
+            tyre = tyres(dt, tas);
+            sinking = maxsink;
+            onground = tyre;
+        } else {
+            onground = false;
+            for (g : s.legs) {
+                g.contact = false;
+                g.compression = 0;
+                g.load = 0;
+                g.air += dt;
+                g.omega *= 1 - 0.3 * dt;
+            }
+        }
+        for (g : s.legs) g.spin = (g.spin + g.omega * dt) % (2 * PI);
+        wow = tyre;
+        if (near) {
+            if (s.hashub) propcheck();
+            else propground = 0;
+            collect(gc.height);
+            if (gc.water || waternear) swim(dt, m);
+            else inwater = false;
+        } else {
+            propground = 0;
+            inwater = false;
+            waternear = false;
+            for (h : s.hull) h.contact = false;
+        }
+        if (Wg[0] != 0 || Wg[1] != 0 || Wg[2] != 0 || Wm[0] != 0 || Wm[1] != 0 || Wm[2] != 0) {
+            mx.turn(qi, Wg[0], Wg[1], Wg[2], t);
+            for (k : 0..2) F[k] += t[k];
+            mx.turn(qi, Wm[0], Wm[1], Wm[2], t);
+            for (k : 0..2) M[k] += t[k];
+        }
+        bool any = tyre || nc > 0;
+        if (any && !wasonground && time > 1) {
+            landed = true;
+            sink = sinking;
+            landedat = time;
+        }
+        wasonground = any;
+        onground = onground || nc > 0;
+        bounce(tyre);
+
+        for (p : pushes) {
+            mx.turn(qi, p.fx, p.fy, p.fz, t2);
+            force(t2[0], t2[1], t2[2], p.x, p.y, p.z);
+        }
+
+        // --- sum it up ---
+        mx.turn(q, F[0], F[1], F[2], t2);
+        double r = 1 / m;
+        for (k : 0..2) accel[k] = F[k] * r;
+        vel[0] += (t2[0] / m) * dt;
+        vel[1] += (t2[1] / m - 9.81) * dt;
+        vel[2] += (t2[2] / m) * dt;
+        if (lost > 0) {
+            // the centre of gravity has moved: the weight now turns the aircraft
+            mx.turn(qi, 0, -G * m, 0, t);
+            M[0] += cg[1] * t[2] - cg[2] * t[1];
+            M[1] += cg[2] * t[0] - cg[0] * t[2];
+            M[2] += cg[0] * t[1] - cg[1] * t[0];
+        }
+        for (k : 0..2) M[k] += extramoment[k];
+        double a0 = inertia[0] * w[0];
+        double a1 = inertia[1] * w[1];
+        double a2 = inertia[2] * w[2];
+        double g0 = w[1] * a2 - w[2] * a1;
+        double g1 = w[2] * a0 - w[0] * a2;
+        double g2 = w[0] * a1 - w[1] * a0;
+        w[0] += ((M[0] - g0) / inertia[0]) * dt;
+        w[1] += ((M[1] - g1) / inertia[1]) * dt;
+        w[2] += ((M[2] - g2) / inertia[2]) * dt;
+        if (nc > 0) solve(dt, m);
+        if (destroyed || nc > 1 || inwater) settle(dt);
+        for (k : 0..2) pos[k] += vel[k] * dt;
+        integrate(dt);
+        if (!mx.finite(pos[0] + pos[1] + pos[2] + w[0] + w[1] + w[2] + q[3])) {
+            for (k : 0..2) {
+                pos[k] = lastpos[k];
+                vel[k] = 0;
+                w[k] = 0;
+            }
+            for (k : 0..3) q[k] = lastq[k];
+        } else {
+            for (k : 0..2) lastpos[k] = pos[k];
+            for (k : 0..3) lastq[k] = q[k];
+        }
+        after(dt);
+    }
+
+    priv fun integrate(double dt) {
+        double x = w[0] * dt * 0.5;
+        double y = w[1] * dt * 0.5;
+        double z = w[2] * dt * 0.5;
+        double a = q[0] + (q[3] * x + q[0] * 0 + q[1] * z - q[2] * y);
+        double b = q[1] + (q[3] * y - q[0] * z + q[1] * 0 + q[2] * x);
+        double c = q[2] + (q[3] * z + q[0] * y - q[1] * x + q[2] * 0);
+        double d = q[3] + (q[3] * 0 - q[0] * x - q[1] * y - q[2] * z);
+        double l = mx.hypot4(a, b, c, d);
+        if (l == 0) l = 1;
+        q[0] = a / l;
+        q[1] = b / l;
+        q[2] = c / l;
+        q[3] = d / l;
+    }
+
+    // --- engines ----------------------------------------------------------------------------------------------------
+    priv fun jets(double dt, double rho) {
+        bool dead = engine == SEIZED || engine == FIRE;
+        double lapse = thrustlapse(s.lapse, rho, mach);
+        double total = 0;
+        double maxt = 0;
+        double n1 = 0;
+        for (i : 0..s.motors.length - 1) {
+            var e = s.motors[i];
+            double T = 0;
+            if (enginesgiven) T = jetthrust[i];
+            else {
+                double target = dead ? 0 : 0.04 + 0.96 * mx.clamp(throttle, 0, 1);
+                // slow out of idle, quick near the top
+                spool[i] += (target - spool[i]) * min(1, dt / (2.6 - 1.9 * spool[i]));
+                T = e.maxthrust * spool[i] * lapse;
+            }
+            if (dead || !mx.finite(T)) T = 0;
+            force(0, 0, -T, e.x, e.y, e.z);
+            total += T;
+            maxt += e.maxthrust;
+            n1 += enginesgiven ? mx.clamp(abs(T) / (e.maxthrust * max(lapse, 0.05)), 0, 1) : spool[i];
+        }
+        thrust = total;
+        power = mx.clamp(total / maxt, 0, 1);
+        if (!enginesgiven || !rpmgiven) {
+            double f = n1 / s.motors.length;
+            rpm = (dead ? 0 : 50 + 50 * pow(f, 0.6)) * 27;
+        }
+    }
+    // Turboprop: slipstream over wing and tail, its swirl, torque, uneven blades, gyroscope.
+    priv fun slipstream(double dt, double rho) {
+        double r = s.propdiameter / 2;
+        double A = PI * (r * r);
+        double va = max(0, -vb[2]);
+        double om = (shaftrpm * PI) / 30;
+        double Q = om > 20 ? shaftpower / om : 0;
+        slipextra = (2 * max(0, thrust)) / (rho * A);
+        swirl = (0.025 * Q) / (rho * A * max(0.5 * (va + sqrt(va * va + slipextra)), 3) * 0.6);
+        M[2] += s.tptorque * Q;
+        M[1] += s.tppfactor * max(0, thrust) * mx.smooth(60, 15, va);
+        double H = s.tpinertia * om;
+        M[0] += w[1] * H;
+        M[1] -= w[0] * H;
+        propangle += om * dt;
+    }
+    // Piston engine with a fixed propeller: the torques of both find their speed.
+    priv fun propeller(double dt, double rho) {
+        double va = max(0, -vb[2]);
+        double r = s.propdiameter / 2;
+        double disk = PI * (r * r);
+        double omega = (rpm / 60) * 2 * PI;
+        double qprop = proptorque(rpm, va, rho);
+        double qeng = min(900, (mx.clamp(enginepower, 0, 1.2) * s.grosspower) / max(omega, 15));
+        double drive = qeng + startertorque - qprop;
+        double fric = s.fric0 + (s.fric1 * rpm) / 2700 + (enginerunning ? 0 : s.propcompression) + propground;
+        if (engine != FINE) omega = 0;
+        else if (omega < 0.5 && drive < s.breakaway + propground) omega = 0;
+        else omega = max(0, omega + ((drive - fric) / s.propinertia) * dt);
+        rpm = (omega * 60) / (2 * PI);
+        double pabs = qprop * omega;
+        double eta = 0.8 * (1 + 0.08 * mx.smooth(8, 40, va));
+        if (prop == BENT) eta *= 0.45;
+        double T = pabs >= 0 ? (pabs * eta) / sqrt(va * va + s.v0 * s.v0) : pabs / (0.6 * max(va, 5));
+        T -= 0.5 * rho * va * va * 0.12 * mx.clamp(1 - rpm / 150, 0, 1);
+        double P = max(0, pabs);
+        power = mx.approach(power, P / s.maxpower, dt * 3);
+        shaftpower = pabs;
+        double vdisk = 0.5 * (va + sqrt(va * va + (2 * max(0, T)) / (rho * disk)));
+        swirl = (0.025 * (P / max(omega, 20))) / (rho * disk * max(vdisk, 3) * 0.6);
+        force(0, 0, -T, 0, 0, -1.8);
+        M[2] += 0.0004 * P;
+        M[1] += T * 0.015 * mx.smooth(60, 15, va);
+        slipextra = (2 * max(0, T)) / (rho * disk);
+        propangle += (rpm / 60) * 2 * PI * dt;
+        thrust = T;
+    }
+    double proptorque(double turns, double v, double rho) {
+        double D = s.propdiameter;
+        double n = turns / 60;
+        double nd = n * D;
+        if (v <= s.j1 * nd || v < 0.01) return rho * pow(D, 5) * s.cq0 * n * n;
+        double mu = nd / v;
+        double stall = 0.08 + 0.92 * mx.smooth(0.35, 0.75, mu);
+        double e = 1 - s.j1 * mu;
+        return rho * pow(D, 3) * v * v * s.cq0 * (mu * mu - s.propc * (e * e) * stall);
+    }
+
+    // --- air --------------------------------------------------------------------------------------------------------
+    // Lift and drag of a surface at angle of attack a, all the way round. mk = compressibility of the lift slope, 0 = none.
+    priv fun coefficients(spec.Surface f, double ar, double cd0, double a, double dcl, double stall, double mk) {
+        double slope = (2 * PI * ar) / (ar + 2);
+        if (mk != 0) slope = slope * mk;
+        double lin = f.cl0 + slope * a + dcl;
+        if (f.vortex != 0) {
+            double sa = sin(mx.clamp(a, -0.7, 0.7));
+            lin += f.vortex * sa * abs(sa) * cos(a) * min(1, mk != 0 ? mk : 1);
+        }
+        double plate = 1.0 * sin(2 * a);
+        double over = a > 0 ? a - stall : -a - (stall - 1 * DEG);
+        double st = mx.smooth(0, 7 * DEG, over);
+        double cl = lin * (1 - st) + plate * st;
+        double cdi = 0;
+        if (f.nosuction != 0) {
+            cdi = abs(cl * tan(mx.clamp(a, -0.7, 0.7))) * f.nosuction + ((1 - f.nosuction) * cl * cl) / (PI * 0.78 * ar);
+        } else cdi = (cl * cl) / (PI * 0.78 * ar);
+        double si = sin(a);
+        cocl = cl;
+        cocd = cd0 + cdi + st * 1.25 * (si * si) + abs(dcl) * 0.04;
+        costalled = st;
+    }
+
+    priv fun surfaces(double rho, double tas, double ge, double dt) {
+        double wingcl = 0;
+        double wingarea = 0;
+        double liftl = 0;
+        double liftr = 0;
+        double w0 = w[0];
+        double w1 = w[1];
+        double w2 = w[2];
+        if (gusty) {
+            w0 = w[0] + gust[0];
+            w1 = w[1] + gust[1];
+            w2 = w[2] + gust[2];
+        }
+        bool fast = s.jet && s.mach;
+        double beta2 = max(1 - mach * mach, 0.1);
+        for (f : s.surfaces) {
+            if (f.detached) cont;
+            double vx = vb[0] + (w1 * f.pz - w2 * f.py);
+            double vy = vb[1] + (w2 * f.px - w0 * f.pz);
+            double vz = vb[2] + (w0 * f.py - w1 * f.px);
+            if (f.propwash != 0) {
+                double vf = max(0, -vz);
+                vz = vz - (sqrt(vf * vf + f.propwash * slipextra) - vf);
+                if (f.vertical && swirl != 0) vx -= swirl;
+            }
+            double along = vx * f.sx + vy * f.sy + vz * f.sz;           // the flow along the span does nothing
+            vx = vx - f.sx * along;
+            vy = vy - f.sy * along;
+            vz = vz - f.sz * along;
+            double v2 = vx * vx + vy * vy + vz * vz;
+            if (v2 < 0.25) {
+                f.alpha = 0;
+                cont;
+            }
+            double al = atan2(-(vx * f.nx + vy * f.ny + vz * f.nz), vx * f.fx + vy * f.fy + vz * f.fz);
+            if (f.downwash != 0 && wingarea > 0) {
+                if (f.fulldownwash) al -= (2 * (wingcl / wingarea)) / (PI * 7.4) * mx.smooth(0.6, 0.2, abs(al));
+                else al -= (f.downwash * (1 - s.getail * ge) * 2 * (wingcl / wingarea)) / (PI * s.downwashar) * mx.smooth(0.6, 0.2, abs(al));
+            }
+            if (f.elevator != 0 && s.stabtrim != 0) al -= trim * s.stabtrim * DEG;
+
+            double dcl = 0;
+            double stall = f.stall * DEG;
+            double cm = f.cm0;
+            double cd0 = f.cd0;
+            if (f.flap) {
+                if (s.flapeffect) {
+                    double fl = s.flapcurve ? sin((flap * PI) / 2) : flap;
+                    double fd = s.flapcurve ? flap * flap : flap;
+                    dcl += s.flapcl * fl;
+                    stall -= s.flapstall * DEG * fl;
+                    cm -= s.flapcm * fl;
+                    cd0 += s.flapcd * fd;
+                } else {
+                    dcl += 1.1 * flap;
+                    stall -= 3 * DEG * flap;
+                    cm -= 0.1 * flap;
+                    cd0 += 0.07 * flap;
+                }
+            }
+            if (f.spoiler && brakepos > 0) {
+                dcl -= s.sblift * brakepos;
+                cd0 += s.sbcd * brakepos;
+                cm += s.sbcm * brakepos;
+            }
+            double mk = 0;
+            if (fast) {
+                double ar = f.ar;
+                double ts = tan(f.sweep * DEG);
+                double tsq = ts * ts;
+                mk = (2 + sqrt(ar * ar * (1 + tsq) + 4)) / (2 + sqrt(ar * ar * (beta2 + tsq) + 4));
+                if (s.wave) {
+                    if (mach > 1) mk = min(mk, 4 / sqrt(max(mach * mach - 1, 0.05)) / ((2 * PI * ar) / (ar + 2)));
+                } else {
+                    double mcr = (f.side != 0 ? s.mcr : s.mcrtail) - 0.1 * abs(f.cl);
+                    if (mach > mcr) cd0 += 20 * pow(mach - mcr, 4);
+                }
+                if (f.side != 0) {
+                    stall -= s.machstall * DEG * mx.smooth(0.35, 0.85, mach);
+                    cm -= s.tuck * mx.smooth(0.74, 0.88, mach);
+                }
+            }
+            if (f.aileron != 0) {
+                dcl += 0.42 * aileron * f.aileron;
+                cd0 += 0.014 * max(0, aileron * f.aileron);
+            }
+            if (f.side != 0) {
+                // in a skid the wing on the lee side stalls first, and none is built quite straight: a wing drops
+                double beta = tas > 5 ? mx.asin(mx.clamp(vb[0] / tas, -1, 1)) : 0;
+                stall -= 0.25 * beta * -f.side + (f.side < 0 ? 0.35 * DEG : 0);
+            }
+            if (f.elevator != 0) dcl += -f.elevator * elevator;
+            if (f.rudder != 0) dcl += -f.rudder * rudder;
+            if (f.damaged) {
+                dcl *= 0.6;
+                stall -= 3 * DEG;
+                cd0 += 0.03;
+            }
+            f.stallnow = stall;
+            coefficients(f, f.side != 0 ? f.ar * (1 + s.gek * ge) : f.ar, cd0, al, dcl, stall, mk);
+            double cl = cocl;
+            if (f.damaged) cl *= 0.82;
+
+            double qd = 0.5 * rho * v2 * f.area;
+            double r = 1 / sqrt(v2);
+            double hx = vx * r;
+            double hy = vy * r;
+            double hz = vz * r;
+            double d = f.nx * hx + f.ny * hy + f.nz * hz;
+            double lx = f.nx - hx * d;
+            double ly = f.ny - hy * d;
+            double lz = f.nz - hz * d;
+            double l = mx.hypot3(lx, ly, lz);
+            if (l > 0) {
+                lx = lx / l;
+                ly = ly / l;
+                lz = lz / l;
+            } else {
+                lx = 0;
+                ly = 0;
+                lz = 0;
+            }
+            double lift = cl * qd;
+            double dr = -cocd * qd;
+            double fy = ly * lift + hy * dr;
+            force(lx * lift + hx * dr, fy, lz * lift + hz * dr, f.px, f.py, f.pz);
+            double pm = cm * qd * f.chord * (1 - costalled);
+            M[0] += f.sx * pm;
+            M[1] += f.sy * pm;
+            M[2] += f.sz * pm;
+
+            f.alpha = al;
+            f.cl = cl;
+            f.stalled = costalled;
+            if (f.side != 0) {
+                wingcl += cl * f.area;
+                wingarea += f.area;
+                if (f.side < 0) liftl += fy;
+                else liftr += fy;
+            }
+        }
+        alpha = (s.surfaces[0].alpha + s.surfaces[2].alpha) / 2;
+        overload(dt, liftl, liftr);
+    }
+    // The wings bend: too many g damage them, still more tear them off.
+    priv fun overload(double dt, double liftl, double liftr) {
+        double w2 = 0.5 * s.mass * G;
+        double k = min(1, dt / 0.05);
+        wingload[0] += (liftl - wingload[0]) * k;
+        wingload[1] += (liftr - wingload[1]) * k;
+        for (i : 0..1) {
+            double n = wingload[i] / w2;
+            int key = i == 1 ? spec.RIGHTINNER : spec.LEFTINNER;
+            if (state[key] == GONE) cont;
+            if (n > s.wingload[2] || n < s.wingload[3]) detach(key, 1);
+            else if ((n > s.wingload[0] || n < s.wingload[1]) && state[key] == FINE) {
+                partdmg[key] = max(partdmg[key], 0.13);
+                damage(key, 0, 0);
+            }
+        }
+    }
+    // What a jet has besides its wings: the moments of the fuselage, wave drag, legs and doors in the wind.
+    priv fun airframe(double rho, double tas) {
+        double qd = 0.5 * rho * tas * tas;
+        if (s.munk) {
+            double a = atan2(-vb[1], max(-vb[2], 1e-3));
+            double b = mx.asin(mx.clamp(vb[0] / tas, -1, 1));
+            M[0] += qd * s.munkpitch * sin(2 * mx.clamp(a, -0.8, 0.8));
+            M[1] += qd * s.munkyaw * sin(2 * mx.clamp(b, -0.8, 0.8));
+        }
+        if (s.ratedamp && s.ref) {
+            double k = 0.25 * rho * tas * s.refarea;
+            M[0] += k * s.refchord * s.refchord * s.dampq * w[0];
+            M[1] += k * s.refspan * s.refspan * s.dampr * w[1];
+            M[2] += k * s.refspan * s.refspan * s.dampp * w[2];
+        }
+        if (s.wave && s.ref) {
+            double cdw = 0;
+            if (mach > s.mdd) {
+                if (mach < s.mpeak) cdw = s.wavepeak * mx.smooth(s.mdd, s.mpeak, mach);
+                else cdw = s.wavepeak * (s.wavesup + (1 - s.wavesup) * min(1, sqrt((s.mpeak * s.mpeak - 1) / max(mach * mach - 1, 1e-4))));
+            }
+            if (cdw > 0) {
+                double k = (-qd * s.refarea * cdw) / tas;
+                force(k * vb[0], k * vb[1], k * vb[2], s.fusx, s.fusy, s.fusz);
+            }
+            wavecd = cdw;
+        }
+        if (s.gearcda != 0 && gearpos > 0) {
+            double cda = s.gearcda * gearpos + s.doorcda * (gearpos < 0.98 ? sin(PI * gearpos) : 0);
+            double k = (-qd * cda) / tas;
+            force(k * vb[0], k * vb[1], k * vb[2], s.gdx, s.gdy, s.gdz);
+        }
+    }
+
+    // --- wheels -----------------------------------------------------------------------------------------------------
+    priv bool tyres(double dt, double tas) {
+        bool any = false;
+        maxsink = 0;
+        mx.turn(q, 0, 1, 0, t);
+        double upy = t[1];
+        double cmd = 0;
+        if (towed) cmd = mx.clamp(towsteer, -1.1, 1.1);
+        else {
+            cmd = (s.steer ? rudder * s.steerdeg * DEG * mx.smooth(s.steerv1, s.steerv0, tas) : rudder * 14 * DEG * mx.smooth(40, 5, tas)) + s.legs[0].toe;
+            if (s.steer && s.steerg != 0) {
+                // tall and narrow: never more wheel angle than a turn of this many g needs
+                double L = abs(s.legs[0].pz - s.legs[1].pz);
+                double most = mx.atan((L * s.steerg * G) / max(1, tas * tas));
+                cmd = mx.clamp(cmd, -most, most);
+            }
+        }
+        steer += (cmd - steer) * min(1, dt / (towed ? 0.5 : 0.06));
+        double rain = mx.clamp(wet, 0, 1);
+        bool unlocked = s.geartransit != 0 && gearpos < 0.98;
+        for (i : 0..s.legs.length - 1) {
+            var g = s.legs[i];
+            g.contact = false;
+            g.compression = 0;
+            g.load = 0;
+            g.slip = 0;
+            if (state[spec.NOSEGEAR + i] == GONE || upy < 0.3) {
+                g.air += dt;
+                g.omega *= 1 - 0.3 * dt;
+                cont;
+            }
+            if (unlocked) {
+                g.air += dt;
+                g.omega *= 1 - 0.3 * dt;
+                if (gearpos > 0.1) {
+                    // the wheel of a leg that is half way out
+                    mx.turn(q, g.gx, g.gy + (1 - gearpos) * s.gearrise, g.gz, t);
+                    double wx = pos[0] + t[0];
+                    double wy = pos[1] + t[1];
+                    double wz = pos[2] + t[2];
+                    ground(wx, wz, gr);
+                    if (!gr.water && gr.height > wy) {
+                        double fall = vel[1] + (ww[2] * t[0] - ww[0] * t[2]);
+                        setgear(i, GONE, mx.clamp(0.45 + -fall / 4, 0.45, 1));
+                    }
+                }
+                cont;
+            }
+            double R = g.radius;
+            mx.turn(q, g.gx, g.gy + R, g.gz, t);            // axle
+            double rx = t[0];
+            double ry = t[1] - R;                           // the tyre touches right below it
+            double rz = t[2];
+            double px = pos[0] + rx;
+            double py = pos[1] + ry;
+            double pz = pos[2] + rz;
+            ground(px, pz, gr);
+            double depth = gr.height - py + (rough != null ? rough(px, pz, gr) : 0);
+            if (gr.water || depth <= 0) {
+                g.air += dt;
+                g.omega *= 1 - 0.3 * dt;
+                cont;
+            }
+            double vx = vel[0] + (ww[1] * rz - ww[2] * ry);
+            double vy = vel[1] + (ww[2] * rx - ww[0] * rz);
+            double vz = vel[2] + (ww[0] * ry - ww[1] * rx);
+            double rate = -vy;
+            double Fn = 0;
+            if (g.oleo) {
+                double x1 = g.preload / g.tirek;
+                if (depth < x1) Fn = g.tirek * depth + 300 * rate;
+                else {
+                    double e = depth - x1;
+                    double S = g.stroke;
+                    Fn = g.preload * pow(S / max(S - e, 0.08 * S), g.gamma) + g.kbottom * max(0, e - 0.92 * S);
+                    double c0 = rate > 0 ? g.cc0 : g.cr0;
+                    double c1 = rate > 0 ? g.cc1 : g.cr1;
+                    Fn += (c0 + c1 * abs(rate)) * rate * mx.smooth(0, x1, depth - x1 * 0.5);
+                }
+            } else {
+                double Fs = g.k * depth + g.k3 * depth * depth * depth;
+                Fn = Fs * (1 + g.hyst * mx.tanh(rate / 0.25)) + g.c * rate;
+            }
+            Fn = mx.clamp(Fn, 0, s.tirefnmax);
+            if (Fn <= 0) {
+                g.air += dt;
+                cont;
+            }
+            any = true;
+            if (g.air > 0.3) {
+                var e = event(TOUCHDOWN, spec.NOSEGEAR + i, px, gr.height, pz, vx, vy, vz, mx.clamp(-vy / 4.5, 0, 1));
+                e.value = vy;
+            }
+            g.air = 0;
+            maxsink = min(maxsink, vy);
+            g.contact = true;
+            g.compression = depth;
+            g.load = Fn;
+            double angle = g.steer ? steer : g.toe;
+            mx.turn(q, sin(angle), 0, -cos(angle), t);
+            double fx = t[0];
+            double fz = t[2];
+            double fl = mx.hypot2(fx, fz);
+            if (fl < 1e-3) cont;
+            fx /= fl;
+            fz /= fl;
+            double sx = -fz;
+            double sz = fx;
+            double vlong = vx * fx + vz * fz;
+            double vlat = vx * sx + vz * sz;
+            // grip of this ground
+            int kind = gr.kind != NONE ? gr.kind : gr.grass ? GRASS : ASPHALT;
+            double soft = SOFT[kind];
+            double mu = GRIP[kind];
+            if (rain != 0) mu *= 1 - (soft != 0 ? 0.25 : 0.4) * rain;
+            double slide = SLIDE[kind];
+            double crr = ROLLING[kind] + g.drag;
+            if (soft != 0) crr *= 0.6 + 0.4 * (Fn / g.fstatic);     // sinks in under load
+            double b = max(brake, parking ? 1 : 0);
+            if (g.brake) b = max(b, g.px < 0 ? brakeleft : brakeright);
+            double Tb = g.brake ? b * sqrt(b) * g.braketorque : 0;
+            // slip along and across together
+            double Sx = 0.12;
+            double Sy = g.steer ? 0.2 : 0.11;
+            double u = vlong - g.omega * R;
+            double vden = max(abs(vlong), 1);
+            double sxn = u / vden;
+            double syn = vlat / max(abs(vlong), 1.5);
+            double rr = mx.hypot2(sxn / Sx, syn / Sy);
+            double fr = rr < 1 ? rr * (2 - rr) : 1 - (1 - slide) * mx.smooth(1, 4, rr);
+            double ksec = rr > 1e-6 ? (fr / rr) * mu * Fn : 2 * mu * Fn;
+            // speed of the wheel, implicit: stays calm for any stiffness
+            double Iw = g.wheeli;
+            double cdt = (dt * (ksec / Sx) * R * R) / vden;
+            double weq = vlong / R;
+            double l0 = Iw * g.omega + cdt * weq;
+            double B = (Tb + 0.6) * dt;
+            double om = abs(l0) <= B ? 0 : (l0 - mx.sign(l0) * B) / (Iw + cdt);
+            bool locked = om == 0 && Tb > 0;
+            double Fx = (-cdt * (weq - om)) / (R * dt);
+            double Fy = -(ksec / Sy) * syn;
+            g.omega = om;
+            double frr = -crr * Fn * mx.clamp(vlong / 0.3, -1, 1);
+            double FL = Fx + frr;
+            if (locked && mx.hypot2(vlong, vlat) < 0.3) {
+                // a braked wheel stands: it holds on to one spot like a stiff spring
+                if (!g.anchored) {
+                    g.anchored = true;
+                    g.ax = px;
+                    g.az = pz;
+                }
+                double dx = px - g.ax;
+                double dz = pz - g.az;
+                double ax = -2.5e5 * dx - 3000 * vx;
+                double az = -2.5e5 * dz - 3000 * vz;
+                double am = mx.hypot2(ax, az);
+                double cap = mu * Fn;
+                if (am > cap) {
+                    ax *= cap / am;
+                    az *= cap / am;
+                    g.ax = px + ax / 2.5e5;
+                    g.az = pz + az / 2.5e5;
+                }
+                FL = ax * fx + az * fz;
+                Fy = ax * sx + az * sz;
+                if (abs(FL * R) > Tb) g.anchored = false;
+            } else g.anchored = false;
+            if (towed && g.steer) {
+                double m = s.mass + massdelta;
+                double cap = 0.3 * m * G;
+                FL += mx.clamp((-towspeed - vlong) * m * 4, -cap, cap);
+            }
+            double u2 = vlong - om * R;
+            g.slip = mx.hypot2(u2, vlat);
+            g.steerangle = angle;
+            double wx = fx * FL + sx * Fy;
+            double wz = fz * FL + sz * Fy;
+            Wg[0] += wx;
+            Wg[1] += Fn;
+            Wg[2] += wz;
+            Wm[0] += ry * wz - rz * Fn;
+            Wm[1] += rz * wx - rx * wz;
+            Wm[2] += rx * Fn - ry * wx;
+            contact(TYRE, px, gr.height, pz, g.slip, Fn, kind, spec.NOSEGEAR + i);
+            overstress(i, dt, Fn, Fy, FL);
+        }
+        return any;
+    }
+    // Too much load bends a leg, still more breaks it. From the side is worst.
+    priv fun overstress(int i, double dt, double Fn, double Fs, double Fd) {
+        var g = s.legs[i];
+        double L = mx.hypot3(Fn, 2.2 * Fs, 1.4 * Fd);
+        g.loadf += (L - g.loadf) * min(1, dt / 0.012);
+        int now = state[spec.NOSEGEAR + i];
+        if (now == BENT && g.loadf < 0.4 * g.limit0) g.weak = true;
+        double kc = g.weak ? 0.75 : 1;
+        if (g.loadf > g.limit1 * kc) setgear(i, GONE, mx.clamp(g.loadf / (g.limit1 * 1.5), 0.4, 1));
+        else if (g.loadf > g.limit0 && now == FINE) setgear(i, BENT, mx.clamp(g.loadf / g.limit1, 0.2, 0.8));
+    }
+    priv fun propcheck() {
+        double r = s.propdiameter / 2;
+        mx.turn(qi, 0, -1, 0, t);
+        double L = mx.hypot2(t[0], t[1]);
+        double bx = s.hubx + (L > 0.05 ? (r * t[0]) / L : 0);
+        double by = s.huby + (L > 0.05 ? (r * t[1]) / L : 0);
+        mx.turn(q, bx, by, s.hubz, t);
+        double px = pos[0] + t[0];
+        double py = pos[1] + t[1];
+        double pz = pos[2] + t[2];
+        ground(px, pz, gr);
+        double depth = gr.height - py;
+        if (depth > 0 && rpm > 100) {
+            double vx = vel[0] + (ww[1] * t[2] - ww[2] * t[1]);
+            double vy = vel[1] + (ww[2] * t[0] - ww[0] * t[2]);
+            double vz = vel[2] + (ww[0] * t[1] - ww[1] * t[0]);
+            double sev = mx.clamp((depth / 0.08) * (rpm / 2200), 0.2, 1) * (gr.water ? 0.5 : 1);
+            strike(sev, px, gr.height, pz, vx, vy, vz, !gr.water && rpm > 1300 && depth > 0.07);
+            propground = (gr.water ? 600 : 2500) + 40000 * depth;
+        } else propground = depth > 0 ? 2500 : 0;
+    }
+
+    // --- metal on the ground ----------------------------------------------------------------------------------------
+    priv fun collect(double gh) {
+        double rain = mx.clamp(wet, 0, 1);
+        waternear = false;
+        int n = 0;
+        for (i : 0..s.hull.length - 1) {
+            var h = s.hull[i];
+            bool active = h.gear >= 0 ? state[h.part] == GONE : h.part == spec.FUSELAGE || state[h.part] != GONE;
+            if (!active) {
+                h.contact = false;
+                cont;
+            }
+            mx.turn(q, h.x, h.y, h.z, t);
+            double px = pos[0] + t[0];
+            double py = pos[1] + t[1];
+            double pz = pos[2] + t[2];
+            if (py > gh + 4.5) {
+                h.contact = false;
+                cont;
+            }
+            ground(px, pz, gr);
+            if (gr.water) {
+                waternear = true;
+                h.contact = false;
+                cont;
+            }
+            double depth = gr.height - py;
+            if (depth <= 0) {
+                h.contact = false;
+                cont;
+            }
+            var c = points[n];
+            n++;
+            c.i = i;
+            c.rx = h.x;
+            c.ry = h.y;
+            c.rz = h.z;
+            c.depth = depth;
+            int kind = gr.kind != NONE ? gr.kind : gr.grass ? GRASS : ASPHALT;
+            double vx = vel[0] + (ww[1] * t[2] - ww[2] * t[1]);
+            double vz = vel[2] + (ww[0] * t[1] - ww[1] * t[0]);
+            double vt = mx.hypot2(vx, vz);
+            c.mu = METAL[kind] * (1 - 0.3 * rain) + PLOUGH[kind] * h.dig * mx.smooth(1, 15, vt);
+            c.slop = 0.01 + 0.07 * SOFT[kind];
+            c.x = px;
+            c.y = gr.height;
+            c.z = pz;
+            c.kind = kind;
+        }
+        nc = n;
+    }
+    priv double effective(Point c, double[] d) {
+        double a0 = c.ry * d[2] - c.rz * d[1];
+        double a1 = c.rz * d[0] - c.rx * d[2];
+        double a2 = c.rx * d[1] - c.ry * d[0];
+        return im + a0 * a0 * i0 + a1 * a1 * i1 + a2 * a2 * i2;
+    }
+    priv double speedalong(Point c, double[] d) {
+        double px = sb[0] + w[1] * c.rz - w[2] * c.ry;
+        double py = sb[1] + w[2] * c.rx - w[0] * c.rz;
+        double pz = sb[2] + w[0] * c.ry - w[1] * c.rx;
+        return px * d[0] + py * d[1] + pz * d[2];
+    }
+    priv fun apply(Point c, double[] d, double l) {
+        double px = d[0] * l;
+        double py = d[1] * l;
+        double pz = d[2] * l;
+        sb[0] += px * im;
+        sb[1] += py * im;
+        sb[2] += pz * im;
+        w[0] += (c.ry * pz - c.rz * py) * i0;
+        w[1] += (c.rz * px - c.rx * pz) * i1;
+        w[2] += (c.rx * py - c.ry * px) * i2;
+    }
+    // Pushes the points out of the ground and rubs them, one after the other, eight rounds.
+    priv fun solve(double dt, double m) {
+        int n = nc;
+        mx.turn(qi, vel[0], vel[1], vel[2], sb);
+        mx.turn(qi, 0, 1, 0, nb);
+        mx.turn(qi, 1, 0, 0, tx);
+        mx.turn(qi, 0, 0, 1, tz);
+        im = 1 / m;
+        i0 = 1 / inertia[0];
+        i1 = 1 / inertia[1];
+        i2 = 1 / inertia[2];
+        for (j : 0..n - 1) {
+            var c = points[j];
+            c.kn = 1 / effective(c, nb);
+            c.kt1 = 1 / effective(c, tx);
+            c.kt2 = 1 / effective(c, tz);
+            double vn = speedalong(c, nb);
+            c.vn0 = vn;
+            double a = speedalong(c, tx);
+            double b = speedalong(c, tz);
+            c.vt0 = mx.hypot2(a, b);
+            double e = vn < -2.5 ? 0.12 : 0;
+            c.bias = max(-e * vn, min(0.6, (0.08 * max(0, c.depth - c.slop)) / dt));
+            c.ln = 0;
+            c.l1 = 0;
+            c.l2 = 0;
+        }
+        for (round : 0..7) {
+            for (j : 0..n - 1) {
+                var c = points[j];
+                double vn = speedalong(c, nb);
+                double ln = max(0, c.ln + (c.bias - vn) * c.kn);
+                apply(c, nb, ln - c.ln);
+                c.ln = ln;
+                double a = speedalong(c, tx);
+                double b = speedalong(c, tz);
+                double l1 = c.l1 - a * c.kt1;
+                double l2 = c.l2 - b * c.kt2;
+                double lm = mx.hypot2(l1, l2);
+                double lmax = c.mu * ln;
+                if (lm > lmax) {
+                    l1 *= lmax / lm;
+                    l2 *= lmax / lm;
+                }
+                apply(c, tx, l1 - c.l1);
+                apply(c, tz, l2 - c.l2);
+                c.l1 = l1;
+                c.l2 = l2;
+            }
+        }
+        mx.turn(q, sb[0], sb[1], sb[2], vel);
+        double efus = 0;
+        for (j : 0..n - 1) {
+            var c = points[j];
+            var h = s.hull[c.i];
+            double eimp = 0.5 * c.ln * max(0, -c.vn0);
+            double efric = mx.hypot2(c.l1, c.l2) * c.vt0;
+            bool fresh = !h.contact;
+            h.contact = true;
+            if (eimp > 400 && (fresh || eimp > 3000) && time - h.t > 0.25) {
+                h.t = time;
+                var e = event(IMPACT, h.part, c.x, c.y, c.z, 0, c.vn0, 0, mx.clamp(eimp / 40000, 0.05, 1));
+                e.value = eimp;
+                e.at = c.i;
+            }
+            if (c.vt0 > 1.5 && (fresh || time - h.scrapet > 1)) {
+                h.scrapet = time;
+                var e = event(SCRAPE, h.part, c.x, c.y, c.z, 0, 0, 0, mx.clamp(c.vt0 / 30, 0.05, 1));
+                e.at = c.i;
+            }
+            if (h.part == spec.FUSELAGE || h.gear >= 0) efus += eimp;
+            if (eimp > 7000 && h.nose && engine == FINE) {
+                engine = SEIZED;
+                propdead = true;
+                if (prop == FINE && rpm > 50) strike(0.8, c.x, c.y, c.z, 0, 0, 0, true);
+            }
+            damage(h.part, eimp, efric);
+            if (h.tail && c.vt0 > 0.5) scraping = true;
+            contact(METALLIC, c.x, c.y, c.z, c.vt0, c.ln / dt, c.kind, h.part);
+        }
+        maximpact = max(maximpact, efus);
+    }
+
+    // --- water ------------------------------------------------------------------------------------------------------
+    priv fun swim(double dt, double m) {
+        bool inside = false;
+        bool hull = false;
+        double decel = 0;
+        double surface = 0;
+        double inv = 1 / m;
+        for (f : s.floats) {
+            bool active = f.gear >= 0 ? state[f.part] != GONE : f.part == spec.FUSELAGE || state[f.part] != GONE;
+            if (!active) {
+                f.sub = 0;
+                cont;
+            }
+            mx.turn(q, f.x, f.y, f.z, t);
+            double rx = t[0];
+            double ry = t[1];
+            double rz = t[2];
+            double px = pos[0] + rx;
+            double py = pos[1] + ry;
+            double pz = pos[2] + rz;
+            ground(px, pz, gr);
+            if (!gr.water) {
+                f.sub = 0;
+                cont;
+            }
+            double sub = mx.clamp((gr.height - (py - f.h)) / (2 * f.h), 0, 1);
+            double vx = vel[0] + (ww[1] * rz - ww[2] * ry);
+            double vy = vel[1] + (ww[2] * rx - ww[0] * rz);
+            double vz = vel[2] + (ww[0] * ry - ww[1] * rx);
+            if (sub <= 0) {
+                f.sub = 0;
+                cont;
+            }
+            inside = true;
+            surface = gr.height;
+            if (f.gear < 0 && sub > 0.08) hull = true;
+            if (f.sub <= 0 && time - f.t > 0.4) {
+                double sp = mx.hypot3(vx, vy, vz);
+                if (sp > 1) {
+                    f.t = time;
+                    event(SPLASH, f.part, px, gr.height, pz, vx, vy, vz, mx.clamp(max(-vy / 6, sp / 40), 0.05, 1));
+                }
+            }
+            f.sub = sub;
+            f.flooded = min(1, f.flooded + f.flood * sub * dt * (destroyed ? 4 : 1));
+            double fb = WATER * G * f.vol * sub * (1 - f.flooded);
+            double hs = mx.hypot2(vx, vz);
+            double fv = -0.5 * WATER * f.av * sub * vy * abs(vy) * (vy < 0 ? 1 : 0.5);
+            double fh = 0.5 * WATER * f.ah * sub * hs * hs;
+            if (f.gear < 0) decel += mx.hypot2(fh, fv);
+            // drag never turns the speed of the point round within a step
+            double kv = inv + (rz * rz + rx * rx) / min(inertia[0], inertia[2]);
+            fv = mx.clamp(fv, (-0.5 * abs(vy)) / (kv * dt), (0.5 * abs(vy)) / (kv * dt));
+            double kh = inv + (ry * ry + rx * rx + rz * rz) / min(min(inertia[0], inertia[1]), inertia[2]) * 0.5;
+            fh = min(fh, (0.5 * hs) / (kh * dt));
+            double fx = hs > 1e-6 ? (-fh * vx) / hs : 0;
+            double fz = hs > 1e-6 ? (-fh * vz) / hs : 0;
+            double fy = fb + fv;
+            Wg[0] += fx;
+            Wg[1] += fy;
+            Wg[2] += fz;
+            Wm[0] += ry * fz - rz * fy;
+            Wm[1] += rz * fx - rx * fz;
+            Wm[2] += rx * fy - ry * fx;
+            contact(WET, px, gr.height, pz, hs, mx.hypot3(fx, fy, fz), NONE, f.part);
+        }
+        inwater = inside;
+        if (hull && crashed == "") crashed = "Suya iniş";
+        double gs = decel / (m * G);
+        if (gs > 10) {
+            fusdmg += (gs - 10) * dt * 0.4;
+            fuselage = max(0, 1 - fusdmg);
+        }
+        if (inside && fuselage <= 0.3) destroy("Suya çakıldı");
+        if (inside && pos[1] < surface - 6) {
+            sunk = true;
+            atrest = true;
+            for (k : 0..2) {
+                vel[k] = 0;
+                w[k] = 0;
+            }
+        }
+    }
+
+    priv fun bounce(bool tyre) {
+        if (tyre && !tyreground) touchedat = time;
+        if (!tyre && tyreground && time - touchedat < 3 && vel[1] > 0.15 && nc == 0) {
+            event(BOUNCE, spec.NOSEGEAR, pos[0], pos[1], pos[2], vel[0], vel[1], vel[2], mx.clamp(vel[1] / 2.5, 0.05, 1));
+        }
+        tyreground = tyre;
+    }
+    // Slow wrecks and floating hulls come to rest instead of trembling.
+    priv fun settle(double dt) {
+        double sp = mx.hypot3(vel[0], vel[1], vel[2]);
+        double wsp = mx.hypot3(w[0], w[1], w[2]);
+        if (sp < 0.4 && wsp < 0.3) {
+            double k = 1 - 4 * dt;
+            for (i : 0..2) {
+                vel[i] *= k;
+                w[i] *= k;
+            }
+        }
+    }
+    priv bool torn() {
+        for (k : spec.LEFTINNER..spec.VSTAB) if (state[k] == GONE) return true;
+        return false;
+    }
+    priv fun after(double dt) {
+        if (!destroyed && fuselage <= 0.3) destroy("Gövde parçalandı");
+        double sp = mx.hypot3(vel[0], vel[1], vel[2]);
+        double wsp = mx.hypot3(w[0], w[1], w[2]);
+        bool slow = sp < 0.1 && wsp < 0.06 && touching > 0 && !inwater;
+        bool leg = state[spec.NOSEGEAR] == GONE || state[spec.LEFTGEAR] == GONE || state[spec.RIGHTGEAR] == GONE;
+        bool belly = slow && s.geartransit != 0 && gearpos < 0.98 && nc > 0;
+        bool serious = slow && (destroyed || crashed != "" || leg || prop == BENT || torn() || belly);
+        if (serious) rest += dt;
+        else rest = 0;
+        if (rest > 1) {
+            atrest = true;
+            for (k : 0..2) {
+                vel[k] = 0;
+                w[k] = 0;
+            }
+            if (crashed == "") {
+                bool fine = state[spec.NOSEGEAR] == FINE && state[spec.LEFTGEAR] == FINE && state[spec.RIGHTGEAR] == FINE;
+                if (torn()) crashed = "Parça koptu";
+                else if (belly && fine) crashed = "Gövde üstü iniş (iniş takımı kapalı)";
+                else crashed = leg ? "İniş takımı çöktü" : "Pervane yere vurdu";
+            }
+        }
+    }
+
+    // --- what the instruments show ----------------------------------------------------------------------------------
+    fun read(Dials d) {
+        double[] f = {0, 0, 0};
+        double[] u = {0, 0, 0};
+        double[] r = {0, 0, 0};
+        double[] a = {0, 0, 0};
+        double[] c = {-q[0], -q[1], -q[2], q[3]};
+        mx.turn(q, 0, 0, -1, f);
+        mx.turn(q, 0, 1, 0, u);
+        mx.turn(q, 1, 0, 0, r);
+        mx.turn(c, vel[0] - wind[0], vel[1] - wind[1], vel[2] - wind[2], a);
+        double ias = max(0, -a[2]) * sqrt(airdensity(pos[1]) / 1.225);
+        double tas = mx.hypot3(a[0], a[1], a[2]);
+        double head = atan2(f[0], -f[2]) / DEG;
+        d.heading = head < 0 ? head + 360 : head;
+        d.pitch = mx.asin(mx.clamp(f[1], -1, 1)) / DEG;
+        d.bank = atan2(-r[1], u[1]) / DEG;
+        d.tas = tas * 1.94384;
+        d.mach = tas / speedofsound(pos[1]);
+        d.ias = (s.jet ? calibrated(max(0, -a[2]), pos[1]) : ias) * 1.94384;
+        d.gs = mx.hypot2(vel[0], vel[2]) * 1.94384;
+        d.altitude = pos[1] * 3.28084;
+        d.vsi = vel[1] * 196.85;
+        mx.turn(q, w[0], w[1], w[2], c);
+        d.turnrate = -c[1] / DEG;
+        d.slip = mx.clamp(accel[0] / 9.81, -1, 1);
+        d.alpha = alpha / DEG;
+        d.rpm = rpm;
+        d.gload = accel[1] / 9.81;
+        d.stall = false;
+        for (x : s.surfaces) {
+            if (x.side == 0 || x.detached) cont;
+            if (s.jet && ias > 15 && x.alpha > x.stallnow - s.stallwarnmargin * DEG) d.stall = true;
+            if (!s.jet && ias > 3 && x.alpha > (x.stall - 4.5 - (x.flap ? 3 * flap : 0)) * DEG) d.stall = true;
+        }
+    }
+}

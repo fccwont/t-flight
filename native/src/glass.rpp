@@ -1,0 +1,235 @@
+// Tools for the glass displays of the large aircraft: texts, boxes, tapes and the horizon, with sizes in hundredths of the display's shorter
+// side. Port of the primitives of sim/f22/mfd.js.
+pack canvas;
+pack mx;
+pack numbers;
+
+final u32 WHITE = 0xFFF3F2EE;
+final u32 CYAN = 0xFFFFB85F;
+final u32 GREEN = 0xFF7CF056;
+final u32 YELLOW = 0xFF34C6FF;
+final u32 RED = 0xFF333DFF;
+final u32 MAGENTA = 0xFFDC52FF;
+final u32 DIM = 0xFFB86F3F;
+final u32 FAINT = 0xFF442A1A;
+final u32 BLUE = 0xFFE86F2F;
+final u32 BLACK = 0xFF000000;
+
+// A number with a gap before the last three digits.
+String grouped(double v) {
+    String s = "{numbers.round(abs(v))}";
+    if (s.length > 3) s = s.substring(0, s.length - 3) + " " + s.substring(s.length - 3, s.length);
+    return v < 0 ? "-" + s : s;
+}
+String whole(double v) { return "{numbers.round(v)}"; }
+// Hours as 11:05.
+String hours(double t) {
+    int m = (int) floor(((t % 24) + 24) % 24 * 60);
+    return "{numbers.padded(m / 60, 2)}:{numbers.padded(m % 60, 2)}";
+}
+
+class Glass {
+    canvas.Canvas x; double w; double h; double u;
+
+    Glass(canvas.Canvas painter) { x = painter; }
+    fun size(double wide, double high) {
+        w = wide;
+        h = high;
+        u = min(w, h) / 100;
+    }
+    fun text(String s, double px, double py, double sz, u32 colour, int side = 1) {
+        x.font(max(6.0, floor(sz * u + 0.5)), 600);
+        x.paint(colour);
+        x.text(s, px, py, side);
+    }
+    fun thick(double v) { x.width(max(1.0, v * u * 0.8)); }
+    fun line(double x1, double y1, double x2, double y2, u32 colour, double lw = 0.3) {
+        x.pen(colour);
+        thick(lw);
+        x.line({x1, y1, x2, y2});
+    }
+    // A text in a box; fill 0 = nothing behind it, edge 0 = the colour of the text.
+    double framed(String s, double px, double py, double sz, u32 colour, int side = 1, u32 fill = 0, u32 edge = 0) {
+        x.font(max(6.0, floor(sz * u + 0.5)), 600);
+        double tw = x.measure(s);
+        double ph = sz * u * 0.62;
+        double pw = sz * u * 0.3;
+        double x0 = side == canvas.CENTER ? px - tw / 2 : side == canvas.RIGHT ? px - tw : px;
+        if (fill != 0) {
+            x.paint(fill);
+            x.area(x0 - pw, py - ph, tw + pw * 2, ph * 2);
+        }
+        x.pen(edge != 0 ? edge : colour);
+        x.width(max(1.0, u * 0.25));
+        x.box(x0 - pw, py - ph, tw + pw * 2, ph * 2);
+        text(s, x0, py + u * 0.05 * sz, sz, colour, canvas.LEFT);
+        return tw + pw * 2;
+    }
+    fun check(double px, double py, double s, u32 colour) {
+        x.pen(colour);
+        thick(0.55);
+        x.path({px - s * 0.5, py, px - s * 0.12, py + s * 0.4, px + s * 0.55, py - s * 0.5});
+    }
+    // An outline in units of l around a point, side -1 = the other way round; the caller fills or strokes it.
+    fun outline(double[] p, double cx, double cy, double l, double side = 1) {
+        x.begin();
+        for (i : 0..p.length / 2 - 1) if (i == 0) x.moveto(cx + p[0] * l * side, cy + p[1] * l);
+            else x.lineto(cx + p[i * 2] * l * side, cy + p[i * 2 + 1] * l);
+        x.close();
+    }
+    // The right half of an aircraft from above and the same on the left.
+    fun plan(double[] p, double cx, double cy, double l) {
+        int n = p.length / 2;
+        x.begin();
+        for (i : 0..n - 1) if (i == 0) x.moveto(cx + p[0] * l, cy + p[1] * l);
+            else x.lineto(cx + p[i * 2] * l, cy + p[i * 2 + 1] * l);
+        for (i : 0..n - 1) {
+            int k = n - 1 - i;
+            x.lineto(cx - p[k * 2] * l, cy + p[k * 2 + 1] * l);
+        }
+        x.close();
+    }
+
+    // ---- attitude ----
+    fun attitude(double x0, double y0, double aw, double ah, double cx, double cy, double pitch, double bank, double ppd, u32 sky, u32 ground, double lad, double lsz = 3.1) {
+        x.save();
+        x.clipbox(x0, y0, aw, ah);
+        x.shift(cx, cy);
+        x.turn(-bank * mx.DEG);
+        x.shift(0, pitch * ppd);
+        double big = (aw + ah) * 2;
+        x.paint(sky);
+        x.area(-big, -big, big * 2, big);
+        x.paint(ground);
+        x.area(-big, 0, big * 2, big);
+        line(-big, 0, big, 0, WHITE, 0.35);
+        double most = ah / ppd * 0.6;
+        for (i : (int) ceil((pitch - most) / 5)..(int) floor((pitch + most) / 5)) {
+            int p = i * 5;
+            if (p == 0 || p > 90 || p < -90) cont;
+            double y = -p * ppd;
+            double half = (p % 10 == 0 ? 0.11 : 0.05) * lad;
+            if (p < 0) x.dash({u, u * 0.8});
+            line(-half, y, half, y, WHITE, 0.3);
+            x.solid();
+            if (p % 10 == 0) {
+                text("{p < 0 ? -p : p}", -half - u * 0.8, y, lsz, WHITE, canvas.RIGHT);
+                text("{p < 0 ? -p : p}", half + u * 0.8, y, lsz, WHITE, canvas.LEFT);
+            }
+        }
+        x.restore();
+    }
+    priv double[] marks = {-60, -45, -30, -20, -10, 10, 20, 30, 45, 60};
+    fun bankscale(double cx, double cy, double r, double bank, double sz = 1) {
+        x.pen(WHITE);
+        thick(0.3);
+        x.curve(cx, cy, r, -150 * mx.DEG, -30 * mx.DEG);
+        double[] p = {};
+        for (a : marks) {
+            double q = (a - 90) * mx.DEG;
+            double l = (abs(a) == 30 || abs(a) == 60 ? 2.2 : 1.3) * u * sz;
+            p.add(cx + cos(q) * r);
+            p.add(cy + sin(q) * r);
+            p.add(cx + cos(q) * (r + l));
+            p.add(cy + sin(q) * (r + l));
+        }
+        x.line(p);
+        x.paint(WHITE);
+        x.poly({cx, cy - r, cx - u * 1.2 * sz, cy - r - u * 2 * sz, cx + u * 1.2 * sz, cy - r - u * 2 * sz}, true);
+        x.save();
+        x.shift(cx, cy);
+        x.turn(-bank * mx.DEG);
+        x.paint(YELLOW);
+        x.poly({0, -r + u * 0.3, -u * 1.3 * sz, -r + u * 2.4 * sz, u * 1.3 * sz, -r + u * 2.4 * sz}, true);
+        x.restore();
+    }
+    // The aircraft in the middle of the horizon.
+    fun wings(double cx, double cy, double s) {
+        x.paint(BLACK);
+        x.pen(YELLOW);
+        thick(0.5);
+        for (i : 0..1) {
+            double d = i == 0 ? -1 : 1;
+            double[] p = {cx + d * s * 1.2, cy - s * 0.12, cx + d * s * 0.45, cy - s * 0.12, cx + d * s * 0.45, cy + s * 0.3, cx + d * s * 0.33, cy + s * 0.3, cx + d * s * 0.33, cy + s * 0.12, cx + d * s * 1.2, cy + s * 0.12};
+            x.poly(p, true);
+            x.poly(p);
+        }
+        x.area(cx - s * 0.08, cy - s * 0.08, s * 0.16, s * 0.16);
+        x.box(cx - s * 0.08, cy - s * 0.08, s * 0.16, s * 0.16);
+    }
+
+    // ---- tapes ----
+    // side -1 = speed (the pointer is on the right), 1 = height (on the left); minor and major = steps of the marks
+    fun upright(double x0, double y0, double tw, double th, double v, double ppu, int minor, int major, int side, double sz, String shown) {
+        double cy = y0 + th / 2;
+        x.save();
+        x.clipbox(x0, y0, tw, th);
+        x.paint(0x8C000000);
+        x.area(x0, y0, tw, th);
+        double edge = side < 0 ? x0 + tw : x0;
+        double span = th / 2 / ppu;
+        double[] p = {};
+        for (i : (int) ceil((v - span) / minor)..(int) floor((v + span) / minor)) {
+            double y = cy - (i * minor - v) * ppu;
+            p.add(edge);
+            p.add(y);
+            p.add(edge + side * (i * minor % major == 0 ? u * 1.8 : u));
+            p.add(y);
+        }
+        x.pen(WHITE);
+        thick(0.3);
+        if (p.length > 0) x.line(p);
+        for (i : (int) ceil((v - span) / major)..(int) floor((v + span) / major)) if (i >= 0) text("{i * major}", edge + side * u * 2.5, cy - (i * major - v) * ppu, sz * 0.8, WHITE, side < 0 ? canvas.RIGHT : canvas.LEFT);
+        x.restore();
+        x.pen(DIM);
+        thick(0.25);
+        x.box(x0, y0, tw, th);
+        double bh = u * sz * 1.5;
+        double bx = side < 0 ? x0 : x0 + u * 1.2;
+        double bw = tw - u * 1.2;
+        double[] q = side < 0 ? {bx, cy - bh / 2, bx + bw, cy - bh / 2, bx + bw + u * 1.2, cy, bx + bw, cy + bh / 2, bx, cy + bh / 2} : {bx + bw, cy - bh / 2, bx, cy - bh / 2, bx - u * 1.2, cy, bx, cy + bh / 2, bx + bw, cy + bh / 2};
+        x.paint(BLACK);
+        x.poly(q, true);
+        x.pen(WHITE);
+        thick(0.35);
+        x.poly(q);
+        text(shown, bx + bw - u * 0.6, cy + u * 0.15, sz, WHITE, canvas.RIGHT);
+    }
+    // The heading, ppd = points for a degree.
+    fun level(double x0, double y0, double tw, double th, double hdg, double ppd, double sz) {
+        double cx = x0 + tw / 2;
+        x.save();
+        x.clipbox(x0, y0, tw, th);
+        x.paint(0x8C000000);
+        x.area(x0, y0, tw, th);
+        double span = tw / 2 / ppd;
+        double[] p = {};
+        String[] winds = {"N", "E", "S", "W"};
+        for (i : (int) ceil((hdg - span) / 5)..(int) floor((hdg + span) / 5)) {
+            double px = cx + (i * 5 - hdg) * ppd;
+            p.add(px);
+            p.add(y0);
+            p.add(px);
+            p.add(y0 + (i % 2 == 0 ? u * 1.6 : u * 0.9));
+            if (i % 2 != 0) cont;
+            int n = ((i / 2) % 36 + 36) % 36;
+            text(n % 9 == 0 ? winds[n / 9] : numbers.padded(n, 2), px, y0 + th * 0.66, sz * 0.8, WHITE);
+        }
+        x.pen(WHITE);
+        thick(0.3);
+        if (p.length > 0) x.line(p);
+        x.restore();
+        x.pen(DIM);
+        thick(0.25);
+        x.box(x0, y0, tw, th);
+        double bw = u * sz * 2.3;
+        double top = y0 - u * sz * 0.2;
+        double bh = th * 0.98 + u * sz * 0.2;
+        x.paint(BLACK);
+        x.area(cx - bw / 2, top, bw, bh);
+        x.pen(WHITE);
+        thick(0.35);
+        x.box(cx - bw / 2, top, bw, bh);
+        text(numbers.three(hdg), cx, y0 + th * 0.5, sz, WHITE);
+    }
+}

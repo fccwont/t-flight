@@ -1,0 +1,158 @@
+// The swing wing of the F-14. flight.rpp knows wing pieces that stay where they are, but it reads their place, sweep, lift and drag anew
+// for every step: before each one this file writes what belongs to the present sweep, angle of attack and Mach number. Port of
+// FS.F14.attach in flight/f14.js; the curves are those of the FlightGear F-14B (GPL-2.0-or-later, Richard Harrison and others).
+pack engine;
+pack flight;
+pack mx;
+pack spec;
+
+// pairs: angle of attack in degrees, value
+priv double[] LIFT = {0, 0.0776, 5, 0.5813, 10, 1.0129, 15, 1.2789, 20, 1.6032, 25, 1.7744, 30, 1.9271, 35, 1.9301, 40, 1.7718, 45, 1.669, 55, 1.4274};
+priv double[] AT50 = {0, 0.791, 10, 0.829, 15, 0.94, 20, 0.961, 25, 0.965, 30, 1};           // what is left of it at 50, 58 and 68 degrees
+priv double[] AT58 = {0, 0.654, 10, 0.701, 15, 0.84, 20, 0.911, 25, 0.95, 30, 0.955};
+priv double[] AT68 = {0, 0.55, 10, 0.6, 15, 0.72, 20, 0.82, 25, 0.88, 30, 0.9};
+priv double[] DRAG = {0, 0.5, 2, 0.5, 5, 0.65, 10, 0.8, 15, 0.937, 20, 0.95, 30, 0.98};       // drag due to lift = lift x tan(angle) x this
+priv double[] SPOILERS = {22, 1, 35, 0.88, 45, 0.76, 55, 0.62, 57.5, 0};                      // their strength by the sweep
+priv double[] BODY = {0, 0, 5, 0.22, 10, 0.5, 15, 0.82, 20, 1.16, 25, 1.45, 30, 1.66, 35, 1.72, 45, 1.5, 60, 1.1};      // body and gloves alone
+priv final double AREA = 52.49; priv final double PANELS = 34; priv final double FLATS = 28;
+priv final double PIVOTX = 2.615; priv final double PIVOTZ = -0.153; priv final double MIDX = 5.6; priv final double MIDZ = 0.83;
+priv final double TAIL = 0.72;
+
+priv double between(double[] t, double x) {
+    int n = t.length / 2;
+    if (x <= t[0]) return t[1];
+    for (i : 1..n - 1) if (x <= t[i * 2]) return t[i * 2 - 1] + (t[i * 2 + 1] - t[i * 2 - 1]) * (x - t[i * 2 - 2]) / (t[i * 2] - t[i * 2 - 2]);
+    return t[n * 2 - 1];
+}
+priv double share(double sweep, double a) {
+    if (sweep <= 22) return 1;
+    double x50 = between(AT50, a);
+    double x58 = between(AT58, a);
+    if (sweep <= 50) return 1 + (x50 - 1) * (sweep - 22) / 28;
+    if (sweep <= 58) return x50 + (x58 - x50) * (sweep - 50) / 8;
+    double x68 = between(AT68, a);
+    return sweep <= 68 ? x58 + (x68 - x58) * (sweep - 58) / 10 : x68;
+}
+// The programme of the air data computer: degrees for Mach and feet.
+double program(double mach, double feet) {
+    double m = 0.711 - 0.079 * mx.clamp((feet - 14000) / 6000, 0, 1);
+    return mach <= 0.448 ? 20 : mach <= m ? 20 + (mach - 0.448) / (m - 0.448) : mach < 0.913 ? 21 + 47 * (mach - m) / (0.913 - m) : 68;
+}
+// The same factor for the Mach number as in flight.rpp.
+priv double steeper(double ar, double sweep, double mach) {
+    double t = tan(sweep * mx.DEG);
+    t = t * t;
+    double b = max(1 - mach * mach, 0.1);
+    double k = (2 + sqrt(ar * ar * (1 + t) + 4)) / (2 + sqrt(ar * ar * (b + t) + 4));
+    if (mach > 1) k = min(k, 4 / sqrt(max(mach * mach - 1, 0.05)) / (2 * mx.PI * ar / (ar + 2)));
+    return k;
+}
+
+class Swing {
+    double now = 20; double goal = 20; double man;          // degrees: where the wing is, where it goes; manoeuvre flaps 0 .. 1
+    double hand = -1; int flaps = -1;                       // the pilot's own wish: sweep in degrees and flaps 0 / 1; -1 = by itself
+    double wish = 20;                                       // of the computer
+    priv flight.Flight f; priv engine.Engines e; priv spec.Surface[] panels = {}; priv spec.Surface[] bodies = {};
+    priv bool snap = true; priv int fold = -1; priv double gear = -1;
+
+    Swing(flight.Flight what, engine.Engines motors) {
+        f = what;
+        e = motors;
+        for (s : f.s.surfaces) if (s.name == "wingLI" || s.name == "wingRI") panels.add(s);
+            else if (s.name == "wingLO" || s.name == "wingRO") bodies.add(s);
+    }
+    fun reset() {
+        snap = true;
+        man = 0;
+        fold = -1;
+        flaps = -1;
+        hand = -1;
+    }
+    // Shift+W: in the air back or by itself; standing still folded as on the hangar deck. Gives what to say.
+    String key() {
+        double v = mx.hypot3(f.vel[0], f.vel[1], f.vel[2]);
+        if (f.onground) {
+            if (v > 2) return "Kanatlar yerde yalnız dururken katlanır";
+            bool folded = fold < 0 ? !e.running() : fold == 1;
+            fold = folded ? 0 : 1;
+            return fold == 1 ? "Kanatlar katlanıyor (75°, park)" : "Kanatlar açılıyor (20°)";
+        }
+        if (f.flap > 0.05 || f.gearpos > 0.05) return "Takım veya flap açıkken kanatlar açık kalır";
+        hand = hand < 0 ? 68 : -1;
+        return hand < 0 ? "Kanat açısı OTOMATİK" : "Kanatlar GERİDE (68°)";
+    }
+    // Before a step of the flight model.
+    fun step(double dt) {
+        double mach = f.mach;
+        bool air = !f.onground;
+        double feet = f.pos[1] * 3.28084;
+        double v = mx.hypot3(f.vel[0], f.vel[1], f.vel[2]);
+        if (f.gearpos != gear) {
+            if (f.gearpos == 0 || f.gearpos == 1) flaps = -1;
+            gear = f.gearpos;
+        }
+        if (flaps >= 0) f.flaps = flaps == 1 && v * sqrt(mx.exp(-feet / 34000)) < 146 ? 1 : 0;     // blown back above 285 kt
+        // where the wing goes: programme, the pilot only further back, forward with flaps or wheels, 75 degrees when parked
+        wish = program(mach, feet);
+        double to = wish;
+        if (hand >= 0 && air) to = max(to, mx.clamp(hand, 20, 68));
+        if (f.flap > 0.05 || f.gearpos > 0.05) to = 20;
+        if (air || v > 3) fold = -1;
+        if (fold == 1 || fold < 0 && !air && v < 1 && !e.running()) to = 75;
+        if (snap) {
+            now = to;
+            snap = false;
+        } else if (f.hydraulics || !air) now += mx.clamp(to - now, -9 * dt, 9 * dt);
+        goal = to;
+        double sweep = min(now, 68);
+        // flaps and slats for manoeuvres: with the angle of attack below about Mach 0.85, wing forward of 50 degrees
+        double most = air && f.flap <= 0.05 && sweep < 50 ? mx.smooth(7, 11, f.alpha / mx.DEG) * (1 - mx.smooth(0.78, 0.88, mach)) : 0;
+        man += mx.clamp(most - man, -0.8 * dt, 0.8 * dt);
+        // the middle of the lift moves back and in
+        double r = (sweep - 20) * mx.DEG;
+        double dx = MIDX - PIVOTX;
+        double dz = MIDZ - PIVOTZ;
+        double px = PIVOTX + dx * cos(r) - dz * sin(r);
+        double pz = PIVOTZ + dz * cos(r) + dx * sin(r);
+        double z = MIDZ + (pz - MIDZ) * 0.5;
+        double ar = 8.2 * pow(cos(r), 2.2);
+        double k = steeper(ar, sweep, mach);
+        double s0 = 2 * mx.PI * ar / (ar + 2);
+        double kb = steeper(2.5, 60, mach);
+        double sb = 2 * mx.PI * 2.5 / 4.5;
+        double strong = between(SPOILERS, sweep);
+        double least = 0.0068 + 0.0008 * man;
+        for (s : panels) {
+            double a = mx.clamp(s.alpha, -0.9, 0.9);
+            double A = abs(a) / mx.DEG;
+            double sign = a < 0 ? -1 : 1;
+            double all = between(LIFT, A) * share(sweep, A) * AREA;
+            double body = between(BODY, A) * FLATS;
+            double tail = TAIL * A * (1 - 0.3 * mx.smooth(10, 25, A));
+            double c = (all - body - tail) / PANELS;
+            if (sign < 0) c = -0.85 * c + 0.12;             // upside down the camber is wrong
+            double km = k + (1 - k) * mx.smooth(9, 20, A);
+            c = c * km + 0.13 * man * sign;
+            s.px = s.side * px;
+            s.pz = z;
+            s.ar = ar;
+            s.sweep = sweep;
+            s.cl0 = c - s0 * k * a;
+            s.stall = 44;
+            s.aileron = -s.side * 0.95 * strong;
+            double induced = abs(c * tan(a)) * between(DRAG, A) * (1 - 0.22 * man);
+            s.cd0 = least + induced - s.cl * s.cl / (mx.PI * 0.78 * ar) + (f.flap > 0.01 ? 0.03 * f.flap : 0);
+        }
+        for (s : bodies) {
+            double a = mx.clamp(s.alpha, -0.9, 0.9);
+            double A = abs(a) / mx.DEG;
+            double sign = a < 0 ? -1 : 1;
+            double km = kb + (1 - kb) * mx.smooth(9, 20, A);
+            double c = sign * between(BODY, A) * km;
+            s.cl0 = c - sb * kb * a;
+            s.stall = 50;
+            s.cd0 = 0.0048 + abs(c * tan(a)) * between(DRAG, A) * (1 - 0.15 * man) - s.cl * s.cl / (mx.PI * 0.78 * 2.5);
+        }
+        f.extracda = AREA * 0.05 * mx.smooth(0.8, 1.02, mach) * mx.clamp((60 - sweep) / 40, 0, 1);      // a wing left forward at high speed
+    }
+}

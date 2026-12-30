@@ -1,0 +1,112 @@
+// The window "Hava ve saat": hour, clouds, how far one sees, wind and bumps, each with a bar to drag (or the mouse wheel). It stands on the
+// page with the airports and in the menu of a flight; it changes the Weather it is given.
+pack font;
+pack mouse;
+pack mx;
+pack paint;
+pack say;
+pack weather;
+
+priv final u32 PANEL = 0xF81E1C1B; priv final u32 LINE = 0xFF44403E; priv final u32 ROW = 0xFF2F2B2A; priv final u32 OVER = 0xFF3A3634;
+priv final u32 TEXT = 0xFFE8E7E6; priv final u32 DIM = 0xFFA29D9A; priv final u32 ACCENT = 0xFFD18F3D; priv final u32 WHITE = 0xFFFFFFFF; priv final u32 TROUGH = 0xFF3A3634;
+// the light of a day from 0 to 24 h: place on the bar and colour
+priv final double[][] DAY = {{0.0, 22, 32, 46}, {0.18, 22, 32, 46}, {0.25, 185, 128, 90}, {0.34, 134, 178, 208}, {0.6, 156, 195, 220}, {0.75, 197, 138, 90}, {0.84, 22, 32, 46}, {1.0, 22, 32, 46}};
+final double WIDE = 340; final double HIGH = 420;       // its size, times k
+
+class Forecast {
+    bool changed;                                       // something was moved; the owner sets it back
+    priv paint.Paint g; priv String moving = ""; priv bool clicked; priv double k; priv font.Font small; priv font.Font text; priv font.Font strong;
+
+    Forecast(paint.Paint painter) { g = painter; }
+    bool busy() { return moving != ""; }                // a bar is being dragged
+    priv bool over(double x, double y, double w, double h) { return mouse.x >= x && mouse.x < x + w && mouse.y >= y && mouse.y < y + h; }
+    // Value of a bar at x .. x + w when the mouse has moved it.
+    priv double bar(String name, double x, double y, double w, double h, double low, double high, double step, double value) {
+        double was = value;
+        bool here = over(x - 8 * k, y, w + 16 * k, h);
+        if (here && clicked) moving = name;
+        if (moving == name) value = low + mx.round(mx.clamp((mouse.x - x) / w, 0, 1) * (high - low) / step) * step;
+        else if (here && mouse.wheel != 0) value += mouse.wheel > 0 ? step : -step;
+        value = mx.clamp(value, low, high);
+        if (value != was) changed = true;
+        return value;
+    }
+    priv double row(String name, String said, double x, double y, double w, double low, double high, double step, double value) {
+        g.write(small, name, x, y + 12 * k, DIM);
+        g.write(small, said, x + w, y + 12 * k, TEXT, paint.RIGHT);
+        double v = bar(name, x, y + 14 * k, w, 20 * k, low, high, step, value);
+        double at = (v - low) / (high - low) * w;
+        g.panel(x, y + 22 * k, w, 4 * k, 2 * k, TROUGH);
+        if (at > 1) g.panel(x, y + 22 * k, at, 4 * k, 2 * k, ACCENT);
+        g.panel(x + at - 4 * k, y + 16 * k, 8 * k, 16 * k, 2 * k, (u32) (moving == name ? 0xFFFFFFFF : 0xFFE8E7E6));
+        return v;
+    }
+    // The window with its upper left corner at x, y; click = the button of the mouse was pressed just now. Between begin() and end() of the painter.
+    fun draw(double x, double y, double scale, font.Font[] fonts, bool click, weather.Weather w) {
+        k = scale;
+        small = fonts[0];
+        text = fonts[1];
+        strong = fonts[2];
+        clicked = click;
+        if (!mouse.left) moving = "";
+        g.panel(x, y, WIDE * k, HIGH * k, 4 * k, PANEL, LINE);
+        double l = x + 20 * k;
+        double r = (WIDE - 40) * k;
+        double at = y + 18 * k;
+        // the hour: a day from midnight to midnight
+        g.write(strong, "Saat", l, at + 13 * k, TEXT);
+        double utc = (w.time + 21) % 24;
+        var there = w.like();
+        there.time = utc;
+        String zone = there.hour() + " UTC";
+        g.write(small, zone, l + r, at + 13 * k, DIM, paint.RIGHT);
+        g.write(strong, w.hour(), l + r - small.wide(zone) - 10 * k, at + 13 * k, TEXT, paint.RIGHT);
+        at += 24 * k;
+        w.time = bar("time", l, at - 3 * k, r, 26 * k, 0, 24, 0.25, w.time);
+        final int PIECES = 60;
+        for (i : 0..PIECES - 1) {
+            double p = (i + 0.5) / PIECES;
+            int n = 0;
+            for (j : 1..DAY.length - 2) if (p >= DAY[j][0]) n = j;
+            double t = (p - DAY[n][0]) / (DAY[n + 1][0] - DAY[n][0]);
+            int[] c = {0, 0, 0};
+            for (j : 0..2) c[j] = (int) (DAY[n][j + 1] + (DAY[n + 1][j + 1] - DAY[n][j + 1]) * t);
+            g.area = paint.ink(c[0], c[1], c[2]);
+            double from = floor(l + r * i / PIECES);
+            g.fillbox(from, at, floor(l + r * (i + 1) / PIECES) - from, 20 * k);
+        }
+        double hx = l + w.time / 24 * r;
+        g.panel(hx - 4 * k, at - 3 * k, 8 * k, 26 * k, 2 * k, WHITE, 0x99000000);
+        at += 24 * k;
+        for (i : 0..4) g.write(small, say.padded(say.whole(i * 6), 2, "0"), l + r * i / 4, at + 12 * k, DIM, i == 0 ? paint.LEFT : i == 4 ? paint.RIGHT : paint.CENTER);
+        at += 30 * k;
+        // the sky
+        g.write(strong, "Hava", l, at + 13 * k, TEXT);
+        g.write(small, weather.SKIES[w.clouds], l + r, at + 13 * k, DIM, paint.RIGHT);
+        at += 22 * k;
+        double bw = (r - 4 * 6 * k) / 5;
+        for (i : 0..4) {
+            double bx = l + i * (bw + 6 * k);
+            bool o = over(bx, at, bw, 30 * k);
+            bool on = w.clouds == i;
+            g.panel(bx, at, bw, 30 * k, 3 * k, (u32) (on ? 0xFF59432C : o ? OVER : ROW), (u32) (on ? ACCENT : LINE));
+            g.write(small, weather.CLOUDS[i], bx + bw / 2, at + 19 * k, on ? WHITE : TEXT, paint.CENTER);
+            if (o && clicked && !on) {
+                w.clouds = i;
+                changed = true;
+            }
+        }
+        at += 42 * k;
+        w.base = row("Bulut tabanı", "{say.whole(mx.round(w.base * 3.28084 / 100) * 100)} ft", l, at, r, 300, 4000, 100, w.base);
+        at += 42 * k;
+        String far = say.fixed(w.visible / 1000, 1) + " km";
+        w.visible = row("Görüş", w.visible >= 80000 ? "sınırsız" : far, l, at, r, 1500, 80000, 500, w.visible);
+        at += 42 * k;
+        w.windfrom = row("Rüzgâr yönü", say.padded(say.whole(w.windfrom), 3, "0") + "°", l, at, r, 0, 355, 5, w.windfrom);
+        at += 42 * k;
+        w.wind = row("Rüzgâr hızı", say.whole(w.wind) + " kt", l, at, r, 0, 35, 1, w.wind);
+        at += 42 * k;
+        int much = (int) mx.clamp(w.turbulence, 0, 10);
+        w.turbulence = row("Türbülans", weather.SHAKES[much], l, at, r, 0, 10, 1, w.turbulence);
+    }
+}

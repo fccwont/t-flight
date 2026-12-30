@@ -1,0 +1,285 @@
+// The first page: the aircraft. One of them stands on a grey floor and can be turned around with the mouse, below are the cards of all.
+// The page of the browser game (step 1 of the flight configuration in f22.html, sim/ui/ui.css); pictures: native/data/show.
+pack coats;
+pack font;
+pack jets;
+pack jpeg;
+pack mouse;
+pack mx;
+pack opengl;
+pack paint;
+pack room;
+pack typing;
+pack viewer;
+
+priv final u32 PANEL = 0xFF1E1C1B; priv final u32 LINE = 0xFF44403E; priv final u32 ROW = 0xFF2F2B2A; priv final u32 OVER = 0xFF3A3634; priv final u32 CHOSEN = 0xFF59432C;
+priv final u32 TEXT = 0xFFE8E7E6; priv final u32 DIM = 0xFFA29D9A; priv final u32 ACCENT = 0xFFD18F3D; priv final u32 WHITE = 0xFFFFFFFF; priv final u32 STAGE = 0xFF827C74; priv final u32 PALE = 0xFFE9E6E2;
+priv final int STAGERGB = 0x747C82;
+
+class Hangar {
+    String id = ""; String tab = "";
+    priv final String[] GROUPS = {"liner", "small", "war"}; priv final String[] TITLES = {"Yolcu ve kargo", "Küçük uçaklar", "Askeri"};
+    priv paint.Paint g; priv viewer.Viewer show; priv String folder; priv jets.Type[] types = {}; priv u32[] cards = {}; priv int[] wides = {}; priv int[] highs = {};
+    priv double k; priv int high; priv bool held; priv bool clicked; priv double gx; priv double gy; priv int top1; priv bool pulled;      // top1 = first line of the list of paints
+    room.Lobby lobby; priv typing.Typing pen = new typing.Typing(16);
+    priv font.Font small; priv font.Font text; priv font.Font strong; priv font.Font head; priv font.Font name;
+
+    // ids = the aircraft that can be flown
+    Hangar(paint.Paint painter, String root, String[] ids, String first) {
+        g = painter;
+        folder = "{root}/native/data/show";
+        coats.read(root);
+        show = new viewer.Viewer(root);
+        for (t : jets.all()) if (ids.indexof(t.id) >= 0 && show.has(t.id)) types.add(t);
+        for (t : types) {
+            u32 picture = 0;
+            var i = jpeg.read("{folder}/card_{t.id}.png");
+            if (i.there()) unsafe {
+                glCreateTextures(GL_TEXTURE_2D, 1, &picture);
+                glTextureStorage2D(picture, 4, GL_RGBA8, i.wide, i.high);
+                glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+                glTextureSubImage2D(picture, 0, 0, 0, i.wide, i.high, GL_BGRA, GL_UNSIGNED_BYTE, i.points);
+                glGenerateTextureMipmap(picture);
+                glTextureParameteri(picture, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+                glTextureParameteri(picture, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+                glTextureParameteri(picture, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+                glTextureParameteri(picture, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            }
+            cards.add(picture);
+            wides.add(max(1, i.wide));
+            highs.add(max(1, i.high));
+            i.drop();
+            if (id == "" || t.id == first) id = t.id;
+        }
+        if (id != "") {
+            dressed();
+            tab = jets.of(id).group;
+        }
+    }
+    bool good() { return types.length > 0; }
+    // This aircraft in the paint that was chosen for it.
+    priv fun dressed() {
+        var c = coats.chosen(id);
+        show.show(id, c);
+        top1 = 0;
+        if (c != null) top1 = max(0, coats.of(id).indexof(c) - 4);
+    }
+    fun enter() { held = true; }                    // (the button that led here is still down)
+    priv int size(double px) { return (int) floor(px * k + 0.5); }
+    priv fun fonts(int h) {
+        k = mx.clamp(h / 900.0, 0.75, 3);
+        if (high == h) return;
+        high = h;
+        if (small != null) for (f : {small, text, strong, head, name}) f.forget();
+        small = new font.Font("Segoe UI", size(12), 400);
+        text = new font.Font("Segoe UI", size(14), 400);
+        strong = new font.Font("Segoe UI", size(14), 600);
+        head = new font.Font("Segoe UI", size(24), 600);
+        name = new font.Font("Segoe UI", size(13), 600);
+    }
+    priv bool over(double x, double y, double w, double h) { return gx >= x && gx < x + w && gy >= y && gy < y + h; }
+
+    // The whole page over the window; "go" = this aircraft it is.
+    String draw(u32 where, int w, int h) {
+        fonts(h);
+        gx = mouse.x;
+        gy = mouse.y;
+        clicked = mouse.left && !held;
+        held = mouse.left;
+        double m = 28 * k;
+        double top = m + 44 * k;
+        double foot = 44 * k;
+        double gap = 8 * k;
+        double ch = mx.clamp(h * 0.125, 76 * k, 132 * k);
+        // the three parts of the page
+        int[] mine = {};
+        for (i : 0..types.length - 1) if (types[i].group == tab) mine.add(i);
+        int columns = mine.length > 10 ? 6 : 5;
+        int rows = 2;
+        double cw = (w - 2 * m - gap * (columns - 1)) / columns;
+        double cy = h - m - foot - 14 * k - rows * ch - (rows - 1) * gap;
+        double sw = w - 2 * m;
+        double sh = cy - 14 * k - top;
+        var all = coats.of(id);
+        double lw = all.length > 1 ? 268 * k : 0;                       // the list of paints on the right
+        double line = 25 * k;
+        int fits = (int) floor((sh - 62 * k) / line);
+        double lx = w - m - lw - 12 * k;
+        double ly = top + 50 * k;
+        double lh = min(fits, all.length) * line;
+        bool onlist = lw > 0 && (over(lx, ly - 8 * k, lw, lh + 16 * k) || pulled);
+        show.hands(over(m, top, sw, sh) && !onlist);
+        u32 picture = show.picture((int) sw, (int) sh, STAGERGB);
+        g.begin(where, w, h, false);
+        g.wipe(0.09, 0.094, 0.102, 1);
+        g.write(head, "T-Flight", m, m + 24 * k, TEXT);
+        g.write(text, "Uçak seç", m + head.wide("T-Flight") + 16 * k, m + 23 * k, DIM);
+        g.area = STAGE;
+        g.fillbox(m, top, sw, sh);
+        if (picture != 0) g.image(picture, floor(m), floor(top), (int) sw, (int) sh, 0, 1, 1, 0);
+        var t = jets.of(id);
+        g.write(head, t.name, m + 20 * k, top + 38 * k, WHITE);
+        double tx = w - m;
+        for (i : 2..0 step -1) {
+            bool any = false;
+            for (q : types) if (q.group == GROUPS[i]) any = true;
+            if (!any) cont;
+            double tw = strong.wide(TITLES[i]) + 32 * k;
+            tx -= tw;
+            bool on = tab == GROUPS[i];
+            bool o = over(tx, m - 4 * k, tw, 34 * k);
+            g.panel(tx, m - 4 * k, tw, 34 * k, 3 * k, (u32) (on ? CHOSEN : o ? OVER : ROW), (u32) (on ? ACCENT : LINE));
+            g.write(strong, TITLES[i], tx + tw / 2, m + 18 * k, on ? WHITE : TEXT, paint.CENTER);
+            tx -= 8 * k;
+            if (!o || !clicked || on) cont;
+            tab = GROUPS[i];
+            id = "";
+            for (q : types) if (id == "" && q.group == tab) id = q.id;
+            dressed();
+            clicked = false;
+        }
+        String[] what = {"Görev", "Mürettebat", "Motor", "En yüksek hız", "Kalkış ağırlığı"};
+        if (t.civil) what = {"Motor", "Azami kalkış", "Seyir", "En kısa pist"};
+        for (i : 0..min(what.length, t.about.length) - 1) {
+            double y = top + (66 + i * 22) * k;
+            g.write(text, what[i], m + 20 * k, y, PALE);
+            g.write(text, t.about[i], m + 128 * k, y, WHITE);
+        }
+        if (show.waiting || show.dressing) g.write(text, "Yükleniyor…", w - m - 20 * k, top + 32 * k, WHITE, paint.RIGHT);
+        if (lw > 0) paints(all, lx, ly, lw, lh, line, fits, onlist);
+        for (n : 0..mine.length - 1) {
+            int i = mine[n];
+            double x = m + n % columns * (cw + gap);
+            double y = cy + n / columns * (ch + gap);
+            bool on = types[i].id == id;
+            bool o = over(x, y, cw, ch);
+            g.panel(x, y, cw, ch, 3 * k, (u32) (on ? CHOSEN : o ? OVER : ROW), (u32) (on ? ACCENT : LINE));
+            double ph = ch - 27 * k;
+            g.area = STAGE;
+            g.fillbox(x + 1, y + 1, cw - 2, ph - 1);
+            double s = min((cw - 22 * k) / wides[i], (ph - 14 * k) / highs[i]);
+            if (cards[i] != 0) g.image(cards[i], x + (cw - wides[i] * s) / 2, y + (ph - highs[i] * s) / 2, wides[i] * s, highs[i] * s);
+            g.write(name, types[i].name, x + cw / 2, y + ch - 9 * k, on ? WHITE : TEXT, paint.CENTER);
+            if (o && clicked) {
+                id = types[i].id;
+                dressed();
+            }
+        }
+        double by = h - m - foot;
+        double bw = 190 * k;
+        double bx = w - m - bw;
+        bool o = over(bx, by, bw, foot);
+        g.panel(bx, by, bw, foot, 3 * k, (u32) (o ? 0xFFE0A050 : ACCENT), ACCENT);
+        g.write(strong, "Havalimanı seç", bx + bw / 2, by + foot / 2 + 5 * k, WHITE, paint.CENTER);
+        double left = lobby == null ? m : company(m, by, foot, t.civil ? "civil" : "mil");
+        String way = "Uçağı çevirmek için sürükle, yaklaşmak için tekerleği çevir";
+        if (left + small.wide(way) + 24 * k < bx) g.write(small, way, left, by + foot / 2 + 4 * k, DIM);
+        g.end();
+        if (!o || !clicked || show.waiting) return "";
+        if (pen.on) named();
+        return "go";
+    }
+    // The paints this aircraft really wore, one line each; the wheel or the bar at the right moves the list.
+    priv fun paints(coats.Coat[] all, double x, double y, double w, double h, double line, int fits, bool here) {
+        int most = max(0, all.length - fits);
+        if (here && mouse.wheel != 0) top1 -= (int) mx.round(mouse.wheel * 3);
+        g.write(strong, "Kaplama", x + 2 * k, y - 10 * k, WHITE);
+        double bar = most > 0 ? 10 * k : 0;
+        if (!mouse.left) pulled = false;
+        if (most > 0 && clicked && over(x + w - bar - 4 * k, y, bar + 4 * k, h)) pulled = true;
+        if (pulled) top1 = (int) mx.round((gy - y) / h * all.length - fits / 2.0);
+        top1 = max(0, min(most, top1));
+        var now = coats.chosen(id);
+        g.panel(x, y, w, h, 3 * k, (u32) 0xD81E1C1B, LINE);
+        for (n : 0..min(fits, all.length) - 1) {
+            var c = all[n + top1];
+            double ry = y + n * line;
+            bool on = now != null && c.id == now.id;
+            bool o = !pulled && over(x, ry, w - bar - 4 * k, line);
+            if (on || o) {
+                g.area = (u32) (on ? CHOSEN : OVER);
+                g.fillbox(x + 1, ry + 1, w - bar - 2, line - 2);
+            }
+            if (on) {
+                g.area = ACCENT;
+                g.fillbox(x + 1, ry + 1, 3 * k, line - 2);
+            }
+            g.write(small, short1(c.name, w - bar - 22 * k), x + 12 * k, ry + line / 2 + 4 * k, on || o ? WHITE : TEXT);
+            if (o && clicked) {
+                coats.choose(id, c.id);
+                show.show(id, c);
+                clicked = false;
+            }
+        }
+        if (most < 1) return;
+        g.area = LINE;
+        g.fillbox(x + w - bar, y + 3 * k, 6 * k, h - 6 * k);
+        g.area = (u32) (pulled ? WHITE : DIM);
+        double part = (h - 6 * k) * fits / all.length;
+        g.fillbox(x + w - bar, y + 3 * k + (h - 6 * k - part) * top1 / most, 6 * k, part);
+    }
+    priv String short1(String s, double room) {
+        if (small.wide(s) <= room) return s;
+        int n = s.length;
+        while (n > 1 && small.wide(s.substring(0, n) + "…") > room) n--;
+        return s.substring(0, n).trim() + "…";
+    }
+    // Alone or with others: the switch, the name for the others, how many are flying. Gives where the free part of the row begins.
+    priv double company(double x, double y, double high, String kind) {
+        pen.look();
+        if (pen.on && pen.done) named();
+        double w = 172 * k;
+        bool o = over(x, y, w, high);
+        g.panel(x, y, w, high, 3 * k, (u32) (lobby.on ? CHOSEN : o ? OVER : ROW), (u32) (lobby.on ? ACCENT : LINE));
+        double b = 14 * k;                                           // the box with the tick
+        double bx = x + 14 * k;
+        double by = y + (high - b) / 2;
+        g.panel(bx, by, b, b, 2 * k, (u32) (lobby.on ? ACCENT : PANEL), (u32) (lobby.on ? ACCENT : DIM));
+        if (lobby.on) {
+            g.pen = WHITE;
+            g.width = 1.8 * k;
+            g.start();
+            g.move(bx + b * 0.22, by + b * 0.52);
+            g.line(bx + b * 0.43, by + b * 0.74);
+            g.line(bx + b * 0.8, by + b * 0.28);
+            g.stroke();
+        }
+        g.write(strong, "Çok oyunculu", bx + b + 10 * k, y + high / 2 + 5 * k, lobby.on ? WHITE : TEXT);
+        if (o && clicked) {
+            lobby.on = !lobby.on;
+            if (!lobby.on && pen.on) named();
+            lobby.keep();
+        }
+        x += w + 16 * k;
+        if (!lobby.on) return x;
+        lobby.look();
+        g.write(text, "Pilot adı", x, y + high / 2 + 5 * k, DIM);
+        x += text.wide("Pilot adı") + 10 * k;
+        w = 176 * k;
+        o = over(x, y, w, high);
+        if (clicked) {
+            if (o && !pen.on) {
+                pen.text = lobby.name;
+                pen.on = true;
+            } else if (!o && pen.on) named();
+        }
+        g.panel(x, y, w, high, 3 * k, PANEL, (u32) (pen.on ? ACCENT : o ? DIM : LINE));
+        String s = pen.on ? pen.text : lobby.name;
+        g.write(text, s == "" && !pen.on ? "Pilot" : s, x + 12 * k, y + high / 2 + 5 * k, s == "" ? DIM : TEXT);
+        if (pen.on && clock() % 1 < 0.55) {
+            g.area = TEXT;
+            g.fillbox(floor(x + 13 * k + text.wide(s)), y + high / 2 - 9 * k, max(1.0, floor(k + 0.3)), 18 * k);
+        }
+        x += w + 16 * k;
+        int n = lobby.many(kind);
+        String title = kind == "mil" ? "Askeri oda" : "Sivil oda";
+        String count = n < 0 ? lobby.unreachable ? "Sunucuya şu an ulaşılamıyor, açılınca kendiliğinden bağlanır" : "Sunucuya soruluyor…" : "{title}: {n} / {lobby.most}" + (kind == "mil" ? "  ·  oyuncular birbirini vurabilir" : "");
+        g.write(text, count, x, y + high / 2 + 5 * k, lobby.unreachable ? (u32) 0xFF2EA9E8 : TEXT);
+        return x + text.wide(count) + 24 * k;
+    }
+    priv fun named() {
+        pen.on = false;
+        lobby.name = pen.text.trim();
+        lobby.keep();
+    }
+}

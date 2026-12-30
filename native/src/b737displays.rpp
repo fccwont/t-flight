@@ -1,0 +1,934 @@
+// Boeing 737-800 glass cockpit: live canvas displays laid over the model's (black) display units.
+// Common Display System look: PFD (attitude, speed / altitude tapes, VSI, heading, FMA, ILS deviation),
+// ND (MAP mode: compass rose, airports / navaids / runways, track, wind), upper EICAS (N1 / EGT dials, fuel,
+// flaps, gear), lower DU (N2 / fuel flow / oil), two CDUs (PROGRESS / TAKEOFF REF), the ISFD, a standby compass
+// and the MCP windows (course, IAS, heading, altitude, vertical speed).
+// Positions are body metres (B737Aircraft frame); every screen is a plane facing the pilots (+Z), lifted 1.5 mm.
+pack b737cockpit;
+pack flight;
+pack lists;
+pack mx;
+pack navaid;
+pack outer;
+pack say;
+pack systems;
+pack web;
+
+class Row {
+    String t = ""; u32 c;
+    Row(String t = "", u32 c = 0) {
+        this.t = t;
+        this.c = c;
+    }
+}
+
+final double DEG = mx.PI / 180;
+String pad(double n, double w) { return say.padded(say.whole(mx.round(n)), (int) w, "0"); }
+final double NM = 1852;
+final u32 SKY = 0xFFD07F2F; final u32 GND = 0xFF2B5A8A; final u32 WHITE = 0xFFF2F2F2; final u32 GREEN = 0xFF5AE03F; final u32 MAGENTA = 0xFFFF4FFF;
+final u32 CYAN = 0xFFF0E830; final u32 AMBER = 0xFF00B0FF; final u32 RED = 0xFF3030FF; final u32 GREY = 0xFF968F8A; final u32 BLACK = 0xFF000000;
+
+class B737Displays {
+    b737cockpit.B737Cockpit ctl; flight.Flight fm; systems.Systems sys; outer.World world;
+
+    // ---------------------------------------------------------------------------------------------- PFD
+    fun pfd(web.Web g, systems.Readings r, bool fo) {
+        double W = 512;
+        double pitch = r.pitch;
+        double bank = r.bank;
+        double cx = 230;
+        double cy = 250;
+        double ppd = 7.2;   // px per degree of pitch
+        // attitude
+        g.save();
+        g.begin();
+        g.rect(130, 110, 200, 270);
+        g.clip();
+        g.shift(cx, cy);
+        g.turn(-bank * DEG);
+        g.paint(SKY);
+        g.area(-400, -800 + pitch * ppd, 800, 800);
+        g.paint(GND);
+        g.area(-400, pitch * ppd, 800, 800);
+        g.pen(WHITE);
+        g.width(2);
+        g.begin();
+        g.moveto(-400, pitch * ppd);
+        g.lineto(400, pitch * ppd);
+        g.stroke();
+        g.font(15, 400, "Arial");
+        g.paint(WHITE);
+        g.side(web.CENTER);
+        g.base(web.MIDDLE);
+        for (k : 0..24) {
+            double p = -30 + k * 2.5;
+            if (p == 0) cont;
+            double y = (pitch - p) * ppd;
+            double w = p % 10 == 0 ? 70.0 : p % 5 == 0 ? 40.0 : 18.0;
+            if (abs(y) > 120) cont;
+            g.begin();
+            g.moveto(-w / 2, y);
+            g.lineto(w / 2, y);
+            g.stroke();
+            if (p % 10 == 0) {
+                g.say(say.num(abs(p)), -w / 2 - 16, y);
+                g.say(say.num(abs(p)), w / 2 + 16, y);
+            }
+        }
+        g.restore();
+        // bank scale + pointer
+        g.save();
+        g.shift(cx, cy);
+        g.pen(WHITE);
+        g.width(2);
+        g.begin();
+        g.arc(0, 0, 118, (-90 - 60) * DEG, (-90 + 60) * DEG);
+        g.stroke();
+        for (a : {-60.0, -45, -30, -20, -10, 10, 20, 30, 45, 60}) {
+            double l = abs(a) % 30 == 0 ? 14.0 : 8.0;
+            g.save();
+            g.turn(a * DEG);
+            g.begin();
+            g.moveto(0, -118);
+            g.lineto(0, -118 - l);
+            g.stroke();
+            g.restore();
+        }
+        g.paint(WHITE);
+        g.begin();
+        g.moveto(0, -118);
+        g.lineto(-7, -130);
+        g.lineto(7, -130);
+        g.close();
+        g.fill();
+        g.turn(-bank * DEG);
+        g.begin();
+        g.moveto(0, -116);
+        g.lineto(-8, -103);
+        g.lineto(8, -103);
+        g.close();
+        g.stroke();
+        // slip
+        g.area(-8 + mx.clamp(r.slip, -1, 1) * 14, -100, 16, 4);
+        g.restore();
+        // flight director (command bars)
+        if (ctl.fd[fo ? 1 : 0]) {
+            var fd = ctl.fdCmd != null ? ctl.fdCmd : new b737cockpit.FdCmd(0, 0);
+            g.pen(MAGENTA);
+            g.width(3);
+            g.begin();
+            g.moveto(cx - 60, cy + mx.clamp(fd.pitch, -8, 8) * ppd);
+            g.lineto(cx + 60, cy + mx.clamp(fd.pitch, -8, 8) * ppd);
+            g.moveto(cx + mx.clamp(fd.roll, -12, 12) * 4, cy - 60);
+            g.lineto(cx + mx.clamp(fd.roll, -12, 12) * 4, cy + 60);
+            g.stroke();
+        }
+        // aircraft symbol
+        g.paint(0xFF000000);
+        g.pen(WHITE);
+        g.width(2);
+        for (s : {-1.0, 1}) {
+            g.area(cx + s * 38 - (s > 0 ? 0.0 : 42.0), cy - 4, 42, 8);
+            g.box(cx + s * 38 - (s > 0 ? 0.0 : 42.0), cy - 4, 42, 8);
+        }
+        g.area(cx - 4, cy - 4, 8, 8);
+        g.box(cx - 4, cy - 4, 8, 8);
+        // ILS deviation
+        var nav = r.nav1;
+        if (nav.valid && nav.loc) {
+            g.paint(MAGENTA);
+            g.pen(WHITE);
+            g.width(1.5);
+            for (i : -2..2) {
+                if (i != 0) {
+                    g.begin();
+                    g.arc(cx + i * 30, 392, 4, 0, 7);
+                    g.stroke();
+                }
+            }
+            g.begin();
+            double lx = cx + mx.clamp(nav.cdi, -1, 1) * 60;
+            g.moveto(lx, 384);
+            g.lineto(lx + 8, 392);
+            g.lineto(lx, 400);
+            g.lineto(lx - 8, 392);
+            g.close();
+            g.fill();
+            if (nav.gsvalid) {
+                for (i : -2..2) {
+                    if (i != 0) {
+                        g.begin();
+                        g.arc(342, cy + i * 30, 4, 0, 7);
+                        g.stroke();
+                    }
+                }
+                double gy = cy - mx.clamp(nav.gs, -1, 1) * 60;
+                g.begin();
+                g.moveto(342, gy - 8);
+                g.lineto(350, gy);
+                g.lineto(342, gy + 8);
+                g.lineto(334, gy);
+                g.close();
+                g.fill();
+            }
+            g.font(16, 400, "Arial");
+            g.side(web.LEFT);
+            g.paint(WHITE);
+            g.say(say.either(nav.ident, "ILS") + "/" + say.fixed(nav.freq, 2), 18, 40);
+            if (mx.known(nav.distance) != mx.NIL) g.say("DME " + say.fixed(mx.known(nav.distance) / NM, 1), 18, 60);
+        }
+        // speed tape
+        double ias = r.ias;
+        var v = r.by;
+        tape(g, 30, 110, 70, 270, ias, 10, 4, val -> val >= 30 ? say.num(val) : "", true);
+        // speed bug + Vref / limits
+        fun(double) -> double spdY = s -> 245 - (s - ias) * 4;
+        {
+            double y = mx.clamp(spdY(ctl.mcp.spd), 110, 380);
+            g.pen(MAGENTA);
+            g.width(2);
+            g.begin();
+            g.moveto(100, y - 9);
+            g.lineto(90, y);
+            g.lineto(100, y + 9);
+            g.stroke();
+        }
+        double vmo = v.vmo != 0 ? v.vmo : 340.0;
+        g.paint(RED);
+        for (k1 : 0..99999) {
+            double s = vmo + k1 * 4;
+            if (!(s < ias + 40)) break;
+            double y = spdY(s);
+            if (y > 108 && y < 380) g.area(96, y - 2, 6, 3);
+        }
+        double stall = r.flapdeg > 0.5 ? 110 + 30 * (1 - min(1, r.flapdeg / 30)) : 150.0;
+        double s = stall;
+        while (s > ias - 40 && !fm.onground) {
+            double y = spdY(s);
+            if (y > 108 && y < 380) g.area(96, y - 2, 6, 3);
+            s -= 4;
+        }
+        box(g, 18, 228, 76, 34, say.whole(mx.round(ias)), 26);
+        // mach / GS
+        g.font(17, 400, "Arial");
+        g.paint(WHITE);
+        g.side(web.LEFT);
+        g.say(r.mach >= 0.4 ? "." + pad(r.mach * 1000, 3) : "GS " + say.whole(mx.round(r.gs)), 24, 405);
+        g.paint(MAGENTA);
+        g.say(say.whole(mx.round(ctl.mcp.spd)), 34, 98);
+        // altitude tape
+        double alt = r.altitude;
+        tape(g, 370, 110, 74, 270, alt, 100, 0.66, val -> val % 200 == 0 ? say.num(val) : "", false);
+        {
+            double y = mx.clamp(245 - (ctl.mcp.alt - alt) * 0.66, 110, 380);
+            g.pen(MAGENTA);
+            g.width(2);
+            g.box(370, y - 9, 8, 18);
+            g.font(18, 400, "Arial");
+            g.paint(MAGENTA);
+            g.side(web.CENTER);
+            g.say(say.num(ctl.mcp.alt), 410, 98);
+        }
+        box(g, 368, 228, 92, 34, say.whole(mx.round(alt)), 24);
+        // baro + radio altitude
+        g.font(16, 400, "Arial");
+        g.paint(GREEN);
+        g.side(web.CENTER);
+        double baro = sys.st.baro;
+        g.say(baro != 0 && abs(baro - 29.92) > 0.005 ? say.fixed(baro, 2) + " IN" : "STD", 408, 405);
+        if (r.agl < 2500) {
+            g.font(22, 400, "Arial");
+            g.paint(WHITE);
+            g.say(say.whole(mx.round(r.agl)), cx, 360);
+        }
+        // VSI
+        double vs = r.vsi;
+        g.paint(0xFF333333);
+        g.area(462, 150, 34, 190);
+        g.pen(WHITE);
+        g.width(1.5);
+        fun(double) -> double vy = f -> 245 - mx.sign(f) * (1 - mx.exp(-abs(f) / 1500)) * 95;
+        for (f : {-6000.0, -2000, -1000, 0, 1000, 2000, 6000}) {
+            double y = vy(f);
+            g.begin();
+            g.moveto(462, y);
+            g.lineto(470, y);
+            g.stroke();
+        }
+        g.pen(WHITE);
+        g.width(3);
+        g.begin();
+        g.moveto(500, 245);
+        g.lineto(468, vy(vs));
+        g.stroke();
+        if (abs(vs) > 400) {
+            g.font(15, 400, "Arial");
+            g.paint(WHITE);
+            g.side(web.CENTER);
+            g.say(say.whole(mx.round(vs / 50) * 50), 480, vs > 0 ? 140.0 : 352.0);
+        }
+        // heading arc
+        double hdg = r.heading;
+        g.save();
+        g.begin();
+        g.rect(110, 410, 250, 100);
+        g.clip();
+        g.shift(cx, 560);
+        g.paint(0xFF333333);
+        g.begin();
+        g.arc(0, 0, 135, 0, 7);
+        g.fill();
+        g.pen(WHITE);
+        g.paint(WHITE);
+        g.width(2);
+        g.font(15, 400, "Arial");
+        g.side(web.CENTER);
+        for (a : 0..359 step 5) {
+            double ang = navaid.wrap180(a - hdg) * DEG;
+            if (abs(ang) > 0.8) cont;
+            g.save();
+            g.turn(ang);
+            g.begin();
+            g.moveto(0, -135);
+            g.lineto(0, a % 10 != 0 ? -128 : -122);
+            g.stroke();
+            if (a % 30 == 0) g.say(say.num(a / 10.0), 0, -108);
+            g.restore();
+        }
+        g.save();
+        g.turn(navaid.wrap180(ctl.mcp.hdg - hdg) * DEG);
+        g.pen(MAGENTA);
+        g.box(-8, -142, 16, 8);
+        g.restore();
+        g.restore();
+        box(g, cx - 28, 416, 56, 26, pad(hdg, 3), 20);
+        // FMA
+        var fma = ctl.fma(r);
+        g.pen(WHITE);
+        g.width(1);
+        g.begin();
+        for (x : {180.0, 300}) {
+            g.moveto(x, 4);
+            g.lineto(x, 50);
+        }
+        g.stroke();
+        g.font(19, 700, "Arial");
+        g.side(web.CENTER);
+        g.paint(GREEN);
+        g.say(fma[0], 120, 22);
+        g.say(fma[1], 240, 22);
+        g.say(fma[2], 360, 22);
+        g.font(15, 400, "Arial");
+        g.paint(WHITE);
+        g.say(fma[4], 240, 42);
+        g.say(fma[5], 360, 42);
+        if (fma[3] != "") {
+            g.font(24, 700, "Arial");
+            g.paint(GREEN);
+            g.say(fma[3], cx, 80);
+        }
+        // warnings
+        if (r.shaker || r.stallwarning) {
+            g.font(22, 700, "Arial");
+            g.paint(RED);
+            g.say("STALL", cx, 190);
+        }
+        if (r.overspeed) {
+            g.font(20, 700, "Arial");
+            g.paint(RED);
+            g.say("OVERSPEED", cx, 300);
+        }
+        if (r.agl < 50 && r.vsi < -1200 && !fm.onground) {
+            g.font(22, 700, "Arial");
+            g.paint(RED);
+            g.say("PULL UP", cx, 320);
+        }
+    }
+    fun tape(web.Web g, double x, double y, double w, double h, double val, double step0, double pxPer, fun(double) -> String label, bool left) {
+        g.save();
+        g.begin();
+        g.rect(x, y, w, h);
+        g.clip();
+        g.paint(0xFF423D3A);
+        g.area(x, y, w, h);
+        double mid = y + h / 2 - 10;
+        g.pen(WHITE);
+        g.paint(WHITE);
+        g.width(2);
+        g.font(17, 400, "Arial");
+        g.side(left ? web.RIGHT : web.LEFT);
+        g.base(web.MIDDLE);
+        double base = floor(val / step0) * step0;
+        for (k : -8..8) {
+            double v = base + k * step0;
+            double yy = mid - (v - val) * pxPer + 10;
+            if (yy < y - 10 || yy > y + h + 10 || v < 0) cont;
+            g.begin();
+            if (left) {
+                g.moveto(x + w - 10, yy);
+                g.lineto(x + w, yy);
+            } else {
+                g.moveto(x, yy);
+                g.lineto(x + 10, yy);
+            }
+            g.stroke();
+            String l = label(v);
+            if (l != "") g.say(l, left ? x + w - 14 : x + 14, yy);
+        }
+        g.restore();
+    }
+    fun box(web.Web g, double x, double y, double w, double h, String txt, double fs) {
+        g.paint(0xFF000000);
+        g.pen(WHITE);
+        g.width(2);
+        g.area(x, y, w, h);
+        g.box(x, y, w, h);
+        g.font(fs, 400, "Arial");
+        g.paint(WHITE);
+        g.side(web.CENTER);
+        g.base(web.MIDDLE);
+        g.say(txt, x + w / 2, y + h / 2 + 1);
+    }
+
+    // ---------------------------------------------------------------------------------------------- ND
+    fun nd(web.Web g, systems.Readings r, bool fo) {
+        double hdg = r.heading;
+        double trk = r.track;
+        double range = (ctl.ndRange[fo ? 1 : 0] != 0 ? ctl.ndRange[fo ? 1 : 0] : 20.0) * NM;
+        double ox = 256;
+        double oy = 420;
+        double R = 330;
+        double sc = R / range;
+        g.base(web.MIDDLE);
+        // header
+        g.font(18, 400, "Arial");
+        g.side(web.LEFT);
+        g.paint(WHITE);
+        g.say("GS" + say.whole(mx.round(r.gs)) + "  TAS" + say.whole(mx.round(r.tas)), 10, 18);
+        var w = world;
+        g.say(pad(w.windfrom, 3) + "°/" + say.whole(mx.round(w.windspeed)), 10, 40);
+        g.side(web.CENTER);
+        g.paint(GREEN);
+        g.say("TRK", 200, 18);
+        g.paint(WHITE);
+        g.font(22, 400, "Arial");
+        g.say(pad(trk, 3), 256, 18);
+        g.font(18, 400, "Arial");
+        g.paint(GREEN);
+        g.say("MAG", 312, 18);
+        // map symbols: airports / navaids / runways in range
+        var P = fm.pos;
+        double rot = -hdg * DEG;
+        fun(double, double) -> double[] toScr = (x, z) -> {
+            double dx = x - P[0];
+            double dz = z - P[2];
+            double ex = dx * cos(rot) - dz * sin(rot);
+            double ez = dx * sin(rot) + dz * cos(rot);
+            return {ox + ex * sc, oy + ez * sc};
+        };
+        g.save();
+        g.begin();
+        g.arc(ox, oy, R + 4, 0, 7);
+        g.clip();
+        g.width(2);
+        for (a : world.airports) {
+            var got = toScr(a.x, a.z);
+            double sx = got[0];
+            double sy = got[1];
+            if (mx.hypot2(sx - ox, sy - oy) > R + 40) cont;
+            for (rw : a.runways) {
+                outer.Start found2 = world.start(a, a.runways.indexof(rw), 0, 0);
+                double[] p0 = found2 != null ? found2.pos : null;
+                outer.Start found3 = world.start(a, a.runways.indexof(rw), 1, 0);
+                double[] p1 = found3 != null ? found3.pos : null;
+                if (p0 == null || p1 == null) cont;
+                var got4 = toScr(p0[0], p0[2]);
+                double x0 = got4[0];
+                double y0 = got4[1];
+                var got5 = toScr(p1[0], p1[2]);
+                double x1 = got5[0];
+                double y1 = got5[1];
+                g.pen(WHITE);
+                g.width(max(2, 45 * sc));
+                g.begin();
+                g.moveto(x0, y0);
+                g.lineto(x1, y1);
+                g.stroke();
+            }
+            g.pen(CYAN);
+            g.width(2);
+            g.begin();
+            g.arc(sx, sy, 8, 0, 7);
+            g.stroke();
+            g.paint(CYAN);
+            g.font(15, 400, "Arial");
+            g.side(web.LEFT);
+            g.say(a.code, sx + 11, sy + 10);
+        }
+        for (n : navaid.stations) {
+            if (n.type == navaid.ILS) cont;
+            var got6 = toScr(n.x, n.z);
+            double sx = got6[0];
+            double sy = got6[1];
+            if (mx.hypot2(sx - ox, sy - oy) > R + 20) cont;
+            g.pen(CYAN);
+            g.width(2);
+            g.begin();
+            for (i : 0..5) {
+                double a = i / 6.0 * mx.PI * 2;
+                g.to(i == 0, sx + 7 * cos(a), sy + 7 * sin(a));
+            }
+            g.close();
+            g.stroke();
+            g.paint(CYAN);
+            g.font(14, 400, "Arial");
+            g.say(n.id, sx + 10, sy - 8);
+        }
+        // ILS course line
+        var nav = r.nav1;
+        if (nav.valid && nav.loc) {
+            var ils = lists.first(navaid.stations, n -> n.type == navaid.ILS && abs(n.freq - nav.freq) < 0.01);
+            double[] th = ils != null && ils.threshold() != null ? ils.threshold() : ils != null ? {ils.x, 0, ils.z} : null;
+            if (th != null) {
+                double c = ils.course * DEG;
+                var got7 = toScr(th[0], th[2]);
+                double x0 = got7[0];
+                double y0 = got7[1];
+                var got8 = toScr(th[0] - sin(c) * 20 * NM, th[2] + cos(c) * 20 * NM);
+                double x1 = got8[0];
+                double y1 = got8[1];
+                g.pen(MAGENTA);
+                g.dash({10.0, 8});
+                g.width(2);
+                g.begin();
+                g.moveto(x0, y0);
+                g.lineto(x1, y1);
+                g.stroke();
+                g.dash({});
+            }
+        }
+        // route to the flight's destination (passenger missions)
+        var dest = ctl.dest;
+        if (dest != null) {
+            var got9 = toScr(dest.x, dest.z);
+            double sx = got9[0];
+            double sy = got9[1];
+            g.pen(MAGENTA);
+            g.width(3);
+            g.begin();
+            g.moveto(ox, oy);
+            g.lineto(sx, sy);
+            g.stroke();
+            g.paint(MAGENTA);
+            g.begin();
+            g.moveto(sx, sy - 9);
+            g.lineto(sx + 6, sy);
+            g.lineto(sx, sy + 9);
+            g.lineto(sx - 6, sy);
+            g.close();
+            g.fill();
+        }
+        g.restore();
+        // compass rose (arc)
+        g.save();
+        g.shift(ox, oy);
+        g.pen(WHITE);
+        g.paint(WHITE);
+        g.width(2);
+        g.font(18, 400, "Arial");
+        g.side(web.CENTER);
+        g.begin();
+        g.arc(0, 0, R, -mx.PI / 2 - 0.85, -mx.PI / 2 + 0.85);
+        g.stroke();
+        for (a : 0..359 step 5) {
+            double ang = navaid.wrap180(a - hdg) * DEG;
+            if (abs(ang) > 0.85) cont;
+            g.save();
+            g.turn(ang);
+            g.begin();
+            g.moveto(0, -R);
+            g.lineto(0, a % 10 != 0 ? -R + 8 : -R + 14);
+            g.stroke();
+            if (a % 30 == 0) g.say(say.num(a / 10.0), 0, -R + 30);
+            g.restore();
+        }
+        // range ring
+        g.dash({6.0, 8});
+        g.begin();
+        g.arc(0, 0, R / 2, -mx.PI / 2 - 0.85, -mx.PI / 2 + 0.85);
+        g.stroke();
+        g.dash({});
+        g.font(15, 400, "Arial");
+        g.say(say.whole(mx.round(range / NM / 2)), -R / 2 * sin(0.85) - 14, -R / 2 * cos(0.85));
+        // track line + heading bug
+        g.save();
+        g.turn(navaid.wrap180(trk - hdg) * DEG);
+        g.begin();
+        g.moveto(0, -20);
+        g.lineto(0, -R);
+        g.stroke();
+        g.restore();
+        g.save();
+        g.turn(navaid.wrap180(ctl.mcp.hdg - hdg) * DEG);
+        g.pen(MAGENTA);
+        g.width(3);
+        g.box(-10, -R - 10, 20, 10);
+        g.restore();
+        // aircraft
+        g.pen(WHITE);
+        g.width(3);
+        g.begin();
+        g.moveto(0, -18);
+        g.lineto(0, 22);
+        g.moveto(-14, 0);
+        g.lineto(14, 0);
+        g.moveto(-7, 18);
+        g.lineto(7, 18);
+        g.stroke();
+        g.restore();
+        // heading box
+        g.pen(WHITE);
+        g.width(2);
+        g.box(226, 30, 60, 0.1);
+        g.begin();
+        g.moveto(256, 30 + 52);
+        g.lineto(248, 30 + 44);
+        g.lineto(264, 30 + 44);
+        g.close();
+        g.paint(WHITE);
+        g.fill();
+        // destination info
+        if (dest != null) {
+            double d = mx.hypot2(dest.x - P[0], dest.z - P[2]) / NM;
+            g.font(18, 400, "Arial");
+            g.side(web.RIGHT);
+            g.paint(MAGENTA);
+            g.say(dest.code, 500, 18);
+            g.paint(WHITE);
+            g.say(say.fixed(d, 1) + " NM", 500, 40);
+            double gs = r.gs;
+            if (gs > 50) {
+                String eta = clock0(d / gs * 3600);
+                g.say(eta + "z", 500, 62);
+            }
+        }
+        g.font(16, 400, "Arial");
+        g.side(web.LEFT);
+        g.paint(GREEN);
+        g.say("MAP " + say.whole(mx.round(range / NM)) + " NM", 10, 498);
+    }
+    String clock0(double addS) {
+        double h = (world.time + addS / 3600) % 24;
+        return pad(floor(h), 2) + pad(floor(h % 1 * 60), 2);
+    }
+
+    // ---------------------------------------------------------------------------------------------- EICAS
+    fun eicas(web.Web g, systems.Readings r) {
+        var n1 = r.n1;
+        var egt = r.itt;
+        var ff = r.ff;
+        g.base(web.MIDDLE);
+        fun(double, double, double, double, double, double, String, u32, double) dial = (x, y, rad, val, max0, red, txt, col, tgt) -> {
+            double a0 = mx.PI * 0.5;
+            double span = mx.PI * 1.15;
+            double f = mx.clamp(val / max0, 0, 1.1);
+            g.paint(0xFF524D4A);
+            g.begin();
+            g.moveto(x, y);
+            g.arc(x, y, rad, a0 + mx.PI / 2, a0 + mx.PI / 2 + span * f);
+            g.close();
+            g.fill();
+            g.pen(WHITE);
+            g.width(2);
+            g.begin();
+            g.arc(x, y, rad, a0 + mx.PI / 2, a0 + mx.PI / 2 + span);
+            g.stroke();
+            double rr = a0 + mx.PI / 2 + span * mx.clamp(red / max0, 0, 1);
+            g.pen(RED);
+            g.width(4);
+            g.begin();
+            g.moveto(x + cos(rr) * rad, y + sin(rr) * rad);
+            g.lineto(x + cos(rr) * (rad + 9), y + sin(rr) * (rad + 9));
+            g.stroke();
+            double a = a0 + mx.PI / 2 + span * f;
+            g.pen(WHITE);
+            g.width(3);
+            g.begin();
+            g.moveto(x, y);
+            g.lineto(x + cos(a) * rad, y + sin(a) * rad);
+            g.stroke();
+            if (tgt != mx.NIL) {
+                double at = a0 + mx.PI / 2 + span * mx.clamp(tgt / max0, 0, 1);
+                g.paint(GREEN);
+                g.begin();
+                g.arc(x + cos(at) * (rad + 6), y + sin(at) * (rad + 6), 4, 0, 7);
+                g.fill();
+            }
+            g.pen(WHITE);
+            g.width(1.5);
+            g.box(x + 4, y - rad - 2, 66, 28);
+            g.paint(col);
+            g.font(22, 400, "Arial");
+            g.side(web.RIGHT);
+            g.say(txt, x + 66, y - rad + 12);
+        };
+        double tgt = ctl.at != null && ctl.at.on ? ctl.at.n1Tgt : mx.NIL;
+        for (i : 0..1) {
+            dial(95 + i * 150, 105, 52, n1[i], 110, 104, say.fixed(n1[i], 1), WHITE, tgt);
+            dial(95 + i * 150, 245, 44, egt[i], 1000, 950, say.whole(mx.round(egt[i])), WHITE, mx.NIL);
+        }
+        g.font(16, 400, "Arial");
+        g.side(web.CENTER);
+        g.paint(CYAN);
+        g.say("N1", 170, 150);
+        g.say("EGT", 170, 282);
+        // reverser / start indications
+        var rev = r.rev;
+        for (i : 0..1) {
+            if (rev[i] > 0.05) {
+                g.paint(rev[i] > 0.95 ? GREEN : AMBER);
+                g.font(16, 700, "Arial");
+                g.say("REV", 95 + i * 150, 40);
+            }
+            if (r.by.eng[i].starter) {
+                g.paint(GREEN);
+                g.font(15, 400, "Arial");
+                g.say("START VALVE", 95 + i * 150, 318);
+            }
+        }
+        // N2 / FF
+        g.font(18, 400, "Arial");
+        g.paint(WHITE);
+        g.side(web.RIGHT);
+        var n2 = r.n2;
+        for (i : 0..1) {
+            g.say(say.fixed(n2[i], 1), 110 + i * 150, 345);
+            g.say(say.fixed(ff[i] * 0.453592 / 1000, 2), 110 + i * 150, 372);
+        }
+        g.paint(CYAN);
+        g.side(web.CENTER);
+        g.font(15, 400, "Arial");
+        g.say("N2", 170, 345);
+        g.say("FF", 170, 372);
+        // right column: fuel, flaps, gear, TAT
+        g.side(web.LEFT);
+        g.paint(CYAN);
+        g.font(16, 400, "Arial");
+        g.say("TAT", 330, 22);
+        g.paint(WHITE);
+        g.say(say.whole(mx.round(r.oat + pow(r.mach, 2) * 40)) + "c", 370, 22);
+        g.paint(CYAN);
+        g.say("FUEL KG", 380, 60);
+        double fkg = r.totalfuel * 0.453592;
+        g.paint(fkg < 2000 ? AMBER : WHITE);
+        g.font(24, 400, "Arial");
+        g.say(say.whole(mx.round(fkg / 10) * 10), 380, 88);
+        g.font(15, 400, "Arial");
+        g.paint(WHITE);
+        g.say("L " + say.whole(mx.round(r.leftfuel * 0.4536)) + "  R " + say.whole(mx.round(r.rightfuel * 0.4536)), 362, 112);
+        // flap indicator
+        double fd = r.flapdeg;
+        g.paint(CYAN);
+        g.say("FLAPS", 370, 150);
+        g.pen(WHITE);
+        g.width(2);
+        g.box(440, 140, 22, 170);
+        g.paint(0xFF524D4A);
+        g.area(441, 141, 20, 168 * fd / 40);
+        g.paint(GREEN);
+        g.font(22, 400, "Arial");
+        g.side(web.RIGHT);
+        g.say(fd < 0.5 ? "UP" : say.whole(mx.round(fd)), 430, 180);
+        g.pen(WHITE);
+        g.begin();
+        double fy = 141 + 168 * fd / 40;
+        g.moveto(436, fy);
+        g.lineto(466, fy);
+        g.stroke();
+        double notch = fm.flaps * 40;
+        g.pen(MAGENTA);
+        g.begin();
+        g.moveto(462, 141 + 168 * notch / 40);
+        g.lineto(472, 141 + 168 * notch / 40);
+        g.stroke();
+        // gear
+        var gr = r;
+        var pos = gr.legs();
+        double[][] boxes = {{400.0, 345}, {360.0, 395}, {440.0, 395}};
+        for (i : {0.0, 1, 2}) {
+            double p = pos[(int) i];
+            double x = boxes[(int) i][0];
+            double y = boxes[(int) i][1];
+            if (p < 0.02) {
+                g.pen(WHITE);
+                g.width(1);
+                g.box(x - 30, y - 16, 60, 32);
+                g.font(16, 400, "Arial");
+                g.paint(WHITE);
+                g.side(web.CENTER);
+                g.say("UP", x, y);
+                cont;
+            }
+            bool down = p > 0.98;
+            g.pen(down ? GREEN : AMBER);
+            g.width(2);
+            g.box(x - 30, y - 16, 60, 32);
+            g.paint(down ? GREEN : AMBER);
+            g.font(16, 700, "Arial");
+            g.side(web.CENTER);
+            g.say(down ? "DOWN" : "TRANS", x, y);
+        }
+        g.font(15, 400, "Arial");
+        g.paint(CYAN);
+        g.side(web.CENTER);
+        g.say("GEAR", 400, 440);
+        // alerts
+        Row[] al = {};
+        if (r.speedbrake > 0.05 && !fm.onground) al.add(new Row("SPEEDBRAKE EXT", AMBER));
+        if (fkg < 1500) al.add(new Row("LOW FUEL", AMBER));
+        if (r.gearhorn) al.add(new Row("CONFIG", RED));
+        if (lists.any(r.by.eng, e -> !e.running() && !e.starter)) al.add(new Row("ENG SHUTDOWN", AMBER));
+        for (i : 0..lists.part(al, 0, 3).length - 1) {
+            var q = lists.part(al, 0, 3)[i];
+            String t = q.t;
+            u32 c = q.c;
+            g.paint(c);
+            g.font(17, 700, "Arial");
+            g.side(web.LEFT);
+            g.say(t, 14, 420 + i * 24);
+        }
+    }
+    fun lowerDu(web.Web g, systems.Readings r) {
+        g.base(web.MIDDLE);
+        var n2 = r.n2;
+        var oilP = r.oilpress;
+        var oilT = r.oiltemp;
+        fun(double, double, double, double, String) dial = (x, y, rad, f, txt) -> {
+            g.pen(WHITE);
+            g.width(2);
+            g.begin();
+            g.arc(x, y, rad, mx.PI, mx.PI * 2.15);
+            g.stroke();
+            double a = mx.PI + mx.PI * 1.15 * mx.clamp(f, 0, 1);
+            g.width(3);
+            g.begin();
+            g.moveto(x, y);
+            g.lineto(x + cos(a) * rad, y + sin(a) * rad);
+            g.stroke();
+            g.paint(WHITE);
+            g.font(20, 400, "Arial");
+            g.side(web.CENTER);
+            g.say(txt, x, y + 24);
+        };
+        for (i : 0..1) {
+            dial(130 + i * 250, 110, 52, n2[i] / 105, say.fixed(n2[i], 1));
+            dial(130 + i * 250, 250, 42, oilP[i] / 100, say.whole(mx.round(oilP[i])));
+            dial(130 + i * 250, 380, 42, oilT[i] / 160, say.whole(mx.round(oilT[i])));
+        }
+        g.paint(CYAN);
+        g.font(16, 400, "Arial");
+        g.side(web.CENTER);
+        g.say("N2", 256, 110);
+        g.say("OIL PRESS", 256, 250);
+        g.say("OIL TEMP", 256, 380);
+        g.paint(WHITE);
+        g.say("HYD " + say.whole(mx.round(r.hydpress)) + " PSI   " + (r.genonline[0] ? "GEN 1" : "") + " " + (r.genonline[1] ? "GEN 2" : ""), 256, 480);
+    }
+
+    // ---------------------------------------------------------------------------------------------- CDU
+    fun cdu(web.Web g, systems.Readings r, double right, double H) {
+        var v = r.by;
+        g.base(web.MIDDLE);
+        g.font(30, 400, "Consolas");
+        fun(double, String, u32, String) line = (row, txt, col, align) -> {
+            g.paint(col);
+            g.side(web.sideof(align));
+            g.say(txt, align == "left" ? 14.0 : align == "right" ? 498.0 : 256.0, 26 + row * (H - 30) / 7);
+        };
+        var dest = ctl.dest;
+        if (right != 0 || dest == null) {
+            line(0, right != 0 ? "TAKEOFF REF" : "PERF INIT", WHITE, "center");
+            double gw = ((fm.s.mass != 0 ? fm.s.mass : 62000.0) + fm.massdelta) / 1000;
+            line(1, "GW " + say.fixed(gw, 1), WHITE, "left");
+            line(1, "V1 " + say.num(v.v1), GREEN, "right");
+            line(2, "FLAPS " + say.whole(mx.round(ctl.toFlaps)), WHITE, "left");
+            line(2, "VR " + say.num(v.vr), GREEN, "right");
+            line(3, "CG 22.0%", WHITE, "left");
+            line(3, "V2 " + say.num(v.v2), GREEN, "right");
+            line(5, "VREF30 " + say.num(v.vref), CYAN, "left");
+            line(6, "FUEL " + say.whole(mx.round(r.totalfuel * 0.4536)), WHITE, "left");
+            return;
+        }
+        var P = fm.pos;
+        double d = mx.hypot2(dest.x - P[0], dest.z - P[2]) / NM;
+        double gs = max(r.gs, 1);
+        double burn = lists.sum(r.ff) * 0.4536 * (d / gs);
+        line(0, say.either(ctl.flightNo, "TEA") + " PROGRESS", WHITE, "center");
+        line(1, "TO " + dest.code, MAGENTA, "left");
+        line(1, say.whole(d) + " NM", WHITE, "right");
+        line(2, "ETA " + clock0(d / gs * 3600) + "z", WHITE, "left");
+        line(3, "FUEL AT DEST", CYAN, "left");
+        line(4, say.num(max(0, mx.round(r.totalfuel * 0.4536 - burn))) + " KG", WHITE, "left");
+        line(5, "CRZ ALT FL" + pad((ctl.mcp != null && mx.some(ctl.mcp.alt) ? ctl.mcp.alt : 0.0) / 100, 3), WHITE, "left");
+        line(6, "PAX " + say.num(ctl.pax), GREEN, "left");
+    }
+    fun isfd(web.Web g, systems.Readings r) {
+        double pitch = r.pitch;
+        double bank = r.bank;
+        g.save();
+        g.shift(256, 256);
+        g.turn(-bank * DEG);
+        g.paint(SKY);
+        g.area(-400, -800 + pitch * 9, 800, 800);
+        g.paint(GND);
+        g.area(-400, pitch * 9, 800, 800);
+        g.pen(WHITE);
+        g.width(3);
+        for (p : {-20.0, -10, 10, 20}) {
+            g.begin();
+            g.moveto(-50, (pitch - p) * 9);
+            g.lineto(50, (pitch - p) * 9);
+            g.stroke();
+        }
+        g.restore();
+        g.paint(AMBER);
+        g.area(160, 250, 70, 12);
+        g.area(282, 250, 70, 12);
+        g.area(250, 250, 12, 12);
+        box(g, 4, 230, 110, 52, say.whole(mx.round(r.ias)), 40);
+        box(g, 382, 230, 126, 52, say.whole(mx.round(r.altitude)), 34);
+        g.paint(WHITE);
+        g.font(30, 400, "Arial");
+        g.side(web.CENTER);
+        g.say(pad(r.heading, 3), 256, 470);
+    }
+    fun rmi(web.Web g, systems.Readings r) {
+        double hdg = r.heading;
+        g.save();
+        g.shift(256, 256);
+        g.pen(WHITE);
+        g.paint(WHITE);
+        g.width(4);
+        g.font(34, 400, "Arial");
+        g.side(web.CENTER);
+        g.base(web.MIDDLE);
+        for (a : 0..359 step 10) {
+            g.save();
+            g.turn((a - hdg) * DEG);
+            g.begin();
+            g.moveto(0, -220);
+            g.lineto(0, a % 30 != 0 ? -200 : -185);
+            g.stroke();
+            if (a % 30 == 0) g.say(a == 0 ? "N" : a == 90 ? "E" : a == 180 ? "S" : a == 270 ? "W" : say.num(a / 10.0), 0, -150);
+            g.restore();
+        }
+        g.restore();
+        g.paint(AMBER);
+        g.begin();
+        g.moveto(256, 20);
+        g.lineto(240, 0);
+        g.lineto(272, 0);
+        g.close();
+        g.fill();
+    }
+}

@@ -1,0 +1,163 @@
+// The drag chutes of the F-117 and the SR-71 on the lever of the speed brake. Their pull is in the data of the aircraft (spec.sbcd); here
+// is when they open, when they are shed and what is seen of them. Port of _chute() in sim/f22/{f117,sr71}aircraft.js.
+pack flight;
+pack mx;
+pack spec;
+
+priv final int PACKED = 0; priv final int OPENS = 1; priv final int OPEN = 2; priv final int FALLS = 3; priv final int LIES = 4; priv final int GONE = 5;
+
+class Drogue {
+    String model; bool seen; double[] at = {0, 0, 0}; double[] right = {0, 0, 0}; double[] up = {0, 0, 0}; double[] back = {0, 0, 0};       // for fleet.pose()
+    priv flight.Flight f; priv spec.Spec s; priv bool fast; priv int state; priv double t; priv double size; priv double wide; priv double high; priv double keep; priv double[] ties = {0, 0, 0};
+    priv double[] kept = {0, 0, 0}; priv double[][] turned = {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}};
+
+    // place = where it is tied to, seen from the middle of the aircraft
+    Drogue(flight.Flight what, spec.Spec data) {
+        f = what;
+        s = data;
+        fast = s.id == "sr71";
+        model = fast ? "chute71" : "chute117";
+        size = fast ? 9 : 4.2;
+        ties = fast ? {0, 1.1, 4.76} : {0, 0.05, 5.2};
+    }
+    fun reset() {
+        state = PACKED;
+        seen = false;
+        t = 0;
+    }
+    bool out() { return state == OPENS || state == OPEN || state == FALLS; }
+    // What the lever does; the text for the pilot, "" = the usual one of a speed brake.
+    String said(bool pulled, double knots) {
+        if (fast) return pulled ? "Sürükleme paraşütü AÇILDI" : "Paraşüt BIRAKILDI";
+        if (f.onground) return pulled ? "Fren paraşütü AÇIK" : "Fren paraşütü BIRAKILDI";
+        return "";
+    }
+    bool locked(double knots) { return fast && !f.onground && knots > 200; }
+
+    priv double ease(double x) {
+        double q = mx.clamp(x, 0, 1);
+        return q * q * (3 - 2 * q);
+    }
+    // Tied to the aircraft: turned by these angles, its width, height and length.
+    priv fun hang(double a, double b, double c, double w, double h, double l) {
+        double[] o = {0, 0, 0};
+        mx.turn(f.q, ties[0], ties[1], ties[2], o);
+        for (i : 0..2) at[i] = f.pos[i] + o[i];
+        double[] x = {cos(b) * cos(c), cos(a) * sin(c) + sin(a) * sin(b) * cos(c), sin(a) * sin(c) - cos(a) * sin(b) * cos(c)};
+        double[] y = {-cos(b) * sin(c), cos(a) * cos(c) - sin(a) * sin(b) * sin(c), sin(a) * cos(c) + cos(a) * sin(b) * sin(c)};
+        double[] z = {sin(b), -sin(a) * cos(b), cos(a) * cos(b)};
+        mx.turn(f.q, x[0], x[1], x[2], turned[0]);
+        mx.turn(f.q, y[0], y[1], y[2], turned[1]);
+        mx.turn(f.q, z[0], z[1], z[2], turned[2]);
+        stretch(w, h, l);
+        seen = true;
+    }
+    priv fun stretch(double w, double h, double l) {
+        for (i : 0..2) {
+            right[i] = turned[0][i] * w;
+            up[i] = turned[1][i] * h;
+            back[i] = turned[2][i] * l;
+        }
+        wide = w;
+    }
+    priv fun leave() {
+        for (i : 0..2) kept[i] = at[i];
+        keep = wide;
+        t = 0;
+        state = LIES;
+    }
+    // Once for every picture, after the levers have been read.
+    fun look(double dt) {
+        if (fast) blackbird(dt);
+        else nighthawk(dt);
+    }
+    // On the runway with the power back the lever of the speed brake pulls the chute; it is left behind at walking pace.
+    priv bool dropped;
+    priv fun nighthawk(double dt) {
+        bool low = f.onground && f.throttle < 0.5;
+        s.sbcd = low ? 3.3 : 0.18;
+        double v = mx.hypot2(f.vel[0], f.vel[2]);
+        bool want = low && f.brakepos > 0.05 && f.crashed == "";
+        if (!want) dropped = false;
+        if (want && state != OPEN && !dropped && v > 8) {
+            state = OPEN;
+            t = 0;
+        }
+        if (state == OPEN && (!want || v < 5)) {
+            leave();
+            dropped = want;
+        }
+        t += dt;
+        if (state == OPEN) {
+            // a rope first, then the canopy fills in three quarters of a second and swings a little
+            double k = 0.14 + 0.86 * pow(mx.clamp((t - 0.35) / 0.75, 0, 1), 0.7);
+            hang(-0.02 + 0.02 * sin(t * 5.1), 0.03 * sin(t * 3.3), 0.05 * sin(t * 2.1), size * k, size * k, size * mx.clamp(0.2 + t * 1.6, 0, 1));
+        } else if (state == LIES) {
+            double k = mx.clamp(t / 1.6, 0, 1);
+            stretch(size, size * (1 - 0.88 * k), size * (1 - 0.25 * k));
+            at[1] = kept[1] - 1.7 * k;
+            if (t > 40) reset();
+        }
+    }
+    // Opens on the ground or below 200 knots; too fast it is shed, after the landing roll it falls together and is dropped.
+    priv fun blackbird(double dt) {
+        double v = mx.hypot3(f.vel[0], f.vel[1], f.vel[2]) * sqrt(flight.airdensity(f.pos[1]) / 1.225) * 1.943844;
+        double over = mx.hypot2(f.vel[0], f.vel[2]) * 1.943844;
+        bool want = f.brakepos > 0.05;
+        bool held = f.speedbrake > 0.05;
+        if (state == PACKED && want) {
+            if (v > 220) f.speedbrake = 0;
+            else {
+                state = OPENS;
+                t = 0;
+            }
+        }
+        if (state == OPENS || state == OPEN) {
+            if (v > 230 || !held) {
+                f.speedbrake = 0;
+                f.brakepos = 0;
+                leave();
+            } else if (f.onground && over < 30) {
+                state = FALLS;
+                t = 0;
+            }
+        }
+        if (state == GONE && held) {
+            f.speedbrake = 0;
+            f.brakepos = 0;
+        }
+        if (state == FALLS) {
+            f.speedbrake = 0;
+            if (over < 2) {
+                state = GONE;
+                seen = false;
+                t = 0;
+            }
+        }
+        t += dt;
+        if (state == LIES) {
+            double k = ease(t / 1.4);
+            double y = f.onground ? f.pos[1] - s.restheight + 0.1 : kept[1] - t * 7;
+            at[1] = f.onground ? kept[1] + (y - kept[1]) * k : y;
+            stretch(max(0.1, keep * (1 - t / 2.6)), max(0.05, keep * (1 - t / 1.8)), size * (1 - 0.3 * k));
+            if (t > 8) {
+                state = GONE;
+                seen = false;
+                t = 0;
+            }
+        } else if (state != PACKED && state != GONE) {
+            double long = 1;
+            double bloom = 1;
+            if (state == OPENS) {
+                long = ease(t / 0.8);
+                bloom = ease((t - 0.6) / 1.1);
+                if (t > 1.8) state = OPEN;
+            } else if (state == OPEN) bloom = 1 + 0.04 * sin(t * 9) + 0.03 * sin(t * 13.7);
+            else bloom = max(0.25, 1 - t * 0.6);
+            double sag = state == FALLS ? mx.clamp(t * 0.4, 0, 0.25) : mx.clamp((80 - over) / 400, 0, 0.15);
+            hang(-sag, sin(t * 1.7) * 0.02, 0, size * max(0.05, bloom), size * max(0.05, bloom), size * max(0.05, long));
+            if (long <= 0.01) seen = false;
+        }
+        if (state == GONE && !want && !held && (!f.onground || over < 1 && t > 5)) state = PACKED;
+    }
+}

@@ -1,0 +1,55 @@
+// The ground as a small picture for the map pages of the displays: heights in colour with a little shade, ground above the aircraft red.
+// A few rows are worked out for every picture of the page, so nothing stops. Port of relief() in sim/f22/f117pages.js.
+pack mx;
+
+priv final int[] LAND = {18, 52, 92, 52, 78, 48, 78, 98, 56, 112, 112, 66, 128, 104, 66, 118, 88, 66, 150, 138, 124};
+
+class Relief {
+    u32 picture; bool ready; double x; double z; double span;           // the finished one: its middle and how wide it is, metres
+    priv int n; priv int row; priv double cx; priv double cz; priv double wide; priv double feet; priv u8[] dots; priv fun(double, double) -> double height;
+
+    Relief(fun(double, double) -> double heights, int points = 96) {
+        height = heights;
+        n = points;
+        dots = new u8[n * n * 4];
+        unsafe { glCreateTextures(GL_TEXTURE_2D, 1, &picture); }
+        glTextureStorage2D(picture, 1, GL_RGBA8, n, n);
+        glTextureParameteri(picture, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTextureParameteri(picture, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTextureParameteri(picture, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTextureParameteri(picture, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    }
+    // around this place, so wide; alt = own height in feet, warn = ground above it is painted red
+    fun look(double px, double pz, double metres, double alt, bool warn) {
+        if (row == 0) {
+            cx = px;
+            cz = pz;
+            wide = metres;
+            feet = alt;
+        }
+        double each = wide / n;
+        for (k : 0..15) {
+            if (row >= n) break;
+            double last = -1e9;
+            for (i : 0..n - 1) {
+                double q = max(0.0, height(cx + (i + 0.5) * each - wide / 2, cz + (row + 0.5) * each - wide / 2));
+                double ft = q * 3.281;
+                int c = q < 0.6 ? 0 : ft < 600 ? 1 : ft < 1500 ? 2 : ft < 2800 ? 3 : ft < 4500 ? 4 : ft < 7000 ? 5 : 6;
+                double shade = c > 0 && last > -1e8 ? mx.clamp((q - last) / (each / 9), -0.28, 0.28) : 0;
+                last = q;
+                bool high = warn && q > 1 && ft > feet - 300;
+                int at = (row * n + i) * 4;
+                for (j : 0..2) dots[at + j] = (u8) (int) mx.clamp((high ? (j == 0 ? 190 : j == 1 ? 46 : 34) : LAND[c * 3 + j]) * (1 + shade), 0, 255);
+                dots[at + 3] = 255;
+            }
+            row++;
+        }
+        if (row < n) return;
+        unsafe { glTextureSubImage2D(picture, 0, 0, 0, n, n, GL_RGBA, GL_UNSIGNED_BYTE, &dots[0]); }
+        ready = true;
+        x = cx;
+        z = cz;
+        span = wide;
+        row = 0;
+    }
+}

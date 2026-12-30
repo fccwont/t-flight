@@ -1,0 +1,2168 @@
+// The systems of the small civil aircraft, built on those of systems.rpp: the Vision Jet, the turboprop trainer, the piston
+// singles, the twins, the King Air and the Cessna 172. Port of sim/systems/{jet,single,twin}/*.js and sim/systems/Systems.js.
+// Switches that only one of them has are kept in `st.more` under the names the cockpits use.
+pack flight;
+pack json;
+pack mx;
+pack navaid;
+pack pistons;
+pack spec;
+pack switches;
+pack systems;
+pack turbine;
+
+final double AVGAS = 6.0;                                       // pounds a gallon
+final double HP = 745.7;
+final double FT = 3.28084;
+final double KT = 1.94384;
+
+// Fuel selector: which tank feeds.
+final int OFF = 0;
+final int LEFT = 1;
+final int RIGHT = 2;
+final int BOTH = 3;
+final int ACRO = 4;
+final int WING = 5;
+final String[] TANK = {"OFF", "LEFT", "RIGHT", "BOTH", "ACRO", "WING"};
+
+priv double lag(double x, double target, double tau, double dt) { return navaid.lag(x, target, tau, dt); }
+priv bool startbutton(String b) { return b == "engine.start" || b == "engine1.start" || b == "engine2.start"; }
+priv String side(int i, String what) { return (i == 0 ? "engine1." : "engine2.") + what; }
+
+// The air stream in the axes of the body.
+class Stream {
+    double[] v = {0, 0, 0}; double fast = 1; double[] b = {0, 0, 0}; double alpha; double inv = 1; double[] down = {0, 0, 0}; double stalled; int wings;
+    priv double[] back = {0, 0, 0, 1};
+    fun take(flight.Flight f) {
+        for (i : 0..2) {
+            v[i] = f.vel[i] - f.wind[i];
+            back[i] = -f.q[i];
+        }
+        back[3] = f.q[3];
+        fast = mx.hypot3(v[0], v[1], v[2]);
+        if (fast == 0) fast = 1;
+        mx.turn(back, v[0], v[1], v[2], b);
+        for (i : 0..2) b[i] = b[i] / fast;
+        mx.turn(back, 0, -1, 0, down);
+        alpha = atan2(-b[1], -b[2]);
+        inv = alpha < 0 ? -1.0 : 1.0;
+        stalled = 0;
+        wings = 0;
+        for (x : f.s.surfaces) if (x.side != 0 && !x.detached) {
+            stalled += x.stalled;
+            wings += 1;
+        }
+        stalled = stalled / max(1, wings);
+    }
+}
+
+// A developed spin. The wing pieces stall and drop a wing by themselves, but turn too weakly. With the stick held aft and rudder
+// in, the rotation settles about the flight path at spin.rate and the angle of attack at spin.alpha; opposite rudder or the
+// stick forward lets it die away. Works inverted too.
+class Spin {
+    double k; double dir; Stream air = new Stream(); priv bool pushing; priv flight.Push hold = new flight.Push(); priv double[] ax = {0, 0, 0};
+    fun reset(flight.Flight f) {
+        k = 0;
+        dir = 0;
+        free(f);
+    }
+    priv fun free(flight.Flight f) {
+        f.extramoment = {0, 0, 0};
+        f.pushes = {};
+        pushing = false;
+    }
+    fun update(double dt, flight.Flight f, json.Json sp) {
+        air.take(f);
+        double stick = mx.clamp(f.elevator * air.inv, -1, 1);
+        double rud = f.rudder;                                  // + = right
+        bool loose = f.onground || f.crashed != "" || air.fast > 75 || abs(air.b[2]) < 0.3;
+        if (!loose && k < 0.05 && air.stalled > 0.35 && stick > 0.45 && abs(rud) > 0.35) dir = mx.sign(rud);
+        bool pro = !loose && dir != 0 && air.stalled > 0.2 && stick > 0.25 && rud * dir > -0.15;
+        bool grow = pro && air.stalled > 0.35 && stick > 0.45 && rud * dir > 0.3;
+        double against = max(0.0, -rud * dir);
+        double rate = grow ? 1 / 2.6 : pro ? 0.0 : loose ? -2.0 : -(0.08 + 0.1 * against + 0.08 * max(0.0, 0.2 - stick));
+        k = mx.clamp(k + rate * dt, 0, 1);
+        if (k <= 0) {
+            if (pushing) free(f);
+            return;
+        }
+        pushing = true;
+        double kk = pro ? k : min(k, mx.clamp((k - 0.2) / 0.3, 0, 1));
+        double turn = spec.num(sp, "rate", 2.4) * dir * air.inv;
+        for (i : 0..2) ax[i] = 0.4 * air.b[i] + 0.6 * air.down[i];
+        double al = mx.hypot3(ax[0], ax[1], ax[2]);
+        if (al == 0) al = 1;
+        for (i : 0..2) f.extramoment[i] = f.inertia[i] * (ax[i] / al * turn - f.w[i]) * 2.6 * kk * (1 + 3 * against);
+        f.extramoment[0] += f.inertia[0] * mx.clamp((spec.num(sp, "alpha", 38) * mx.DEG - abs(air.alpha)) * air.inv * 11, -7, 7) * kk * max(mx.clamp(stick, 0, 1), 0.9 * kk);
+        double ias = spec.num(sp, "ias", 40);
+        double over = air.fast * air.fast * mx.exp(-f.pos[1] / 9300) / (ias * ias) - 1;          // both wings stalled deep: the descent settles at this speed
+        if (over > 0) {
+            double m = (f.s.mass + f.massdelta) * 9.81 * min(1.5, over) * kk / air.fast;
+            hold.fx = -air.v[0] * m;
+            hold.fy = -air.v[1] * m;
+            hold.fz = -air.v[2] * m;
+            f.pushes = {hold};
+        } else f.pushes = {};
+    }
+}
+
+// ---- one engine: the second one of the shared systems only shows the first ----
+abstract class Lone extends systems.Systems {
+    double chutetime; double chuteopen; double chutedown;
+    Lone(flight.Flight what) { super(what); }
+    fun alone(turbine.Turbine first) {
+        count = 1;
+        at = {0, 0};
+        sides = {0};
+        norev = {true};
+        eng = {};
+        eng.add(first);
+        eng.add(new turbine.Mirror(first));
+    }
+    String own(String path) { return path.startswith("engine2.") ? "engine1." + path.substring(8) : path; }
+    // The electric pack for gear and flaps runs when it is needed.
+    fun demand() { st.auxpump = abs(f.gearpos - (f.gear >= 0.5 ? 1.0 : 0.0)) > 0.01 || abs(f.flap - f.flaps) > 1e-3 || hyd < 1200; }
+    fun read() {
+        super.read();
+        r.lowoil[1] = false;
+        r.starter[1] = false;
+        r.ignon[1] = false;
+    }
+    // The airframe parachute: the canopy opens over about five seconds, brings the aircraft level and down; it collapses on the ground.
+    fun chute(double dt, double cda, double mass) {
+        bool down = f.onground && mx.hypot3(f.vel[0], f.vel[1], f.vel[2]) < 12;
+        if (chutetime < 5 || !down) chutetime += dt;
+        chutedown = down ? min(1.0, chutedown + dt / 4) : 0.0;
+        double t = chutetime;
+        chuteopen = mx.clamp(t < 0.7 ? 0.0 : t < 2.5 ? 0.12 * ((t - 0.7) / 1.8) : 0.12 + 0.88 * ((t - 2.5) / 2.5), 0, 1) * (1 - chutedown);
+        if (chuteopen == 0) return;
+        double open = chuteopen;
+        double[] v = {f.vel[0] - f.wind[0], f.vel[1] - f.wind[1], f.vel[2] - f.wind[2]};
+        double fast = mx.hypot3(v[0], v[1], v[2]);
+        double rho = 1.225 * pow(max(0.1, 1 - 2.2558e-5 * max(0.0, f.pos[1])), 4.256);
+        double k = min(3 * 9.81 * dt / max(fast, 0.5), rho * fast * cda * open * open * dt / (2 * mass));
+        for (i : 0..2) f.vel[i] -= v[i] * k / (1 + k);
+        double x = f.q[0];
+        double y = f.q[1];
+        double z = f.q[2];
+        double q = f.q[3];
+        double g = 2.6 * open * dt;
+        double d = mx.exp(-1.8 * open * dt);
+        f.w[0] = f.w[0] * d + 2 * (y * z - q * x) * g;
+        f.w[1] = f.w[1] * d;
+        f.w[2] = f.w[2] * d - 2 * (x * y + q * z) * g;
+    }
+}
+
+// ---- Cirrus Vision Jet ----
+class VisionJet extends Lone {
+    VisionJet(flight.Flight what) { super(what); }
+    fun engines() { alone(new turbine.Turbofan(s.motors[0].maxthrust, spec.num(s.raw.get("engines").get(0), "ffScale", 0))); }
+    fun reset(int how) {
+        super.reset(how);
+        st.crossfeed = true;                                    // feeds from the fuller wing by itself
+        st.flag("caps", false);
+        chutetime = 0;
+    }
+    fun set(String path, double value) {
+        if (path == "engine.reverse") return;
+        String p = own(path);
+        super.set(p, p == "fuel.crossfeed" ? 1.0 : value);
+        if (p == "engine1.fuel") st.fuel[1] = st.fuel[0];
+        if (p == "engine1.ign") st.ign[1] = st.ign[0];
+    }
+    fun press(String b) { super.press(own(b)); }
+    fun update(double dt) {
+        f.speedbrake = 0;
+        st.reverse = 0;
+        demand();
+        super.update(dt);
+        if (flagged("caps")) chute(dt, 560, 2480);
+    }
+    fun read() {
+        super.read();
+        r.percent = mx.clamp(100 * eng[0].gross / (eng[0].maxthrust * max(0.05, c.lapse)), 0, 100);
+        r.caps = flagged("caps");
+    }
+}
+
+// ---- Grob G 120TP ----
+class Propjet extends Lone {
+    pistons.Prop main; Spin spin = new Spin();
+    Propjet(flight.Flight what) { super(what); }
+    fun engines() {
+        main = new pistons.Prop();
+        var j = s.raw.get("engines").get(0);
+        if (spec.given(j, "turboprop")) main.tuned(j.get("turboprop"));
+        alone(main);
+    }
+    fun reset(int how) {
+        super.reset(how);
+        st.crossfeed = true;                                    // both wing tanks feed the collector tank
+        spin.reset(f);
+        st.flag("fuel.pump", how != systems.COLD);
+        st.flag("electrical.ext", false);
+        st.flag("engine.propTest", false);
+    }
+    double cruiselever() {
+        double q = max(c.qbar, 500);
+        double S = s.refarea;
+        double cl = (s.mass + f.massdelta) * 9.81 / (q * S);
+        double drag = q * S * (0.0245 + cl * cl / (mx.PI * 0.76 * 7.86));
+        return mx.clamp(drag * max(c.tas, 20) / 0.83 / (450 * HP), 0.15, 1);
+    }
+    bool parked() { return f.wow && mx.hypot3(f.vel[0], f.vel[1], f.vel[2]) < 1; }
+    fun set(String path, double value) {
+        if (path == "electrical.ext" && value != 0 && !parked()) return;                         // ground cart
+        String p = own(path);
+        super.set(p, p == "fuel.crossfeed" ? 1.0 : value);
+        if (p == "engine1.fuel") st.fuel[1] = st.fuel[0];
+        if (p == "engine1.ign") st.ign[1] = st.ign[0];
+        if (p == "electrical.gen1") st.gen2 = st.gen1;
+    }
+    fun press(String b) { super.press(own(b)); }
+    fun outputs() {
+        super.outputs();
+        bool dead = f.crashed != "";
+        f.rpm = main.rpm;
+        f.enginepower = dead ? 0.0 : mx.clamp(main.hp / 450, 0, 1);
+        f.shaft = true;
+        f.shaftpower = dead ? 0.0 : main.hp * HP;
+        f.shaftrpm = main.rpm;
+    }
+    fun update(double dt) {
+        f.speedbrake = 0;
+        demand();
+        if (flagged("electrical.ext") && !parked()) st.flag("electrical.ext", false);
+        extpower = flagged("electrical.ext");
+        if (spec.given(s.raw, "spin")) spin.update(dt, f, s.raw.get("spin"));
+        super.update(dt);
+        if (st.reverse > 0 && !f.wow) st.reverse = 0;
+    }
+    fun read() {
+        super.read();
+        r.rpm = main.rpm;
+        r.np = {main.rpm, main.rpm};
+        r.torque = {main.torque, main.torque};
+        r.power = {main.hp, main.hp};
+        r.hp = main.hp;
+        r.ng = main.ng;
+        r.percent = main.torque;
+        r.rated = 450;
+        r.lowfuel = {powered && r.leftfuel < 44, powered && r.rightfuel < 44};
+    }
+}
+
+// ---- tanks chosen by a selector ----
+class Chosen extends systems.Tanks {
+    int feeds; bool fuller;                                     // fuller: from both sides, the fuller one first
+    Chosen(double lbs) {
+        super(lbs);
+        wingcap = sidecap;
+        tipcap = 0;
+    }
+    int source(int i, bool cross) { return fuller ? (side(0) >= side(1) ? 0 : 1) : feeds; }
+}
+// Two tanks of different size, the first one is filled first: front and rear (CAP 10), acro with centre and the wings (Extra).
+class Pair extends Chosen {
+    double[] most = {0, 0}; double dead; bool starved;          // dead: what stays in the first; starved: the second one lies upside down
+    Pair(double first, double second, double left) {
+        super(first + second);
+        most = {first, second};
+        cap = first + second;
+        dead = left;
+    }
+    fun reset(double lbs) {
+        double v = mx.clamp(lbs, 0, cap);
+        fill(0, v);
+        fill(1, v - wing[0]);
+        used = 0;
+    }
+    fun fill(int i, double lbs) {
+        wing[i] = mx.clamp(lbs, 0, most[i]);
+        tip[i] = 0;
+    }
+    bool available(int i, bool cross) {
+        int t = source(i, cross);
+        return wing[t] > (t == 0 ? dead : 0.0) + 0.05 && !(t == 1 && starved);
+    }
+}
+
+// ---- piston singles: Cirrus SR22, Piper Super Cub ----
+class Tourer extends Lone {
+    pistons.Single main; Chosen cells; double hold; double bus = 28; bool manual; bool nopilot; bool second; bool direct; double least = 5; bool primeseen; double caps;
+    Tourer(flight.Flight what) { super(what); }
+    fun engines() {
+        main = new pistons.Single(s.raw.get("engines").get(0).get("piston"), s.propdiameter);
+        alone(main);
+        bus = spec.num(s.raw, "volts", 28);
+        manual = spec.yes(s.raw, "manualFlaps");
+        nopilot = spec.yes(s.raw, "noAutopilot");
+        second = spec.yes(s.raw, "alt2");
+        direct = spec.yes(s.raw, "mechGauges");                 // engine gauges that need no current
+        least = spec.num(s.raw, "lowFuelGal", 5) * AVGAS;
+        if (spec.given(s.raw, "caps")) caps = spec.num(s.raw.get("caps"), "cda", 325);
+    }
+    systems.Tanks tankage(double lbs) {
+        cells = new Chosen(lbs);
+        return cells;
+    }
+    double gallon() { return AVGAS; }
+    fun reset(int how) {
+        super.reset(how);
+        st.flag("caps", false);
+        chutetime = 0;
+        chuteopen = 0;
+        chutedown = 0;
+        hold = 0;
+        f.gear = 1;
+        f.gearpos = 1;
+        st.geardown = true;
+        f.flapmotor = true;
+        select();
+    }
+    fun early(bool first) {
+        f.gear = 1;
+        if (first) {
+            bool hot = mode != systems.COLD;
+            st.mixture = hot ? best(mode == systems.AIR ? f.pos[1] * FT : 0.0) : 0.0;
+            st.number("engine.magnetos", hot ? 3.0 : 0.0);
+            st.flag("engine.pump", false);
+            st.flag("engine.carbHeat", false);
+            st.number("fuel.selector", hot || spec.yes(s.raw, "fuelOnCold") ? 0.0 + LEFT : 0.0 + OFF);
+            st.flag("electrical.bat2", hot);
+            select();
+        }
+        controls();
+    }
+    fun late(bool first) { f.gearpos = 1; }
+    double best(double feet) { return feet > 3000 ? mx.clamp(1 - (feet - 3000) / 30000, 0.55, 1) : 1.0; }
+    // The fuel cock follows the selector.
+    fun select() {
+        int k = (int) amount("fuel.selector");
+        cells.feeds = k == RIGHT || k == WING ? 1 : 0;
+        cells.fuller = k == BOTH;
+        st.fuel = {k != OFF, k != OFF};
+        st.crossfeed = false;
+    }
+    bool offers(int k) { return k == OFF || k == LEFT || k == RIGHT; }
+    fun controls() {
+        var e = main.ctl;
+        e.mixture = st.mixture;
+        e.mags = min(3, (int) amount("engine.magnetos"));
+        e.pump = flagged("engine.pump") && powered;
+        e.heat = flagged("engine.carbHeat");
+    }
+    double cruiselever() {
+        double S = s.refarea;
+        double q = max(c.qbar, 400);
+        double cl = (s.mass + f.massdelta) * 9.81 / (q * S);
+        double drag = q * S * (spec.num(s.raw, "cd0Est", 0.026) + cl * cl / (mx.PI * 0.78 * s.downwashar));
+        double lo = 0;
+        double hi = 1;
+        for (i : 0..8) {
+            double t = (lo + hi) / 2;
+            main.steady(t, c);
+            if (main.thrust < drag) lo = t; else hi = t;
+        }
+        return mx.clamp(lo, 0.1, 1);
+    }
+    fun set(String path, String word) {
+        if (path == "fuel.selector") set(path, 0.0 + max(0, TANK.indexof(word.toupper())));
+        else super.set(path, word);
+    }
+    fun set(String path, double value) {
+        String p = own(path);
+        if (p == "engine.reverse" || p == "gear.handle" || p == "fuel.crossfeed") return;
+        if (p == "engine.mixture") {
+            st.mixture = mx.clamp(value, 0, 1);
+            mark(p);
+        } else if (p == "engine.magnetos") key(mx.clamp(floor(value + 0.5), 0, 4));
+        else if (p == "fuel.selector") {
+            if (!offers((int) value)) return;
+            st.number(p, value);
+            select();
+        } else if (p == "engine1.fuel") set("fuel.selector", value != 0 ? 0.0 + LEFT : 0.0 + OFF);
+        else super.set(p, value);
+    }
+    fun key(double v) {
+        if (v == 4 && amount("engine.magnetos") != 4) start(0);
+        if (v != 4) main.starter = false;
+        st.number("engine.magnetos", v);
+    }
+    fun toggle(String path) {
+        if (path == "engine.reverse" || path == "gear.handle") return;
+        if (path == "engine1.fuel" || path == "fuel.selector") set("fuel.selector", amount("fuel.selector") == OFF ? 0.0 + LEFT : 0.0 + OFF);
+        else super.toggle(path);
+    }
+    fun release(String path) {
+        if (path != "engine.magnetos" || amount(path) != 4) return;
+        main.starter = false;
+        st.number(path, 3);
+    }
+    fun crankup() {
+        set("engine.magnetos", 4);
+        hold = 3;
+    }
+    fun press(String b) {
+        if (b.startswith("ap.") && nopilot || b.startswith("gear.")) return;
+        if (startbutton(b)) crankup();
+        else if (b == "engine.prime") {
+            if (main.lit || amount("fuel.selector") == OFF) return;
+            main.prime = min(1.0, main.prime + 0.25);
+            primeseen = main.prime > 0.6;
+        } else super.press(b);
+    }
+    fun outputs() {
+        super.outputs();
+        bool dead = f.crashed != "";
+        f.rpm = main.rpm;
+        f.enginepower = dead ? 0.0 : main.frac;
+        f.shaft = true;
+        f.shaftpower = dead ? 0.0 : max(0.0, main.hp) * HP;
+        f.shaftrpm = main.rpm;
+    }
+    fun update(double dt) {
+        if (dt <= 0) return;
+        st.reverse = 0;
+        f.speedbrake = 0;
+        f.gear = 1;
+        if (hold > 0) {
+            hold -= dt;
+            if (hold <= 0 || main.running()) {
+                hold = 0;
+                release("engine.magnetos");
+            }
+        }
+        if (!second) st.gen2 = st.gen1;
+        controls();
+        super.update(dt);
+        f.flapmotor = manual || powered;
+        if (caps > 0 && flagged("caps")) chute(dt, caps, s.mass + f.massdelta);
+    }
+    fun read() {
+        super.read();
+        bool on = powered;
+        var e = main;
+        r.volts = r.volts * bus / 28;
+        r.rpm = e.rpm;
+        r.np = {e.rpm, e.rpm};
+        r.map = e.map;
+        r.hp = e.hp;
+        r.power = {e.hp, e.hp};
+        r.rated = e.most;
+        r.percent = 100 * max(0.0, e.hp) / e.most;
+        r.egt = on ? e.egt : 0.0;
+        r.cht = direct || on ? e.cht : 0.0;
+        r.oiltempf = direct || on ? systems.fahrenheit(e.oiltemp) : 0.0;
+        r.oilpressure = direct || on ? e.oilpress : 0.0;
+        r.fuelflow = on ? e.ff / AVGAS : 0.0;
+        r.fuelleft = r.leftfuel / AVGAS;
+        r.fuelright = r.rightfuel / AVGAS;
+        r.fuelpress = e.lit || flagged("engine.pump") && on ? (e.carb ? 5.0 : 22.0) : 0.0;
+        r.rough = e.rough;
+        r.phi = e.phi;
+        r.suction = mx.clamp(e.rpm / 1100, 0, 1) * 5;
+        r.rev = {0, 0};
+        r.gearfast = false;
+        r.stallwarning = shaker || r.stallwarning && !f.wow;
+        r.caps = flagged("caps");
+        r.gearhorn = false;
+        r.gearunsafe = false;
+        r.hydlow = false;
+        r.crossfeed = false;
+        r.revopen = {false, false};
+        r.revout = {false, false};
+        r.ignon = {false, false};
+        r.lowoil = {on && e.oilpress < 10, false};
+        r.lowfuel = {on && r.leftfuel < least, on && r.rightfuel < least};
+        r.imbalance = on && abs(r.leftfuel - r.rightfuel) > 60;
+        r.warning = overspeed || shaker || r.lowoil[0] && e.lit;
+        r.caution = r.genoff[0] || r.lowfuel[0] || r.lowfuel[1] || r.lowvolts || r.imbalance;
+    }
+
+    // ---- breakers ("cb.<name>"): a pulled one takes its consumer off the bus while the switch stays where it is ----
+    bool cb(String name) { return st.more.getor("cb." + name, 1.0) != 0; }
+    fun breaker(String path) { st.flag(path, st.more.getor(path, 1.0) == 0); }
+    // pairs: switch, breaker, switch, breaker …; gives back the switches that have to be put on again afterwards
+    String[] cut(String[] pairs) {
+        String[] out = {};
+        int i = 0;
+        while (i < pairs.length) {
+            if (st.get(pairs[i]) != 0 && !cb(pairs[i + 1])) {
+                st.put(pairs[i], 0);
+                out.add(pairs[i]);
+            }
+            i += 2;
+        }
+        return out;
+    }
+    fun mend(String[] paths) { for (x : paths) st.put(x, 1); }
+}
+
+// ---- Grob G 115: propeller lever, selector with BOTH and the cock behind it, starter button, strobe switch with three positions,
+// breakers, accelerometer with two more pointers ----
+class Tutor extends Tourer {
+    double crank; double[] gov = {1800, 2300, 2700};
+    Tutor(flight.Flight what) { super(what); }
+    fun engines() {
+        super.engines();
+        if (main.gov.length > 2) gov = main.gov;
+        main.governor = () -> governed(mx.clamp(st.more.getor("engine.prop", 1.0), 0, 1));
+    }
+    double governed(double lever) { return gov[0] + (gov[2] - gov[0]) * lever; }
+    double starttime() { return 3; }
+    fun early(bool first) {
+        if (first) {
+            bool hot = mode != systems.COLD;
+            st.number("engine.prop", mode == systems.AIR ? 0.67 : 1.0);
+            st.flag("fuel.cock", hot);
+            st.number("strobeSel", hot ? 1.0 : 0.0);
+            st.flag("mute", false);
+            r.gmax = 1;
+            r.gmin = 1;
+            crank = 0;
+        }
+        super.early(first);
+    }
+    fun late(bool first) {
+        super.late(first);
+        if (!first) return;
+        st.number("fuel.selector", 0.0 + BOTH);
+        select();
+    }
+    fun select() {
+        super.select();
+        bool open = flagged("fuel.cock");
+        st.fuel = {open, open};
+    }
+    bool offers(int k) { return k == LEFT || k == RIGHT || k == BOTH; }
+    fun set(String path, double value) {
+        String p = own(path);
+        if (p == "engine.prop") st.number(p, mx.clamp(value, 0, 1));
+        else if (p == "fuel.cock" || p == "engine1.fuel") {
+            st.flag("fuel.cock", value != 0);
+            select();
+        } else if (p == "strobeSel") st.number(p, mx.clamp(floor(value + 0.5), -1, 1));
+        else if (p == "lights.strobe") st.number("strobeSel", value != 0 ? 1.0 : 0.0);
+        else if (p == "lights.beacon") st.number("strobeSel", value != 0 ? -1.0 : 0.0);
+        else super.set(p, value);
+    }
+    fun toggle(String path) {
+        if (path.startswith("cb.")) breaker(path);
+        else if (path == "fuel.cock" || path == "engine1.fuel") set("fuel.cock", flagged("fuel.cock") ? 0.0 : 1.0);
+        else if (path == "lights.strobe") set(path, amount("strobeSel") != 1 ? 1.0 : 0.0);
+        else if (path == "lights.beacon") set(path, amount("strobeSel") != -1 ? 1.0 : 0.0);
+        else super.toggle(path);
+    }
+    // The button turns the engine whatever the key says; without the magnetos there is no spark.
+    fun crankup() {
+        if (!cb("startCtrl") || main.running()) return;
+        start(0);
+        crank = starttime();
+    }
+    fun press(String b) {
+        if (b == "gmeter.reset") {
+            r.gmax = 1;
+            r.gmin = 1;
+        } else super.press(b);
+    }
+    fun controls() {
+        super.controls();
+        if (!cb("fuelPump")) main.ctl.pump = false;
+    }
+    fun update(double dt) {
+        if (dt <= 0) return;
+        if (crank > 0) {
+            crank -= dt;
+            if (crank <= 0 || main.running()) {
+                crank = 0;
+                main.starter = false;
+            }
+        }
+        st.strobe = amount("strobeSel") == 1 && cb("strobeWhite");
+        st.beacon = amount("strobeSel") == -1 && cb("strobeRed");
+        var off = cut({"electrical.gen1", "gen", "electrical.gen1", "genCtrl", "electrical.avionics", "avionicRelay", "pitotHeat", "pitotHeat"});
+        super.update(dt);
+        if (!cb("flaps")) f.flapmotor = false;
+        mend(off);
+        double g = ins.gload;
+        if (f.crashed == "" && mx.finite(g)) {
+            r.gmax = max(r.gmax, g);
+            r.gmin = min(r.gmin, g);
+        }
+    }
+    fun read() {
+        super.read();
+        if (flagged("mute") || !cb("stallWarning")) r.stallwarning = false;
+    }
+}
+
+// ---- Extra 300L ----
+class Extra extends Tutor {
+    // the spin and the snap roll
+    double turning; double turndir; double snap; bool spun; bool hammered; double angle; Stream air = new Stream(); priv flight.Push held = new flight.Push(); priv bool forced;
+    // the vertical line and the hammerhead
+    priv int phase; priv double since; priv double grip; priv double way; priv double mute; priv double addpitch; priv double addyaw; priv double[] top; priv double[] flank;
+    priv double[] given = {0, 0, 0}; priv double[] put = {mx.NIL, mx.NIL, mx.NIL};
+    // feet and hand on the ground
+    priv double[] torques = {}; priv double[] tabs = {}; priv double[] lifts = {}; priv double feet0; priv double feetout = mx.NIL; priv double feetrate; priv double feethead;
+    priv double hand0; priv double handout = mx.NIL; priv double tail = 1; priv double easy = 1; double noseat = 9;
+    double oil = 1;
+    Extra(flight.Flight what) { super(what); }
+    systems.Tanks tankage(double lbs) {
+        var t = s.raw.get("fuelTanks");
+        cells = new Pair(spec.num(t, "inner", 36.7) / systems.POUND, spec.num(t, "wing", 86.4) / systems.POUND, 5.5 * 0.72 / systems.POUND);
+        return cells;
+    }
+    double governed(double p) { return p > 0.5 ? gov[1] + (gov[2] - gov[1]) * (p - 0.5) * 2 : gov[0] + (gov[1] - gov[0]) * p * 2; }
+    fun reset(int how) {
+        super.reset(how);
+        if (torques.length == 0) {
+            for (g : s.legs) torques.add(g.braketorque);
+            for (x : s.surfaces) {
+                tabs.add(x.aileron);
+                lifts.add(x.elevator);
+            }
+        }
+        for (i : 0..torques.length - 1) s.legs[i].braketorque = torques[i];
+        for (i : 0..tabs.length - 1) {
+            s.surfaces[i].aileron = tabs[i];
+            s.surfaces[i].elevator = lifts[i];
+        }
+        f.extramoment = {0, 0, 0};
+        f.pushes = {};
+        forced = false;
+    }
+    fun late(bool first) {
+        super.late(first);
+        if (!first) return;
+        bool hot = mode != systems.COLD;
+        st.number("fuel.selector", hot ? 0.0 + ACRO : 0.0 + OFF);
+        st.flag("fuel.cock", true);
+        st.number("engine.prop", mode == systems.AIR ? 0.5 : 1.0);
+        st.number("strobeSel", 0);
+        st.strobe = hot;
+        st.beacon = false;
+        st.nav = hot;
+        st.landing = false;
+        st.taxi = false;
+        st.flag("smoke.arm", false);
+        st.flag("smoke.on", false);
+        oil = 1;
+        turning = 0;
+        turndir = 0;
+        snap = 0;
+        spun = false;
+        hammered = false;
+        phase = 0;
+        since = 0;
+        mute = 0;
+        top = null;
+        put = {mx.NIL, mx.NIL, mx.NIL};
+        select();
+    }
+    fun select() {
+        super.select();
+        bool open = amount("fuel.selector") != OFF;
+        st.fuel = {open, open};
+    }
+    bool offers(int k) { return k == OFF || k == ACRO || k == WING; }
+    fun set(String path, double value) {
+        String p = own(path);
+        if (p == "fuel.selector") {
+            int k = (int) value;
+            super.set(p, k == LEFT || k == BOTH ? 0.0 + ACRO : k == RIGHT ? 0.0 + WING : value);
+        } else if (p == "engine1.fuel" || p == "fuel.cock") set("fuel.selector", value == 0 ? 0.0 + OFF : amount("fuel.selector") == WING ? 0.0 + WING : 0.0 + ACRO);
+        else if (p == "lights.strobe") st.strobe = value != 0;
+        else if (p == "lights.beacon" || p == "lights.landing" || p == "lights.taxi" || p == "pitotHeat") return;                 // not fitted
+        else if (p == "smoke.arm") {
+            st.flag(p, value != 0);
+            if (value == 0) st.flag("smoke.on", false);
+        } else if (p == "smoke.on") st.flag(p, value != 0 && flagged("smoke.arm"));
+        else super.set(p, value);
+    }
+    fun toggle(String path) {
+        if (path == "fuel.selector" || path == "engine1.fuel" || path == "fuel.cock") set("fuel.selector", amount("fuel.selector") == OFF ? 0.0 + ACRO : 0.0 + OFF);
+        else if (path == "lights.strobe") set(path, st.strobe ? 0.0 : 1.0);
+        else if (path == "smoke.arm" || path == "smoke.on") set(path, flagged(path) ? 0.0 : 1.0);
+        else super.toggle(path);
+    }
+    // No starter button: the key itself turns the engine.
+    fun crankup() {
+        if (!cb("startCtrl")) return;
+        set("engine.magnetos", 4);
+        hold = 3;
+    }
+    fun update(double dt) {
+        if (dt <= 0) return;
+        rotate(dt);
+        line(dt);
+        steer(dt);
+        arm();
+        if (flagged("smoke.on")) {
+            if (!powered || !cb("smoke") || !main.lit || oil <= 0) st.flag("smoke.on", false);
+            else oil = max(0.0, oil - dt / 600);                // ten minutes of smoke oil
+        }
+        var off = cut({"lights.nav", "navStrobe", "lights.strobe", "navStrobe", "electrical.avionics", "avionics", "electrical.gen1", "alternator", "electrical.gen1", "altField", "electrical.battery", "main"});
+        bool strobe = st.strobe;
+        st.number("strobeSel", strobe ? 1.0 : 0.0);
+        super.update(dt);
+        st.strobe = strobe;
+        st.beacon = false;
+        mend(off);
+    }
+    // Autorotation. Stick held aft (or forward: inverted) with rudder in and the wing stalled: a slow entry settles into the spin,
+    // a fast one (above about 70 kt) becomes a snap roll about the flight path while the controls are held. Rudder neutral or the
+    // stick let go stops it within half a turn.
+    priv fun rotate(double dt) {
+        if (!spec.given(s.raw, "spin")) return;
+        var sp = s.raw.get("spin");
+        air.take(f);
+        double eas = air.fast * mx.exp(-f.pos[1] / 18600);
+        double inv = air.inv;
+        double a = air.alpha;
+        angle = a;
+        double stick = mx.clamp(f.elevator * inv, -1, 1);
+        double rud = f.rudder;
+        bool near = abs(a) > 0.19;
+        bool off = f.onground || f.crashed != "" || air.wings < 4 || phase > 1 || eas > 92 || abs(air.b[2]) < 0.2 && eas > 45;
+        if (!off && turning < 0.05 && stick > 0.55 && abs(rud) > 0.5 && (air.stalled > 0.12 || near && eas > 36)) {
+            turndir = mx.sign(rud);
+            snap = eas > 36 ? 1.0 : 0.0;
+        }
+        bool on = !off && turndir != 0 && stick > 0.3 && rud * turndir > 0.25;
+        double against = max(0.0, -rud * turndir);
+        snap = mx.clamp(snap - (snap > 0 && eas < 31 ? dt / 0.6 : 0.0), 0, 1);                    // decays into a spin once the speed is gone
+        turning = mx.clamp(turning + (on ? (snap > 0.5 ? 1 / 0.2 : 1 / 0.9) : off ? -5.0 : -(1.5 + 1.2 * against + 1.6 * snap)) * dt, 0, 1);
+        if (turning <= 0) {
+            if (forced) {
+                f.extramoment = {0, 0, 0};
+                f.pushes = {};
+                forced = false;
+            }
+            return;
+        }
+        forced = true;
+        double k = turning * turning * (3 - 2 * turning);
+        double rate = spec.num(sp, "rate", 3.7) * (1 - snap) + spec.num(sp, "snap", 8.8) * mx.clamp(eas / 56, 0.75, 1.15) * snap;
+        double W = on ? rate * turndir * inv : 0.0;
+        double ail = mx.clamp(f.aileron * turndir * inv, -1, 1);                                   // with the spin: faster; against it: flatter
+        double g = 0.6 * (1 - snap);
+        double[] ax = {0, 0, 0};
+        for (i : 0..2) ax[i] = (1 - g) * air.b[i] + g * air.down[i];
+        double al = mx.hypot3(ax[0], ax[1], ax[2]);
+        if (al == 0) al = 1;
+        double[] want = {0, 0, 0};
+        for (i : 0..2) want[i] = ax[i] / al * W * (1 + 0.2 * ail);
+        double goal = (spec.num(sp, "alpha", 42) - 14 * snap - 7 * ail) * mx.DEG;
+        if (on) {
+            want[0] += mx.clamp((goal - abs(a)) * inv * 3.2, -1.6, 1.6);
+            want[1] += mx.clamp(-air.b[0] * 2.5, -1, 1) * (1 - snap);
+        }
+        double G = on ? (snap > 0.5 ? 9.0 : 11.0) : 5 + 14 * snap;
+        if (on && snap < 0.5 && turning > 0.5) spun = true;
+        for (i : 0..2) f.extramoment[i] = f.inertia[i] * mx.clamp((want[i] - f.w[i]) * G * (on || i > 0 ? 1.0 : 0.35), -34, 34) * k;
+        double ias = spec.num(sp, "ias", 36);
+        double over = snap > 0.5 ? 0.0 : eas * eas / (ias * ias) - 1;
+        if (over > 0 && on) {
+            double m = (s.mass + f.massdelta) * 9.81 * min(1.4, over) * k / air.fast;
+            held.fx = -air.v[0] * m;
+            held.fy = -air.v[1] * m;
+            held.fz = -air.v[2] * m;
+            f.pushes = {held};
+        } else f.pushes = {};
+    }
+    // The vertical line and the hammerhead, which a key cannot fly: with the stick free within 20 degrees of straight up the nose goes
+    // to the vertical and stays there while there is speed (the roll key still works). Rudder held there below 65 kt turns the
+    // aircraft over in its plane and stops it nose down; that line is kept for three seconds or until the stick is pulled.
+    priv fun go(int now) {
+        since = 0;
+        if (phase == 0) {
+            grip = 0;
+            addpitch = 0;
+            addyaw = 0;
+            top = null;
+        }
+        phase = now;
+    }
+    priv double[] body(double x, double y, double z) {
+        double[] out = {0, 0, 0};
+        mx.turn({-f.q[0], -f.q[1], -f.q[2], f.q[3]}, x, y, z, out);
+        return out;
+    }
+    priv double[] world(double x, double y, double z) {
+        double[] out = {0, 0, 0};
+        mx.turn(f.q, x, y, z, out);
+        return out;
+    }
+    priv double[] flat() {
+        var u = world(0, 1, 0);
+        double n = mx.hypot2(u[0], u[2]);
+        if (n == 0) n = 1;
+        return {u[0] / n, 0, u[2] / n};
+    }
+    priv double[] keep(double dt, double g, double e0, double e1) {
+        addpitch = mx.clamp(addpitch + e0 * 0.8 * dt, -0.5, 0.5);
+        addyaw = mx.clamp(addyaw + e1 * 0.8 * dt, -0.5, 0.5);
+        return {(mx.clamp(3 * e0, -0.7, 0.7) - f.w[0]) * g + addpitch, (f.w[1] - mx.clamp(2.5 * e1, -0.6, 0.6)) * g - addyaw};
+    }
+    priv fun line(double dt) {
+        var n = world(0, 0, -1);
+        if (phase == 0 && mute == 0 && n[1] < 0.79) return;
+        double[] now = {f.pitch, f.roll, f.yaw};
+        for (i : 0..2) if (now[i] != put[i]) given[i] = now[i];                                    // what the pilot does, not our own value
+        double P = given[0];
+        double R = given[1];
+        double Y = given[2];
+        var w = f.w;
+        double fast = mx.hypot3(f.vel[0], f.vel[1], f.vel[2]);
+        double kt = fast * mx.exp(-f.pos[1] / 18600) * 1.944;
+        bool bad = f.onground || f.crashed != "" || turning > 0.05;
+        if (mute > 0) {
+            if (abs(Y) < 0.2) mute = 0;
+            else mute = max(0.0, mute - dt);
+        }
+        if (phase < 2 && !bad && mute == 0 && n[1] > 0.8 && kt < 65 && abs(Y) > 0.5 && abs(P) < 0.3 && abs(R) < 0.3) {
+            way = mx.sign(Y);
+            double[] u = phase != 0 ? top : null;
+            go(2);
+            top = u != null ? u : flat();
+            flank = {top[2] * way, 0, -top[0] * way};
+        } else if (phase == 0) {
+            if (!bad && n[1] > 0.94 && abs(P) < 0.06 && kt > 14) go(1);
+        } else if (phase == 1 && (bad || n[1] < 0.88 || abs(P) > 0.06 || kt < 8)) go(0);
+        else if (phase == 2 && (bad || abs(P) > 0.3 || abs(R) > 0.3 || since > 8)) go(0);
+        else if (phase == 3 && (bad || abs(R) > 0.06 || (abs(P) > 0.06 ? n[1] > -0.35 || since > 9 : since > 3 || kt > 130))) {
+            if (abs(Y) > 0.2) mute = 1.5;
+            go(0);
+        }
+        since += dt;
+        if (phase == 0) {
+            put = {mx.NIL, mx.NIL, mx.NIL};
+            if (mute > 0) {
+                f.yaw = 0;
+                put[2] = 0;
+            }
+            return;
+        }
+        double ratio = 31 / max(fast, 1.0);
+        double g = mx.clamp(ratio * ratio, 0.08, 1.3) * 1.2;
+        double[] o = {0, 0, 0};
+        if (phase == 1) {                                       // top: where the canopy points, kept from the moment the roll key is free
+            var u = body(0, 1, 0);
+            var l = keep(dt, g, u[1], -u[0]);
+            bool roll = abs(R) > 0.03;
+            grip = mx.clamp(grip + (since > 0.15 ? dt / 0.35 : 0.0), 0, 1);
+            if (roll || top == null || abs(w[2]) > 0.5) top = flat();
+            o = {l[0] * grip, roll ? R : (w[2] + 1.6 * body(top[0], top[1], top[2])[0]) * g * grip, abs(Y) > 0.06 ? Y : l[1] * grip};
+        } else if (phase == 2) {                                // th: what is left of the turn
+            var u = body(top[0], top[1], top[2]);
+            double a = atan2(n[0] * flank[0] + n[2] * flank[2], -n[1]);
+            double th = a < -1.6 ? a + 6.2832 : a;
+            double rate = -w[1] * way;
+            double want = th > 0.15 ? sqrt(6 * th) - 0.2 : 5 * th;
+            o = {(2.4 * u[2] - w[0]) * 1.3 * g, (w[2] + 2.4 * u[0]) * 1.3 * g, way * (mx.clamp(want, -1.5, 9) - rate) * 2.5};
+            if (th < 0.09 && abs(rate) < 0.6) {
+                addpitch = 0;
+                addyaw = 0;
+                go(3);
+                hammered = true;
+            } else if (abs(Y) < 0.2 && th > 2.2) go(n[1] > 0.94 ? 1 : 0);
+        } else {                                                // the pull-out ends on the exact reverse heading
+            var d = body(0, -1, 0);
+            var e = body(-top[2], 0, top[0]);
+            bool pull = abs(P) > 0.06;
+            o = {pull ? P : keep(dt, g, d[1], 0)[0], (w[2] - mx.clamp(2.4 * e[1], -1.5, 1.5)) * 1.3 * g, (w[1] + mx.clamp(2.4 * e[2], -1, 1)) * 1.6 * g};
+        }
+        for (i : 0..2) put[i] = mx.clamp(o[i], -1, 1);
+        f.pitch = put[0];
+        f.roll = put[1];
+        f.yaw = put[2];
+    }
+    // What a pilot's feet and hand do on the ground without thinking: a pedal held at speed is eased off before the short, light
+    // aircraft tips over, the brakes get lighter with the tail, the ailerons pick up a low wing.
+    priv fun steer(double dt) {
+        bool on = f.onground && f.crashed == "";
+        double fast = mx.hypot2(f.vel[0], f.vel[2]);
+        double rate = f.w[1] * 57.3;
+        double nose = mx.asin(mx.clamp(world(0, 0, -1)[1], -1, 1)) * 57.3 + f.w[0] * 14;
+        double bank = -mx.asin(mx.clamp(world(1, 0, 0)[1], -1, 1)) * 57.3 - f.w[2] * 12;            // degrees, a quarter of a second ahead
+        double lean = bank * mx.sign(f.aileron);
+        noseat = nose;
+        tail += (mx.clamp(s.legs[0].load / 790, 0, 1) - tail) * min(1.0, dt / 0.12);
+        easy = mx.clamp(easy + (f.onground ? -5 : 1.6) * dt, 0, 1);
+        for (i : 0..s.legs.length - 1) if (s.legs[i].brake) s.legs[i].braketorque = torques[i] * (on ? mx.clamp(min((nose - 5) / 4, fast > 1 ? 0.25 + 1.5 * tail : 1.0), 0.25, 1) * (fast < 0.6 ? 1.5 : 1.0) : 1.0);
+        double part = 16 / max(fast, 1.0);
+        double small = mx.clamp(part * part, 0.1, 1);
+        double pick = mx.clamp((-lean - 2) / 4, 0, 1);
+        double k = easy + (1 - easy) * (small + (1 - small) * pick) * mx.clamp((5 - lean) / 2, -1, 1);
+        for (i : 0..tabs.length - 1) if (tabs[i] != 0) s.surfaces[i].aileron = tabs[i] * k;
+        if (!on) {
+            feetout = mx.NIL;
+            handout = mx.NIL;
+            return;
+        }
+        if (f.yaw != feetout) {
+            feet0 = f.yaw;
+            feetrate = rate;
+            feethead = 0;
+        } else feethead += rate * dt;
+        double over = abs(f.w[1]) - 2.7 / max(3.0, fast);
+        feetout = mx.clamp(feet0 + (rate - feetrate) * 0.35 + feethead * 0.25 + (over > 0 ? mx.sign(rate) * min(1.6, over * 6) : 0.0), -1, 1);
+        f.yaw = feetout;
+        if (f.roll != handout) hand0 = f.roll;
+        handout = mx.clamp(hand0 - mx.sign(bank) * mx.clamp((abs(bank) - 2) * 0.09, 0, 1) * mx.clamp(1 - 2 * abs(hand0), 0, 1), -1, 1);
+        f.roll = handout;
+    }
+    // Full aft stick: above the manoeuvring speed the arm gives way before the wing does, and round a loop a held key stops at the
+    // edge of the stall. With rudder in and in slow level flight the whole travel is there.
+    priv fun arm() {
+        if (!spec.given(s.raw, "pull")) return;
+        var p = s.raw.get("pull");
+        double fast = mx.hypot3(f.vel[0], f.vel[1], f.vel[2]);
+        double kt = fast * mx.exp(-f.pos[1] / 18600) * 1.944;
+        double a = angle * 57.3 * mx.sign(f.elevator);
+        double level = 1 - 2 * (f.q[0] * f.q[0] + f.q[2] * f.q[2]);
+        double on = (1 - mx.smooth(0.3, 0.6, abs(f.rudder))) * (1 - turning) * max(1 - mx.smooth(0.6, 0.85, level), mx.smooth(0.6, 1.3, fast * abs(f.w[0]) / 9.81)) * (f.onground ? 0.0 : 1.0);
+        double push = f.onground && f.elevator < 0 ? mx.clamp((noseat + 2) / 3, 0, 1) : 1.0;       // tail up, but never the propeller into the ground
+        double k = push * min(1.0, pow(spec.num(p, "ias", 160) / max(kt, 1.0), spec.num(p, "exp", 1.5))) * (1 - on * (1 - mx.clamp((spec.num(p, "alpha", 14) + 2 - a) / 4, 0.1, 1)));
+        for (i : 0..lifts.length - 1) if (lifts[i] != 0) s.surfaces[i].elevator = lifts[i] * k;
+    }
+    double litres(int i) { return tanks.side(i) * systems.POUND / 0.72; }
+    fun read() {
+        super.read();
+        r.imbalance = false;
+        r.lowfuel = {powered && litres(0) < 14.5 && amount("fuel.selector") != WING, powered && amount("fuel.selector") == WING && litres(1) < 8};
+        r.caution = r.genoff[0] || r.lowfuel[0] || r.lowfuel[1] || r.lowvolts;
+        if (!powered) r.amps = 0;
+    }
+}
+
+// ---- CAP 10: front and rear tank, starter button, electric gyros, the AEROBATICS switch, smoke, breakers, chronometer ----
+class Cap extends Tourer {
+    Spin spin = new Spin(); double crank; double primed; double upside; double horizon; bool trimfree = true; double trimkept; double chrono; bool smoking; priv Pair pair;
+    Cap(flight.Flight what) { super(what); }
+    systems.Tanks tankage(double lbs) {
+        var t = s.raw.get("fuelTanks");
+        pair = new Pair(spec.at(t, 0, 114.1), spec.at(t, 1, 123.6), 0);
+        cells = pair;
+        return cells;
+    }
+    fun reset(int how) {
+        super.reset(how);
+        spin.reset(f);
+        upside = 0;
+        primed = 0;
+        crank = 0;
+        trimfree = true;
+    }
+    fun early(bool first) {
+        if (first) {
+            bool hot = mode != systems.COLD;
+            for (n : {"horizon", "turnBank", "dirGyro", "chrono.on"}) st.flag(n, hot);
+            for (n : {"acro", "smoke", "lampTest", "chrono.run"}) st.flag(n, false);
+            st.number("warnDim", 1);
+            st.number("acc.page", 0);
+            chrono = 0;
+            r.gmax = 1;
+            r.gmin = 1;
+            st.beacon = false;
+            st.taxi = false;
+            horizon = hot ? 1.0 : 0.0;
+        }
+        super.early(first);
+    }
+    fun set(String path, double value) {
+        if (path == "lights.beacon" || path == "lights.taxi") return;                              // not fitted
+        super.set(path, path == "warnDim" ? mx.clamp(value, 0, 1) : value);
+    }
+    fun toggle(String path) {
+        if (path.startswith("cb.")) breaker(path);
+        else if (path == "chrono.on") {
+            st.flag(path, !flagged(path));
+            if (!flagged(path)) {
+                st.flag("chrono.run", false);
+                chrono = 0;
+            }
+        } else super.toggle(path);
+    }
+    fun crankup() {
+        if (!cb("starter") || main.running()) return;
+        start(0);
+        crank = 4;
+    }
+    fun press(String b) {
+        switch (b) {
+            case "gmeter.reset": {
+                r.gmax = 1;
+                r.gmin = 1;
+            }
+            case "chrono.start": if (flagged("chrono.on")) st.flag("chrono.run", true);
+            case "chrono.stop": st.flag("chrono.run", false);
+            case "chrono.reset": chrono = 0;
+            def: super.press(b);
+        }
+    }
+    fun controls() {
+        super.controls();
+        var e = main.ctl;
+        if (!cb("pump")) e.pump = false;
+        // the primed charge fires with the mixture still at cut-off; it burns off in three seconds unless the lever follows
+        if (e.mixture < 0.03 && main.prime > 0.5 && (main.starter || primed > 0)) e.mixture = 0.7;
+    }
+    fun update(double dt) {
+        if (dt <= 0) return;
+        bool was = main.lit;
+        if (crank > 0) {
+            crank -= dt;
+            if (crank <= 0 || main.running()) {
+                crank = 0;
+                main.starter = false;
+            }
+        }
+        primed = max(0.0, primed - dt);
+        double g = time > 0 ? ins.gload : 1.0;
+        upside = g < -0.1 ? upside + dt : max(0.0, upside - dt * 2);
+        pair.starved = upside > 2;
+        if (spec.given(s.raw, "spin")) spin.update(dt, f, s.raw.get("spin"));
+        var off = cut({"electrical.gen1", "alternator", "electrical.gen1", "exciter", "electrical.battery", "battery", "electrical.avionics", "avionics", "pitotHeat", "pitot", "lights.nav", "nav", "lights.strobe", "strobe", "lights.landing", "landing"});
+        super.update(dt);
+        mend(off);
+        if (main.lit && !was) primed = 3;
+        bool motors = powered && !flagged("acro");              // the switch stops the trim and flap motors
+        f.flapmotor = motors && cb("flaps");
+        if (motors && cb("trim") || trimfree) trimkept = f.trim; else f.trim = trimkept;
+        trimfree = false;
+        if (flagged("chrono.run") && powered) chrono += dt;
+        if (f.crashed == "" && mx.finite(g) && time > 1) {
+            r.gmax = max(r.gmax, g);
+            r.gmin = min(r.gmin, g);
+        }
+        smoking = flagged("smoke") && powered && cb("smoke") && main.running();
+        bool gyros = flagged("horizon") && powered;
+        horizon = mx.approach(horizon, gyros && cb("horizon") ? 1 : 0, dt / (gyros ? 14 : 90));
+    }
+    double litres(int i) { return tanks.side(i) / (AVGAS / 3.78541); }
+    // The lamps of the strip: master pump oil front rear blank. A tank flashes at 15 litres and burns steadily at 10.
+    double[] lamps() {
+        double[] o = {1, flagged("engine.pump") && cb("pump") ? 1.0 : 0.0, main.oilpress < 20 ? 1.0 : 0.0, dry(0), dry(1), 0};
+        bool on = powered && cb("warning");
+        for (i : 0..5) o[i] = !on ? 0.0 : flagged("lampTest") ? 1.0 : o[i];
+        return o;
+    }
+    priv double dry(int i) {
+        double l = litres(i);
+        return l <= 10 ? 1.0 : l <= 15 && time % 1 < 0.5 ? 1.0 : 0.0;
+    }
+    fun read() {
+        super.read();
+        if (!powered || !cb("gauges")) {
+            r.egt = 0;
+            r.cht = 0;
+            r.oiltempf = 0;
+            r.oilpressure = 0;
+        }
+        if (!powered || !cb("stall")) r.stallwarning = false;
+        r.imbalance = false;
+        r.lowfuel = {powered && litres(0) <= 15 && amount("fuel.selector") != RIGHT, powered && litres(1) <= 15 && amount("fuel.selector") == RIGHT};
+        r.caution = r.genoff[0] || r.lowfuel[0] || r.lowfuel[1] || r.lowvolts;
+    }
+}
+
+// ---- twins: Cessna 402 ----
+class Twin extends systems.Systems {
+    pistons.Flat[] both = {}; Chosen cells; priv double kept;
+    Twin(flight.Flight what) { super(what); }
+    fun engines() {
+        super.engines();
+        eng = {};
+        json.Json j = spec.given(s.raw, "pistonEngine") ? s.raw.get("pistonEngine") : null;
+        for (i : 0..1) {
+            var e = new pistons.Flat(j, spec.num(s.raw, "propDiameter", 1.94));
+            both.add(e);
+            eng.add(e);
+        }
+    }
+    systems.Tanks tankage(double lbs) { return new Aside(lbs); }
+    double gallon() { return AVGAS; }
+    fun early(bool first) {
+        if (first) {
+            bool hot = mode != systems.COLD;
+            bool air = mode == systems.AIR;
+            st.mixture = hot ? (air ? 0.72 : 1.0) : 0.0;
+            double prop = air ? both[0].leverof(2450) : 1.0;
+            st.number("engine.prop", prop);
+            st.split = false;
+            for (i : 0..1) {
+                st.number(side(i, "mixture"), st.mixture);
+                st.number(side(i, "prop"), prop);
+                st.flag(side(i, "magL"), hot);
+                st.flag(side(i, "magR"), hot);
+                st.flag(side(i, "pump"), false);
+            }
+        }
+        controls();
+    }
+    fun controls() {
+        for (i : 0..1) {
+            var e = both[i].ctl;
+            e.mixture = amount(side(i, "mixture"));
+            e.prop = amount(side(i, "prop"));
+            e.mags = (flagged(side(i, "magL")) ? 1 : 0) + (flagged(side(i, "magR")) ? 2 : 0);
+            e.pump = flagged(side(i, "pump")) && powered;
+        }
+    }
+    double cruiselever() {
+        double S = s.refarea;
+        double q = max(c.qbar, 600);
+        double cl = (s.mass + f.massdelta) * 9.81 / (q * S);
+        double drag = q * (0.6 + cl * cl * S / (mx.PI * 0.75 * 8.6));
+        double lo = 0;
+        double hi = 1;
+        for (i : 0..8) {
+            double t = (lo + hi) / 2;
+            both[0].steady(t, c);
+            if (both[0].thrust * 2 < drag) lo = t; else hi = t;
+        }
+        return mx.clamp(lo, 0.1, 1);
+    }
+    fun set(String path, double value) {
+        double v = mx.clamp(value, 0, 1);
+        switch (path) {
+            case "engine.mixture": {
+                st.mixture = v;
+                for (i : 0..1) st.number(side(i, "mixture"), v);
+                mark(path);
+            }
+            case "engine.prop": {
+                st.number(path, v);
+                for (i : 0..1) st.number(side(i, "prop"), v);
+                mark(path);
+            }
+            case "engine1.mixture": one(path, v, "mixture");
+            case "engine2.mixture": one(path, v, "mixture");
+            case "engine1.prop": one(path, v, "prop");
+            case "engine2.prop": one(path, v, "prop");
+            case "engine.reverse": return;
+            case "engine1.throttle": lone(0, v);
+            case "engine2.throttle": lone(1, v);
+            def: super.set(path, value);
+        }
+    }
+    priv fun one(String path, double v, String what) {
+        st.number(path, v);
+        double mean = (amount("engine1." + what) + amount("engine2." + what)) / 2;
+        if (what == "prop") st.number("engine.prop", mean); else st.mixture = mean;
+    }
+    // One throttle moved alone.
+    fun lone(int i, double v) {
+        if (!st.split) st.levers = {f.throttle, f.throttle};
+        st.split = true;
+        st.levers[i] = v;
+        f.throttle = (st.levers[0] + st.levers[1]) / 2;
+        st.throttle = f.throttle;
+        kept = f.throttle;
+    }
+    // Both moved together by a key or the autopilot: the split levers follow.
+    fun follow() {
+        if (!st.split || abs(f.throttle - kept) <= 1e-4) return;
+        double d = f.throttle - kept;
+        for (i : 0..1) st.levers[i] = f.throttle <= 0.001 ? 0.0 : mx.clamp(st.levers[i] + d, 0, 1);
+        kept = f.throttle;
+        if (abs(st.levers[0] - st.levers[1]) < 0.004) st.split = false;
+    }
+    fun toggle(String path) { if (path != "engine.reverse") super.toggle(path); }
+    fun outputs() {
+        super.outputs();
+        f.rpm = (both[0].rpm + both[1].rpm) / 2;
+        f.enginepower = f.crashed != "" ? 0.0 : (both[0].frac + both[1].frac) / 2;
+    }
+    fun update(double dt) {
+        if (dt <= 0) return;
+        follow();
+        st.reverse = 0;
+        f.speedbrake = 0;
+        controls();
+        super.update(dt);
+        f.flapmotor = powered;
+        if (spec.yes(s.raw, "electricGear")) f.hydraulics = powered;
+    }
+    fun read() {
+        super.read();
+        bool on = powered;
+        double egt = 0;
+        double cht = 0;
+        double warm = 0;
+        for (i : 0..1) {
+            var e = both[i];
+            r.np[i] = e.rpm;
+            r.maps[i] = e.map;
+            r.power[i] = e.hp;
+            r.egts[i] = e.egt;
+            r.chts[i] = e.cht;
+            r.feather[i] = e.feather;
+            r.flows[i] = on ? e.ff / AVGAS : 0.0;
+            r.lowoil[i] = on && e.oilpress < e.oillow;
+            r.lowfuel[i] = on && tanks.side(i) < 60;
+            r.revopen[i] = false;
+            r.revout[i] = false;
+            r.rev[i] = 0;
+            egt += e.egt / 2;
+            cht += e.cht / 2;
+            warm += e.oiltemp / 2;
+        }
+        r.rpm = (r.np[0] + r.np[1]) / 2;
+        r.map = (r.maps[0] + r.maps[1]) / 2;
+        r.rated = both[0].most;
+        r.egt = on ? egt : 0.0;
+        r.cht = on ? cht : 0.0;
+        r.oiltempf = on ? systems.fahrenheit(warm) : 0.0;
+        r.fuelflow = r.flows[0] + r.flows[1];
+        r.fuelpress = on && max(both[0].ff, both[1].ff) > 5 ? 12.0 : 0.0;
+        r.rough = both[0].rough || both[1].rough;
+        r.phi = 1;
+        r.suction = 5 * mx.clamp(max(r.np[0], r.np[1]) / 1100, 0, 1);
+        r.overspeed = iasind > vmo + 1;
+        r.imbalance = on && abs(r.leftfuel - r.rightfuel) > 120;
+    }
+}
+// One tank in each wing; each engine drinks from its own.
+class Aside extends systems.Tanks {
+    Aside(double lbs) {
+        super(lbs);
+        wingcap = sidecap;
+        tipcap = 0;
+    }
+}
+
+// ---- Baron 58: cowl flaps, two landing lights, de-icing, an electric motor for the gear ----
+class Baron extends Twin {
+    double[] cowls = {1, 1}; bool gearmotor;
+    Baron(flight.Flight what) { super(what); }
+    fun early(bool first) {
+        if (first) {
+            double open = mode == systems.AIR ? 0 : 1;
+            for (i : 0..1) st.number(side(i, "cowl"), open);
+            for (n : {"ice.prop", "ice.window", "ice.surface"}) st.flag(n, false);
+            f.ruddertrim = 0;
+            f.ailerontrim = 0;
+            cowls = {open, open};
+        }
+        super.early(first);
+    }
+    fun late(bool first) {
+        super.late(first);
+        st.flag("lights.landingL", st.landing);
+        st.flag("lights.landingR", st.landing);
+    }
+    fun controls() {
+        super.controls();
+        for (i : 0..1) both[i].ctl.cowl = amount(side(i, "cowl"));
+    }
+    fun set(String path, double value) {
+        if (path == "engine1.cowl" || path == "engine2.cowl") {
+            st.number(path, mx.clamp(value, 0, 1));
+            return;
+        }
+        if (path == "lights.landingL" || path == "lights.landingR") {
+            st.flag(path, value != 0);
+            st.landing = flagged("lights.landingL") || flagged("lights.landingR");
+            return;
+        }
+        super.set(path, value);
+        if (path == "lights.landing") {
+            st.flag("lights.landingL", st.landing);
+            st.flag("lights.landingR", st.landing);
+        }
+    }
+    double loads() { return super.loads() + (flagged("ice.prop") ? 20.0 : 0.0) + (flagged("ice.window") ? 9.0 : 0.0) + (gearmotor ? 25.0 : 0.0); }
+    fun update(double dt) {
+        if (dt <= 0) return;
+        super.update(dt);
+        gearmotor = powered && abs(f.gearpos - (f.gear >= 0.5 ? 1.0 : 0.0)) > 0.01;
+        for (i : 0..1) cowls[i] += mx.clamp(amount(side(i, "cowl")) - cowls[i], -dt * 2, dt * 2);
+        f.extracda = (cowls[0] + cowls[1]) / 2 * spec.num(s.raw, "cowlCdA", 0);
+    }
+    fun read() {
+        super.read();
+        double turning = (both[0].rpm > 300 ? 0.5 : 0.0) + (both[1].rpm > 300 ? 0.5 : 0.0);
+        r.propamps = powered && flagged("ice.prop") ? 14 + 5 * turning : 0.0;
+    }
+}
+
+// ---- King Air 350 ----
+// Main tanks of 190 gallons a side; the auxiliary tanks (79.5) are pumped into them unless their transfer is off.
+class KingTanks extends systems.Tanks {
+    bool[] off = {false, false};
+    KingTanks(double lbs) {
+        super(lbs);
+        wingcap = sidecap * (190 / 269.5);
+        tipcap = sidecap - wingcap;
+    }
+    bool available(int i, bool cross) {
+        int t = source(i, cross);
+        return wing[t] > 0.05 || cross && wing[1 - t] > 0.05 || !off[i] && tip[i] > 0.05;
+    }
+    fun update(double dt, double a, double b, bool cross) {
+        double[] kept = {off[0] ? tip[0] : 0.0, off[1] ? tip[1] : 0.0};
+        for (i : 0..1) if (kept[i] > 0) tip[i] = 0;
+        super.update(dt, a, b, cross);
+        for (i : 0..1) tip[i] += kept[i];
+    }
+}
+priv double psia(double feet) { return 14.696 * pow(max(0.05, 1 - 6.8756e-6 * feet), 5.2559); }
+priv double feetof(double p) { return (1 - pow(p / 14.696, 1 / 5.2559)) / 6.8756e-6; }
+priv final double MAXDIFF = 6.5;
+
+class King extends systems.Systems {
+    pistons.Pt6[] both = {}; KingTanks cells; priv double kept; bool[] armed = {false, false}; double[] vanes = {0, 0}; double boot; bool cabinset; double cabin; double climb; double diff; bool door;
+    King(flight.Flight what) { super(what); }
+    fun engines() {
+        super.engines();
+        eng = {};
+        json.Json j = spec.given(s.raw, "pt6") ? s.raw.get("pt6") : null;
+        for (i : 0..1) {
+            var e = new pistons.Pt6(j);
+            both.add(e);
+            eng.add(e);
+        }
+    }
+    systems.Tanks tankage(double lbs) {
+        cells = new KingTanks(lbs);
+        return cells;
+    }
+    fun early(bool first) {
+        if (first) {
+            bool hot = mode != systems.COLD;
+            bool air = mode == systems.AIR;
+            bool ground = hot && !air;
+            double prop = air ? 0.35 : 1.0;
+            st.number("engine.prop", prop);
+            st.split = false;
+            st.flag("engine.autofeather", ground);
+            st.flag("engine.propSync", air);
+            for (i : 0..1) {
+                st.number(side(i, "prop"), prop);
+                st.number(side(i, "cond"), hot ? 0.4 : 0.0);
+                st.flag(side(i, "pump"), false);
+                st.flag(side(i, "autoIgn"), ground);
+            }
+            for (n : {"vaneL", "vaneR", "wshldL", "wshldR", "prop", "surface", "ventL", "ventR", "brake"}) st.flag("ice." + n, false);
+            st.flag("ice.stall", hot);
+            st.flag("ice.pitotL", air);
+            st.flag("ice.pitotR", air);
+            st.pitotheat = air;
+            st.flag("env.bleedL", hot);
+            st.flag("env.bleedR", hot);
+            st.flag("env.dump", false);
+            st.flag("fuel.auxL", true);
+            st.flag("fuel.auxR", true);
+            st.flag("electrical.ext", false);
+            for (n : {"landingL", "landingR", "ice", "tail"}) st.flag("lights." + n, false);
+            st.flag("lights.recog", air);
+            f.ruddertrim = 0;
+            f.ailerontrim = 0;
+            cabinset = false;
+            climb = 0;
+            boot = 0;
+            vanes = {0, 0};
+        }
+        controls();
+    }
+    fun late(bool first) {
+        st.flag("lights.landingL", st.landing);
+        st.flag("lights.landingR", st.landing);
+    }
+    fun controls() {
+        for (i : 0..1) {
+            double cond = amount(side(i, "cond"));
+            var e = both[i].ctl;
+            st.fuel[i] = cond > pistons.GATE;
+            e.prop = amount(side(i, "prop"));
+            e.cond = cond;
+            e.vane = flagged(i == 0 ? "ice.vaneL" : "ice.vaneR");
+        }
+    }
+    double cruiselever() {
+        double S = s.refarea;
+        double q = max(c.qbar, 900);
+        double cl = (s.mass + f.massdelta) * 9.81 / (q * S);
+        double drag = q * (0.80 + cl * cl * S / (mx.PI * 0.78 * 10.8));
+        double lo = 0;
+        double hi = 1;
+        for (i : 0..8) {
+            double t = (lo + hi) / 2;
+            both[0].steady(t, c);
+            if (both[0].thrust * 2 < drag) lo = t; else hi = t;
+        }
+        return mx.clamp(lo, 0.1, 1);
+    }
+    bool parked() { return f.wow && mx.hypot3(f.vel[0], f.vel[1], f.vel[2]) < 1; }
+    fun set(String path, double value) {
+        double v = mx.clamp(value, 0, 1);
+        bool on = value != 0;
+        switch (path) {
+            case "engine.prop": {
+                st.number(path, v);
+                pair("prop", v, path);
+            }
+            case "engine.cond": pair("cond", v, path);
+            case "engine1.prop": one(path, v);
+            case "engine2.prop": one(path, v);
+            case "engine1.cond": one(path, v);
+            case "engine2.cond": one(path, v);
+            case "engine1.fuel": one("engine1.cond", on ? max(0.4, amount("engine1.cond")) : 0.0);
+            case "engine2.fuel": one("engine2.cond", on ? max(0.4, amount("engine2.cond")) : 0.0);
+            case "engine1.throttle": lone(0, v);
+            case "engine2.throttle": lone(1, v);
+            case "lights.landing": {
+                st.flag("lights.landingL", on);
+                st.flag("lights.landingR", on);
+                super.set(path, value);
+            }
+            case "lights.landingL": beam(path, on);
+            case "lights.landingR": beam(path, on);
+            case "pitotHeat": {
+                st.flag("ice.pitotL", on);
+                st.flag("ice.pitotR", on);
+                super.set(path, value);
+            }
+            case "ice.pitotL": probe(path, on);
+            case "ice.pitotR": probe(path, on);
+            case "electrical.ext": if (!on || parked()) super.set(path, value);                    // ground cart
+            def: super.set(path, value);
+        }
+    }
+    priv fun pair(String what, double v, String path) {
+        for (i : 0..1) st.number(side(i, what), v);
+        controls();
+        mark(path);
+    }
+    priv fun one(String path, double v) {
+        st.number(path, v);
+        st.number("engine.prop", (amount("engine1.prop") + amount("engine2.prop")) / 2);
+        controls();
+    }
+    priv fun beam(String path, bool on) {
+        st.flag(path, on);
+        st.landing = flagged("lights.landingL") || flagged("lights.landingR");
+    }
+    priv fun probe(String path, bool on) {
+        st.flag(path, on);
+        st.pitotheat = flagged("ice.pitotL") || flagged("ice.pitotR");
+    }
+    fun adjust(String path, double delta) {
+        if (path == "engine.cond") set(path, amount("engine1.cond") + delta); else super.adjust(path, delta);
+    }
+    fun lone(int i, double v) {
+        if (!st.split) st.levers = {f.throttle, f.throttle};
+        st.split = true;
+        st.levers[i] = v;
+        f.throttle = (st.levers[0] + st.levers[1]) / 2;
+        st.throttle = f.throttle;
+        kept = f.throttle;
+    }
+    double loads() {
+        double a = super.loads() + 30;
+        if (flagged("ice.prop")) a += 26;
+        for (n : {"ice.wshldL", "ice.wshldR"}) if (flagged(n)) a += 22;
+        for (n : {"ice.ventL", "ice.ventR", "ice.stall"}) if (flagged(n)) a += 4;
+        if (flagged("lights.ice")) a += 4;
+        if (flagged("lights.recog")) a += 12;
+        if (flagged("lights.tail")) a += 6;
+        for (i : 0..1) if (flagged(side(i, "pump"))) a += 6;
+        return a;
+    }
+    fun outputs() {
+        super.outputs();
+        f.rpm = (both[0].rpm + both[1].rpm) / 2;
+        f.enginepower = f.crashed != "" ? 0.0 : (both[0].hp + both[1].hp) / 2 / both[0].most;
+    }
+    fun update(double dt) {
+        if (dt <= 0) return;
+        if (st.split && abs(f.throttle - kept) > 1e-4) {
+            double d = f.throttle - kept;
+            for (i : 0..1) st.levers[i] = f.throttle <= 0.001 ? 0.0 : mx.clamp(st.levers[i] + d, 0, 1);
+            kept = f.throttle;
+            if (abs(st.levers[0] - st.levers[1]) < 0.004) st.split = false;
+        }
+        f.speedbrake = 0;
+        if (st.reverse > 0 && !f.wow) st.reverse = 0;
+        if (flagged("electrical.ext") && !parked()) st.flag("electrical.ext", false);
+        extpower = flagged("electrical.ext");
+        st.auxpump = abs(f.gearpos - (f.gear >= 0.5 ? 1.0 : 0.0)) > 0.01 || hyd < 1200;
+        cells.off = {!flagged("fuel.auxL"), !flagged("fuel.auxR")};
+        controls();
+        // automatic ignition: armed, and the torque falls below 700 foot-pounds with the engine turning
+        bool[] user = {st.ign[0], st.ign[1]};
+        for (i : 0..1) if (flagged(side(i, "autoIgn")) && st.fuel[i] && both[i].foot < 700 && both[i].ng > 12 && !f.wow) st.ign[i] = true;
+        // autofeather: armed, both power levers well forward, one engine without torque while the other one pulls
+        double[] lever = {st.split ? st.levers[0] : f.throttle, st.split ? st.levers[1] : f.throttle};
+        bool ready = flagged("engine.autofeather");
+        for (i : 0..1) armed[i] = ready && powered && lever[0] > 0.6 && lever[1] > 0.6 && both[1 - i].foot > 1200 && !both[1 - i].fired;
+        for (i : 0..1) {
+            var e = both[i];
+            if (armed[i] && e.foot < 260 && !e.starter) e.fired = true;
+            else if (e.fired && (e.lit || !ready || lever[i] < 0.1)) e.fired = false;
+        }
+        super.update(dt);
+        st.ign = {user[0], user[1]};
+        f.flapmotor = powered;                                  // flap motor and hydraulic pack are electric
+        f.hydraulics = powered;
+        for (i : 0..1) vanes[i] = mx.approach(vanes[i], powered && flagged(i == 0 ? "ice.vaneL" : "ice.vaneR") ? 1 : 0, dt / 15);
+        f.extracda = 0.02 * (vanes[0] + vanes[1]);
+        if (flagged("ice.surface")) {                           // one inflation of the boots, then the switch springs back
+            boot += dt;
+            if (boot > 12) {
+                boot = 0;
+                st.flag("ice.surface", false);
+            }
+        } else boot = 0;
+        pressure(dt);
+    }
+    // Height of the cabin: the field's on the ground, then as low as 6.5 psi allow, at most 600 ft/min.
+    priv fun pressure(double dt) {
+        double alt = presalt;
+        if (!cabinset) {
+            cabinset = true;
+            cabin = f.wow ? alt : min(alt, max(0.0, feetof(psia(alt) + MAXDIFF * 0.95)));
+        }
+        bool bleed = flagged("env.bleedL") && both[0].ng > 55 || flagged("env.bleedR") && both[1].ng > 55;
+        bool dump = flagged("env.dump");
+        bool seal = bleed && !dump && !f.wow && f.crashed == "";
+        double lo = feetof(psia(alt) + MAXDIFF);
+        double want = seal ? min(alt, max(lo, min(alt, 500.0))) : alt;
+        double rate = seal ? 600.0 : dump || f.wow ? 6000.0 : 1500.0;
+        double was = cabin;
+        cabin = mx.approach(cabin, want, rate / 60 * dt);
+        if (seal && cabin < lo) cabin = lo;
+        climb = lag(climb, (cabin - was) / dt * 60, 0.8, dt);
+        diff = max(0.0, psia(cabin) - psia(alt));
+    }
+    fun read() {
+        super.read();
+        for (i : 0..1) {
+            var e = both[i];
+            r.np[i] = e.rpm;
+            r.foot[i] = e.foot;
+            r.torque[i] = 100 * e.foot / 3244;
+            r.power[i] = e.hp;
+            r.feather[i] = e.feather;
+            r.flows[i] = powered ? e.ff : 0.0;
+            r.lowfuel[i] = powered && tanks.side(i) < 300;
+        }
+        r.rpm = (r.np[0] + r.np[1]) / 2;
+        r.rated = 1050;
+        r.ng = (both[0].ng + both[1].ng) / 2;
+        r.cabinfeet = cabin;
+        r.cabinclimb = climb;
+        r.cabindiff = diff;
+        r.propamps = powered && flagged("ice.prop") ? 24 + 2 * sin(time * 0.7) : 0.0;
+        r.suction = 5 * mx.clamp(max(both[0].ng, both[1].ng) / 60, 0, 1);
+        r.imbalance = powered && abs(r.leftfuel - r.rightfuel) > 300;
+        r.hydlow = false;
+    }
+    // The annunciator panel of the glare shield, "row column".
+    bool lamp(String code) {
+        if (!powered) return false;
+        switch (code) {
+            case "01": return !elec.online[0];
+            case "05": return !elec.online[1];
+            case "02": return flagged("ice.vaneL") && vanes[0] < 0.98;
+            case "04": return flagged("ice.vaneR") && vanes[1] < 0.98;
+            case "03": return st.geardown && min(amount("engine1.prop"), amount("engine2.prop")) < 0.95;
+            case "12": return door;
+            case "13": return flagged("engine.propSync");
+            case "14": return extpower;
+            case "23": return elec.amps > 20;
+            case "31": return armed[0];
+            case "35": return armed[1];
+            case "33": return st.crossfeed;
+            case "41": return vanes[0] > 0.98;
+            case "45": return vanes[1] > 0.98;
+            case "42": return flagged("ice.brake");
+            case "43": return st.landing;
+            case "51": return both[0].ignon;
+            case "55": return both[1].ignon;
+            case "52": return !flagged("env.bleedL");
+            case "54": return !flagged("env.bleedR");
+            case "53": return st.landing && f.gearpos < 0.5;
+            def: return false;
+        }
+    }
+}
+
+// ---- Cessna 172: the engine drives the propeller of the flight model through its torque ----
+priv double wobble(double t, double seed) { return sin(t * 1.7 + seed * 12.9898) * 0.5 + sin(t * 3.1 + seed * 78.233 + 1.3) * 0.3 + sin(t * 7.3 + seed * 3.7 + 2.1) * 0.2; }
+priv double mixpower(double phi) {
+    if (phi <= 0.55 || phi >= 2.05) return 0;
+    if (phi >= 1.18) return max(0.0, 1 - 1.5 * (phi - 1.18) * (phi - 1.18));
+    if (phi >= 0.8) return 1 - 0.9 * (1.18 - phi) * (1.18 - phi);
+    return 0.87 * ((phi - 0.55) / 0.25);
+}
+priv double manifold(double throttle, double rpm, double ambient) {
+    if (rpm < 5) return ambient;
+    double area = 0.012 + (1 - 0.012) * pow(1 - cos(mx.clamp(throttle, 0, 1) * mx.PI / 2), 0.9);
+    double r = 0.0217 / 2700 * rpm / area;
+    return (-1 + sqrt(1 + 4 * r * r * ambient)) / (2 * r * r);
+}
+class Lycoming extends pistons.Shaft {
+    bool on; double catching; double warmth; double oilf; double shake; double given; double clocked; double gph;
+    Lycoming() {
+        maxthrust = 2600;
+        begin(systems.COLD, 15);
+    }
+    fun begin(int how, double oat) {
+        double cold = oat * 1.8 + 32;
+        on = how != systems.COLD;
+        catching = 0;
+        prime = 0;
+        warmth = on ? 1 : 0;
+        egt = !on ? cold : how == systems.AIR ? 1400.0 : 1000.0;
+        cht = !on ? cold : how == systems.AIR ? 350.0 : 220.0;
+        oilf = !on ? cold : how == systems.AIR ? 190.0 : 150.0;
+        oilpress = !on ? 0.0 : how == systems.AIR ? 75.0 : 45.0;
+        map = 29.92;
+        gph = 0;
+        phi = 0;
+        given = 0;
+        shake = 0;
+        clocked = 0;
+        reason = "";
+    }
+    fun reset(bool running, double oat) { begin(running ? systems.READY : systems.COLD, oat); }
+    fun steady(double lever, turbine.Demand c) { }
+    fun update(double dt, turbine.Demand k) { }
+    bool press(bool can) { return false; }
+    bool running() { return on; }
+    // Share of the rated power (147 kW). supply: how much of the wanted fuel arrives; pump: the electric one fills the lines.
+    double burn(double dt, double turns, double throttle, double mixture, int mags, double altft, double oat, double ias, double rho, double supply, bool pump, bool cranking, bool crashed, bool dead) {
+        clocked += dt;
+        rpm = turns;
+        double amb = navaid.inhg(altft);
+        double m = manifold(throttle, turns, amb);
+        map = turns > 5 ? m : amb;
+        double air = 0.147 * (m / 29.92) * (turns / 2700) * sqrt(288.15 / (oat + 273.15));
+        double rich = 0.0845 * sqrt(1.225 / max(0.3, rho));                                       // needs leaning above about 3000 ft
+        double sup = mx.clamp(supply, 0, 1);
+        double mix = rich * mx.clamp(mixture, 0, 1) * sup;
+        if (pump && sup > 0 && mixture > 0.05 && turns < 60) prime += 0.25 * mixture * dt;
+        if (cranking && mixture > 0.05 && sup > 0) prime += 0.06 * mixture * dt;
+        prime = max(0.0, prime - (turns > 60 ? (on ? 0.4 : 0.12) : 0.01) * dt);
+        double hot = mx.smooth(60, 250, cht);
+        double vapour = 0.5 + 0.5 * max(warmth, hot);                                             // cold ports: the mixture is leaner
+        phi = (mix + (turns > 60 ? 0.06 * min(prime, 3.0) : 0.0)) * vapour / 0.0667;
+        bool spark = mags > 0 && !crashed && !dead;
+        bool fires = spark && turns > 60 && phi > 0.55 && phi < 2.05;
+        if (on) {
+            if (!fires || turns < 150) {
+                on = false;
+                reason = dead ? "prop strike" : !spark ? "magnetos off" : phi <= 0.55 ? (sup < 0.6 ? "fuel starvation" : "too lean / idle cutoff") : phi >= 2.05 ? "too rich" : "stalled";
+            }
+        } else {
+            catching = fires && phi > 0.7 && phi < 1.95 ? catching + dt : max(0.0, catching - dt);
+            if (catching > 0.7) {
+                on = true;
+                catching = 0;
+                reason = "";
+            }
+        }
+        warmth = on ? min(1.0, warmth + dt / 8) : max(hot, warmth - dt / 300);
+        double power = 0;
+        shake = 0;
+        if (on) {
+            double ind = 1.06 * (air / 0.147) * mixpower(phi) * (mags >= 3 ? 1.0 : 0.935);
+            double pumping = 0.3 * mx.clamp((amb - m) / 29.92, 0, 1) * (turns / 2700);
+            shake = mx.clamp(max(0.0, (0.8 - phi) / 0.25) + max(0.0, (phi - 1.7) / 0.35) + (1 - sup) * 2 + (mags == 1 || mags == 2 ? 0.08 : 0.0) + (1 - vapour) * 0.3, 0, 1);
+            power = max(0.0, ind * (1 - shake * 0.45 * (0.5 + 0.5 * wobble(clocked * 6, 3))) - pumping);
+        }
+        given = power;
+        lit = on;
+        rough = shake > 0.3;
+        double load = mx.clamp(power, 0, 1.1);
+        double kgs = turns > 60 ? air * mix : 0;
+        if (pump && turns < 60 && mixture > 0.05 && sup > 0) kgs = 0.0028 * mixture;
+        gph = kgs / 2.72 * 3600;
+        double out = oat * 1.8 + 32;
+        double cool = mx.clamp(1.25 - 0.25 * (max(0.0, ias) / 110), 0.85, 1.3) * (turns > 100 ? 1.0 : 0.6);
+        if (on) {
+            double lean = max(0.2, 1 - 1.1 * pow(abs(phi - 1), 1.3));
+            egt = lag(egt, out + (1280 + 200 * load - out) * lean * (0.85 + 0.15 * mx.clamp(turns / 2400, 0, 1)), 6, dt);
+            double best = max(0.3, 1 - 0.8 * (phi - 1.06) * (phi - 1.06));
+            cht = lag(cht, out + 370 * pow(mx.clamp(load, 0.02, 1.1), 0.6) * best * cool + 40 * mx.clamp(turns / 2700, 0, 1), 100, dt);
+            oilf = lag(oilf, max(out + 110 + 75 * load * cool, out), 280, dt);
+        } else {
+            egt = lag(egt, out, turns > 200 ? 25 : 90, dt);
+            cht = lag(cht, out, turns > 200 ? 200 : 900, dt);
+            oilf = lag(oilf, out, 1500, dt);
+        }
+        double thick = mx.clamp((140 - oilf) / 100, 0, 0.6);
+        oilpress = lag(oilpress, turns < 50 ? 0.0 : mx.clamp((15 + 70 * mx.clamp((turns - 300) / 1700, 0, 1)) * (1 + thick), 0, 115), 0.8, dt);
+        oiltemp = (oilf - 32) / 1.8;
+        n2 = turns / 27;
+        n1 = turns / 27;
+        itt = (egt - 32) / 1.8;
+        return power;
+    }
+}
+priv final double GALKG = 2.72;                                 // kilograms a gallon
+priv final double USABLE = 26.5;                                // gallons in each wing
+priv final double LINE = 0.07;
+
+class Skyhawk extends systems.Systems {
+    Lycoming main; Lycoming trial; double left = 20; double right = 20; double line = LINE; double pressure; double vacuum; double tcgyro;
+    double errp; double errb; double magstart; bool starting; double dghead;
+    double soc = 1; double volts; double batamps; double altamps;
+    Skyhawk(flight.Flight what) { super(what); }
+    fun engines() {
+        main = new Lycoming();
+        trial = new Lycoming();
+        count = 1;
+        eng = {};
+        eng.add(main);
+        eng.add(new turbine.Mirror(main));
+    }
+    systems.Tanks tankage(double lbs) { return new Aside(2 * USABLE * GALKG / systems.POUND); }
+    double gallon() { return GALKG / systems.POUND; }
+    fun reset(int how) {
+        mode = how;
+        st.afresh();
+        bool on = how != systems.COLD;
+        st.mode = switches.STANDBY;
+        main.begin(how, 15 - 0.0019812 * f.pos[1] * FT);
+        left = 20;
+        right = 20;
+        line = LINE;
+        soc = on ? 0.97 : 0.92;
+        ap.reset();
+        chosen = {};
+        pending = true;
+        tune = on;
+        magstart = 0;
+        vacuum = on ? 5 : 0;
+        gyro = on ? 1 : 0;
+        tcgyro = on ? 1 : 0;
+        errp = on ? 0 : -6;
+        errb = on ? 0 : 14;
+        aiset = false;
+        headset = false;
+        vsi = 0;
+        altset = false;
+        slip = 0;
+        turnrate = 0;
+        compassset = false;
+        pitotice = 0;
+        iasind = 0;
+        clock = 0;
+        ident = 0;
+        powered = on;
+        avionics = on;
+        volts = on ? 28 : 0;
+        st.number("engine.magnetos", on ? 3.0 : 0.0);
+        st.flag("engine.fuelPump", false);
+        st.flag("engine.carbHeat", false);
+        st.number("fuel.selector", 0.0 + BOTH);
+        st.flag("fuel.shutoff", true);
+        st.flag("electrical.alternator", on);
+        st.mixture = on ? 1 : 0;
+        st.altgoal = 3000;
+        if (!on) {
+            st.throttle = 0;
+            f.throttle = 0;
+            f.parking = true;
+            f.enginepower = 0;
+            f.enginerunning = false;
+            f.rpm = 0;
+        } else {
+            st.battery = true;
+            st.gen1 = true;
+            st.avionics = true;
+            st.beacon = true;
+            st.nav = true;
+            st.strobe = true;
+            st.taxi = how == systems.READY;
+            st.landing = false;
+            st.panel = 0.5;
+            st.mode = switches.ALT;
+            if (how == systems.READY) f.throttle = 0.07;
+            else {
+                f.throttle = 0.7;
+                st.mixture = leaned(f.pos[1]);
+                f.parking = false;
+            }
+            st.throttle = f.throttle;
+            f.enginerunning = true;
+        }
+        f.startertorque = 0;
+        weigh();
+        st.hdgbug = floor(truehead() + 0.5);
+        st.altgoal = plain(how);
+        begin(true);
+    }
+    priv double plain(int how) { return floor((f.pos[1] * FT + (how == systems.AIR ? 0.0 : 3000.0)) / 100 + 0.5) * 100; }
+    priv fun weigh() {
+        f.massdelta = (left + right - 40) * GALKG;
+        tanks.wing = {left * gallon(), right * gallon()};
+        st.left = left;
+        st.right = right;
+        st.leftlbs = tanks.wing[0];
+        st.rightlbs = tanks.wing[1];
+        st.totallbs = st.leftlbs + st.rightlbs;
+    }
+    // Mixture for best power at a height.
+    priv double leaned(double h) { return mx.clamp(1.1 / (0.0845 * sqrt(1.225 / flight.airdensity(h)) / 0.0667), 0.3, 1); }
+    // Speed at which engine and propeller are in balance.
+    priv double balanced(double throttle, double mixture, double v, double h) {
+        double rho = flight.airdensity(h);
+        double altft = h * FT;
+        double oat = 15 - 0.0019812 * altft;
+        double lo = 300;
+        double hi = 3400;
+        if (surplus(lo, throttle, mixture, v, rho, altft, oat) < 0) return 0;
+        for (i : 0..27) {
+            double m = 0.5 * (lo + hi);
+            if (surplus(m, throttle, mixture, v, rho, altft, oat) > 0) lo = m; else hi = m;
+        }
+        return 0.5 * (lo + hi);
+    }
+    priv double surplus(double rpm, double throttle, double mixture, double v, double rho, double altft, double oat) {
+        trial.begin(systems.AIR, oat);
+        double power = trial.burn(0, rpm, throttle, mixture, 3, altft, oat, v * KT, rho, 1, false, false, false, false);
+        double q = min(900.0, power * s.grosspower / max(rpm / 60 * 2 * mx.PI, 15.0));
+        return q - f.proptorque(rpm, v, rho) - (s.fric0 + s.fric1 * rpm / 2700);
+    }
+    priv double throttlefor(double rpm, double mixture, double v, double h) {
+        if (balanced(1, mixture, v, h) < rpm) return 1;
+        double lo = 0;
+        double hi = 1;
+        for (i : 0..17) {
+            double m = 0.5 * (lo + hi);
+            if (balanced(m, mixture, v, h) < rpm) lo = m; else hi = m;
+        }
+        return 0.5 * (lo + hi);
+    }
+    // What depends on where the aircraft has been put.
+    priv fun begin(bool first) {
+        if (!pending) return;
+        double[] n = {0, 0, 0};
+        mx.turn(f.q, 0, 0, -1, n);
+        double v = max(0.0, f.vel[0] * n[0] + f.vel[1] * n[1] + f.vel[2] * n[2]);
+        if (mode == systems.AIR) {
+            if (!chosen.has("engine.mixture")) st.mixture = leaned(f.pos[1]);
+            if (!chosen.has("engine.throttle")) {
+                f.throttle = throttlefor(2400, st.mixture, max(v, 57.0), f.pos[1]);
+                st.throttle = f.throttle;
+            }
+        }
+        f.rpm = 0;
+        if (mode != systems.COLD) {
+            f.rpm = balanced(f.throttle, st.mixture, v, f.pos[1]);
+            if (f.rpm == 0) f.rpm = 900;
+        }
+        if (tune) tuneall();
+        if (!chosen.has("ap.hdgBug")) st.hdgbug = floor(truehead() + 0.5) % 360;
+        if (!chosen.has("ap.altTarget")) st.altgoal = plain(mode);
+        headset = false;
+        compassset = false;
+        altset = false;
+        vsi = mode == systems.AIR ? f.vel[1] * 196.85 : 0.0;
+        if (!first) pending = false;
+    }
+
+    // ---- switches ----
+    priv final int[] ORDER = {LEFT, BOTH, RIGHT};
+    fun set(String path, String word) {
+        if (path == "fuel.selector") set(path, 0.0 + max(0, TANK.indexof(word.toupper()))); else super.set(path, word);
+    }
+    fun set(String path, double value) {
+        switch (path) {
+            case "engine.magnetos": {
+                double v = mx.clamp(floor(value + 0.5), 0, 4);
+                if (v == 4 && amount(path) != 4) magstart = 0;
+                st.number(path, v);
+                mark(path);
+            }
+            case "engine.mixture": {
+                st.mixture = mx.clamp(value, 0, 1);
+                mark(path);
+            }
+            case "fuel.selector": if (value == LEFT || value == BOTH || value == RIGHT) st.number(path, value);
+            case "fuel.left": {
+                left = mx.clamp(value, 0, USABLE);
+                weigh();
+            }
+            case "fuel.right": {
+                right = mx.clamp(value, 0, USABLE);
+                weigh();
+            }
+            case "fuel.totalLbs": {
+                left = mx.clamp(value / gallon() / 2, 0, USABLE);
+                right = left;
+                weigh();
+            }
+            case "electrical.gen1": alternator(value);
+            case "electrical.gen2": alternator(value);
+            case "electrical.alternator": alternator(value);
+            case "ap.altTarget": super.set(path, min(value, 25000.0));
+            case "engine.reverse": return;
+            case "gear.handle": return;
+            def: super.set(path, value);
+        }
+    }
+    priv fun alternator(double value) {
+        st.flag("electrical.alternator", value != 0);
+        st.gen1 = value != 0;
+    }
+    fun toggle(String path) {
+        if (path == "fuel.selector") set(path, 0.0 + ORDER[(ORDER.indexof((int) amount(path)) + 1) % 3]);
+        else if (path == "engine.magnetos") set(path, (amount(path) + 1) % 4);
+        else super.toggle(path);
+    }
+    fun adjust(String path, double delta) {
+        if (path == "fuel.selector") set(path, 0.0 + ORDER[max(0, min(2, ORDER.indexof((int) amount(path)) + (delta > 0 ? 1 : -1)))]);
+        else super.adjust(path, delta);
+    }
+    fun press(String b) {
+        if (startbutton(b)) set("engine.magnetos", 4);
+        else if (!b.startswith("gear.") && !b.startswith("engine")) super.press(b);
+    }
+    // The key springs back from START to BOTH.
+    fun release(String path) { if ((path == "engine.magnetos" || path == "engine.start") && amount("engine.magnetos") == 4) st.number("engine.magnetos", 3); }
+
+    // ---- simulation ----
+    double loads() {
+        double a = 1.6 + (flagged("engine.fuelPump") ? 3.0 : 0.0) + (st.beacon ? 1.6 : 0.0) + (st.strobe ? 2.4 : 0.0) + (st.nav ? 2.0 : 0.0) + (st.taxi ? 4.8 : 0.0) + (st.landing ? 6.8 : 0.0) + 1.6 * st.panel;
+        if (st.pitotheat) a += 7.5;
+        if (st.avionics) a += 2.2 + 1.6 + 1.6 + 0.8 + 1.0 + 1.4 + (st.mode != switches.OFF ? 1.6 : 0.0);
+        if (abs(f.flap - f.flaps) > 1e-4) a += 9;
+        return a;
+    }
+    // 24 V battery, 60 A alternator with a regulator at 28.2 V; the voltage at which all currents add up to nothing.
+    priv double net(double v, double cap, double g, bool starter, double turns, double voc, double inside, double taper) {
+        double bat = v > voc ? (v - voc) / 0.09 * taper : (v - voc) / inside;
+        return cap * mx.clamp((28.2 + 0.1 - v) / 0.2, 0, 1) - g * v - cranking(v, starter, turns) - bat;
+    }
+    priv double cranking(double v, bool starter, double turns) { return starter ? max(0.0, (260 * (1 - turns / 380) + 40) * mx.clamp(v / 24, 0, 1.1)) : 0.0; }
+    priv fun charge(double dt, bool starter, double turns) {
+        if (!st.battery) {                                      // without the battery the alternator gets no field
+            volts = 0;
+            batamps = 0;
+            altamps = 0;
+            return;
+        }
+        double voc = max(0.0, 23.0 + 2.6 * soc - (soc < 0.15 ? (0.15 - soc) * 40 : 0.0));
+        double inside = 0.028 * (1 + 1.5 * (1 - soc));
+        double cap = flagged("electrical.alternator") ? 60 * mx.clamp((turns - 500) / 900, 0, 1) : 0.0;
+        double g = loads() / 28;
+        double taper = mx.clamp((1 - soc) * 8, 0.05, 1);
+        double lo = 0;
+        double hi = 32;
+        for (i : 0..39) {
+            double m = 0.5 * (lo + hi);
+            if (net(m, cap, g, starter, turns, voc, inside, taper) > 0) lo = m; else hi = m;
+        }
+        volts = 0.5 * (lo + hi);
+        batamps = volts > voc ? (volts - voc) / 0.09 * taper : (volts - voc) / inside;
+        altamps = max(0.0, g * volts + cranking(volts, starter, turns) + batamps);
+        soc = mx.clamp(soc + batamps * dt / 3600 / 12.75 * (batamps > 0 ? 0.85 : 1.0), 0, 1);
+    }
+    // Gravity fills a small reservoir from the chosen tanks, the engine drinks from it.
+    priv fun drink(double dt, double gph) {
+        int sel = (int) amount("fuel.selector");
+        bool open = flagged("fuel.shutoff");
+        bool a = open && (sel == LEFT || sel == BOTH) && left > 0;
+        bool b = open && (sel == RIGHT || sel == BOTH) && right > 0;
+        double space = LINE - line;
+        if (space > 0 && (a || b)) {
+            double flow = min(space, 60.0 / 3600 * dt);
+            if (a && b) {
+                double x = min(flow / 2, left);
+                double y = min(flow / 2, right);
+                left -= x;
+                right -= y;
+                flow = x + y;
+            } else if (a) {
+                flow = min(flow, left);
+                left -= flow;
+            } else {
+                flow = min(flow, right);
+                right -= flow;
+            }
+            line += flow;
+        }
+        line = max(0.0, line - gph / 3600 * dt);
+    }
+    fun update(double dt) {
+        if (dt <= 0) return;
+        dt = min(dt, 0.25);
+        if (before != null) before(dt, this);
+        if (pending) begin(false);
+        time += dt;
+        st.throttle = mx.clamp(f.throttle, 0, 1);
+        double key = amount("engine.magnetos");
+        if (key == 4) {
+            magstart += dt;
+            if (magstart > 30) {                                // nobody let go of the key
+                st.number("engine.magnetos", 3);
+                key = 3;
+            }
+        } else magstart = 0;
+        conditions();
+        f.read(ins);
+        double turns = f.rpm;
+        bool wish = key == 4;
+        charge(dt, wish && st.battery, turns);
+        powered = volts > 18;
+        avionics = powered && st.avionics;
+        starting = wish && volts > 10;
+        f.startertorque = starting ? max(0.0, 160 * mx.clamp(volts / 24, 0, 1.15) * (1 - turns / 340)) : 0.0;
+        f.flapmotor = powered;
+
+        bool aux = flagged("engine.fuelPump") && powered;
+        bool own = turns > 80;
+        pressure = (own ? 25.0 : 0.0) + (aux ? 6.0 : 0.0);
+        double supply = own || aux ? mx.clamp(line / 0.012, 0, 1) : 0.0;
+        bool dead = f.prop == flight.BENT || f.engine != flight.FINE;
+        double power = main.burn(dt, turns, st.throttle, st.mixture, key == 4 ? 3 : (int) key, c.altft, c.oat, ins.ias, c.rho, supply, aux, starting && turns > 60, f.crashed != "", dead);
+        for (e : eng) if (e != main) e.steady(0, c);
+        drink(dt, main.on || turns > 60 ? main.gph : 0.0);
+        weigh();
+        f.enginepower = f.crashed != "" ? 0.0 : power;
+        f.enginerunning = main.on;
+        gauges(dt, turns);
+        receivers();
+        aglfeet = feet();
+        look();
+        ap.update(dt, sight, st, f);
+        if (after != null) after(dt, this);
+    }
+    // Vacuum gyros that run up slowly, topple and stand up again; the compass; the pitot tube.
+    priv fun gauges(double dt, double turns) {
+        vacuum = lag(vacuum, 5.0 * mx.clamp((turns - 200) / 950, 0, 1), 0.6, dt);
+        double drive = mx.clamp(vacuum / 4.2, 0, 1);
+        gyro = lag(gyro, drive, drive > gyro ? 45 : 200, dt);
+        double electric = powered ? 1 : 0;
+        tcgyro = lag(tcgyro, electric, electric > tcgyro ? 12 : 60, dt);
+        double pitch = ins.pitch;
+        double bank = ins.bank;
+        double rig = mx.smooth(0.25, 0.8, gyro);
+        if (!aiset) {
+            aiset = true;
+            aipitch = pitch + errp;
+            aibank = navaid.wrap180(bank + errb);
+        }
+        if (rig > 0.9 && (abs(pitch) > 65 || abs(bank) > 105)) {
+            errp = pitch >= 0 ? -20 : 20;
+            errb = bank >= 0 ? 60 : -60;
+        }
+        double tau = 0.03 + (1 - rig) * 12;
+        double goal = rig * navaid.wrap180(bank + errb) + (1 - rig) * 18;
+        aipitch = lag(aipitch, rig * (pitch + errp) + (1 - rig) * -9, tau, dt);
+        aibank = navaid.wrap180(aibank + navaid.wrap180(goal - aibank) * (1 - mx.exp(-dt / tau)));
+        if (rig < 0.98) {
+            double k = (1 - rig) * min(1.0, dt * 2);
+            errp += (aipitch - pitch - errp) * k;
+            errb += navaid.wrap180(aibank - bank - errb) * k;
+        }
+        double erect = 0.1 * rig * dt;
+        errp = mx.approach(errp, 0, erect);
+        errb = mx.approach(navaid.wrap180(errb), 0, erect);
+        double head = ins.heading;
+        if (!headset) {
+            headset = true;
+            lasthead = head;
+        }
+        double turned = navaid.wrap180(head - lasthead);
+        lasthead = head;
+        double card = mx.smooth(0.2, 0.75, gyro);
+        double drift = 0.22 / 60 * (1 + 0.3 * wobble(time * 0.01, 5)) + (1 - card) * mx.smooth(0.02, 0.15, gyro) * (4.0 / 60);
+        st.gyrooffset = navaid.wrap180(st.gyrooffset + drift * dt - turned * (1 - card));
+        heading = navaid.wrap360(head + st.gyrooffset);
+        turnrate = lag(turnrate, ins.turnrate * mx.smooth(0.3, 0.9, tcgyro), 0.4, dt);
+        slip = lag(slip, ins.slip, 0.35, dt);
+        double h = head * mx.DEG;
+        double needle = head - 0.5 * bank * cos(h) - (f.onground ? 0.0 : mx.clamp(-2 * f.accel[2], -8, 8) * sin(h));
+        if (!compassset) {
+            compassset = true;
+            compass = head;
+        }
+        compass = navaid.wrap360(compass + navaid.wrap180(needle - compass) * (1 - mx.exp(-dt / 1.2)));
+        double p = navaid.inhg(c.altft) * (qnh / 29.92);
+        double shown = navaid.altimeter(p, st.baro);
+        altind = altset ? lag(altind, shown, 0.25, dt) : shown;
+        altset = true;
+        presalt = navaid.altimeter(p, 29.92);
+        vsi = lag(vsi, f.vel[1] * 196.85, 2.6, dt);
+        if (st.pitotheat && powered) pitotice = max(0.0, pitotice - dt / 20);
+        else if (icing || c.oat < 1 && (rain || cloud)) pitotice = min(1.2, pitotice + dt / 90);
+        iasind = pitotice < 1 ? lag(iasind, ins.ias, 0.15, dt) : lag(iasind, 0, 25, dt);
+        if (st.clockruns) clock += dt;
+        ident = max(0.0, ident - dt);
+    }
+    fun look() {
+        super.look();
+        sight.gyros = tcgyro > 0.7;
+    }
+    fun read() {
+        double kept = gyro;
+        super.read();
+        bool on = powered;
+        r.rpm = f.rpm;
+        r.np = {f.rpm, f.rpm};
+        r.map = main.map;
+        r.fuelflow = on ? main.gph : 0.0;
+        r.ff = {main.gph * gallon(), 0};
+        r.egt = on ? main.egt : 0.0;
+        r.cht = on ? main.cht : 0.0;
+        r.oiltempf = on ? main.oilf : 0.0;
+        r.oilpressure = on ? main.oilpress : 0.0;
+        r.fuelleft = on ? left : 0.0;
+        r.fuelright = on ? right : 0.0;
+        r.fuelpress = on ? pressure : 0.0;
+        r.volts = volts;
+        r.amps = batamps;
+        r.altamps = altamps;
+        r.soc = soc;
+        r.suction = vacuum;
+        r.gyro = kept;
+        r.noturn = tcgyro < 0.6;
+        r.running = main.on;
+        r.starting = starting;
+        r.starter = {starting, false};
+        r.reason = main.reason;
+        r.phi = main.phi;
+        r.rough = main.shake > 0.3;
+        r.stallwarning = ins.stall;
+        r.lowvolts = st.battery && volts > 5 && volts < 24.5;
+        r.lowoil = {on && main.oilpress < 20, false};
+        r.lowfuel = {on && left < 5, on && right < 5};
+        r.genoff = {false, false};
+        r.gearunsafe = false;
+        r.hydlow = false;
+        r.gearhorn = false;
+        r.shaker = false;
+        r.overspeed = false;
+        r.lowvacuum = on && vacuum < 3;
+        r.warning = r.lowoil[0] || r.lowvolts;
+        r.caution = r.lowfuel[0] || r.lowfuel[1] || r.lowvacuum;
+    }
+}
+
+// ---- which systems an aircraft has ----
+systems.Systems plant(String id, flight.Flight f) {
+    switch (id) {
+        case "sf50": return new VisionJet(f);
+        case "g120tp": return new Propjet(f);
+        case "sr22": return new Tourer(f);
+        case "pa18": return new Tourer(f);
+        case "g115": return new Tutor(f);
+        case "ea300": return new Extra(f);
+        case "cap10": return new Cap(f);
+        case "c402": return new Twin(f);
+        case "b58": return new Baron(f);
+        case "b350": return new King(f);
+        case "c172": return new Skyhawk(f);
+        def: return new systems.Systems(f);
+    }
+}

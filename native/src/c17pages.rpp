@@ -1,0 +1,1161 @@
+// Display pages of the C-17A flight deck: the four multifunction displays (PFD, ND, MAP, ENG, engine oil, CFG, FPLN), the four mission
+// computer displays on the pedestal, the copilot's head-up display and the sheet of small readouts (windows of the flight control panel,
+// radio panels, standby engine display, warning and caution panel, fuel, hydraulic and air rows of the overhead panel).
+// Port of sim/f22/c17pages.js.
+pack canvas;
+pack earth;
+pack engine;
+pack mx;
+pack numbers;
+pack pilot;
+pack state;
+pack strokes;
+
+final double WIDE = 1000; final double HIGH = 964; final double LOW = 824;       // a large display, a mission computer display
+priv final u32 BG = 0xFF0A0302; priv final u32 W = 0xFFF0F3EF; priv final u32 C = 0xFFECD33F; priv final u32 G = 0xFF5AE32F; priv final u32 Y = 0xFF40E6FF; priv final u32 A = 0xFF22AEFF;
+priv final u32 R = 0xFF2C3AFF; priv final u32 M = 0xFFE65AFF; priv final u32 SKY = 0xFFDC562A; priv final u32 GROUND = 0xFF0E5A87; priv final u32 DIM = 0xFF8A8276; priv final u32 LED = 0xFF6EF05C; priv final u32 AM = 0xFF3EB5FF;
+priv final u32 BLACK = 0xFF000000; priv final u32 TAPE = 0xFF1A0D0A; priv final u32 RING = 0xFF9C988D; priv final u32 WINDOW = 0xFF040503;
+priv final double NM = 1852; priv final double FT = 3.28084; priv final double LB = 2.20462;
+priv final double[] RANGES = {10, 20, 40, 80, 160, 320};
+
+String three(double v) { return numbers.three(v); }
+String hours(double t, bool seconds = false) {
+    String s = numbers.clocktext(t);
+    return seconds ? s : s.substring(0, 2) + s.substring(3, 5);
+}
+double turn(double a) { return ((a % 360) + 360) % 360; }
+
+// One of the four F117-PW-100.
+class Motor { int st; bool lit; double n1; double n2; double epr = 1; double egt; double ff; double oilp; double oilt; double oilq; }
+class Path { int id; String code = ""; String end = ""; double course; double x; double z; double dme; double loc; double gs; }
+
+class Pages {
+    int nd = 2; int map = 2; bool fd = true;                            // ranges, steering bars
+    String[] warnings = {}; String[] cautions = {}; String[] advice = {};       // what the warning and caution panel says
+    Motor[] e = {}; double[] used = {0, 0, 0, 0}; Path il;
+    priv canvas.Canvas c; priv state.State s; priv pilot.Pilot p; priv double k = 1; priv double H;
+    priv double heard = -9; priv double trendt = -1; priv double trendv; priv double trend;
+
+    Pages(canvas.Canvas painter, state.State what, pilot.Pilot who) {
+        c = painter;
+        s = what;
+        p = who;
+        for (i : 0..3) e.add(new Motor());
+    }
+    // ---- numbers ----
+    // Once for every picture.
+    fun read(double dt) {
+        for (i : 0..3) {
+            var q = e[i];
+            double n2 = s.n2[i];
+            q.st = s.engstates[i];
+            q.lit = q.st == engine.RUN || q.st == engine.LIGHT;
+            q.n1 = q.lit ? mx.clamp(24 + (n2 - 62) * 2.05, 14, 104) : n2 * 0.34;
+            double f = mx.clamp((q.n1 - 24) / 80, 0, 1);
+            double a = q.lit ? 1.0 : mx.clamp(n2 / 60, 0, 1);
+            q.n2 = q.lit ? 58 + (n2 - 62) * 1.05 : n2;
+            q.epr = q.lit ? 1 + 0.72 * pow(f, 1.6) : 1.0;
+            q.egt = q.lit ? 385 + 235 * pow(f, 1.25) : 18 + n2 * 2.4;
+            q.ff = q.lit ? max(1150.0, s.ff[i]) : 0.0;
+            q.oilp = a * (38 + 30 * f);
+            q.oilt = q.lit ? 62 + 34 * f : 18 + n2 * 0.4;
+            q.oilq = 27 - 2 * a;
+            used[i] += s.ff[i] / 3600 * min(dt, 0.1);
+        }
+        alerts();
+        if (abs(s.t - heard) > 0.3) ils();
+    }
+    double flow() { return e[0].ff + e[1].ff + e[2].ff + e[3].ff; }
+    bool anyup() { return e[0].st == engine.RUN || e[1].st == engine.RUN || e[2].st == engine.RUN || e[3].st == engine.RUN; }
+    priv bool said(String w) { return s.warn.has(w); }
+    priv fun alerts() {
+        String[] w = {};
+        String[] a = {};
+        String[] v = {};
+        bool air = !s.wow;
+        if (said("FIRE")) w.add("ENGINE FIRE");
+        if (said("PULL UP")) w.add("PULL UP");
+        if (said("AOA")) w.add("STALL");
+        if (said("OVERSPEED")) w.add("OVERSPEED");
+        if (said("GEAR")) w.add("GEAR NOT DOWN");
+        for (i : 0..3) if (e[i].st == engine.OFF && (anyup() || air)) a.add("ENG {i + 1} OUT");
+            else if (e[i].st == engine.CRANK || e[i].st == engine.LIGHT) v.add("ENG {i + 1} START");
+        if (said("BINGO")) a.add("FUEL LOW");
+        if (!anyup() && s.apu != engine.READY) a.add("GENERATORS OFF");
+        if (s.sb > 0.04 && air) a.add("SPEED BRAKES");
+        if (s.bay > 0.02 && air && s.ias > 200) a.add("RAMP OPEN");
+        if (s.parking) v.add("PARK BRAKE ON");
+        if (s.apu == engine.READY) v.add("APU ON");
+        else if (s.apu != engine.OFF) v.add("APU START");
+        if (s.bay > 0.97) v.add("RAMP OPEN");
+        else if (s.bay > 0.02) v.add("RAMP MOVING");
+        if (s.gear > 0.98) v.add("GEAR DOWN");
+        else if (s.gear > 0.02) v.add("GEAR MOVING");
+        if (s.flap > 0.02) v.add("SLATS EXT");
+        if (s.landlight) v.add("LANDING LTS");
+        if (s.reverse > 0.05) v.add("REVERSERS");
+        if (s.ap) v.add("AUTOPILOT");
+        if (s.at) v.add("AUTOTHROTTLE");
+        warnings = w;
+        cautions = a;
+        advice = v;
+    }
+    // The nearest runway approach in front of the aircraft: how far beside and above it, in dots.
+    priv fun ils() {
+        heard = s.t;
+        double alt = s.alt / FT;
+        Path best = null;
+        double b = 9;
+        for (n : s.beacons) {
+            double dx = s.x - n.x;
+            double dz = s.z - n.z;
+            if (abs(dx) + abs(dz) > 50000) cont;
+            double a = n.course * mx.DEG;
+            double far = -(dx * sin(a) - dz * cos(a));
+            double beside = dx * cos(a) + dz * sin(a);
+            if (far < -600 || far > 33000 || abs(state.rel(s.hdg - n.course)) > 80) cont;
+            double loc = atan2(beside, max(600.0, far + 3000)) / mx.DEG;
+            if (abs(loc) > 12) cont;
+            double q = abs(loc) / 12 + max(0.0, far) / 66000;
+            if (q >= b) cont;
+            b = q;
+            best = new Path();
+            best.code = n.code;
+            best.end = n.end;
+            best.course = n.course;
+            best.x = n.x;
+            best.z = n.z;
+            best.dme = mx.hypot2(dx, dz) / NM;
+            best.loc = mx.clamp(loc / 1.25, -2.4, 2.4);
+            best.gs = mx.clamp((atan2(alt - n.height, max(120.0, far + 300)) / mx.DEG - 3) / 0.35, -2.4, 2.4);
+        }
+        il = best;
+    }
+    // A click on the glass itself: the range pages change their scale.
+    bool hit(String page, double u, double v) {
+        if (page != "ND" && page != "MAP" || v > 0.45) return false;
+        int d = u > 0.5 ? -1 : 1;
+        if (page == "ND") nd = min(max(nd + d, 0), RANGES.length - 1);
+        else map = min(max(map + d, 0), RANGES.length - 1);
+        return true;
+    }
+
+    // ---- drawing ----
+    priv fun start(u32 colour) {
+        k = c.g.size();
+        c.clear(colour);
+    }
+    priv fun pen(u32 colour, double thick = 3) {
+        c.pen(colour);
+        c.width(max(1.05 / k, thick));
+        c.begin();
+    }
+    priv fun l(double[] q) {
+        c.moveto(q[0], q[1]);
+        for (i : 1..q.length / 2 - 1) c.lineto(q[i * 2], q[i * 2 + 1]);
+    }
+    priv fun line(u32 colour, double thick, double[] q) {
+        pen(colour, thick);
+        l(q);
+        c.stroke();
+    }
+    priv fun fill(u32 colour, double[] q) {
+        c.paint(colour);
+        c.poly(q, true);
+    }
+    priv fun poly(u32 inside, u32 colour, double thick, double[] q) {
+        if (inside != 0) fill(inside, q);
+        c.pen(colour);
+        c.width(max(1.05 / k, thick));
+        c.poly(q);
+    }
+    priv fun rect(u32 colour, double thick, double x, double y, double w, double h, u32 inside = 0) { poly(inside, colour, thick, {x, y, x + w, y, x + w, y + h, x, y + h}); }
+    priv fun circ(u32 colour, double thick, double x, double y, double r) {
+        c.pen(colour);
+        c.width(max(1.05 / k, thick));
+        c.ring(x, y, r);
+    }
+    priv fun letters(String t, double x, double y, double h, int side = 0, double thin = 1) { c.g.letters(t, x, y, h, side, thin); }
+    priv fun t(String text, double x, double y, double h, u32 colour, int side = 0, double thick = 0, double thin = 1) {
+        pen(colour, thick > 0 ? thick : h * 0.105);
+        c.g.letters(text, x, y, h, side, thin);
+        c.stroke();
+    }
+    priv double tw(String text, double h) { return strokes.wide(strokes.capitals(text), h); }
+    priv fun area(u32 colour, double x, double y, double w, double h) {
+        c.paint(colour);
+        c.area(x, y, w, h);
+    }
+    // Drum of digits: the last figures of an altitude or a speed roll through a window.
+    priv fun drum(double v, int step, int digits, double x, double y, double h, double gap, u32 colour) {
+        int n = (int) floor(v / step);
+        double f = v / step - n;
+        int m = digits == 1 ? 10 : 100;
+        for (i : -1..2) t(numbers.padded((((n + i) * step) % m + m) % m, digits), x, y - (i - f) * gap, h, colour, canvas.CENTER);
+    }
+    fun draw(String page) {
+        start(BG);
+        switch (page) {
+            case "PFD": flight();
+            case "ND": navigation();
+            case "MAP": moving();
+            case "ENG": engines();
+            case "OIL": oil();
+            case "CFG": configuration();
+            case "FPLN": plan();
+        }
+    }
+
+    // ---- primary flight display ----
+    priv fun flight() {
+        double cas = s.ias;
+        double alt = s.alt;
+        double bank = s.roll;
+        double hdg = s.hdg;
+        double al = s.alpha;
+        double cx = 498;
+        double cy = 400;
+        double r = 264;
+        double ppd = 14.8;
+        double gam = s.pitch - al;
+        var near = s.gear > 0.5 || alt < 6000 ? il : null;
+        // attitude, cut like the source: a ball with straight sides
+        double th = mx.acos(229 / r);
+        c.save();
+        c.begin();
+        c.arc(cx, cy, r, mx.PI + th, 2 * mx.PI - th);
+        c.arc(cx, cy, r, th, mx.PI - th);
+        c.close();
+        c.clip();
+        c.shift(cx, cy);
+        c.turn(-bank * mx.DEG);
+        c.shift(0, mx.clamp(s.pitch, -80, 80) * ppd);
+        area(SKY, -700, -2600, 1400, 2600);
+        area(GROUND, -700, 0, 1400, 2600);
+        line(W, 3.5, {-700, 0, 700, 0});
+        pen(W, 3);
+        for (i : (int) max(-17.0, ceil((s.pitch - 21) / 5))..(int) min(17.0, floor((s.pitch + 21) / 5))) {
+            if (i == 0) cont;
+            int deg = i * 5;
+            double y = -deg * ppd;
+            double x1 = i % 2 != 0 ? 149 : 168;
+            double q = deg > 0 ? 17 : -17;
+            if (deg > 0) {
+                l({-67, y, -x1, y, -x1, y + q});
+                l({67, y, x1, y, x1, y + q});
+            } else for (a : {-1, 1}) {
+                double len = (x1 - 67) / 5;
+                for (j : 0..2) l({a * (67 + 2 * j * len), y, a * (67 + (2 * j + 1) * len), y});
+                l({a * x1, y, a * x1, y + q});
+            }
+            if (i % 2 == 0) {
+                letters("{abs(deg)}", -x1 - 14, y, 25, canvas.RIGHT);
+                letters("{abs(deg)}", x1 + 14, y, 25);
+            }
+        }
+        c.stroke();
+        c.restore();
+        // bank scale and pointer, side slip
+        pen(W, 3.5);
+        for (i : 1..6) for (a : {-1, 1}) {
+            double w = a * i * 10 * mx.DEG;
+            double q = i % 3 != 0 ? 300 : 312;
+            l({cx + sin(w) * 284, cy - cos(w) * 284, cx + sin(w) * q, cy - cos(w) * q});
+        }
+        c.stroke();
+        poly(0, W, 3.5, {cx, cy - 286, cx - 20, cy - 318, cx + 20, cy - 318});
+        c.save();
+        c.shift(cx, cy);
+        c.turn(-bank * mx.DEG);
+        fill((u32) (abs(bank) > 45 ? A : W), {0, -278, -17, -246, 17, -246});
+        double sl = mx.clamp(p.dials.slip, -0.3, 0.3) * 160;
+        poly(0, W, 3, {sl - 19, -240, sl + 19, -240, sl + 21, -230, sl - 21, -230});
+        c.restore();
+        // flight path, steering bars, aircraft symbol
+        if (cas > 40) {
+            double y = cy + mx.clamp(al * cos(bank * mx.DEG), -15, 15) * ppd;
+            circ(G, 4, cx, y, 15);
+            pen(G, 4);
+            l({cx - 40, y, cx - 15, y});
+            l({cx + 15, y, cx + 40, y});
+            l({cx, y - 15, cx, y - 30});
+            c.stroke();
+        }
+        if (s.ap && fd) {
+            double bc = mx.clamp(state.rel(s.aphdg - hdg) * 1.5, -25, 25);
+            double gc = mx.clamp((s.apalt - alt) / FT / 40, -6, 6);
+            double x = cx + mx.clamp((bc - bank) * 4, -120, 120);
+            double y = cy - mx.clamp((gc - gam) * ppd, -120, 120);
+            pen(M, 5);
+            l({x, cy - 105, x, cy + 105});
+            l({cx - 105, y, cx + 105, y});
+            c.stroke();
+        }
+        for (i : 0..1) {
+            pen((u32) (i == 0 ? BLACK : W), i == 0 ? 13 : 6.5);
+            l({cx - 128, cy, cx - 58, cy, cx - 58, cy + 22});
+            l({cx + 128, cy, cx + 58, cy, cx + 58, cy + 22});
+            c.stroke();
+        }
+        rect(W, 3, cx - 6, cy - 6, 12, 12, BLACK);
+        // radio altitude, localizer and glide slope
+        double ra = s.agl;
+        if (ra < 2500) t("{ra > 100 ? numbers.round(ra / 10) * 10 : max(0, numbers.round(ra))}", cx, 640, 42, (u32) (ra < 500 && !s.wow ? A : W), canvas.CENTER, 5);
+        if (near != null && !s.wow) {
+            for (i : {-2, -1, 1, 2}) {
+                circ(W, 3, cx + i * 50, 704, 7);
+                circ(W, 3, 758, cy + i * 62, 7);
+            }
+            pen(W, 3);
+            l({cx, 688, cx, 720});
+            l({744, cy, 772, cy});
+            c.stroke();
+            diamond(cx - near.loc * 50, 704);
+            diamond(758, cy + near.gs * 62);
+            t("{near.code} {near.end}", 252, 700, 25, G);
+            t("DME {numbers.fixed(near.dme, 1)}", 252, 734, 25, G);
+        }
+        speed(cas, al);
+        height(alt);
+        // heading tape
+        c.save();
+        c.clipbox(253, 856, 490, 108);
+        pen(W, 3);
+        for (i : (int) ceil((hdg - 24) / 5)..(int) floor((hdg + 24) / 5)) {
+            double x = cx + (i * 5 - hdg) * 11.1;
+            l({x, 862, x, i % 2 != 0 ? 876 : 888});
+            if (i % 2 == 0) letters(numbers.padded(((i / 2) % 36 + 36) % 36, 2), x, 912, 32, canvas.CENTER);
+        }
+        l({253, 862, 743, 862});
+        c.stroke();
+        if (s.aphdgset) {
+            double x = cx + mx.clamp(state.rel(s.aphdg - hdg) * 11.1, -245, 245);
+            poly(M, M, 2, {x - 24, 858, x - 24, 838, x - 9, 838, x, 854, x + 9, 838, x + 24, 838, x + 24, 858});
+        }
+        c.restore();
+        poly(0, G, 4.5, {cx, 858, cx - 17, 812, cx + 17, 812});
+        t(three(hdg), cx, 780, 40, W, canvas.CENTER, 4.5);
+        // what holds it: thrust | roll | pitch
+        String a1 = s.at ? "SPEED" : s.throttle > 0.97 ? "TOGA" : "";
+        String a2 = !s.ap ? "" : s.apnav && s.plan.length > 0 ? "LNAV" : "HDG HOLD";
+        String a3 = !s.ap ? "" : abs(s.apalt - alt) < 120 ? "ALT HOLD" : s.apalt > alt ? "CLIMB" : "DESCEND";
+        t(a1, 180, 30, 28, G, canvas.CENTER);
+        t(a2, cx, 30, 28, G, canvas.CENTER);
+        t(a3, 815, 30, 28, G, canvas.CENTER);
+        if (s.ap) t("AP", cx - 200, 62, 24, C, canvas.CENTER);
+        if (s.at) t("ATS", cx + 200, 62, 24, C, canvas.CENTER);
+        // corners
+        String mach = numbers.fixed(s.mach * 10, 2).replace(".", "");
+        t("M .{mach.length == 3 ? mach : mach}", 14, 690, 34, W);
+        t("GS", 14, 740, 24, C);
+        t("{numbers.round(s.gs)}", 100, 740, 32, W);
+        t("TAS", 14, 784, 24, C);
+        t("{numbers.round(s.tas)}", 100, 784, 32, W);
+        double fl = s.flap;
+        String flaps = fl < 0.03 ? "0" : fl > 0.97 ? "FULL" : numbers.round(fl * 40) + "°";
+        t("FLAP", 14, 850, 24, C);
+        t(flaps, 122, 850, 30, (u32) (cas > 200 && fl > 0.6 ? A : W));
+        t("GEAR", 14, 896, 24, C);
+        t(s.gear > 0.98 ? "DOWN" : s.gear < 0.02 ? "UP" : "MOVING", 122, 896, 30, (u32) (s.gear > 0.02 && s.gear < 0.98 ? A : W));
+        if (s.sb > 0.03) t("SPLR {numbers.round(s.sb * 100)}", 14, 940, 28, A);
+        t("29.92", 988, 690, 34, W, canvas.RIGHT);
+        t("IN HG", 988, 726, 22, C, canvas.RIGHT);
+        t("V/S", 768, 784, 24, C);
+        String sign = s.vs > 40 ? "+" : s.vs < -40 ? "-" : "";
+        t(sign + numbers.round(abs(s.vs) / 50) * 50, 988, 784, 34, (u32) (s.vs < -2500 && ra < 2500 ? A : W), canvas.RIGHT);
+        t("G", 768, 850, 24, C);
+        t(numbers.fixed(s.nz, 1), 988, 850, 30, W, canvas.RIGHT);
+        t("AOA", 768, 896, 24, C);
+        t(numbers.fixed(al, 1), 988, 896, 30, (u32) (al > 13 && cas > 60 ? R : W), canvas.RIGHT);
+        if (said("PULL UP")) t("PULL UP", cx, 540, 54, R, canvas.CENTER, 8);
+        else if (said("AOA")) t("STALL", cx, 540, 54, R, canvas.CENTER, 8);
+    }
+    priv fun diamond(double x, double y) { poly(M, M, 2, {x - 13, y, x, y - 17, x + 13, y, x, y + 17}); }
+    priv fun speed(double cas, double al) {
+        double cy = 400;
+        double q = 4.7;
+        double fl = s.flap;
+        double v = max(30.0, cas);
+        c.save();
+        c.clipbox(4, 151, 200, 498);
+        area(TAPE, 4, 151, 146, 498);
+        pen(W, 3);
+        l({150, 100, 150, 700});
+        for (i : (int) max(3.0, ceil((v - 56) / 10))..(int) floor((v + 56) / 10)) {
+            double y = cy - (i * 10 - v) * q;
+            l({132, y, 150, y});
+            if (i % 2 == 0 && abs(y - cy) > 78) letters("{i * 10}", 122, y, 30, canvas.RIGHT);
+        }
+        c.stroke();
+        // limits: fastest (also flaps and gear), slowest from the angle of attack, where the speed goes within 10 s
+        double most = fl > 0.6 ? 180.0 : fl > 0.05 ? 215.0 : s.gear > 0.05 ? 250.0 : min(350.0, s.mach > 0.3 ? cas * 0.825 / s.mach : 350.0);
+        double top = cy - (most - v) * q;
+        pen(R, 9);
+        while (top > 120) {
+            l({159, top, 159, top - 13});
+            top -= 26;
+        }
+        c.stroke();
+        if (!s.wow && cas > 60) {
+            double a0 = 5 + 16 * fl;
+            double least = cas * sqrt(mx.clamp((al + a0) / (14.5 + a0), 0.05, 1.6));
+            line(A, 9, {159, cy - (least * 1.12 - v) * q, 159, cy - (least - v) * q});
+            line(R, 9, {159, cy - (least - v) * q, 159, 700});
+        }
+        if (s.t < trendt || s.t - trendt > 0.4) {
+            double a = trendt >= 0 && s.t > trendt && s.t - trendt < 3 ? (cas - trendv) / (s.t - trendt) : 0.0;
+            trend = trendt >= 0 && trendt < s.t ? trend + (a - trend) * 0.4 : a;
+            trendt = s.t;
+            trendv = cas;
+        }
+        double tr = mx.clamp(trend * 10, -50, 50);
+        if (abs(tr) > 4 && cas > 50) {
+            double y = cy - tr * q;
+            double a = tr > 0 ? 1 : -1;
+            pen(G, 4);
+            l({172, cy, 172, y});
+            l({163, y + 12 * a, 172, y, 181, y + 12 * a});
+            c.stroke();
+        }
+        if (s.wow) {
+            mark(125, v, "R");
+            mark(135, v, "2");
+        } else if (cas < 170) mark(120, v, "RF");
+        if (fl < 0.05 && !s.wow) mark(200, v, "F");
+        if (s.apspdset) {
+            double y = mx.clamp(cy - (s.apspd - v) * q, 153, 647);
+            poly(0, M, 4, {150, y, 170, y - 14, 186, y - 14, 186, y + 14, 170, y + 14});
+        }
+        c.restore();
+        poly(BG, W, 3.5, {6, 364, 92, 364, 92, 338, 138, 338, 138, 372, 168, 400, 138, 428, 138, 462, 92, 462, 92, 436, 6, 436});
+        double n = max(0.0, cas);
+        t("{(int) floor(n / 10)}", 86, cy, 44, W, canvas.RIGHT, 5);
+        c.save();
+        c.clipbox(94, 340, 42, 120);
+        drum(n, 1, 1, 115, cy, 44, 56, W);
+        c.restore();
+        if (s.apspdset) t("{numbers.round(s.apspd)}", 78, 122, 38, (u32) (s.at ? M : W), canvas.CENTER, 4.5);
+    }
+    priv fun mark(double at, double v, String name) {
+        if (abs(at - v) >= 54) return;
+        double y = 400 - (at - v) * 4.7;
+        line(C, 4, {150, y, 166, y});
+        t(name, 170, y, 22, C);
+    }
+    priv fun height(double alt) {
+        double cy = 400;
+        double q = 0.186;
+        c.save();
+        c.clipbox(776, 151, 222, 498);
+        area(TAPE, 812, 151, 184, 498);
+        pen(W, 3);
+        l({812, 100, 812, 700});
+        for (i : (int) ceil((alt - 1360) / 100)..(int) floor((alt + 1360) / 100)) {
+            double y = cy - (i * 100 - alt) * q;
+            bool b = i % 5 == 0;
+            l({812, y, b ? 834 : 826, y});
+            if (b && abs(y - cy) > 78) letters("{i * 100}", 988, y, 30, canvas.RIGHT);
+        }
+        c.stroke();
+        if (s.agl < 2500) {
+            double y = cy + s.agl * q;
+            pen(Y, 3);
+            for (i : 0..25) l({812, y + 14 + i * 20, 834, y + i * 20});
+            l({812, y, 996, y});
+            c.stroke();
+        }
+        if (s.apaltset) {
+            double y = mx.clamp(cy - (s.apalt - alt) * q, 153, 647);
+            poly(0, M, 4, {812, y, 792, y - 14, 778, y - 14, 778, y + 14, 792, y + 14});
+        }
+        c.restore();
+        poly(BG, W, 3.5, {782, 400, 812, 366, 912, 366, 912, 338, 990, 338, 990, 462, 912, 462, 912, 434, 812, 434});
+        double a = max(-990.0, alt);
+        double n = abs(a);
+        int th = (int) floor(n / 1000);
+        if (a < 0) t("-", 824, cy, 36, W);
+        if (th > 0) t("{th}", 874, cy, 42, W, canvas.RIGHT, 5);
+        t("{(int) floor(n % 1000 / 100)}", 906, cy, 36, W, canvas.RIGHT, 4);
+        c.save();
+        c.clipbox(914, 340, 74, 120);
+        drum(n, 20, 2, 951, cy, 34, 46, W);
+        c.restore();
+        if (s.apaltset) t("{numbers.round(s.apalt)}", 900, 122, 38, (u32) (s.ap ? M : W), canvas.CENTER, 4.5);
+    }
+
+    // ---- navigation display ----
+    // Where a place of the map is on a page with the aircraft at (x, y) that shows rng miles within r.
+    priv double ox; priv double oy; priv double ok; priv double och; priv double osh;
+    priv fun middle(double x, double y, double r, double rng) {
+        ox = x;
+        oy = y;
+        ok = r / (rng * NM);
+        och = cos(s.hdg * mx.DEG);
+        osh = sin(s.hdg * mx.DEG);
+    }
+    priv double px(double x, double z) { return ox + ((x - s.x) * och + (z - s.z) * osh) * ok; }
+    priv double py(double x, double z) { return oy + (-(x - s.x) * osh + (z - s.z) * och) * ok; }
+    priv double away(numbers.Point a) { return mx.hypot2(a.x - s.x, a.z - s.z) / NM; }
+    priv double bearing(numbers.Point a) { return turn(atan2(a.x - s.x, -(a.z - s.z)) / mx.DEG); }
+    priv double lasts(double miles) { return miles / max(90.0, s.gs); }
+    // rounddial = only what lies in the circle, otherwise in the frame of the map page
+    priv bool shown(bool rounddial, double x, double y) { return rounddial ? mx.hypot2(x - ox, y - oy) < 357 : x > 10 && x < 990 && y > 100 && y < 955; }
+    priv fun route(bool rounddial) {
+        if (s.plan.length == 0) return;
+        line(M, 4, {ox, oy, px(s.plan[0].x, s.plan[0].z), py(s.plan[0].x, s.plan[0].z)});
+        if (s.plan.length > 1) {
+            double[] q = {};
+            for (w : s.plan) {
+                q.add(px(w.x, w.z));
+                q.add(py(w.x, w.z));
+            }
+            line(W, 3, q);
+        }
+        for (i : 0..s.plan.length - 1) {
+            var w = s.plan[i];
+            double a = px(w.x, w.z);
+            double b = py(w.x, w.z);
+            if (!shown(rounddial, a, b)) cont;
+            u32 colour = (u32) (i > 0 ? W : M);
+            poly(BG, colour, 3.5, {a, b - 17, a + 5, b - 5, a + 17, b, a + 5, b + 5, a, b + 17, a - 5, b + 5, a - 17, b, a - 5, b - 5});
+            t(w.name, a + 22, b + 20, 27, colour);
+        }
+    }
+    priv fun airports(bool rounddial) {
+        double[] at = {};
+        for (a : s.fields) {
+            double x = px(a.x, a.z);
+            double y = py(a.x, a.z);
+            if (!shown(rounddial, x, y)) cont;
+            circ(C, 3, x, y, 11);
+            pen(C, 3);
+            for (r : a.runways) {
+                double len = max(18.0, r.length / 2 * ok);
+                double w = (r.heading - s.hdg) * mx.DEG;
+                l({x - sin(w) * len, y + cos(w) * len, x + sin(w) * len, y - cos(w) * len});
+            }
+            c.stroke();
+            bool free = true;
+            for (w : s.plan) if (w.name == a.code) free = false;
+            for (i : 0..at.length / 2 - 1) if (abs(at[i * 2] - x) < 92 && abs(at[i * 2 + 1] - y) < 30) free = false;
+            if (!free) cont;
+            t(a.code, x + 18, y - 18, 24, C);
+            at.add(x);
+            at.add(y);
+        }
+    }
+    priv fun plane(double x, double y) {
+        line(W, 3.5, {x, y - 34, x + 6, y - 22, x + 6, y - 8, x + 40, y + 8, x + 40, y + 14, x + 6, y + 8, x + 5, y + 30, x + 17, y + 38, x, y + 36, x - 17, y + 38, x - 5, y + 30, x - 6, y + 8, x - 40, y + 14, x - 40, y + 8, x - 6, y - 8, x - 6, y - 22, x, y - 34});
+    }
+    priv String near(double miles) { return miles < 100 ? numbers.fixed(miles, 1) : "" + numbers.round(miles); }
+    priv String compass(int i) { return i % 9 != 0 ? numbers.padded(i, 2) : i == 0 ? "N" : i == 9 ? "E" : i == 18 ? "S" : "W"; }
+    priv fun navigation() {
+        double hdg = s.hdg;
+        double cx = 498;
+        double cy = 515;
+        double r = 365;
+        double rng = RANGES[nd];
+        middle(cx, cy, r, rng);
+        rect(W, 3, 18, 14, 184, 60);
+        t("GS {numbers.round(s.gs)}", 110, 44, 28, W, canvas.CENTER);
+        t("TAS {numbers.round(s.tas)}", 22, 100, 27, W);
+        rect(W, 3.5, 410, 14, 176, 72);
+        t(three(hdg), 498, 50, 48, G, canvas.CENTER, 5.5);
+        t("HDG", 396, 50, 25, G, canvas.RIGHT);
+        t("MAG", 600, 50, 25, G);
+        rect(W, 3, 786, 14, 198, 60);
+        if (s.plan.length > 0) {
+            double d = away(s.plan[0]);
+            t("{near(d)} NM", 885, 44, 27, M, canvas.CENTER);
+            t(s.plan[0].name, 980, 100, 27, M, canvas.RIGHT);
+            t(three(bearing(s.plan[0])) + "°", 980, 136, 27, W, canvas.RIGHT);
+            t(hours(s.clock / 3600 + lasts(d)), 980, 172, 27, W, canvas.RIGHT);
+        }
+        t("{three(s.windfrom)}/{numbers.round(s.windspeed)}", 22, 136, 27, G);
+        c.save();
+        c.shift(60, 190);
+        c.turn((s.windfrom + 180 - hdg) * mx.DEG);
+        pen(G, 4);
+        l({0, 30, 0, -30});
+        l({-9, -16, 0, -30, 9, -16});
+        c.stroke();
+        c.restore();
+        t("RNG {rng:0}", 22, 938, 28, C);
+        c.save();
+        c.begin();
+        c.arc(cx, cy, r - 2, 0, 2 * mx.PI);
+        c.clip();
+        c.dash({3, 13});
+        circ(W, 3.5, cx, cy, r / 2);
+        c.solid();
+        airports(true);
+        if (il != null) {
+            double x = px(il.x, il.z);
+            double y = py(il.x, il.z);
+            double a = (il.course + 180 - hdg) * mx.DEG;
+            double len = 10 / rng * r;
+            line(G, 3, {x, y, x + sin(a) * len, y - cos(a) * len});
+        }
+        route(true);
+        c.restore();
+        circ(W, 4, cx, cy, r);
+        pen(W, 3);
+        c.save();
+        c.shift(cx, cy);
+        c.turn(-hdg * mx.DEG);
+        for (i : 0..71) {
+            double a = i * 5 * mx.DEG;
+            double q = i % 2 != 0 ? 14 : 26;
+            l({sin(a) * r, -cos(a) * r, sin(a) * (r - q), -cos(a) * (r - q)});
+        }
+        c.stroke();
+        for (i : 0..11) {
+            c.save();
+            c.turn(i * 30 * mx.DEG);
+            t(compass(i * 3), 0, -r + 52, 34, W, canvas.CENTER, 3);
+            c.restore();
+        }
+        c.restore();
+        pen(W, 4);
+        for (i : 1..7) {
+            double a = i * 45 * mx.DEG;
+            l({cx + sin(a) * (r + 10), cy - cos(a) * (r + 10), cx + sin(a) * (r + 38), cy - cos(a) * (r + 38)});
+        }
+        l({cx, 90, cx, cy - r + 40});
+        c.stroke();
+        if (s.aphdgset) {
+            c.save();
+            c.shift(cx, cy);
+            c.turn((s.aphdg - hdg) * mx.DEG);
+            poly(M, M, 2, {-24, -r - 4, -24, -r - 26, -9, -r - 26, 0, -r - 8, 9, -r - 26, 24, -r - 26, 24, -r - 4});
+            if (s.ap) {
+                c.dash({12, 14});
+                line(M, 3, {0, -40, 0, -r});
+                c.solid();
+            }
+            c.restore();
+        }
+        plane(cx, cy);
+        t("{rng / 2:0}", cx + r / 2 * 0.71 + 6, cy + r / 2 * 0.71 + 14, 24, C);
+        if (il == null) return;
+        t("ILS {il.code} {il.end}", 980, 902, 27, G, canvas.RIGHT);
+        t("CRS {three(il.course)}  {numbers.fixed(il.dme, 1)}", 980, 938, 27, G, canvas.RIGHT);
+    }
+    priv fun moving() {
+        double hdg = s.hdg;
+        double cx = 498;
+        double cy = 690;
+        double r = 560;
+        double rng = RANGES[map];
+        middle(cx, cy, r, rng);
+        t("ZOOM", 20, 34, 28, DIM);
+        t("OUT", 34, 72, 28, DIM);
+        t("ZOOM", 980, 34, 28, DIM, canvas.RIGHT);
+        t("IN", 962, 72, 28, DIM, canvas.RIGHT);
+        c.save();
+        c.clipbox(4, 96, 990, 864);
+        c.dash({3, 13});
+        circ(RING, 3, cx, cy, r / 2);
+        circ(RING, 3, cx, cy, r);
+        c.solid();
+        airports(false);
+        route(false);
+        c.restore();
+        c.save();
+        c.shift(cx, cy);
+        c.turn(-hdg * mx.DEG);
+        pen(W, 3);
+        for (i : 0..11) {
+            double a = i * 30 * mx.DEG;
+            l({sin(a) * r, -cos(a) * r, sin(a) * (r + 12), -cos(a) * (r + 12)});
+        }
+        c.stroke();
+        for (i : 0..11) if (abs(state.rel(i * 30 - hdg)) < 48) {
+            c.save();
+            c.turn(i * 30 * mx.DEG);
+            t(compass(i * 3), 0, -r + 26, 28, W, canvas.CENTER);
+            c.restore();
+        }
+        c.restore();
+        rect(W, 4, 412, 12, 172, 74);
+        fill(W, {484, 88, 512, 88, 498, 104});
+        t(three(hdg), 498, 50, 48, W, canvas.CENTER, 5.5);
+        plane(cx, cy);
+        t("{rng:0} NM", cx + 12, cy - r + 60, 25, C);
+        t("{rng / 2:0}", cx + 12, cy - r / 2 + 26, 25, C);
+        if (s.plan.length == 0) return;
+        t(s.plan[0].name, 20, 912, 28, M);
+        t("{numbers.fixed(away(s.plan[0]), 1)} NM  {three(bearing(s.plan[0]))}°", 20, 944, 26, W);
+    }
+
+    // ---- engines ----
+    // The open dials of the engine pages: 188 degrees from lower left over the top, figures at the lower right. marks = place, colour ...
+    priv double around(double v) { return (130 + mx.clamp(v, 0, 1.02) * 188) * mx.DEG; }
+    priv fun dial(double x, double y, double f, String text, u32 needle, double yellow, double red, double wanted = -1) {
+        double r = 74;
+        c.pen(W);
+        c.width(4.5);
+        c.curve(x, y, r, around(0), around(1));
+        for (i : 0..1) {
+            double v = i == 0 ? yellow : red;
+            if (v < 0) cont;
+            double a = around(v);
+            line((u32) (i == 0 ? Y : R), 6, {x + cos(a) * r, y + sin(a) * r, x + cos(a) * (r + 18), y + sin(a) * (r + 18)});
+        }
+        if (wanted >= 0) {
+            double a = around(wanted);
+            line(C, 5, {x + cos(a) * (r + 5), y + sin(a) * (r + 5), x + cos(a) * (r + 20), y + sin(a) * (r + 20)});
+        }
+        double a = around(f);
+        line(needle, 5.5, {x + cos(a) * 8, y + sin(a) * 8, x + cos(a) * (r - 7), y + sin(a) * (r - 7)});
+        t(text, x + 82, y + 40, 32, needle, canvas.RIGHT, 3.6);
+    }
+    priv final double[] COLUMNS = {140, 318, 672, 850};
+    priv fun engines() {
+        double th = s.throttle;
+        bool air = !s.wow;
+        t("LIMIT", 30, 44, 32, W);
+        t("RATING", 30, 86, 32, C);
+        t(th > 0.96 ? "TOGA" : air && s.vs > 400 ? "CLB" : air ? "CRZ" : "T/O", 236, 44, 32, G);
+        t(th > 0.96 ? "1.72" : air ? "1.58" : "1.68", 236, 86, 32, G);
+        String[] names = {"EPR", "N1", "N2", "EGT"};
+        String[] units = {"", "% RPM", "% RPM", "°C"};
+        for (i : 0..3) {
+            double y = 215 + i * 160;
+            t(names[i], 498, y - (i > 0 ? 14 : 0), 34, W, canvas.CENTER);
+            t(units[i], 498, y + 28, 27, C, canvas.CENTER);
+        }
+        t("FF", 498, 818, 34, W, canvas.CENTER);
+        t("PPH", 498, 858, 27, C, canvas.CENTER);
+        for (i : 0..3) {
+            var q = e[i];
+            double x = COLUMNS[i];
+            u32 nc = (u32) (q.lit || q.st == engine.CRANK ? W : DIM);
+            dial(x, 215, (q.epr - 0.9) / 0.9, numbers.fixed(q.epr, 2), nc, -1, 0.93, q.lit ? (0.1 + 0.72 * pow(th, 1.4)) / 0.9 : -1.0);
+            dial(x, 375, q.n1 / 115, numbers.fixed(q.n1, 1), nc, -1, 0.93);
+            dial(x, 535, q.n2 / 115, numbers.fixed(q.n2, 1), nc, 0.46, 0.93);
+            dial(x, 695, q.egt / 720, "{numbers.round(q.egt)}", (u32) (q.egt > 630 ? R : nc), 0.87, 0.93);
+            t("{numbers.round(q.ff / 20) * 20}", x + 12, 838, 36, nc, canvas.CENTER, 4);
+            if (s.reverse > 0.03) {
+                circ(Y, 4, x, 104, 38);
+                t(s.reverse > 0.95 ? "REV" : "UNLK", x, 104, 20, Y, canvas.CENTER);
+            } else if (q.st == engine.CRANK || q.st == engine.LIGHT) t(q.st == engine.CRANK ? "START" : "IGN", x, 116, 26, G, canvas.CENTER);
+            else if (q.st == engine.OFF) t("OFF", x, 116, 26, A, canvas.CENTER);
+            t("{i + 1}", x, 902, 26, DIM, canvas.CENTER);
+        }
+        t("FUEL", 30, 940, 25, C);
+        t("{numbers.round(s.fuel / 100) * 100} LB", 146, 940, 29, (u32) (s.fuel < 14000 ? A : W));
+        t("GW", 640, 940, 25, C);
+        t("{numbers.fixed(s.weight * LB / 1000, 1)}K LB", 700, 940, 29, W);
+    }
+    priv fun oil() {
+        t("ENGINE OIL", 498, 60, 38, C, canvas.CENTER);
+        String[] names = {"PRESS", "TEMP", "QTY"};
+        String[] units = {"PSI", "°C", "QTS"};
+        for (i : 0..2) {
+            t(names[i], 498, 199 + i * 180, 34, C, canvas.CENTER);
+            t(units[i], 498, 241 + i * 180, 27, C, canvas.CENTER);
+        }
+        for (i : 0..3) {
+            var q = e[i];
+            double x = COLUMNS[i];
+            u32 nc = (u32) (q.lit || q.n2 > 3 ? W : DIM);
+            dial(x, 215, q.oilp / 100, "{numbers.round(q.oilp)}", (u32) (q.lit && q.oilp < 25 ? A : nc), 0.32, 0.25);
+            dial(x, 395, q.oilt / 180, "{numbers.round(q.oilt)}", nc, 0.86, 0.93);
+            dial(x, 575, q.oilq / 32, "{numbers.round(q.oilq)}", nc, 0.2, -1);
+            t("{numbers.round(used[i] / 10) * 10}", x + 12, 760, 36, W, canvas.CENTER, 4);
+            t("{i + 1}", x, 902, 26, DIM, canvas.CENTER);
+        }
+        t("FUEL", 498, 742, 34, C, canvas.CENTER);
+        t("USED", 498, 784, 34, C, canvas.CENTER);
+        t("LB", 498, 824, 26, C, canvas.CENTER);
+    }
+
+    // ---- the aircraft from behind ----
+    priv fun bend(double x0, double y0, double x1, double y1, double x2, double y2, double x3, double y3) {
+        for (i : 1..12) {
+            double a = i / 12.0;
+            double b = 1 - a;
+            c.lineto(b * b * b * x0 + 3 * b * b * a * x1 + 3 * b * a * a * x2 + a * a * a * x3, b * b * b * y0 + 3 * b * b * a * y1 + 3 * b * a * a * y2 + a * a * a * y3);
+        }
+    }
+    priv fun bar(double x, double w, double y, double h) {
+        if (abs(h) > 1.5) area(G, x, min(y, y + h), w, abs(h));
+    }
+    priv fun cell(double x, double y, String name, String value, u32 colour = 0xFF5AE32F) {
+        t(name, x, y, 25, C);
+        t(value, x, y + 40, 33, colour, 0, 4);
+    }
+    priv fun configuration() {
+        double fl = s.flap;
+        double sb = s.sb;
+        double ail = mx.clamp(s.aileron, -1, 1);
+        double el = mx.clamp(s.elevator, -1, 1);
+        double ru = mx.clamp(s.rudder, -1, 1);
+        t("CONFIG", 30, 44, 34, C);
+        pen(W, 4);
+        l({381, 193, 615, 193, 615, 208, 381, 208, 381, 193});
+        l({489, 208, 489, 446, 156, 446, 134, 428, 122, 440, 130, 461, 440, 461});
+        l({507, 208, 507, 446, 840, 446, 862, 428, 874, 440, 866, 461, 556, 461});
+        c.moveto(556, 461);
+        bend(556, 461, 576, 560, 540, 560, 498, 560);
+        bend(498, 560, 456, 560, 420, 560, 440, 461);
+        c.stroke();
+        // scales: rudder, elevator, aileron
+        pen(W, 3);
+        l({424, 112, 424, 93, 572, 93, 572, 112});
+        l({498, 82, 498, 112});
+        l({461, 93, 461, 106});
+        l({535, 93, 535, 106});
+        l({706, 102, 730, 102, 730, 249, 706, 249});
+        l({700, 212, 738, 212});
+        l({712, 139, 730, 139});
+        l({712, 176, 730, 176});
+        l({922, 375, 946, 375, 946, 520, 922, 520});
+        l({916, 447, 956, 447});
+        l({930, 411, 946, 411});
+        l({930, 484, 946, 484});
+        c.stroke();
+        for (i : 0..2) t(i == 1 ? "0" : "10", 424 + i * 74, 132, 24, W, canvas.CENTER);
+        t("15", 696, 102, 24, W, canvas.RIGHT);
+        t("0", 690, 212, 24, W, canvas.RIGHT);
+        t("5", 696, 249, 24, W, canvas.RIGHT);
+        t("10", 912, 375, 24, W, canvas.RIGHT);
+        t("0", 906, 447, 24, W, canvas.RIGHT);
+        t("10", 912, 520, 24, W, canvas.RIGHT);
+        double x = 498 + ru * 74;
+        fill(G, {x, 90, x - 11, 70, x + 11, 70});
+        double y = 212 - (el > 0 ? el * 110 : el * 37);
+        fill(G, {740, y, 760, y - 11, 760, y + 11});
+        y = 447 - ail * 73;
+        fill(G, {958, y, 978, y - 11, 978, y + 11});
+        // moving surfaces: green bars out of the outline
+        bar(381, 94, el > 0 ? 191 : 210, -el * 26);
+        bar(521, 94, el > 0 ? 191 : 210, -el * 26);
+        bar(170, 90, ail > 0 ? 463 : 444, ail * 30);
+        bar(736, 90, ail > 0 ? 444 : 463, -ail * 30);
+        if (abs(ru) > 0.01) area(G, ru > 0 ? 509.0 : 487 + ru * 34, 250, abs(ru) * 34, 120);
+        for (q : {270, 352, 566, 648}) {
+            bar(q, 74, 463, fl * 46);
+            bar(q, 74, 444, -sb * 40);
+        }
+        // figures below
+        cell(40, 640, "SLATS", fl > 0.02 ? "EXT" : "RET");
+        cell(250, 640, "FLAPS", fl < 0.03 ? "UP" : numbers.round(fl * 40) + "°");
+        cell(470, 640, "SPOILERS", sb < 0.03 ? "RET" : numbers.round(sb * 100) + " %", (u32) (sb > 0.03 && !s.wow ? A : G));
+        double tr = p.trim * 8 + 3;
+        cell(740, 640, "STAB TRIM", numbers.fixed(abs(tr), 1) + (tr < 0 ? " DN" : " UP"));
+        String word = s.gear > 0.98 ? "D" : s.gear < 0.02 ? "U" : "T";
+        u32 gc = (u32) (word == "T" ? A : G);
+        t("GEAR", 40, 750, 25, C);
+        String[] wheel = {"N", "L", "R"};
+        double[] wx = {214, 134, 294};
+        for (i : 0..2) {
+            double yy = i == 0 ? 750 : 806;
+            rect(gc, 3.5, wx[i] - 36, yy - 22, 72, 44);
+            t(word, wx[i] + 8, yy, 27, gc, canvas.CENTER);
+            t(wheel[i], wx[i] - 20, yy, 20, DIM, canvas.CENTER);
+        }
+        cell(470, 750, "RAMP", s.bay < 0.02 ? "CLOSED" : s.bay > 0.97 ? "OPEN" : numbers.round(s.bay * 100) + " %", (u32) (s.bay > 0.02 ? A : G));
+        cell(740, 750, "PARK BRAKE", s.parking ? "ON" : "OFF", (u32) (s.parking ? A : G));
+        cell(40, 870, "GROSS WT", "{numbers.round(s.weight * LB / 100) * 100}", W);
+        cell(300, 870, "FUEL", "{numbers.round(s.fuel / 100) * 100}", W);
+        cell(520, 870, "CG", numbers.fixed(34.6 + sin(s.weight / 9000) * 1.2, 1) + " %", W);
+        cell(780, 870, "BRAKES", s.brake > 0.05 ? "ON" : "OFF", W);
+    }
+    priv fun plan() {
+        double t0 = s.clock / 3600;
+        t("FLIGHT PLAN", 30, 44, 36, C);
+        t(hours(t0, true), 970, 44, 32, W, canvas.RIGHT);
+        line(DIM, 2.5, {24, 84, 976, 84});
+        t("WPT", 30, 116, 25, DIM);
+        t("BRG", 480, 116, 25, DIM, canvas.RIGHT);
+        t("NM", 680, 116, 25, DIM, canvas.RIGHT);
+        t("ETA", 850, 116, 25, DIM, canvas.RIGHT);
+        t("FUEL", 976, 116, 25, DIM, canvas.RIGHT);
+        double ff = flow();
+        double x = s.x;
+        double z = s.z;
+        double far = 0;
+        for (i : 0..min(11, s.plan.length) - 1) {
+            var w = s.plan[i];
+            double len = mx.hypot2(w.x - x, w.z - z) / NM;
+            double brg = turn(atan2(w.x - x, -(w.z - z)) / mx.DEG);
+            far += len;
+            x = w.x;
+            z = w.z;
+            double y = 172 + i * 58;
+            u32 colour = (u32) (i > 0 ? W : M);
+            t(w.name, 30, y, 34, colour);
+            t(three(brg) + "°", 480, y, 31, colour, canvas.RIGHT);
+            t(numbers.fixed(len, 1), 680, y, 31, colour, canvas.RIGHT);
+            t(hours(t0 + lasts(far)), 850, y, 31, colour, canvas.RIGHT);
+            t(numbers.fixed((s.fuel - ff * lasts(far)) / 1000, 1), 976, y, 31, colour, canvas.RIGHT);
+        }
+        line(DIM, 2.5, {24, 846, 976, 846});
+        t("GW {numbers.fixed(s.weight * LB / 1000, 1)}", 30, 886, 30, W);
+        t("FUEL {numbers.fixed(s.fuel / 1000, 1)}", 300, 886, 30, W);
+        t("FF {numbers.fixed(ff / 1000, 1)} KPPH", 560, 886, 30, W);
+        t("GS {numbers.round(s.gs)}", 30, 930, 30, W);
+        t("WIND {three(s.windfrom)}/{numbers.round(s.windspeed)}", 300, 930, 30, G);
+        if (s.mission != "") t(s.mission, 560, 930, 27, G);
+    }
+
+    // ---- mission computer displays on the pedestal ----
+    priv fun row(String text, double x, double n, u32 colour = 0xFF5AE32F, int side = 0, double h = 35) { t(text, x, 122 + n * 62, h, colour, side); }
+    priv fun head(String name, String page) {
+        t(name, 40, 48, 38, AM);
+        t(page, 960, 48, 28, G, canvas.RIGHT);
+    }
+    priv String place(double v, String letters, int digits) {
+        double a = abs(v);
+        int q = (int) floor(a);
+        String m = numbers.fixed((a - q) * 60, 1);
+        return "{letters.charat(v < 0 ? 1 : 0)}{numbers.padded(q, digits)}°{m.length < 4 ? "0" : ""}{m}";
+    }
+    fun computer(int i, earth.Geo geo) {
+        start(0xFF030402);
+        double t0 = s.clock / 3600;
+        if (i == 0) {
+            head("PROGRESS", "1/2");
+            row("TO", 40, 0, G, 0, 25);
+            row("DTG", 420, 0, G, 0, 25);
+            row("ETE", 640, 0, G, 0, 25);
+            row("FUEL", 830, 0, G, 0, 25);
+            for (n : 0..min(4, s.plan.length) - 1) {
+                var w = s.plan[n];
+                double d = away(w);
+                double last = lasts(d);
+                int m = numbers.round(last * 60);
+                u32 colour = (u32) (n > 0 ? G : AM);
+                row(w.name, 40, 1 + n, colour);
+                row("{numbers.round(d)}", 520, 1 + n, colour, canvas.RIGHT);
+                row("{m / 60}+{numbers.padded(m % 60, 2)}", 760, 1 + n, colour, canvas.RIGHT);
+                row(numbers.fixed((s.fuel - flow() * last) / 1000, 1), 960, 1 + n, colour, canvas.RIGHT);
+            }
+            row("WIND {three(s.windfrom)}/{numbers.round(s.windspeed)}", 40, 6);
+            row("TAS {numbers.round(s.tas)}", 960, 6, G, canvas.RIGHT);
+            row("ALT {numbers.round(s.alt / 100) * 100}", 40, 7);
+            row("GS {numbers.round(s.gs)}", 960, 7, G, canvas.RIGHT);
+            row("<INDEX", 40, 9.6, AM);
+            row("ACTIVATE>", 960, 9.6, AM, canvas.RIGHT);
+        } else if (i == 1) {
+            double m = s.weight;
+            double vs = 100 * sqrt(m / 200000);
+            head("TOLD", "ACT");
+            row("GROSS WT", 40, 0, G, 0, 25);
+            row(numbers.fixed(m * LB / 1000, 1), 40, 0.75, AM);
+            row("FUEL", 520, 0, G, 0, 25);
+            row(numbers.fixed(s.fuel / 1000, 1), 520, 0.75, AM);
+            row("V ROTATE", 40, 2.2, G, 0, 25);
+            row("{numbers.round(vs * 1.25)} KT", 40, 2.95);
+            row("V2", 520, 2.2, G, 0, 25);
+            row("{numbers.round(vs * 1.35)} KT", 520, 2.95);
+            row("V APPROACH", 40, 4.4, G, 0, 25);
+            row("{numbers.round(vs * 1.2)} KT", 40, 5.15);
+            row("LDG DIST", 520, 4.4, G, 0, 25);
+            row("{numbers.round((900 + m / 230) * FT / 100) * 100} FT", 520, 5.15);
+            row("FLAPS", 40, 6.6, G, 0, 25);
+            row(s.flap > 0.9 ? "FULL" : s.flap > 0.6 ? "3/4" : s.flap > 0.3 ? "1/2" : "0", 40, 7.35, AM);
+            row("TEMP", 520, 6.6, G, 0, 25);
+            row("{numbers.round(15 - s.alt * 0.00198)} °C", 520, 7.35);
+            row("<RETURN", 40, 9.6, AM);
+            row("LANDING>", 960, 9.6, AM, canvas.RIGHT);
+        } else if (i == 2) {
+            String at = "";
+            if (geo != null) {
+                var (lat, lon) = geo.tolatlon(s.x, s.z);
+                at = place(lat, "NS", 2) + " " + place(lon, "EW", 3);
+            }
+            head("IRU SENSORS", "1/1");
+            for (n : 0..3) {
+                row("IRU{n + 1}", 40, n * 1.45, AM, 0, 30);
+                row("NAV", 960, n * 1.45, G, canvas.RIGHT, 30);
+                row(at, 40, n * 1.45 + 0.72, G, 0, 33);
+            }
+            row("TRK {three(s.hdg)}  GS {numbers.round(s.gs)}", 40, 6.4);
+            row("GPS ALIGNED", 40, 7.4);
+            row("<INDEX", 40, 9.6, AM);
+            row("RETURN>", 960, 9.6, AM, canvas.RIGHT);
+        } else {
+            head("COMM", "PRESETS");
+            String[] radios = {"UHF 1", "349.400", "ACT", "UHF 2", "275.200", "STBY", "VHF 1", "121.800", "ACT", "VHF 2", "120.750", "STBY", "HF 1", "11.175", "USB", "SATCOM", "CH 04", "LOG ON", "IFF", "M3 4615", "STBY"};
+            for (n : 0..6) {
+                row(radios[n * 3], 40, n * 1.05);
+                row(radios[n * 3 + 1], 640, n * 1.05, (u32) (radios[n * 3 + 2] == "ACT" ? AM : G), canvas.RIGHT);
+                row(radios[n * 3 + 2], 960, n * 1.05, G, canvas.RIGHT, 29);
+            }
+            row(hours(t0, true) + "Z", 40, 8.2);
+            row("<INDEX", 40, 9.6, AM);
+            row("XFER>", 960, 9.6, AM, canvas.RIGHT);
+        }
+    }
+
+    // ---- the copilot's head-up display: green on clear, 1000 x 1290 points over the whole glass ----
+    fun glass() {
+        c.wipe();
+        k = c.g.size();
+        u32 g = 0xFF6AFF46;
+        double cx = 500;
+        double cy = 620;
+        double ppd = 42;
+        double pitch = s.pitch;
+        double hdg = s.hdg;
+        c.save();
+        c.clipbox(190, 260, 620, 760);
+        c.shift(cx, cy);
+        c.turn(-s.roll * mx.DEG);
+        c.shift(0, pitch * ppd);
+        pen(g, 5);
+        for (i : (int) ceil((pitch - 12) / 5)..(int) floor((pitch + 12) / 5)) {
+            double y = -i * 5 * ppd;
+            double w = i != 0 ? 150 : 420;
+            l({-w, y, -50, y});
+            l({50, y, w, y});
+            if (i == 0) cont;
+            letters("{abs(i * 5)}", -w - 14, y, 30, canvas.RIGHT);
+            letters("{abs(i * 5)}", w + 14, y, 30);
+        }
+        c.stroke();
+        c.restore();
+        double y = cy + mx.clamp(s.alpha, -10, 10) * ppd;
+        circ(g, 6, cx, y, 20);
+        pen(g, 6);
+        l({cx - 58, y, cx - 20, y});
+        l({cx + 20, y, cx + 58, y});
+        l({cx, y - 20, cx, y - 42});
+        c.stroke();
+        rect(g, 5, 40, cy - 34, 150, 68);
+        t("{numbers.round(s.ias)}", 115, cy, 44, g, canvas.CENTER);
+        rect(g, 5, 800, cy - 34, 180, 68);
+        t("{numbers.round(s.alt / 10) * 10}", 890, cy, 42, g, canvas.CENTER);
+        pen(g, 5);
+        for (i : (int) ceil((hdg - 14) / 5)..(int) floor((hdg + 14) / 5)) {
+            double x = cx + (i * 5 - hdg) * 20;
+            l({x, 190, x, i % 2 != 0 ? 204 : 218});
+            if (i % 2 == 0) letters(numbers.padded(((i / 2) % 36 + 36) % 36, 2), x, 162, 34, canvas.CENTER);
+        }
+        l({cx, 246, cx - 14, 226, cx + 14, 226, cx, 246});
+        c.stroke();
+        t("VS {numbers.round(s.vs / 50) * 50}", 960, cy + 74, 32, g, canvas.RIGHT);
+        if (s.agl < 2500) t("R {numbers.round(s.agl / 10) * 10}", 960, cy + 124, 36, g, canvas.RIGHT);
+    }
+
+    // ---- the sheet of small readouts, 1024 x 1024 points ----
+    // Text in one window of the sheet: as large as it fits, narrowed when it is long.
+    priv bool on;
+    priv fun win(String text, double x0, double y0, double x1, double y1, u32 colour = 0xFF6EF05C, double share = 0.62) {
+        double h = (y1 - y0) * share;
+        area(WINDOW, x0 - 5, y0 - 5, x1 - x0 + 10, y1 - y0 + 10);
+        if (!on || text == "") return;
+        t(text, (x0 + x1) / 2, (y0 + y1) / 2, h, colour, canvas.CENTER, h * 0.13, min(1.0, (x1 - x0 - h * 0.5) / tw(text, h)));
+    }
+    priv fun small(String text, double x, double y, double h, u32 colour, int side = 0, double thin = 1) { t(text, x, y, h, colour, side, h * 0.13, thin); }
+    priv fun alarms(String[] list, double x0, double x1, u32 colour) {
+        area(WINDOW, x0 - 5, 588, x1 - x0 + 10, 211);
+        if (!on) return;
+        for (i : 0..min(8, list.length) - 1) small(list[i], (x0 + x1) / 2, 612 + i * 24, 18, colour, canvas.CENTER, min(1.0, 190 / tw(list[i], 18)));
+    }
+    // x, y = the corner of the sheet that this display shows
+    fun info(String part, double x, double y, bool lit) {
+        on = lit;
+        start(WINDOW);
+        c.save();
+        c.shift(-x, -y);
+        if (part == "afcs") {
+            win("3.0", 13, 521, 63, 571, LED, 0.5);
+            win(s.apspdset ? "" + numbers.round(s.apspd) : "---", 83, 521, 221, 571, LED, 0.72);
+            win(s.aphdgset ? three(s.aphdg) : "---", 245, 521, 340, 571, LED, 0.72);
+            int v = numbers.round(s.apclimb / 100) * 100;
+            win(!s.apclimbs ? "----" : (v < 0 ? "-" : "+") + numbers.padded(abs(v), 4), 364, 521, 501, 571, LED, 0.66);
+            win(s.apaltset ? "" + numbers.round(s.apalt / 100) * 100 : "-----", 526, 521, 622, 571, LED, 0.66);
+        } else if (part == "radio" && on) {
+            small("COM1", 78, 800, 32, AM);
+            String[] left = {"COM", "UHF", "VHF", "HF"};
+            String[] right = {"NAV", "TAC", "ADF", "IFF"};
+            for (i : 0..3) {
+                small(left[i], 18, 790 + i * 44, 15, G);
+                small(right[i], 320, 790 + i * 44, 15, G, canvas.RIGHT);
+            }
+            rect(AM, 3, 160, 850, 112, 70);
+            small("ACT", 216, 866, 14, AM, canvas.CENTER);
+            small("121.8", 216, 896, 27, AM, canvas.CENTER, 0.84);
+            small("STBY", 108, 880, 14, AM, canvas.CENTER);
+            small("120.75", 108, 904, 20, AM, canvas.CENTER, 0.84);
+            small("M4OUT", 166, 942, 15, G);
+            small("M5OUT", 166, 964, 15, G);
+            small("MODE", 18, 1002, 16, G, 0, 0.9);
+            small("ECCM", 82, 1002, 16, G, 0, 0.9);
+            small("8.33", 150, 1002, 16, G, 0, 0.9);
+            rect(G, 2.4, 212, 989, 50, 27);
+            small("SQL", 237, 1002, 16, G, canvas.CENTER, 0.9);
+            small("GRD", 320, 1002, 16, G, canvas.RIGHT, 0.9);
+        } else if (part == "eng") {
+            double th = s.throttle;
+            win("{numbers.round(s.fuel / 100) * 100}", 52, 681, 281, 761);
+            win(numbers.padded(numbers.round(s.flap * 100), 3), 550, 875, 636, 923, LED, 0.72);
+            if (on) {
+                small("RTG", 662, 832, 18, G);
+                small(th > 0.96 ? "1.72" : "1.58", 806, 832, 25, G, canvas.RIGHT);
+                line(G, 2, {830, 818, 830, 848});
+                small("MODE", 844, 832, 18, G);
+                small(th > 0.96 ? "MAX" : "MCT", 1004, 832, 25, G, canvas.RIGHT);
+                line(G, 2, {654, 854, 1008, 854});
+                small("EPR", 838, 886, 17, G, canvas.CENTER, 0.85);
+                small("EGT", 838, 936, 17, G, canvas.CENTER, 0.85);
+                small("N1", 838, 986, 17, G, canvas.CENTER, 0.85);
+                double[] at = {728, 806, 932, 1006};
+                for (i : 0..3) {
+                    small(numbers.fixed(e[i].epr, 2), at[i], 886, 27, G, canvas.RIGHT, 0.7);
+                    small("{numbers.round(e[i].egt)}", at[i], 936, 27, G, canvas.RIGHT, 0.86);
+                    small(numbers.fixed(e[i].n1, 1), at[i], 986, 27, G, canvas.RIGHT, 0.7);
+                }
+            }
+        } else if (part == "wap") {
+            alarms(warnings, 354, 558, R);
+            alarms(cautions, 569, 773, A);
+            alarms(advice, 784, 988, LED);
+            win(warnings.length > 0 ? "WARNING" : cautions.length > 0 ? "CAUTION" : "NORMAL", 488, 802, 636, 865, (u32) (warnings.length > 0 ? R : cautions.length > 0 ? A : LED), 0.4);
+        } else if (part == "ovhd") {
+            double au = s.apu == engine.READY ? 1.0 : s.apu != engine.OFF ? mx.clamp(p.e.aputime / 12, 0, 1) : 0.0;
+            bool air = anyup() || au > 0.9;
+            double f = s.fuel;
+            win("{numbers.round(au * 100)}", 90, 383, 156, 413, LED, 0.68);
+            win("{numbers.round(18 + au * 410)}", 90, 422, 156, 451, LED, 0.68);
+            double[] a = {99, 279, 159, 305, 266, 278, 326, 304, 449, 276, 509, 302, 624, 275, 684, 301};
+            double[] b = {168, 279, 234, 305, 339, 279, 404, 305, 522, 276, 587, 302, 691, 275, 756, 301};
+            double[] g = {247, 402, 329, 428, 335, 402, 416, 428, 456, 402, 537, 428, 543, 402, 652, 428};
+            double[] h = {217, 455, 306, 487, 321, 455, 410, 487, 452, 455, 541, 487, 554, 455, 643, 486};
+            double[] share = {0.29, 0.21, 0.21, 0.29};
+            for (i : 0..3) {
+                int n = i * 4;
+                win(e[i].lit ? "56" : "18", a[n], a[n + 1], a[n + 2], a[n + 3], LED, 0.68);
+                win(numbers.fixed(9.4 - i * 0.2, 1), b[n], b[n + 1], b[n + 2], b[n + 3], LED, 0.68);
+                win("{e[i].lit ? 4000 - i * 10 : e[i].st == engine.CRANK ? 1900 : 0}", g[n], g[n + 1], g[n + 2], g[n + 3], LED, 0.68);
+                win(numbers.fixed(f * share[i] / 1000, 1), h[n], h[n + 1], h[n + 2], h[n + 3], LED, 0.68);
+            }
+            win(air ? "42" : "0", 154, 24, 211, 50, LED, 0.68);
+            win(air ? "41" : "0", 434, 24, 491, 50, LED, 0.68);
+            win(air ? "52" : "64", 266, 91, 323, 117, LED, 0.68);
+            win(air ? "54" : "64", 354, 91, 411, 117, LED, 0.68);
+            win(air ? "61" : "64", 208, 158, 265, 184, LED, 0.68);
+            win(air ? "63" : "64", 313, 157, 371, 184, LED, 0.68);
+            win(air ? "52" : "64", 414, 157, 471, 183, LED, 0.68);
+            win("70", 209, 211, 266, 237, LED, 0.68);
+            win("71", 311, 211, 368, 237, LED, 0.68);
+            win("58", 415, 211, 472, 237, LED, 0.68);
+        } else if (part == "ped") {
+            win("0", 838, 6, 924, 34);
+            win("0", 935, 6, 1021, 34);
+            if (on) {
+                small("IRCM", 924, 72, 22, G, canvas.CENTER);
+                small("STBY", 924, 112, 22, G, canvas.CENTER);
+            }
+            win("GO", 789, 350, 836, 367, LED, 0.7);
+            win("{s.cm}", 844, 350, 870, 367, LED, 0.7);
+            win("MAN", 895, 350, 1019, 367, LED, 0.7);
+            win("FL {s.cm}  CH 120", 786, 375, 1018, 392, LED, 0.7);
+        }
+        c.restore();
+    }
+}

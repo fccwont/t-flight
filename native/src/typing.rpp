@@ -1,0 +1,46 @@
+// What is typed into a field of a page: letters as the keyboard of the user gives them (Turkish ones too), one look for every picture.
+extern "user32" int GetKeyboardState(u8* keys);
+extern "user32" int ToUnicode(u32 key, u32 scan, u8* keys, u16* out, int most, u32 flags);
+extern "user32" u32 MapVirtualKeyW(u32 code, u32 how);
+
+class Typing {
+    String text = ""; int most; bool on; bool done;       // done = Enter or Esc was pressed
+    priv bool[] was = {}; priv double since; priv double again;
+    Typing(int longest) {
+        most = longest;
+        for (i : 0..255) was.add(false);
+    }
+    // Looks at the keys; what was down before the field was opened does not count.
+    fun look() {
+        done = false;
+        unsafe {
+            u8* keys = (u8*) alloc(256);
+            u16* out = (u16*) alloc(16);
+            if (GetKeyboardState(keys) != 0) for (i : 8..254) {
+                bool down = ((int) keys[i] & 128) != 0;
+                bool fresh = down && !was[i];
+                was[i] = down;
+                if (!on || i >= 16 && i <= 20) cont;                    // (shift, ctrl, alt, caps lock)
+                if (i == 8) {
+                    if (fresh) since = clock();
+                    if (!down || !fresh && (clock() - since < 0.45 || clock() < again)) cont;
+                    again = clock() + 0.05;
+                    if (text.length > 0) text = text.substring(0, text.length - 1);
+                    cont;
+                }
+                if (!fresh) cont;
+                if (i == 13 || i == 27) {
+                    done = true;
+                    cont;
+                }
+                int n = ToUnicode((u32) i, MapVirtualKeyW((u32) i, 0), keys, out, 7, 0);
+                for (k : 0..n - 1) {
+                    int c = (int) out[k];
+                    if (c >= 32 && c != 127 && text.length < most) text = text + fromcode(c);
+                }
+            }
+            free(keys);
+            free(out);
+        }
+    }
+}

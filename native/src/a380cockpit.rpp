@@ -1,0 +1,51 @@
+// Airbus A380-800 flight deck: the FlightGear A380-omega deck (GPL-2.0, github.com/LincolnWorks-FlightGear/A380-omega,
+// Models/FlightDeck) converted by tools/gltf/pack_a380pit.mjs -> assets/models/a380_pit.glb.
+// Pit frame = the exterior's frame (pit = (FG y, FG z, FG x), the FG flight-deck offsets of A380.xml baked by the
+// converter): body = pit + (0, -CGZ, -CGX). The A380 flight deck sits on the main-deck level, between the two
+// passenger decks (eye FG x -19.53, z -1.60).
+// Cockpit logic: the 777 / 747 machinery (B779Cockpit -> B737FgCockpit -> B737Cockpit: FCU targets on the shared
+// autopilot, A/T law, autobrake, speedbrake arming; Concorde FG machinery for the animation groups: pushbutton
+// legends, guards, knobs, sidesticks, pedals, thrust levers, flap / speedbrake / parking brake levers) with the
+// Airbus systems / FG pick bindings of a380Deck.js (FCU push / pull, A/THR with thrust-lever detents, ECAM control
+// panel, overhead: batteries, APU, 4 generators, fuel, hydraulics, bleed / packs, anti-ice, lights).
+// Live canvases (a380Displays.js) on the FG display faces: 2 PFD, 2 ND, EWD, SD, 2 MFD (KCCU), ISIS; FCU windows.
+pack a380deck;
+pack a380displays;
+pack b779cockpit;
+pack flight;
+pack mx;
+pack outer;
+pack systems;
+
+// pit frame (FG view 0, 3 cm forward)
+final double DEG = mx.PI / 180;
+
+class A380Cockpit extends b779cockpit.B779Cockpit {
+    a380deck.A380Deck db;
+    double ewdClear;
+    String sdPage = "";
+
+    A380Cockpit(outer.Craft ac, systems.Systems sys, flight.Flight fm, outer.World world) {
+        super(ac, sys, fm, world);
+        sdPage = "eng";
+        mfdPage = "fpln";
+        ndMode = {2.0, 2};
+        ndRange = {40.0, 40};
+        mcp.spd = 160;
+        toFlaps = 2;
+    }
+    bool duOn(String n) { return n.startswith("fcu") ? r.powered && db.bat() : db.duOn(n); }
+    bool hudOn() { return false; }
+    String thrRefMode() { return db.thrLimit(); }
+    double thrRef() {
+        String l = db.thrLimit();
+        return l == "TOGA" ? 100.0 : l == "FLX" || l == "MCT" ? 96.0 : 92.0;
+    }
+    a380displays.Row fmaA() { return db.fma(); }
+    String abName() { return db.abName(); }
+    fun update(double dt, systems.Readings r, bool inside) {
+        super.update(dt, r, inside);   // deck.update, FG props, A/T law, displays
+        db.post();   // Airbus thrust levers / A/THR -> thrust command
+        panelLight = r.powered ? mx.clamp(nightK * 0.9, 0, 1) : 0.0;
+    }
+}

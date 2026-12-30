@@ -1,0 +1,496 @@
+// The cabin of the Grob G 115E Tutor (FlightGear's cabin with its own radios, breakers and warning lamps). The pilot sits on the right.
+// Port of sim/aircraft/g115/g115Cockpit.js, g115Props.js and g115Screens.js.
+pack captain;
+pack cockpit;
+pack lighter;
+pack mx;
+pack navaid;
+pack satnav;
+pack say;
+pack small;
+pack switches;
+pack systems;
+pack web;
+
+final double CANOPY = 0.8;                                                 // how far it slides, metres
+final String[] SIDES = {"SOL", "HER İKİSİ", "SAĞ"};
+final double[] TANKS = {1, 3, 2};                                         // left, both, right as the selector of the systems counts them
+final String[] DMES = {"OFF", "N1", "HLD", "N2"};
+final String[] FUSES = {"genCtrl", "startCtrl", "panelLights", "strobeRed", "strobeWhite", "engInstr2", "fuelPump", "pitotHeat", "avionicBlower", "com2Nav2", "gps", "attIndic2", "audioMarker", "dme", "avionicBus2", "rpmInd", "instrLights", "engInstr1", "navLights", "mapLight", "landLight", "stallWarning", "attIndic1", "fuelLoLev", "tands", "loVoltWarning", "essBus", "mainBus", "gen", "avionicRelay", "flaps", "mute", "hsi", "altEncoder", "transponder", "nav1", "com1", "avionicBus1"};
+final String[] FUSENAMES = {"GEN CTRL", "START CTRL", "PANEL LIGHTS", "STROBE RED", "STROBE WHITE", "ENG INSTR 2", "FUEL PUMP", "PITOT HEAT", "AVIONIC BLOWER", "COM2 / NAV2", "GPS", "ATT INDIC 2", "AUDIO / MARKER", "DME", "AVIONIC BUS 2", "RPM IND", "INSTR LIGHTS", "ENG INSTR 1", "NAV LIGHTS", "MAP LIGHT", "LAND LIGHT", "STALL WARNING", "ATT INDIC 1", "FUEL LO LEV", "T & S", "LO VOLT WARNING", "ESS BUS", "MAIN BUS", "GEN", "AVIONIC RELAY", "FLAPS", "MUTE", "HSI", "ALT ENCODER", "XPDR", "NAV 1", "COM 1", "AVIONIC BUS 1"};
+final String[] AUDIO = {"com1", "com2", "com3", "nav1", "nav2", "mkr", "adf", "dme", "aux", "moni"};
+final String[] PAGES = {"NAV", "POZİSYON", "EN YAKIN"};
+final String[] TITLES = {"NAV", "POSITION", "NEAREST"};
+double steered(double a) { return ((a + 180) % 360 + 360) % 360 - 180; }
+// "gen-ctrl" → "genCtrl"
+String joined(String s) {
+    var l = s.split("-");
+    String o = l[0];
+    for (i : 1..l.length - 1) if (l[i] != "") o = o + l[i].substring(0, 1).toupper() + l[i].substring(1);
+    return o;
+}
+
+priv class Lamp { int n; bool warn; fun() -> bool on; }
+
+class Pit extends lighter.Lighter {
+    small.Tutor plane; satnav.Satnav gps; Map<String, double> dial = new Map(); Map<String, bool> kma = new Map(); Map<String, double> volume = new Map(); bool[] caged = {false, false};
+    bool gateopen; bool instruments = true; double panel1 = 0.6; double map1; double warmth; double fan; bool slaved = true; double free1; double gyro; double slewed; double slewtime; double starts; double resets; double tested; bool elt;
+    double turned; double[] running = {0, 0}; bool begun; double age; int dmemode; int gpson; double microphone; double sense; double crew; bool dark; Lamp[] lamps3 = {}; double drawn = 1;
+
+    Pit(captain.Captain flyer) {
+        super(flyer);
+        strict = true;
+        plane = (small.Tutor) sys;
+        gps = new satnav.Satnav(fm, world, 5);
+        kma["com1"] = true;
+        volume["comm0"] = 0.6;
+        volume["nav0"] = 0.5;
+        volume["nav1"] = 0.5;
+    }
+
+    // ---- which set has power ----
+    priv bool powers(String k) {
+        if (!sys.avionics) return false;
+        switch (k) {
+            case "com1": return plane.cb("com1") && plane.cb("avionicBus1");
+            case "nav2": return plane.cb("com2Nav2") && plane.cb("avionicBus2");
+            case "dme": return plane.cb("dme") && plane.cb("avionicBus2") && dmemode > 0;
+            case "xpdr": return plane.cb("transponder") && plane.cb("avionicBus1");
+            case "gps": return plane.cb("gps") && gpson > 0;
+            case "kma": return plane.cb("audioMarker");
+        }
+        return false;
+    }
+    priv bool live(String fuse) { return sys.powered && plane.cb(fuse); }
+    priv navaid.Signal first() { return r.nav1; }
+    priv bool one() { return plane.cb("nav1") && r.nav1.valid; }
+    priv bool two() { return plane.cb("com2Nav2") && r.nav2.valid; }
+
+    fun feed() {
+        P.add("g115/on/(\\w+)", (m) -> flag(powers(m[1])));
+        P.add("controls/electric/battery-switch", (m) -> flag(st.battery));
+        // gyros and air data
+        for (i : 0..1) {
+            int n = i;
+            String a = "instrumentation/attitude-indicator" + (n == 0 ? "" : "-2") + "/";
+            P.add(a + "indicated-pitch-deg", (m) -> caged[n] ? 0.0 : mx.clamp(r.truepitch * running[n] - (1 - running[n]) * 14, -26, 26));
+            P.add(a + "indicated-roll-deg", (m) -> caged[n] ? 0.0 : r.truebank * running[n] + (1 - running[n]) * 24);
+            P.add(a + "caged", (m) -> flag(caged[n]));
+        }
+        P.add("instrumentation/turn-indicator/indicated-turn-rate", (m) -> mx.clamp(r.turnrate / 3, -1.6, 1.6) * turned);
+        P.add("instrumentation/slip-skid-ball/indicated-slip-skid", (m) -> lighter.unit1(-r.slip * 4.5));
+        P.add("accelerations/pilot-g", (m) -> mx.clamp(r.gload, -5, 9.5));
+        P.add("accelerations/g-max", (m) -> mx.clamp(r.gmax, 1, 9.5));
+        P.add("accelerations/g-min", (m) -> mx.clamp(r.gmin, -5, 1));
+        // KCS 55 compass system on NAV 1
+        String K = "instrumentation/kcs55/";
+        P.add(K + "kg102/indicated-heading-deg", (m) -> gyro);
+        P.add(K + "kg102/flag-norm", (m) -> 1 - at("hsi"));
+        P.add(K + "kg102/slaving-meter-norm", (m) -> at("hsi") > 0.5 ? lighter.unit1(st.gyrooffset / 8) : 0.0);
+        P.add(K + "ki525/selected-course-deg", (m) -> st.nav1.obs);
+        P.add(K + "ki525/selected-heading-deg", (m) -> st.hdgbug);
+        P.add(K + "ki525/cdi-deflection", (m) -> one() ? lighter.unit1(r.nav1.cdi) * 10 : 0.0);
+        P.add(K + "ki525/nav-flag", (m) -> flag(one()));                  // 1 = the flag is pulled out of view
+        P.add(K + "ki525/to-flag", (m) -> flag(one() && r.nav1.to == 1));
+        P.add(K + "ki525/from-flag", (m) -> flag(one() && r.nav1.to == -1));
+        P.add(K + "ki525/gs-deflection", (m) -> r.nav1.gsvalid ? lighter.unit1(r.nav1.gs) * 3.5 : 0.0);
+        P.add(K + "ka51/slaved", (m) -> flag(slaved));
+        P.add(K + "ka51/manual-slave", (m) -> slewed);
+        P.add("instrumentation/nav/has-gs", (m) -> flag(r.nav1.gsvalid));
+        // KI 204 on NAV 2
+        P.add("instrumentation/nav\\[1\\]/heading-needle-deflection", (m) -> two() ? lighter.unit1(r.nav2.cdi) * 10 : 0.0);
+        P.add("instrumentation/nav\\[1\\]/gs-needle-deflection", (m) -> two() && r.nav2.gsvalid ? lighter.unit1(r.nav2.gs) * 10 : 0.0);
+        P.add("g115/nav2/to", (m) -> flag(two() && r.nav2.to == 1));
+        P.add("g115/nav2/from", (m) -> flag(two() && r.nav2.to == -1));
+        P.add("instrumentation/(comm|nav)[n]/volume", (m) -> volume.getor(m[1] + "{lighter.ix(m, 2)}", 0.6));
+        // transponder, DME, audio panel, GPS
+        P.add("instrumentation/kt76a/digit(\\d)", (m) -> figure(lighter.ix(m) - 1));
+        P.add("instrumentation/kt76a/mode", (m) -> st.mode == switches.OFF ? 0.0 : st.mode == switches.STANDBY ? 1.0 : st.mode == switches.ON ? 3.0 : 4.0);
+        P.add("instrumentation/dme/indicated-distance-nm", (m) -> r.nav1.dme >= 0 ? min(99.9, r.nav1.dme) : 0.0);
+        P.add("instrumentation/dme/indicated-ground-speed-kt", (m) -> r.nav1.dme >= 0 ? mx.round(r.gs) : 0.0);
+        P.add("instrumentation/dme/indicated-time-min", (m) -> r.nav1.dme >= 0 && r.gs > 20 ? min(99.0, mx.round(r.nav1.dme / r.gs * 60)) : 0.0);
+        P.add("instrumentation/dme/switch-position", (m) -> 0.0 + dmemode);
+        P.add("instrumentation/kma26/primaryradio", (m) -> microphone);
+        P.add("instrumentation/kma26/sens", (m) -> sense);
+        P.add("instrumentation/kma26/crewsel", (m) -> crew);
+        P.add("instrumentation/zkv500/power", (m) -> 0.0 + gpson);
+        P.add("instrumentation/warning-panel/night", (m) -> at("dark"));
+        P.add("sim/model/gps/greenled/state", (m) -> flag(powers("gps")));
+        P.add("sim/model/gps/redled/state", (m) -> 0.0);
+        // engine: manifold pressure and flow are direct, the others need their breaker
+        String E = "engines/engine/";
+        P.add(E + "rpm", (m) -> plane.cb("rpmInd") ? r.rpm : 0.0);
+        P.add(E + "mp-inhg", (m) -> r.map);
+        P.add(E + "fuel-flow-gph", (m) -> r.fuelflow);
+        P.add(E + "egt-degf", (m) -> live("engInstr1") ? r.egt : 0.0);
+        P.add("environment/temperature-degc", (m) -> live("engInstr1") ? r.oat : -20.0);
+        P.add(E + "oil-temperature-degf", (m) -> live("engInstr1") ? r.oiltempf : 0.0);
+        P.add(E + "oil-pressure-psi", (m) -> live("engInstr1") ? r.oilpressure : 0.0);
+        P.add(E + "fuel-pressure", (m) -> live("engInstr2") ? r.fuelpress : 0.0);
+        P.add(E + "cht", (m) -> live("engInstr2") ? (r.cht - 32) / 1.8 : 0.0);
+        P.add("consumables/fuel/tank[n]/level-lbs", (m) -> !live("engInstr2") ? 0.0 : (lighter.ix(m) == 1 ? r.fuelright : r.fuelleft) * 6);
+        P.add("systems/electrical/volts", (m) -> r.volts);
+        P.add("systems/electrical/amps", (m) -> mx.clamp(r.amps, -40, 40));
+        P.add("sim/time/utc/day-seconds", (m) -> hour() * 3600);
+        // controls
+        P.add("controls/flight/elevator", (m) -> -lighter.unit1(pitch) * 0.62);
+        P.add("controls/flight/aileron", (m) -> lighter.unit1(roll) * 0.8);
+        P.add("controls/flight/flaps", (m) -> at("flap"));
+        String C = "controls/engines/engine/";
+        P.add(C + "throttle", (m) -> at("thr"));
+        P.add(C + "propeller-pitch", (m) -> at("prop"));
+        P.add(C + "mixture", (m) -> at("mix"));
+        P.add(C + "mixturegate", (m) -> at("gate"));
+        P.add("controls/fuel/switch-position", (m) -> at("sel"));
+        P.add("controls/fuel/fuelcock", (m) -> at("cock"));
+        P.add("controls/gear/brake-parking", (m) -> at("park"));
+        P.add("controls/heater/blower", (m) -> at("fan"));
+        P.add("controls/heater/temp", (m) -> at("warmth"));
+        P.add("controls/anti-ice/carb-heat", (m) -> at("alt"));
+        P.add(C + "magnetos", (m) -> min(3.0, num("engine.magnetos")));
+        P.add(C + "fuel-pump", (m) -> num("engine.pump"));
+        P.add("controls/switches/generator", (m) -> resets > 0 ? -1.0 : flag(st.gen1));
+        P.add("controls/switches/strobes", (m) -> num("strobeSel"));
+        P.add("controls/switches/starter", (m) -> flag(starts > 0));
+        P.add("controls/switches/avionic-master", (m) -> flag(st.avionics));
+        P.add("controls/switches/pitot-heat", (m) -> flag(st.pitotheat));
+        P.add("controls/switches/mute", (m) -> num("mute"));
+        P.add("controls/lighting/panel-norm", (m) -> panel1);
+        P.add("controls/lighting/instruments-norm", (m) -> st.panel);
+        P.add("controls/lighting/map-dim", (m) -> map1);
+        P.add("controls/lighting/instrument-lights", (m) -> flag(instruments));
+        P.add("controls/circuit-breakers/([\\w-]+)", (m) -> flag(plane.cb(joined(m[1]))));
+        P.add("g115/canopy", (m) -> mx.smooth(0, 1, who.outside.door) * CANOPY);
+    }
+    priv double figure(int i) { return say.padded(st.code, 4, "0").charat((int) mx.clamp(i, 0, 3)).todouble(); }
+
+    fun ready() {
+        super.ready();
+        String[] names = {"fuel", "gen", "oil", "volt", "starter"};
+        lamp3(true, () -> tested > 0 || plane.cb("fuelLoLev") && (r.lowfuel[0] || r.lowfuel[1]));
+        lamp3(true, () -> tested > 0 || r.genoff[0] || r.rpm <= 700);
+        lamp3(true, () -> tested > 0 || r.lowoil[0]);
+        lamp3(true, () -> tested > 0 || plane.cb("loVoltWarning") && r.volts < 25);
+        lamp3(true, () -> tested > 0 || r.starter[0]);
+        for (n : AUDIO) {
+            String k = n;
+            lamp3(false, () -> powers("kma") && kma.getor(k, false));
+        }
+        for (i : 0..2) {
+            int bit = i;
+            lamp3(false, () -> powers("kma") && (r.markers >> bit & 1) == 1);
+        }
+        lamp3(false, () -> elt && seconds % 1 < 0.5);
+    }
+    priv fun lamp3(bool warn, fun() -> bool on) {
+        var l = new Lamp();
+        l.n = lamps3.length;
+        l.warn = warn;
+        l.on = on;
+        lamps3.add(l);
+    }
+
+    // ---- controls ----
+    priv fun dimmer(String guide, String name, fun() -> double get, fun(double) set) {
+        knob(guide, () -> name + " %" + say.whole(get() * 100), (s, far) -> { set(lighter.part(get() + s * 0.1)); });
+    }
+    priv fun drawer(String obj, String guide, fun() -> String label, fun() -> double get, fun(double) set) {
+        along(lever(guide, () -> label() + " (sürükle / teker)", get, set, 0.1), obj, null, "panel");
+    }
+    // Outer knob whole megahertz, inner knob the channel steps; both go round inside the band.
+    priv fun whole1(String id, double d) {
+        bool com = id.startswith("com");
+        double a = com ? 118 : 108;
+        double n = com ? 19 : 10;
+        double v = st.radio(id).standby;
+        double i = floor(v + 1e-6);
+        sys.set(id + ".standby", a + (i - a + d + n) % n + (v - i));
+    }
+    priv fun step1(String id, double d) {
+        double q = id.startswith("com") ? 0.025 : 0.05;
+        double n = mx.round(1 / q);
+        double v = st.radio(id).standby;
+        double i = floor(v + 1e-6);
+        sys.set(id + ".standby", i + (mx.round((v - i) / q) + d + n) % n * q);
+    }
+    priv fun radioset(String id) {
+        String U = id.toupper();
+        knob(U + " MHz", () -> U + " bekleyen " + freq(id, true) + " (dış düğme: MHz)", (s, far) -> { whole1(id, s); });
+        knob(U + " kHz", () -> U + " bekleyen " + freq(id, true) + " (iç düğme: kHz)", (s, far) -> { step1(id, s); });
+        add(U + " swap", () -> U + " etkin " + freq(id, false) + " ⇄ bekleyen", (e) -> { sys.press(id + ".swap"); });
+    }
+    priv fun squawked(int i, double by) {
+        String s = say.padded(st.code, 4, "0");
+        String o = "";
+        for (k : 0..3) o = o + (k == i ? "{(int) ((s.charat(k).toint() + by + 8) % 8)}" : s.charat(k));
+        sys.set("xpdr.code", o);
+    }
+    priv int tank() {
+        double v = num("fuel.selector");
+        return v == 1 ? 0 : v == 2 ? 2 : 1;
+    }
+    priv fun wheel1(double d) { trim(d); }
+    priv fun entered() {
+        gps.look(r);
+        int n = gps.page == 2 ? gps.row : 0;
+        if (n >= gps.near.length) return;
+        gps.target = gps.near[n].a;
+        gps.page = 0;
+    }
+    priv fun listed(double s) { gps.row = (int) mx.clamp(gps.row + s, 0, 4); }
+
+    fun controls() {
+        // the row of switches under the panel
+        add("Battery", () -> "BATTERY " + lighter.onoff(st.battery), (e) -> {
+            sys.toggle("electrical.battery");
+            sys.set("electrical.bat2", st.battery);
+        });
+        add("Generator", () -> "GENERATOR " + lighter.onoff(st.gen1) + " (alt yarı RESET)", (e) -> {
+            if (e.y < -0.25) {
+                resets = 0.6;
+                sys.set("electrical.gen1", false);
+            } else sys.toggle("electrical.gen1");
+        }, null, null, "ns-resize");
+        toggle("engine.pump", "Fuel pump", "FUEL PUMP");
+        toggle("electrical.avionics", "Avionics", "AVIONIC MASTER");
+        toggle("pitotHeat", "Pitot heat", "PITOT HEAT");
+        toggle("lights.landing", "Landing light", "LANDING LIGHT");
+        toggle("lights.nav", "Nav lights", "NAV LIGHTS");
+        add("Starter", () -> "STARTER: basınca motor tutana dek (en çok 3 sn) çevirir", (e) -> {
+            starts = 0.35;
+            sys.press("engine1.start");
+        });
+        knob("Magnetos", () -> "MANYETO " + lighter.MAGS[(int) min(3, num("engine.magnetos"))] + " (sağ yarı = ileri; marş ayrı düğmede)", (s, far) -> { sys.set("engine.magnetos", mx.clamp(min(3, num("engine.magnetos")) + s, 0, 3)); });
+        add("Strobes", () -> "STROBE " + {"KIRMIZI", "OFF", "BEYAZ"}[(int) num("strobeSel") + 1] + " (üst yarı beyaz, alt yarı kırmızı)", (e) -> { sys.set("strobeSel", mx.clamp(num("strobeSel") + (e.y > 0 ? 1 : -1), -1, 1)); }, (s, far) -> { sys.set("strobeSel", mx.clamp(num("strobeSel") + s, -1, 1)); }, null, "ns-resize");
+        add("Instrument lights", () -> "INSTRUMENT LIGHTS " + lighter.onoff(instruments), (e) -> { instruments = !instruments; });
+        dimmer("Panel lights", "PANEL ışığı", () -> panel1, (v) -> { panel1 = v; });
+        dimmer("Instrument dimmer", "INSTR ışığı", () -> st.panel, (v) -> { sys.set("lights.panel", v); });
+        dimmer("Map light", "Harita lambası", () -> map1, (v) -> { map1 = v; });
+        add("Mute", () -> "MUTE " + (on("mute") ? "ON: perdövites kornası susturuldu" : "OFF"), (e) -> { sys.toggle("mute"); });
+        for (n : 0..FUSES.length - 1) {
+            int i = n;
+            add("CB " + FUSENAMES[i], () -> "Sigorta " + FUSENAMES[i] + ": " + (plane.cb(FUSES[i]) ? "takılı" : "ÇEKİK"), (e) -> { sys.toggle("cb." + FUSES[i]); });
+        }
+        // quadrant and tunnel
+        drawer("ThrottleLever", "Throttle", () -> "THROTTLE %" + say.whole(fm.throttle * 100), () -> fm.throttle, (v) -> { throttle(v); });
+        drawer("PropLever", "Propeller", () -> "PROPELLER " + say.whole(plane.governed(num("engine.prop"))) + " dev/dk", () -> num("engine.prop"), (v) -> { sys.set("engine.prop", v); });
+        drawer("MixLever", "Mixture", () -> "MIXTURE %" + say.whole(st.mixture * 100) + (gateopen ? " · kilit açık" : "") + ": tam geri = CUT OFF, önce yandaki kilidi aç", () -> st.mixture, (v) -> { sys.set("engine.mixture", v < 0.3 && !gateopen && st.mixture >= 0.3 ? 0.3 : v); });
+        add("Mixture gate", () -> "Karışım kolu kilidi " + (gateopen ? "AÇIK (CUT OFF serbest)" : "KAPALI"), (e) -> { gateopen = !gateopen; });
+        for (w : {-1, 1}) {
+            int k = w;
+            add(k < 0 ? "Elevator trim" : "Elevator trim up", () -> "Trim %" + say.whole(fm.trim * 100) + " (tekerin " + (k < 0 ? "ön yarısı = burun aşağı" : "arka yarısı = burun yukarı") + "; fare tekeri de olur)", (e) -> { wheel1(k * 0.04); }, (s, far) -> { wheel1(s * 0.02); }, (dy) -> { wheel1(dy / 300); }, "ns-resize");
+        }
+        knob("Fuel selector", () -> "Yakıt seçici " + SIDES[tank()], (s, far) -> { sys.set("fuel.selector", TANKS[(int) mx.clamp(tank() + s, 0, 2)]); });
+        add("Fuel cock", () -> "Ana yakıt musluğu " + (on("fuel.cock") ? "AÇIK" : "KAPALI"), (e) -> { sys.toggle("fuel.cock"); });
+        add("Flaps", () -> "FLAP " + fm.s.flapnames[notch()] + " (üst yarı = yukarı, alt yarı = aşağı)", (e) -> { flap(e.y > 0 ? -1 : 1); }, (s, far) -> { flap(-s); }, null, "ns-resize");
+        add("Alternate air", () -> "ALTERNATE AIR " + (on("engine.carbHeat") ? "AÇIK" : "KAPALI"), (e) -> { sys.toggle("engine.carbHeat"); });
+        add("Parking brake", () -> "PARK FRENİ " + (fm.parking ? "ÇEKİLİ" : "bırakıldı"), (e) -> { fm.parking = !fm.parking; });
+        add("BLOWER", () -> "BLOWER %" + say.whole(fan * 100), (e) -> { fan = fan >= 1 ? 0 : fan + 0.5; }, (s, far) -> { fan = lighter.part(fan + s * 0.25); }, null, "ns-resize");
+        add("CABIN HEAT", () -> "CABIN HEAT %" + say.whole(warmth * 100), (e) -> { warmth = warmth >= 1 ? 0 : warmth + 0.5; }, (s, far) -> { warmth = lighter.part(warmth + s * 0.25); }, null, "ns-resize");
+        // instruments
+        for (which : {"", " (left)"}) knob("Altimeter setting" + which, () -> "Altimetre ayarı " + say.whole(st.baro * 33.8639) + " hPa · " + say.fixed(st.baro, 2) + " inHg", (s, far) -> { baro(s, far); });
+        for (i : 0..1) {
+            int n = i;
+            add("Attitude cage" + (n == 1 ? " (left)" : ""), () -> (n == 0 ? "Sağ ufuk" : "Sol ufuk") + " kilidi (CAGE) " + (caged[n] ? "KİLİTLİ" : "serbest"), (e) -> { caged[n] = !caged[n]; });
+        }
+        knob("HSI course", () -> "HSI rota (CRS) " + satnav.deg3(st.nav1.obs) + "°", (s, far) -> { course(0, s, far); });
+        knob("Heading bug", () -> "HSI baş işareti (HDG) " + satnav.deg3(st.hdgbug) + "°", (s, far) -> { bug(s, far); });
+        knob("NAV2 OBS", () -> "NAV2 OBS " + satnav.deg3(st.nav2.obs) + "°", (s, far) -> { course(1, s, far); });
+        add("G meter reset", () -> "İvmeölçer: en çok " + say.fixed(r.gmax, 1) + " g, en az " + say.fixed(r.gmin, 1) + " g (tıkla: sıfırla)", (e) -> { sys.press("gmeter.reset"); });
+        add("Compass slaving", () -> "KA 51B: " + (slaved ? "SLAVE (pusulaya bağlı)" : "FREE (serbest gyro)"), (e) -> {
+            slaved = !slaved;
+            if (slaved) free1 = 0;
+        });
+        add("Compass slew", () -> "HSI başını çevir (yalnız FREE): " + satnav.deg3(gyro) + "°", (e) -> {
+            slewed = e.x > 0 ? 1 : -1;
+            slewtime = 0.25;
+            if (!slaved) free1 = steered(free1 + (e.x > 0 ? 3 : -3));
+        }, (s, far) -> { if (!slaved) free1 = steered(free1 + s); }, null, "ew-resize");
+        // radios
+        for (id : {"com1", "nav1", "nav2"}) radioset(id);
+        for (i : 0..2) {
+            String k = {"comm0", "nav0", "nav1"}[i];
+            String name = {"COM1", "NAV1", "NAV2"}[i];
+            knob(name + " volume", () -> name + " ses %" + say.whole(volume.getor(k, 0) * 100), (s, far) -> { volume[k] = lighter.part(volume.getor(k, 0) + s * 0.1); });
+        }
+        for (n : 0..3) {
+            int i = n;
+            knob("XPDR {i + 1}", () -> "Transponder " + say.padded(st.code, 4, "0") + " ({i + 1}. hane)", (s, far) -> { squawked(i, s); });
+        }
+        knob("XPDR mode", () -> "Transponder " + switches.MODES[st.mode], (s, far) -> { sys.adjust("xpdr.mode", s); });
+        add("IDENT", () -> "Transponder IDENT", (e) -> { sys.press("xpdr.ident"); });
+        knob("DME", () -> "DME " + DMES[dmemode], (s, far) -> { dmemode = (int) mx.clamp(dmemode + s, 0, 3); });
+        for (n : AUDIO) {
+            String k = n;
+            add("Audio " + k.toupper(), () -> "KMA 26 " + k.toupper() + " " + lighter.onoff(kma.getor(k, false)), (e) -> { kma[k] = !kma.getor(k, false); });
+        }
+        knob("Audio MIC", () -> "KMA 26 MIC: " + {"COM 1", "COM 2", "COM 3"}[(int) microphone + 1], (s, far) -> { microphone = mx.clamp(microphone + s, -1, 1); });
+        knob("Marker sensitivity", () -> "Marker hassasiyeti " + {"LO", "TEST", "HI"}[(int) sense + 1], (s, far) -> { sense = mx.clamp(sense + s, -1, 1); });
+        knob("Intercom", () -> "İnterkom " + {"ALL", "CREW", "PILOT"}[(int) crew + 1], (s, far) -> { crew = mx.clamp(crew + s, -1, 1); });
+        add("Marker mute", () -> "Marker sesini sustur", (e) -> { });
+        // GPS
+        knob("GPS power", () -> "GPS " + (gpson > 0 ? "AÇIK" : "KAPALI"), (s, far) -> { gpson = 1 - gpson; });
+        knob("GPS page", () -> "GPS sayfası: " + PAGES[gps.page], (s, far) -> { gps.page = (int) (gps.page + s + 3) % 3; });
+        knob("GPS list", () -> "GPS: EN YAKIN listesinde satır", (s, far) -> { listed(s); });
+        knob("GPS range", () -> "GPS: listede satır", (s, far) -> { listed(s); });
+        add("GPS enter", () -> "GPS ENTER: seçili meydanı hedef yap", (e) -> { entered(); });
+        add("GPS escape", () -> "GPS ESC: hedefi bırak, en yakın meydana dön", (e) -> { gps.target = null; });
+        add("GPS start", () -> "GPS START: NAV sayfası", (e) -> { gps.page = 0; });
+        add("Warning test", () -> "Uyarı lambaları TEST", (e) -> { tested = 1.6; });
+        add("Warning dimmer", () -> "Uyarı lambaları " + (dark ? "GECE (kısık)" : "GÜNDÜZ"), (e) -> { dark = !dark; });
+        add("ELT", () -> "ELT " + (elt ? "YAYINDA (eğitim: yalnız lamba)" : "ARMED"), (e) -> { elt = true; });
+        add("ELT reset", () -> "ELT RESET", (e) -> { elt = false; });
+        add("Canopy", () -> "Kanopi " + (who.outside.doorgoal ? "AÇIK" : "KAPALI") + " (U; yalnız yerde)", (e) -> { message = who.outside.cargodoor(); }, null, null, zones.get(next).get("c").text());
+    }
+
+    // ---- every picture ----
+    // Runs up in a few seconds and coasts down slowly.
+    priv double run(double was, String fuse, double dt) {
+        double to = flag(live(fuse));
+        return dt <= 0 ? to : lighter.part(was + mx.clamp(to - was, -dt / 45, dt / 9));
+    }
+    fun glide(double dt) {
+        if (!begun) {                                                     // a running start has the avionics set up
+            age += dt;
+            if (r.running) {
+                gpson = 1;
+                dmemode = 1;
+            }
+            begun = r.running || age > 2;
+            if (dt <= 0 || age <= dt) for (i : 0..1) running[i] = flag(r.running);
+            if (age <= dt) turned = flag(r.running);
+        }
+        ease("thr", fm.throttle, dt, 14);
+        ease("prop", num("engine.prop"), dt, 14);
+        ease("mix", st.mixture, dt, 14);
+        ease("gate", flag(gateopen), dt);
+        ease("flap", fm.flaps, dt, 10);
+        ease("sel", tank() - 1, dt, 9);
+        ease("cock", on("fuel.cock") ? 0.0 : 1.0, dt, 8);
+        ease("park", flag(fm.parking), dt, 9);
+        ease("alt", num("engine.carbHeat"), dt, 9);
+        ease("fan", fan, dt, 9);
+        ease("warmth", warmth, dt, 9);
+        ease("dark", flag(dark), dt);
+        running[0] = run(running[0], "attIndic1", dt);
+        running[1] = run(running[1], "attIndic2", dt);
+        turned = run(turned, "tands", dt);
+        bool compass = live("hsi") && st.avionics;
+        ease("hsi", flag(compass), dt, 3);
+        if (compass) {
+            double to = lighter.wrap(slaved ? r.heading : r.trueheading + free1);
+            gyro = dt > 0 ? lighter.wrap(gyro + steered(to - gyro) * min(1.0, dt * 6)) : to;
+        }
+        starts = max(0, starts - dt);
+        resets = max(0, resets - dt);
+        tested = max(0, tested - dt);
+        if (slewtime > 0) {
+            slewtime -= dt;
+            if (slewtime <= 0) slewed = 0;
+        }
+        double foot = lighter.unit1(yaw);
+        for (i : 0..3) {
+            turn("pedals.{i}.P", 0, (i % 2 == 0 ? -1 : 1) * foot * 0.32);
+            turn("pedals.{i}.T", 0, -0.35 - max(0, fm.brake) * 0.3);
+        }
+        double pl = live("panelLights") ? panel1 : 0;
+        lamp("cabinLight", 0.006 + pl * 0.02 * night);
+        lamp("panelLight", pl * night * 0.5);
+        lamp("mapLight", live("mapLight") ? map1 * (0.15 + 0.35 * night) : 0.0);
+        burn("scr.gpsMat", powers("gps") ? 0.75 - 0.45 * night : 0.0);
+        double k = 1.1 - 0.75 * night;
+        for (l : lamps3) burn("scr.lamps.{l.n}.m", sys.powered && l.on() ? (l.warn && at("dark") > 0.5 ? 0.3 : 1) * k : 0.0);
+        drawn += dt;
+    }
+    double panel() { return live("instrLights") && instruments ? st.panel : 0; }
+
+    // ---- the GPS ZKV 500 ----
+    String sheet(String path) { return path == "scr.gps.tex" ? "gps" : ""; }
+    bool lit(String name) { return powers("gps"); }
+    String[] due(String[] all, int n) {
+        if (!powers("gps") || drawn <= 0.33) return {};
+        drawn = 0;
+        return {"gps"};
+    }
+    priv fun put(web.Web g, String s, double x, double y, double size = 26, u32 colour = 0xFFD6E8CF, int side = 0, int weight = 500) {
+        g.css("{weight} " + say.whole(size) + "px 'Roboto Condensed'");
+        g.paint(colour);
+        g.side(side);
+        g.say(s, x, y);
+    }
+    fun paint(String name, web.Web g, double w, double h) {
+        final u32 LIGHT = 0xFFEAF4E8;
+        final u32 SOFT = 0xFFAAC09F;
+        final u32 NAME = 0xFF9BB28F;
+        gps.look(r);
+        g.paint(0xFF10140C);
+        g.area(0, 0, w, h);
+        g.base(web.MIDDLE);
+        g.paint(0xFF28341D);
+        g.area(0, 0, w, 34);
+        put(g, TITLES[gps.page], 12, 18, 23, LIGHT, 0, 600);
+        put(g, "{gps.page + 1}/3", w - 12, 18, 21, SOFT, web.RIGHT);
+        var to = gps.goal();
+        if (gps.page == 2) {
+            for (i : 0..gps.near.length - 1) {
+                var p = gps.near[i];
+                double y = 62 + i * 45;
+                if (i == gps.row) {
+                    g.paint(0xFF384A27);
+                    g.area(4, y - 21, w - 8, 42);
+                }
+                put(g, p.a.code, 14, y, 30, LIGHT, 0, 600);
+                put(g, satnav.deg3(p.brg) + "°", 250, y, 28, 0xFFD6E8CF, web.RIGHT);
+                put(g, say.fixed(p.d, 1) + " NM", w - 14, y, 28, 0xFFD6E8CF, web.RIGHT);
+            }
+            if (gps.near.length == 0) put(g, "NO AIRPORT DATA", w / 2, 150, 28, 0xFFD6E8CF, web.CENTER);
+        } else if (gps.page == 1) {
+            String[] what = {"GS", "TRK", "ALT", "VS", "NEAR"};
+            String[] value = {say.whole(gps.gs) + " KT", gps.track(), say.whole(fm.pos[1] * 3.28084) + " FT", say.whole(mx.round(fm.vel[1] * 196.85 / 50) * 50) + " FPM", gps.near.length > 0 ? gps.near[0].a.code + " " + say.fixed(gps.near[0].d, 1) : "---"};
+            for (i : 0..4) {
+                put(g, what[i], 14, 66 + i * 48, 25, NAME);
+                put(g, value[i], w - 14, 66 + i * 48, 34, LIGHT, web.RIGHT, 600);
+            }
+        } else if (to != null) {
+            put(g, to.a.code, 14, 66, 44, 0xFFFFFFFF, 0, 700);
+            put(g, to.a.name.length > 24 ? to.a.name.substring(0, 24) : to.a.name, 14, 102, 20, SOFT);
+            String[] what = {"DIST", "BRG", "GS", "ETE"};
+            String[] value = {gps.far(to), satnav.deg3(to.brg) + "°", say.whole(gps.gs), gps.ete(to)};
+            double[] rows = {142, 184, 226, 266};
+            for (i : 0..3) {
+                put(g, what[i], 14, rows[i], 24, NAME);
+                put(g, value[i], 216, rows[i], 33, LIGHT, web.RIGHT, 600);
+            }
+            // compass rose, track up
+            g.save();
+            g.shift(334, 168);
+            g.pen(0xFF708B5D);
+            g.width(2);
+            g.begin();
+            g.ellipse(0, 0, 92, 92, 0, 0, 7);
+            g.stroke();
+            for (i : 0..11) {
+                double a = (i * 30 - gps.trk) * mx.DEG;
+                double q = i % 3 != 0 ? 82 : 76;
+                g.begin();
+                g.moveto(sin(a) * 92, -cos(a) * 92);
+                g.lineto(sin(a) * q, -cos(a) * q);
+                g.stroke();
+            }
+            double n = -gps.trk * mx.DEG;
+            put(g, "N", sin(n) * 62, -cos(n) * 62, 22, 0xFFD6E8CF, web.CENTER, 600);
+            g.turn(steered(to.brg - gps.trk) * mx.DEG);
+            g.paint(0xFF5AC3E8);
+            g.begin();
+            g.moveto(0, -72);
+            g.lineto(9, -50);
+            g.lineto(3, -50);
+            g.lineto(3, 60);
+            g.lineto(-3, 60);
+            g.lineto(-3, -50);
+            g.lineto(-9, -50);
+            g.fill();
+            g.restore();
+        } else put(g, "NO AIRPORT DATA", w / 2, 150, 28, 0xFFD6E8CF, web.CENTER);
+    }
+}

@@ -1,0 +1,466 @@
+// Airbus A320 flight deck: the FlightGear A320-family deck (GPL-2.0, github.com/legoboyvdlp/A320-family,
+// Models/FlightDeck/a320.flightdeck.xml) converted by tools/gltf/pack_a320pit.mjs -> assets/models/a320_pit.glb.
+// Pit frame = the exterior's frame (pit = (FG y, FG z, FG x), the FG interior offsets kept by the converter):
+//   body = pit + (0, -CGZ, -CGX)  (real size: the FG deck sits in the FG nose exactly as in FlightGear).
+// Eyes: FG view 0 (x -0.45, y 1.403, z -16.193), 2 cm forward (~0.84 m to the PFD).
+// The cockpit machinery is the 777's (B779Cockpit -> B737FgCockpit -> B737Cockpit: hit zones, hover labels, guides,
+// FG animation groups through fgProps.js + the Concorde pivot chains, autobrake / speedbrake arming, LNAV to the
+// destination) with the Airbus parts on top:
+// - FCU: SPD / HDG / ALT / V/S knobs (wheel = turn, click = PUSH -> managed / level off, Shift+click = PULL ->
+//   selected), AP1 / AP2, A/THR, LOC, APPR, EXPED, SPD/MACH, FD on the shared autopilot (sys.ap); the LCD windows
+//   are a live canvas (a320Displays.js)
+// - A/THR with the Airbus thrust lever detents (IDLE / CL / FLX-MCT / TOGA, a320Deck): active between IDLE and CL in
+//   flight (SPEED / MACH, THR CLB / THR IDLE in open climb / descent), MAN TOGA / MAN FLX on take-off
+// - sidesticks (FG animation from our pitch / roll input), thrust levers, masters, mode selector, flap / speedbrake /
+//   gear / park brake levers, autobrake LO / MED / MAX, overhead (a320Deck)
+// - live displays (a320Displays.js): PFD x2, ND x2, E/WD, SD (ECAM pages), ISIS, MCDU x2, FCU windows
+pack a320deck;
+pack b779cockpit;
+pack cockpit;
+pack flight;
+pack kap;
+pack lists;
+pack match;
+pack mx;
+pack navaid;
+pack outer;
+pack say;
+pack spec;
+pack systems;
+
+class Fcu {
+    double spd; bool mach; bool spdManaged; double hdg; bool hdgManaged; double alt; double altStep; bool altManaged; double vs; bool appr; bool exped; bool trkFpa;
+    Map<String, double> knob = new Map(); Map<String, double> press = new Map();
+    Fcu(double spd = 0, bool mach = false, bool spdManaged = false, double hdg = 0, bool hdgManaged = false, double alt = 0, double altStep = 0, bool altManaged = false, double vs = 0, bool appr = false, bool exped = false, bool trkFpa = false, Map<String, double> knob = null, Map<String, double> press = null) {
+        this.spd = spd;
+        this.mach = mach;
+        this.spdManaged = spdManaged;
+        this.hdg = hdg;
+        this.hdgManaged = hdgManaged;
+        this.alt = alt;
+        this.altStep = altStep;
+        this.altManaged = altManaged;
+        this.vs = vs;
+        this.appr = appr;
+        this.exped = exped;
+        this.trkFpa = trkFpa;
+        if (knob != null) this.knob = knob;
+        if (press != null) this.press = press;
+    }
+}
+class Athr {
+    bool arm; bool active; String mode = ""; double i;
+    Athr(bool arm = false, bool active = false, String mode = "", double i = 0) {
+        this.arm = arm;
+        this.active = active;
+        this.mode = mode;
+        this.i = i;
+    }
+}
+class Mcdu {
+    String page; String sp = "";
+    Mcdu(String page = null, String sp = "") {
+        this.page = page;
+        this.sp = sp;
+    }
+}
+class Row {
+    bool logo; bool wing; bool turnoff; double nose; bool land;
+    Row(bool logo = false, bool wing = false, bool turnoff = false, double nose = 0, bool land = false) {
+        this.logo = logo;
+        this.wing = wing;
+        this.turnoff = turnoff;
+        this.nose = nose;
+        this.land = land;
+    }
+}
+class Row2 {
+    String thr = ""; bool thrBox; String vert = ""; String lat = ""; String armV = ""; String armL = ""; String app = ""; String[] eng = {}; bool athrActive;
+    Row2(String thr = "", bool thrBox = false, String vert = "", String lat = "", String armV = "", String armL = "", String app = "", String[] eng = null, bool athrActive = false) {
+        this.thr = thr;
+        this.thrBox = thrBox;
+        this.vert = vert;
+        this.lat = lat;
+        this.armV = armV;
+        this.armL = armL;
+        this.app = app;
+        if (eng != null) this.eng = eng;
+        this.athrActive = athrActive;
+    }
+}
+class Row3 {
+    String SP = ""; String SLASH = ""; String DOT = ""; String PLUSMINUS = ""; String OVFY = "";
+    Row3(String SP = "", String SLASH = "", String DOT = "", String PLUSMINUS = "", String OVFY = "") {
+        this.SP = SP;
+        this.SLASH = SLASH;
+        this.DOT = DOT;
+        this.PLUSMINUS = PLUSMINUS;
+        this.OVFY = OVFY;
+    }
+}
+
+// pit frame
+final double DEG = mx.PI / 180;
+final double KT = 1.943844;
+
+class A320Cockpit extends b779cockpit.B779Cockpit {
+    a320deck.A320Deck da; Fcu fcu; Athr athr; Mcdu[] mcdu = {};
+    bool hdgTouched; bool srs; bool airborne;
+    double apN; double crzFl; double lastIasA;
+
+    fun outside(cockpit.Outside o) {
+        var x = extLights();
+        if (x == null) return;
+        o.known = true;
+        o.logo = x.logo;
+        o.wing = x.wing;
+        o.turnoff = x.turnoff;
+        o.nose = x.nose;
+        o.land = x.land;
+    }
+    bool apuon() { return apuRunning(); }
+
+    A320Cockpit(outer.Craft ac, systems.Systems sys, flight.Flight fm, outer.World world) {
+        super(ac, sys, fm, world);
+        ndMode = {3.0, 3};   // ARC
+        ndRange = {20.0, 20};
+        fd = {true, true};
+        toFlaps = 1;
+        mcp.spd = 150;
+        apN = 1;
+        // FCU: values + managed (dot) / selected states, knob rotation / push-pull travel for the FG animation
+        fcu = new Fcu();
+        fcu.spd = 150;
+        fcu.mach = false;
+        fcu.spdManaged = true;
+        fcu.hdg = 0;
+        fcu.hdgManaged = true;
+        fcu.alt = 5000;
+        fcu.altStep = 100;
+        fcu.altManaged = false;
+        fcu.vs = 0;
+        fcu.appr = false;
+        fcu.exped = false;
+        fcu.trkFpa = false;
+        fcu.knob = new Map<String, double>();
+        fcu.press = new Map<String, double>();
+        athr = new Athr(false, false, "", 0);
+        mcdu = {new Mcdu("menu", ""), new Mcdu("menu", "")};
+        at.arm = false;   // (the Boeing A/T of B737Cockpit stays off: the A/THR below drives the thrust)
+    }
+    fun feed() {
+        tree.add("sim/model/lights/panel", m -> panelLight);
+        tree.add("controls/lighting/(main-panel|overhead-panel|fcu-panel|fcu-digit)-knb", m -> 0.6 + 0.4 * nightK);
+    }
+    bool duOn(String n) { return n == "fcu" ? r.powered : da.duOn(n); }
+    bool hudOn() { return false; }
+    String abName() { return da.abName(); }
+    bool apuRunning() { return da.s.apu >= 1; }
+
+    // exterior light switches for A320Aircraft
+    Row extLights() {
+        var s = da.s;
+        if (s == null) return null;
+        bool pw = r.powered;
+        return new Row(pw && s.nav > 0, pw && s.wing, pw && s.turnoff, pw ? s.nose : 0.0, lists.any(s.land, x -> x >= 1) && pw);
+    }
+
+    // ------------------------------------------------------------------------------------------- FCU
+    double managedSpeed() {
+        var r = this.r;
+        var v = fm.s;
+        double fi = flapIdx();
+        double alt = r.altitude;
+        if (fm.onground) return (spec.speed(v, "v2")) + 10;
+        if (fi >= 5) return spec.speed(v, "vapp");
+        if (fi >= 3) return (spec.speed(v, "vapp")) + 20;
+        if (fi >= 1) return max((spec.speed(v, "vapp")) + 40, 180);
+        if (alt < 10500) return 250;
+        return r.mach > 0.74 || alt > 29000 ? 0.78 * (r.ias != 0 ? r.ias : 280.0) / max(0.3, r.mach != 0 ? r.mach : 0.78) : 300.0;
+    }
+    double spdTarget() { return fcu.spdManaged ? managedSpeed() : fcu.spd; }
+    String fcuText(String k) {
+        var F = fcu;
+        if (k == "spd") return F.spdManaged ? "managed (" + say.whole(mx.round(spdTarget())) + " kt)" : say.whole(mx.round(F.spd)) + " kt";
+        if (k == "hdg") return F.hdgManaged ? "managed" + (lnav0 && dest != null ? " → " + dest.code : "") : say.padded(say.num(F.hdg), 3, "0");
+        if (k == "alt") return say.num(F.alt) + " ft (adım " + say.num(F.altStep) + ")";
+        return vsMode0 ? say.num(mcp.vs) + " fpm" : "----";
+    }
+    fun fcuTurn(String k, double d) {
+        var F = fcu;
+        fun(String, double) set = (p, v) -> { sys.set(p, v); };
+        F.knob[k] = (mx.some(F.knob.getor(k, mx.NIL)) ? F.knob.getor(k, mx.NIL) : 0.0) + d;
+        if (k == "spd") {
+            if (F.spdManaged) {
+                F.spdManaged = false;
+                F.spd = mx.round(spdTarget());
+            }
+            F.spd = mx.clamp(F.spd + d, 100, 399);
+        } else if (k == "hdg") {
+            F.hdg = navaid.wrap360(F.hdg + d);
+            if (!F.hdgManaged) {
+                mcp.hdg = F.hdg;
+                set("ap.hdgBug", F.hdg);
+            }
+        } else if (k == "alt") {
+            F.alt = mx.clamp(F.alt + mx.sign(d) * F.altStep * max(1, abs(d) / 10), 100, 39000);
+            F.alt = mx.round(F.alt / 100) * 100;
+            mcp.alt = F.alt;
+            set("ap.altTarget", F.alt);
+        } else if (k == "vs") {
+            if (!vsMode0) vsMode();
+            mcp.vs = mx.clamp(mcp.vs + mx.sign(d) * 100, -6000, 6000);
+            set("ap.vsTarget", mx.clamp(mcp.vs, -1500, 1500));
+        }
+    }
+    fun fcuPress(String fn) {
+        var F = fcu;
+        var ap = sys.ap;
+        var r = this.r;
+        fun(String) press = p -> { sys.press(p); };
+        fun(String, double) set = (p, v) -> { sys.set(p, v); };
+        fun(String, double) anim = (k, v) -> {
+            F.press[k] = v;
+            outer.later(220, () -> { F.press[k] = 0; });
+        };
+        fun() engage = () -> {
+            if (!ap.on) {
+                press("ap.AP");
+                if (F.hdgManaged && dest != null) lnav();
+                else hdgSel();
+            }
+        };
+        if (fn == "AP1" || fn == "AP2") {
+            double n = fn == "AP1" ? 1.0 : 2.0;
+            if (ap.on && apN == n) press("ap.DISC");
+            apN = n;
+            if (!ap.on) {
+                engage();
+                if (abs(r.altitude - F.alt) > 300 && !fm.onground) flch();
+                else if (!fm.onground) {
+                    set("ap.altTarget", F.alt);
+                    if (ap.vertical != kap.ALT) press("ap.ALT");
+                }
+            }
+        } else if (fn == "ATHR") {
+            athr.arm = !athr.arm;
+            if (!athr.arm) athr.active = false;
+        } else if (fn == "ATDisc") {
+            athr.arm = false;
+            athr.active = false;
+        } else if (fn == "LOCButton") {
+            F.appr = false;
+            lnav0 = false;
+            press("ap.NAV");
+        } else if (fn == "APPRButton") {
+            F.appr = !F.appr;
+            lnav0 = false;
+            if (F.appr) press("ap.APR");
+        } else if (fn == "EXPED") {
+            F.exped = !F.exped;
+            if (F.exped && ap.on) flch();
+        } else if (fn == "SPDPush") {
+            anim("spd", -1);
+            F.spdManaged = true;
+        } else if (fn == "SPDPull") {
+            anim("spd", 1);
+            if (F.spdManaged) F.spd = mx.round(spdTarget());
+            F.spdManaged = false;
+        } else if (fn == "HDGPush") {
+            anim("hdg", -1);
+            F.hdgManaged = true;
+            if (ap.on) {
+                if (dest != null) lnav();
+            }
+        } else if (fn == "HDGPull") {
+            anim("hdg", 1);
+            F.hdgManaged = false;
+            lnav0 = false;
+            if (ap.on) hdgSel();
+        } else if (fn == "ALTPush") {
+            anim("alt", -1);
+            F.altManaged = true;
+            set("ap.altTarget", F.alt);
+            if (ap.on) flch();
+        } else if (fn == "ALTPull") {
+            anim("alt", 1);
+            F.altManaged = false;
+            set("ap.altTarget", F.alt);
+            if (ap.on) flch();
+        } else if (fn == "VSPush") {
+            anim("vs", -1);
+            if (ap.on) {
+                vsMode();
+                mcp.vs = 0;
+                set("ap.vsTarget", 0);
+            }
+        } else if (fn == "VSPull") {
+            anim("vs", 1);
+            if (ap.on) vsMode();
+        } else if (fn == "IASMach") F.mach = !F.mach; else if (fn == "TRKFPA") F.trkFpa = !F.trkFpa; else if (fn == "FD1") fd[0] = !fd[0]; else if (fn == "FD2") fd[1] = !fd[1]; else {
+        }
+    }
+    fun hdgSel() {
+        var ap = sys.ap;
+        fcu.hdgManaged = false;
+        lnav0 = false;
+        if (!hdgTouched) fcu.hdg = navaid.wrap360(r.heading);
+        mcp.hdg = fcu.hdg;
+        sys.set("ap.hdgBug", fcu.hdg);
+        if (ap.on && ap.lateral != kap.HDG) sys.press("ap.HDG");
+    }
+
+    // FMA (5 columns): [thrust, vertical, lateral, approach capability, engagement] + armed modes (cyan)
+    Row2 fmaA() {
+        var ap = sys.ap;
+        var d = da;
+        var r = this.r;
+        var F = fcu;
+        var at = athr;
+        double lev = lists.most(d.s.lever);
+        String thr = "";
+        bool thrBox = false;
+        if (at.active) thr = at.mode;
+        else if (lev > a320deck.DETENT.MCT + 0.02) {
+            thr = "MAN TOGA";
+            thrBox = true;
+        } else if (lev > a320deck.DETENT.CL + 0.02) {
+            thr = fm.onground ? "MAN FLX" : "MAN MCT";
+            thrBox = true;
+        } else if (at.arm && !fm.onground && lev > a320deck.DETENT.CL + 0.005) thr = "LVR CLB";
+        String vert = "";
+        String lat = "";
+        String armV = "";
+        String armL = "";
+        bool to = fm.onground && lev > a320deck.DETENT.CL + 0.02;
+        if (to || srs && !ap.on) {
+            vert = "SRS";
+            lat = "RWY";
+        }
+        if (ap.on || fd[0]) {
+            if (ap.vertical == kap.GS) vert = "G/S";
+            else if (ap.vertical == kap.ALT) vert = abs(r.altitude - F.alt) > 150 ? "ALT" : F.altManaged ? "ALT CST" : "ALT";
+            else if (flch0) {
+                bool up = F.alt > r.altitude;
+                vert = F.altManaged ? (up ? "CLB" : "DES") : F.exped ? (up ? "EXP CLB" : "EXP DES") : up ? "OP CLB" : "OP DES";
+            } else if (vsMode0 && ap.on) vert = "V/S " + (mcp.vs >= 0 ? "+" : "") + say.num(mcp.vs);
+            if (ap.lateral == kap.APR || ap.lateral == kap.NAV) lat = "LOC";
+            else if (lnav0) lat = "NAV";
+            else if (ap.on && ap.lateral == kap.HDG) lat = F.trkFpa ? "TRACK" : "HDG";
+            if (ap.armgs) armV = "G/S";
+            else if (ap.armalt && ap.vertical != kap.ALT && vert != "") armV = "ALT";
+            if (ap.armside != kap.NONE) armL = "LOC";
+        }
+        String app = F.appr && (ap.lateral == kap.APR || ap.armside != kap.NONE) ? "CAT 1" : "";
+        String[] eng = {ap.on ? "AP" + say.num(apN) : "", (fd[0] ? "1" : "-") + " FD " + (fd[1] ? "2" : "-"), at.arm ? "A/THR" : ""};
+        var one = new Row2();
+        one.thr = thr;
+        one.thrBox = thrBox;
+        one.vert = vert;
+        one.lat = lat;
+        one.armV = armV;
+        one.armL = armL;
+        one.app = app;
+        one.eng = eng;
+        one.athrActive = at.active;
+        return one;
+    }
+    String[] fma() {
+        var f = fmaA();
+        return {f.thr, f.lat, f.vert, f.eng[0], f.armL, f.armV};
+    }
+
+    // ------------------------------------------------------------------------------------------- MCDU
+    fun mcduKey(double side, String kind, String key) {
+        var M = mcdu[(int) side];
+        if (kind == "pagebutton") {
+            M.page = key == "mcdu" ? "menu" : key;
+            return;
+        }
+        if (kind == "button") {
+            if (key == "CLR") {
+                M.sp = M.sp != "" ? say.part(M.sp, 0, -1) : "";
+                return;
+            }
+            String v = lists.pick(key, {"SP", "SLASH", "DOT", "PLUSMINUS", "OVFY"}, {" ", "/", ".", "-", ""});
+            String ch = v != null ? v : key;
+            if (M.sp.length < 22) M.sp += ch;
+            return;
+        }
+        if (kind == "lskbutton" || kind == "rskbutton") {
+            double k = say.value(key);
+            bool R = kind == "rskbutton";
+            if (M.page == "init" && R && k == 1 && match.test("^[A-Z0-9]\{3,4}\\/[A-Z0-9]\{3,4}$", M.sp)) {
+                String to = M.sp.split("/")[1];
+                var a = lists.first(world.airports, x -> x.code == to);
+                if (a != null) {
+                    dest = a;
+                    M.sp = "";
+                } else M.sp = "NOT IN DATABASE";
+                return;
+            }
+            if (M.page == "init" && !R && k == 6 && match.test("^\\d\{2,3}$", M.sp)) {
+                crzFl = say.value(M.sp);
+                M.sp = "";
+                return;
+            }
+            if (M.page == "f-pln" && !R && k == 1) {
+                da.nasal("", 1);
+                return;
+            }
+            if (M.page == "menu" && !R && k == 1) {
+                M.page = "init";
+                return;
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------- per frame
+    fun update(double dt, systems.Readings r, bool inside) {
+        var ap = sys.ap;
+        var F = fcu;
+        var d = da;
+        {
+            if (!fm.onground) airborne = true;
+            else if (r.gs < 5) airborne = false;
+            // speed target for the shared logic + PFD
+            mcp.spd = mx.round(spdTarget());
+            if (!F.hdgManaged) mcp.hdg = F.hdg;
+            // A/THR: active with the levers between IDLE and CL in flight (and the A/THR armed); TOGA / FLX on the ground arms it
+            double lev = lists.most(d.s.lever);
+            if (fm.onground && lev > a320deck.DETENT.MCT - 0.02 && !athr.arm) athr.arm = true;
+            bool act = athr.arm && !fm.onground && lev > 0.01 && lev <= a320deck.DETENT.CL + 0.005;
+            athr.active = act;
+            if (act && dt > 0) {
+                var st = sys.st;
+                double lim = d.leverThrottle(lev);
+                double tgt = 0;
+                String mode = "";
+                bool up = F.alt > r.altitude + 50;
+                if (flch0 && ap.on && ap.vertical != kap.ALT) {
+                    mode = up ? "THR CLB" : "THR IDLE";
+                    tgt = up ? lim : 0.0;
+                } else {
+                    double err = spdTarget() - r.ias;
+                    athr.i = mx.clamp(athr.i + err * dt * 0.004, -0.4, 0.4);
+                    double accel = (r.ias - lastIasA) / dt;
+                    tgt = mx.clamp(0.55 + err * 0.03 - accel * 0.12 + athr.i, 0, lim);
+                    mode = F.mach ? "MACH" : "SPEED";
+                }
+                athr.mode = mode;
+                tgt = mx.approach(st.throttle, tgt, dt * 0.25);
+                sys.set("engine.throttle", tgt);
+            } else athr.i = 0;
+            lastIasA = r.ias;
+            // SRS after take-off until the AP / a lateral-vertical mode takes over
+            if (fm.onground && lev > a320deck.DETENT.CL + 0.02) srs = true;
+            if (srs && (r.agl > 1500 || ap.on)) srs = false;
+            // knob rotation decays to the detent (FG knob animation only shows motion)
+            for (k : {"spd", "hdg", "alt", "vs"}) F.knob[k] = (mx.some(F.knob.getor(k, mx.NIL)) ? F.knob.getor(k, mx.NIL) : 0.0) % 32;
+        }
+        super.update(dt, r, inside);
+        at.on = false;
+        if (!inside) return;
+        panelLight = r.powered ? mx.clamp(nightK * 0.9, 0, 1) : 0.0;
+    }
+}

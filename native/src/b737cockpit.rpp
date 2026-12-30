@@ -1,0 +1,207 @@
+// Boeing 737-800 flight deck (assets/models/b737pit.glb, Sketchfab "Boeing 737-800 Cockpit" by hakai315,
+// CC-BY-4.0): the nose section with the full flight deck, placed in the body frame of B737Aircraft.
+// Pit model space: Y up, nose +Z, ~1/1.85 scale -> body = (-px s, py s + OY, -pz s + OZ).
+// On top of the model: live displays (b737Displays.js), clickable / draggable controls (MCP, glareshield, gear,
+// autobrake, thrust / speedbrake / flap / start levers, parking brake, overhead lights, engine start, battery,
+// generators, fuel), moving yokes / levers / switches, and the MCP logic: A/T (SPD / N1), LVL CHG / V/S / ALT HLD /
+// HDG SEL / VOR LOC / APP on top of the shared KAP 140 autopilot (sys.ap), plus autobrake.
+// Same interface as the Learjet cockpit: load(progress), update(dt, r, inside), pointer(type, ray, e), guide(prefix).
+pack cockpit;
+pack flight;
+pack kap;
+pack lists;
+pack mx;
+pack navaid;
+pack numbers;
+pack outer;
+pack systems;
+
+class FdCmd {
+    double pitch; double roll;
+    FdCmd(double pitch = 0, double roll = 0) {
+        this.pitch = pitch;
+        this.roll = roll;
+    }
+}
+class Mcp {
+    double spd; double hdg; double alt; double vs; bool mach;
+    Mcp(double spd = 0, double hdg = 0, double alt = 0, double vs = 0, bool mach = false) {
+        this.spd = spd;
+        this.hdg = hdg;
+        this.alt = alt;
+        this.vs = vs;
+        this.mach = mach;
+    }
+}
+class At {
+    bool arm; bool on; String mode = ""; double n1Tgt; double i;
+    At(bool arm = false, bool on = false, String mode = "", double n1Tgt = 0, double i = 0) {
+        this.arm = arm;
+        this.on = on;
+        this.mode = mode;
+        this.n1Tgt = n1Tgt;
+        this.i = i;
+    }
+}
+
+final double DEG = mx.PI / 180;
+final double KT = 1.943844;
+
+class B737Cockpit extends cockpit.Cockpit {
+    numbers.Airport dest; bool[] fd = {}; FdCmd fdCmd; Mcp mcp; double[] ndRange = {}; At at;
+    String cmd = ""; String flightNo = "";
+    bool logo; bool vsMode0; bool flch0; bool sbArmed; bool lnav0; bool powered; bool rtoDone; bool abActive;
+    double toFlaps; double pax; double autobrake = mx.NIL; double posLights; double lastIas;
+
+    B737Cockpit(outer.Craft ac, systems.Systems sys, flight.Flight fm, outer.World world) {
+        super(ac, sys, fm, world);
+        // MCP / A/T / FD state
+        mcp = new Mcp(250, 0, 10000, 0, false);
+        at = new At(false, false, "", 95, 0);
+        fd = {true, true};
+        vsMode0 = false;
+        flch0 = false;
+        autobrake = 0;   // 0 OFF, 1..3, 4 MAX, -1 RTO
+        sbArmed = false;
+        ndRange = {20.0, 20};
+        posLights = 0;   // 0 off, 1 steady, 2 strobe & steady
+        toFlaps = 5;
+        pax = 0;
+        dest = null;
+    }
+    fun atMode(String m) {
+        if (!at.arm) return;
+        at.on = !(at.on && at.mode == m);
+        at.mode = m;
+        at.i = 0;
+    }
+    fun vsMode() {
+        var ap = sys.ap;
+        if (!ap.on) sys.press("ap.AP");
+        if (ap.vertical == kap.ALT) sys.press("ap.ALT");
+        vsMode0 = true;
+        flch0 = false;
+        mcp.vs = mx.clamp(mx.round(r.vsi / 100) * 100, -1500, 1500);
+        sys.set("ap.vsTarget", mcp.vs);
+        ap.armalt = true;
+    }
+    fun flch() {
+        var ap = sys.ap;
+        var r = this.r;
+        if (!ap.on) sys.press("ap.AP");
+        if (ap.vertical == kap.ALT) sys.press("ap.ALT");
+        bool up = mcp.alt > r.altitude;
+        flch0 = true;
+        vsMode0 = false;
+        mcp.vs = up ? 1500.0 : -1500;
+        sys.set("ap.vsTarget", mcp.vs);
+        sys.set("ap.altTarget", mcp.alt);
+        ap.armalt = true;
+        if (at.arm) {
+            at.on = true;
+            at.mode = up ? "N1" : "SPD";
+        }
+    }
+    fun lnav() {
+        if (dest == null) return;
+        if (!sys.ap.on) sys.press("ap.AP");
+        if (sys.ap.lateral != kap.HDG) sys.press("ap.HDG");
+        lnav0 = true;
+    }
+
+    // FMA columns: [A/T, roll, pitch, AP status, roll armed, pitch armed]
+    String[] fma(systems.Readings r) {
+        var ap = sys.ap;
+        String atTxt = !at.arm ? "" : !at.on ? "ARM" : at.mode == "N1" ? "N1" : at.mode == "RETARD" ? "RETARD" : "MCP SPD";
+        String roll = "";
+        String pitch = "";
+        String armR = "";
+        String armP = "";
+        if (ap.on) {
+            roll = lnav0 ? "LNAV" : ap.lateral == kap.HDG ? "HDG SEL" : ap.lateral == kap.NAV ? "VOR/LOC" : ap.lateral == kap.APR ? "VOR/LOC" : "CWS R";
+            pitch = ap.vertical == kap.ALT ? "ALT HOLD" : ap.vertical == kap.GS ? "G/S" : flch0 ? (mcp.vs > 0 ? "LVL CHG" : "LVL CHG") : "V/S";
+            if (ap.armside != kap.NONE) armR = ap.armside == kap.APR ? "VOR/LOC" : "VOR/LOC";
+            if (ap.armgs) armP = "G/S";
+            else if (ap.armalt && ap.vertical != kap.ALT) armP = "ALT ACQ";
+        }
+        return {atTxt, roll, pitch, ap.on ? (cmd != "" ? "CMD" : "CMD") : fd[0] ? "FD" : "", armR, armP};
+    }
+
+    // ---------------------------------------------------------------------------------------- per frame
+    fun update(double dt, systems.Readings r, bool inside) {
+        this.inside = inside;
+        this.r = r;
+        var st = sys.st;
+        var c = fm;
+        var ap = sys.ap;
+        powered = r.powered;
+        // keep the MCP in step with the autopilot (keys / AP window can change the targets too)
+        if (abs(st.hdgbug - mcp.hdg) > 0.5) mcp.hdg = navaid.wrap360(st.hdgbug);
+        if (abs(st.altgoal - mcp.alt) > 1) mcp.alt = st.altgoal;
+        if (!ap.on) {
+            flch0 = false;
+            vsMode0 = false;
+            lnav0 = false;
+        }
+        if (ap.on && ap.vertical == kap.ALT) {
+            flch0 = false;
+            vsMode0 = false;
+            if (at.on && at.mode == "N1") at.mode = "SPD";
+        }
+        // LNAV: steer the heading bug to the destination airport
+        if (lnav0 && dest != null && ap.on) {
+            var P = fm.pos;
+            double brg = (atan2(dest.x - P[0], -(dest.z - P[2])) / DEG + 360) % 360;
+            if (abs((brg - mcp.hdg + 540) % 360 - 180) > 0.5) {
+                mcp.hdg = navaid.wrap360(brg);
+                sys.set("ap.hdgBug", mcp.hdg);
+            }
+            if (ap.lateral != kap.HDG) lnav0 = false;
+        }
+        // autothrottle
+        if (at.on && at.arm && dt > 0) {
+            double tgt = 0;
+            if (at.mode == "N1") {
+                double n1 = (r.n1[0] + r.n1[1]) / 2;
+                at.n1Tgt = fm.onground ? 96.0 : 92.0;
+                tgt = mx.clamp(st.throttle + (at.n1Tgt - n1) * 0.02 * dt, 0, 1);
+            } else {
+                double err = mcp.spd - r.ias;
+                at.i = mx.clamp(at.i + err * dt * 0.004, -0.4, 0.4);
+                double accel = (r.ias - lastIas) / dt;
+                tgt = mx.clamp(0.55 + err * 0.03 - accel * 0.12 + at.i, 0, 0.98);
+                tgt = mx.approach(st.throttle, tgt, dt * 0.25);
+                if (fm.onground && r.ias < 60) at.on = false;
+            }
+            sys.set("engine.throttle", tgt);
+        }
+        lastIas = r.ias;
+        // speedbrake ARMED: deploys on touchdown
+        if (sbArmed && fm.onground && r.ias > 60 && st.throttle < 0.2) {
+            c.speedbrake = 1;
+            sbArmed = false;
+        }
+        // autobrake (after touchdown, throttles idle): decel 1 ≈ 0.12 g .. MAX ≈ 0.4 g; RTO above 90 kt with throttles idle
+        if (fm.onground && st.throttle < 0.08 && autobrake != 0) {
+            double gs = r.gs;
+            if (gs > 25 && (autobrake > 0 || autobrake < 0 && gs > 90 && !rtoDone)) {
+                double want = autobrake < 0 ? 0.9 : lists.itemof({0, 0.3, 0.45, 0.6, 0.9}, (int) autobrake);
+                c.brake = max(c.brake, want);
+                abActive = true;
+            } else if (abActive) {
+                c.brake = 0;
+                abActive = false;
+                if (autobrake < 0) rtoDone = true;
+            }
+        } else if (abActive && !fm.onground) abActive = false;
+        if (!fm.onground) rtoDone = false;
+        // generators follow the engines (no APU / bus switching in this model)
+        // flight director command (for the PFD bars)
+        fdCmd = new FdCmd(ap.on ? mx.clamp((st.vsgoal - r.vsi) / 500, -6, 6) : 0.0, ap.on && ap.lateral == kap.HDG ? mx.clamp(((st.hdgbug - r.heading + 540) % 360 - 180) * 0.5 - r.bank, -12, 12) : 0.0);
+        // logo lights on the fin
+        ac.logoglow = logo && world.night && r.powered ? 0.6 : 0.0;
+        if (!inside) return;
+        // night: backlit legends + panel flood (PANEL / FLOOD knobs, needs power)
+        nightK = mx.approach(nightK, world.night ? 1.0 : 0.0, dt * 0.5);
+    }
+}

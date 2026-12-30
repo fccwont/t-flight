@@ -1,0 +1,1855 @@
+// Check lists of the airliners, made by tools/native/port/checks.mjs from sim/ui/checklist*.js: change them there.
+pack a320deck;
+pack a380deck;
+pack an225pit;
+pack b744deck;
+pack b779deck;
+pack captain;
+pack checks;
+pack concordepit;
+pack kap;
+pack mx;
+pack say;
+pack small;
+pack switches;
+pack systems;
+
+priv final String[] MAGS = {"OFF", "R", "L", "BOTH", "START"};
+priv String pick(String[] all, int i) { return i >= 0 && i < all.length ? all[i] : "?"; }
+priv bool bit(double v, double b) { return (int) v / (int) b % 2 == 1; }
+
+// a320
+class A320 extends checks.Checks {
+    a320deck.A320Deck D;
+    A320(captain.Captain c) {
+        super(c);
+        list("Cockpit Preparation (cold & dark)");
+        item("ENG MASTER 1 / 2", "OFF", "Orta konsol: iki ENG MASTER şalteri OFF", "Engine master 1");
+        item("ENG MODE", "NORM", "Orta konsol: ENG MODE seçici NORM", "Engine mode");
+        item("Parking brake", "ON", "Orta konsol: PARK BRK düğmesi", "Parking brake");
+        item("Gear lever", "DOWN", "Ana panel, orta sağ: tekerlek başlıklı kol", "Gear lever");
+        item("BAT 1 + BAT 2", "AUTO (ON)", "Tavan paneli, ELEC: BAT 1 ve BAT 2 butonları (OFF yazısı söner)", "Battery");
+        item("EXT PWR", "ON (if AVAIL)", "Tavan paneli, ELEC: EXT PWR (yeşil AVAIL) ya da doğrudan APU", "EXT PWR");
+        item("ADIRS IR 1 / 2 / 3", "NAV", "Tavan paneli, ADIRS: üç IR seçicisi NAV (hizalama ~90 s)", "IRS");
+        item("APU MASTER SW", "ON", "Tavan paneli, APU: MASTER SW (ON yanar, giriş kapağı açılır)", "APU master");
+        item("APU START", "ON → AVAIL", "APU START butonu; ~40 s sonra yeşil AVAIL", "APU start");
+        item("APU BLEED", "ON", "Tavan paneli, AIR COND: APU BLEED", "APU bleed");
+        item("Fuel pumps", "ON (6)", "Tavan paneli, FUEL: L / CTR / R tank pompaları (OFF yazıları söner)", "Fuel pumps");
+        item("NAV & LOGO · SEAT BELTS", "ON", "Tavan paneli: NAV & LOGO, SIGNS: SEAT BELTS", "Nav lights");
+        item("FCU", "FD ON · ALT 5000", "Glareshield: FD butonları (EFIS), ALT düğmesi (tekerlek) 5000", "FD");
+        list("Before Start");
+        item("Beacon", "ON", "Tavan paneli, EXT LT: BEACON", "Beacon");
+        item("Packs", "OFF (start: more bleed)", "Tavan paneli, AIR COND: PACK 1 / 2 OFF", "Packs");
+        item("Thrust levers", "IDLE", "Gaz kolları IDLE (Shift+tık: geri kademeler)", "Thrust levers");
+        list("Engine Start");
+        item("ENG MODE", "IGN / START", "Orta konsol: ENG MODE seçici IGN/START (sağa)", "Engine mode");
+        item("ENG 2 MASTER", "ON", "Orta konsol, gaz kollarının arkası: ENG 2 MASTER şalteri ON (FADEC otomatik çalıştırır)", "Engine master 2");
+        item("Engine 2", "AVAIL (N2 > 58 %)", "E/WD: N2 ~%60, EGT tepe yapıp düşer; SD ENGINE sayfası", "");
+        item("ENG 1 MASTER", "ON", "Orta konsol, gaz kollarının arkası: ENG 1 MASTER şalteri ON (FADEC otomatik çalıştırır)", "Engine master 1");
+        item("Engine 1", "AVAIL (N2 > 58 %)", "E/WD: N2 ~%60, EGT tepe yapıp düşer; SD ENGINE sayfası", "");
+        item("ENG MODE ", "NORM", "İki motor AVAIL olunca ENG MODE → NORM", "Engine mode");
+        item("APU BLEED · packs", "OFF · ON", "APU BLEED OFF, PACK 1 / 2 ON", "APU bleed");
+        item("APU MASTER SW", "OFF", "APU MASTER SW OFF (jeneratörler motorlardan)", "APU master");
+        list("Before Taxi / Takeoff");
+        item("Flaps", "CONF 1+F (1 / 2 / 3)", "Orta konsol: FLAPS kolu (tık: bir kademe aşağı)", "Flaps");
+        item("Ground spoilers", "ARM", "SPEED BRAKE kolu: RET konumunda Shift+tık → ARM", "Speedbrake");
+        item("Auto brake", "MAX", "Ana panel: AUTO BRK MAX", "Autobrake MAX");
+        item("Nose light", "TAXI", "Tavan paneli: NOSE TAXI", "Taxi light");
+        item("Transponder", "TA/RA (ALT)", "Orta konsol: ATC / TCAS paneli", "Transponder mode");
+        item("Parking brake", "OFF", "PARK BRK OFF", "Parking brake");
+        item("Strobe · LAND · NOSE", "ON · ON · T.O", "Tavan paneli, EXT LT: STROBE ON, LAND L / R ON, NOSE T.O", "Landing lights");
+        item("E/WD", "T.O CONFIG NORMAL", "", "");
+        list("Takeoff & Climb");
+        item("Thrust levers", "FLX/MCT or TOGA", "Gaz kollarına tık: CL → FLX/MCT → TOGA (FMA: MAN FLX / MAN TOGA, SRS, RWY)", "TOGA");
+        item("Rotate", "143 KIAS (VR)", "", "");
+        item("Gear", "UP (positive climb)", "İniş takımı kolu yukarı", "Gear lever");
+        item("Thrust levers ", "CL (LVR CLB)", "Gaz kollarına Shift+tık: CL kademesi (A/THR aktif: SPEED / THR CLB)", "CL detent");
+        item("AP 1", "ON", "Glareshield FCU: AP1", "AP1");
+        item("Flaps", "0 (F / S speeds)", "FLAPS kolu: Shift+tık ile kademe kademe 0", "Flaps");
+        item("Ground spoilers", "DISARM", "SPEED BRAKE kolu RET", "Speedbrake");
+        item("LAND · NOSE lights", "OFF (above FL100)", "Tavan paneli: LAND L / R RETRACT, NOSE OFF", "Landing lights");
+        list("Approach & Landing");
+        item("Auto brake", "LO / MED", "Ana panel: AUTO BRK LO ya da MED", "Autobrake LO");
+        item("LAND lights", "ON", "Tavan paneli: LAND L / R ON", "Landing lights");
+        item("APPR", "ON (ILS: LOC + G/S)", "Glareshield FCU: APPR", "APP");
+        item("Gear", "DOWN", "İniş takımı kolu aşağı (3 yeşil)", "Gear lever");
+        item("Ground spoilers", "ARM", "SPEED BRAKE kolu: Shift+tık → ARM", "Speedbrake");
+        item("Flaps", "FULL (or 3)", "FLAPS kolu FULL", "Flaps");
+        item("Airspeed", "VAPP (138 KIAS)", "", "");
+        item("Thrust levers", "IDLE at 20 ft (RETARD)", "Teker koyarken gaz kolları IDLE, sonra REV (tık)", "Thrust levers");
+        list("Parking / Securing");
+        item("Parking brake", "ON", "PARK BRK", "Parking brake");
+        item("APU / EXT PWR", "ON", "APU MASTER + START (ya da EXT PWR), motorlar kapanmadan önce", "APU master");
+        item("ENG MASTER 1 / 2", "OFF", "Orta konsol: iki ENG MASTER OFF", "Engine master 1");
+        item("Beacon", "OFF", "Motorlar durunca BEACON OFF", "Beacon");
+        item("Fuel pumps", "OFF", "FUEL: altı pompa OFF", "Fuel pumps");
+        item("ADIRS", "OFF", "Üç IR seçicisi OFF", "IRS");
+        item("APU · EXT PWR · BAT 1 / 2", "OFF", "APU MASTER OFF, EXT PWR OFF, BAT 1 + 2 OFF", "Battery");
+    }
+    bool done(int n) {
+        switch (n) {
+            case 0: return q1();
+            case 1: return D.s.engMode == 1;
+            case 2: return f.parking;
+            case 3: return handle() == "DOWN";
+            case 4: return q2();
+            case 5: return !(!D.s.ext) || D.s.apu > 0 || !D.extAvail();
+            case 6: return q4();
+            case 7: return !(!D.s.apuMaster);
+            case 8: return D.s.apu >= 1;
+            case 9: return !(!D.s.apuBleed);
+            case 10: return D.s.pump.length == 6 && q6();
+            case 11: return D.s.nav > 0 && !(D.s.seatbelt == 0);
+            case 12: return !(!(D.cp != null)) && D.cp.fd[0] && D.cp.fcu.alt >= 3000;
+            case 13: return !(!D.s.beacon);
+            case 14: return q7();
+            case 15: return q8();
+            case 16: return D.s.engMode == 2 || D.running(0) && D.running(1);
+            case 17: return !(!D.s.master[1]);
+            case 18: return D.running(1);
+            case 19: return !(!D.s.master[0]);
+            case 20: return D.running(0);
+            case 21: return D.s.engMode == 1;
+            case 22: return !D.s.apuBleed && q10();
+            case 23: return !D.s.apuMaster;
+            case 24: {
+                var f1 = flapname();
+                return f1 == "1+F" || f1 == "2" || f1 == "3";
+            }
+            case 25: return !(!D.cp.sbArmed);
+            case 26: return D.s.ab == 3;
+            case 27: return D.s.nose >= 1;
+            case 28: return st.mode == switches.ALT || st.mode == switches.ON;
+            case 29: return !f.parking;
+            case 30: return D.s.strobe >= 1 && q11() && D.s.nose == 2;
+            case 31: return (D.warnings().length) == 0;
+            case 32: return q12() || has("airborne");
+            case 33: return has("airborne");
+            case 34: return has("airborne") && handle() == "UP";
+            case 35: return has("airborne") && q13();
+            case 36: return !(!sys.ap.on);
+            case 37: return has("airborne") && f.flaps < 0.01;
+            case 38: return has("airborne") && !D.cp.sbArmed;
+            case 39: return r.altitude > 10000 && q14();
+            case 40: return D.s.ab == 1 || D.s.ab == 2;
+            case 41: return q15();
+            case 42: return sys.ap.lateral == kap.APR || !(!(((sys.ap.armside == kap.NONE ? "" : kap.SIDE[sys.ap.armside])) != ""));
+            case 43: return handle() == "DOWN" && green();
+            case 44: return !(!D.cp.sbArmed) || f.speedbrake > 0.05;
+            case 45: {
+                var f1 = flapname();
+                return f1 == "FULL" || f1 == "3";
+            }
+            case 46: return abs(r.ias - 138) < 10;
+            case 47: return f.onground && q16();
+            case 48: return f.parking;
+            case 49: return D.apuGenOn() || D.extOn();
+            case 50: return q17();
+            case 51: return !D.s.beacon && !(D.running(0) || D.running(1));
+            case 52: return q19();
+            case 53: return q20();
+            case 54: return !D.s.apuMaster && !D.s.ext && q21();
+        }
+        return false;
+    }
+    String todo(int n) {
+        switch (n) {
+            case 4: return q3();
+            case 6: return q5();
+            case 8: return !D.s.apuMaster ? "Önce APU MASTER SW" : D.s.apuStart ? "%" + say.whole(mx.round(D.s.apu * 100)) : "START butonuna bas";
+            case 13: return sw(st.beacon);
+            case 15: return "Gaz %" + say.whole(mx.round(st.throttle * 100)) + " → %0 (F)";
+            case 17: return D.s.engMode != 2 ? "Önce ENG MODE IGN/START" : D.s.apu < 1 && !D.running(0) ? "Bleed: APU + APU BLEED" : "MASTER 2 → ON";
+            case 18: return "Bekle… N2 %" + say.whole(mx.round(D.n2(1))) + " · N1 %" + say.whole(mx.round(D.n1(1)));
+            case 19: return D.s.engMode != 2 ? "Önce ENG MODE IGN/START" : D.s.apu < 1 && !D.running(1) ? "Bleed: APU + APU BLEED" : "MASTER 1 → ON";
+            case 20: return "Bekle… N2 %" + say.whole(mx.round(D.n2(0))) + " · N1 %" + say.whole(mx.round(D.n1(0)));
+            case 24: return "CONF " + flapname();
+            case 31: return D.warnings().join(", ");
+            case 45: return "CONF " + flapname();
+        }
+        return "";
+    }
+    priv bool q1() {
+        for (x : D.s.master) {
+            if (!(!x)) return false;
+        }
+        return true;
+    }
+    priv bool q2() {
+        for (x : D.s.bat) {
+            if (!(x)) return false;
+        }
+        return true;
+    }
+    priv String q3() {
+        String[] all = {};
+        for (i : 0..D.s.bat.length - 1) {
+            var x = D.s.bat[i];
+            all.add("BAT " + ("" + (i + 1)) + " " + (x ? "ON" : "OFF"));
+        }
+        return all.join(" · ");
+    }
+    priv bool q4() {
+        for (x : D.s.ir) {
+            if (!(x == 1)) return false;
+        }
+        return true;
+    }
+    priv String q5() {
+        String[] all = {};
+        for (i : 0..D.s.ir.length - 1) {
+            var x = D.s.ir[i];
+            all.add(pick({"OFF", "NAV", "ATT"}, (int) x) + (x != 0 && D.s.irT[i] > 0 ? " " + say.whole(ceil(D.s.irT[i])) + "s" : ""));
+        }
+        return all.join(" / ");
+    }
+    priv bool q6() {
+        for (k : D.s.pump) {
+            var x = D.s.pump[k];
+            if (!(x)) return false;
+        }
+        return true;
+    }
+    priv bool q7() {
+        for (x : D.s.pack0) {
+            if (!(!x)) return false;
+        }
+        return true;
+    }
+    priv bool q8() {
+        for (x : D.s.lever) {
+            if (!(x < 0.02)) return false;
+        }
+        return true;
+    }
+    priv bool q10() {
+        for (x : D.s.pack0) {
+            if (!(x)) return false;
+        }
+        return true;
+    }
+    priv bool q11() {
+        for (x : D.s.land) {
+            if (!(x == 2)) return false;
+        }
+        return true;
+    }
+    priv bool q12() {
+        for (x : D.s.lever) {
+            if (!(x > 0.75)) return false;
+        }
+        return true;
+    }
+    priv bool q13() {
+        for (x : D.s.lever) {
+            if (!(abs(x - 0.5555555555555556) < 0.02)) return false;
+        }
+        return true;
+    }
+    priv bool q14() {
+        for (x : D.s.land) {
+            if (!(x < 2)) return false;
+        }
+        return true;
+    }
+    priv bool q15() {
+        for (x : D.s.land) {
+            if (x == 2) return true;
+        }
+        return false;
+    }
+    priv bool q16() {
+        for (x : D.s.lever) {
+            if (!(x < 0.02)) return false;
+        }
+        return true;
+    }
+    priv bool q17() {
+        for (x : D.s.master) {
+            if (!(!x)) return false;
+        }
+        return true;
+    }
+    priv bool q19() {
+        for (k : D.s.pump) {
+            var x = D.s.pump[k];
+            if (!(!x)) return false;
+        }
+        return true;
+    }
+    priv bool q20() {
+        for (x : D.s.ir) {
+            if (!(x == 0)) return false;
+        }
+        return true;
+    }
+    priv bool q21() {
+        for (x : D.s.bat) {
+            if (!(!x)) return false;
+        }
+        return true;
+    }
+}
+
+// a380
+class A380 extends checks.Checks {
+    a380deck.A380Deck D;
+    A380(captain.Captain c) {
+        super(c);
+        list("Cockpit Preparation (cold & dark)");
+        item("Parking brake", "ON", "Orta konsol: PARK BRK düğmesi (ON)", "Parking brake");
+        item("ENG MASTER 1-4", "OFF", "Orta konsol: dört ENG MASTER şalteri OFF", "Engine 1 master");
+        item("Gear lever", "DOWN", "Ana panel, orta: iniş takımı kolu", "Gear lever");
+        item("BAT 1 · BAT 2 · ESS BAT", "AUTO (ON)", "Tavan paneli, ELEC: BAT 1, ESS BAT, APU BAT, BAT 2 butonları (OFF yazısı söner)", "Battery");
+        item("EXT PWR (if available)", "ON", "Tavan paneli, ELEC: EXT PWR 1 (AVAIL → ON) — ya da APU", "Ext power");
+        item("ADIRS", "NAV (align ~30 s)", "Bataryalar açılınca ADIRS hizalanır (PFD: ATT bayrağı kalkar)", "");
+        item("APU MASTER SW", "ON", "Tavan paneli, APU: MASTER SW", "APU master");
+        item("APU START", "ON → AVAIL", "APU START butonu (~60 s, SD APU sayfası: AVAIL)", "APU start");
+        item("APU GEN A / B", "ON", "Tavan paneli, ELEC: APU GEN A ve B", "APU gen");
+        item("APU BLEED", "ON", "Tavan paneli, AIR: APU BLEED", "APU bleed");
+        item("Fuel pumps", "FEED TK 1-4 MAIN ON", "Tavan paneli, FUEL: FEED TK 1-4 MAIN pompaları", "Fuel pumps");
+        item("Hyd pumps", "ENG 1-4 A / B AUTO", "Tavan paneli, HYD: ENG 1-4 PUMP A / B", "Hyd pumps");
+        item("Seat belts", "ON", "Tavan paneli, SIGNS: SEAT BELTS", "Seat belts");
+        item("FCU", "A/THR ARM · FD ON · ALT set", "Glareshield FCU: A/THR, FD, ALT knob (tekerlek)", "A/THR");
+        item("Autobrake", "RTO", "Ana panel, orta: RTO butonu", "RTO");
+        list("Engine Start");
+        item("Beacon", "ON", "Tavan paneli, ışıklar: BEACON", "Beacon");
+        item("Packs", "OFF", "Tavan paneli, AIR: PACK 1 / 2 OFF (marş için bleed)", "Packs");
+        item("ENG START selector", "IGN / START", "ENG START seçici → IGN START (tavan paneli ön kenarı; düşük kalitede MASTER şalterlerinin yanı). SD ENGINE açılır", "Engine start selector");
+        item("ENG 4 MASTER", "ON", "Orta konsol, gaz kollarının arkası: ENG 4 MASTER → ON (FADEC: marş valfi, %22 N2'de yakıt + ateşleme)", "Engine 4 master");
+        item("Engine 4", "AVAIL (stabilized)", "SD ENGINE sayfası: N2 ~%60, EGT düşer, START VLV kapanır", "");
+        item("ENG 3 MASTER", "ON", "Orta konsol, gaz kollarının arkası: ENG 3 MASTER → ON (FADEC: marş valfi, %22 N2'de yakıt + ateşleme)", "Engine 3 master");
+        item("Engine 3", "AVAIL (stabilized)", "SD ENGINE sayfası: N2 ~%60, EGT düşer, START VLV kapanır", "");
+        item("ENG 2 MASTER", "ON", "Orta konsol, gaz kollarının arkası: ENG 2 MASTER → ON (FADEC: marş valfi, %22 N2'de yakıt + ateşleme)", "Engine 2 master");
+        item("Engine 2", "AVAIL (stabilized)", "SD ENGINE sayfası: N2 ~%60, EGT düşer, START VLV kapanır", "");
+        item("ENG 1 MASTER", "ON", "Orta konsol, gaz kollarının arkası: ENG 1 MASTER → ON (FADEC: marş valfi, %22 N2'de yakıt + ateşleme)", "Engine 1 master");
+        item("Engine 1", "AVAIL (stabilized)", "SD ENGINE sayfası: N2 ~%60, EGT düşer, START VLV kapanır", "");
+        item("ENG START selector", "NORM", "Dört motor çalışınca ENG START → NORM", "Engine start selector");
+        item("Packs", "ON", "PACK 1 / 2 ON", "Packs");
+        list("Before Taxi");
+        item("Generators", "ENG 1-4 GEN ON (online)", "Tavan paneli, ELEC: ENG 1-4 GEN", "Gen 1");
+        item("APU MASTER SW", "OFF", "Motorlar çalışınca APU MASTER SW OFF", "APU master");
+        item("Nav lights", "ON", "Tavan paneli: NAV & LOGO", "Nav lights");
+        item("Taxi light (NOSE)", "TAXI", "Tavan paneli: NOSE", "Taxi light");
+        item("Flaps", "CONF 1+F / 2", "Orta konsol: flap kolu (tık: bir kademe aşağı)", "Flaps");
+        item("Speedbrake", "ARMED (ground spoilers)", "Orta konsol sol: speedbrake kolu tık → ARMED", "Speedbrake");
+        item("Parking brake", "OFF", "PARK BRK düğmesi", "Parking brake");
+        list("Before Takeoff");
+        item("T.O CONFIG", "TEST (no red ECAM)", "Orta konsol, ECAM paneli: T.O CONFIG", "ECP: T.O CONFIG");
+        item("Landing lights · strobe", "ON", "Tavan paneli: LAND, STROBE", "Landing lights");
+        item("Transponder", "TA/RA (ALT)", "Orta konsol: XPDR", "Transponder mode");
+        item("Thrust levers", "FLX / TOGA", "Gaz kolları: tık → bir kademe ileri (CL → FLX/MCT → TOGA); FMA: MAN FLX / TOGA, SRS, RWY", "TOGA");
+        list("Takeoff & Climb");
+        item("Rotate", "150 KIAS (VR)", "", "");
+        item("Gear", "UP (positive climb)", "İniş takımı kolu yukarı", "Gear lever");
+        item("Thrust levers", "CL (THR RED ALT · LVR CLB)", "Gaz kolları: Shift+tık → CL kademesi (A/THR ACTIVE, FMA THR CLB / SPEED)", "Thrust CL");
+        item("AP 1", "ON", "FCU: AP 1", "A/P");
+        item("Managed NAV / CLB", "HDG knob push · ALT knob pull", "FCU: HDG knob Shift+tık (NAV), ALT knob tık (OP CLB)", "FCU heading");
+        item("Flaps", "0 (S / F speeds)", "Flap kolu: Shift+tık ile kademe kademe yukarı", "Flaps");
+        item("Landing lights", "OFF (above FL100)", "Tavan paneli: LAND", "Landing lights");
+        list("Approach & Landing");
+        item("Autobrake", "L2 / L3", "AUTO BRK düğmesi", "Autobrake");
+        item("LS", "ON", "FCU EFIS paneli: LS (PFD ILS skalaları)", "LS");
+        item("APPR", "ARM (ILS)", "FCU: APPR", "APPR");
+        item("Landing lights", "ON", "Tavan paneli: LAND", "Landing lights");
+        item("Gear", "DOWN", "İniş takımı kolu aşağı", "Gear lever");
+        item("Speedbrake", "ARMED", "Speedbrake kolu: tık → ARMED", "Speedbrake");
+        item("Flaps", "FULL", "Flap kolu FULL", "Flaps");
+        item("Airspeed", "VAPP (145 KIAS)", "", "");
+        list("Shutdown");
+        item("Parking brake", "ON", "PARK BRK", "Parking brake");
+        item("APU / EXT PWR", "AVAIL / ON", "APU MASTER + START ya da EXT PWR (motorlar kapanmadan önce)", "APU master");
+        item("ENG MASTER 1-4", "OFF", "Orta konsol: dört ENG MASTER → OFF", "Engine 1 master");
+        item("Fuel pumps", "OFF", "Tavan paneli, FUEL: FEED TK 1-4", "Fuel pumps");
+        item("Beacon", "OFF", "Motorlar durunca BEACON", "Beacon");
+        item("APU MASTER SW", "OFF", "APU MASTER SW", "APU master");
+        item("BAT 1 · BAT 2 · ESS BAT", "OFF", "Tavan paneli, ELEC: bataryalar", "Battery");
+    }
+    bool done(int n) {
+        switch (n) {
+            case 0: return f.parking;
+            case 1: return q1();
+            case 2: return handle() == "DOWN";
+            case 3: return !(!D.s.el["batt_1"]) && !(!D.s.el["batt_2"]) && !(!D.s.el["ess_bat"]);
+            case 4: return D.extOn() || D.s.apu >= 1;
+            case 5: return q2();
+            case 6: return !(!D.s.apuMaster);
+            case 7: return D.s.apu >= 1;
+            case 8: return D.acPower();
+            case 9: return !(!D.s.apuBleed);
+            case 10: return q4();
+            case 11: return q5();
+            case 12: return !(!D.s.seatbelt);
+            case 13: return !(!(D.cp != null)) && D.cp.at.arm && D.cp.fd[0] && D.cp.mcp.alt >= 3000;
+            case 14: return !(!D.s.rto);
+            case 15: return st.beacon;
+            case 16: return q6();
+            case 17: return D.s.ign == 1 || q7();
+            case 18: return !(!D.s.master[3]);
+            case 19: return !(!(D.eng[3].run));
+            case 20: return !(!D.s.master[2]);
+            case 21: return !(!(D.eng[2].run));
+            case 22: return !(!D.s.master[1]);
+            case 23: return !(!(D.eng[1].run));
+            case 24: return !(!D.s.master[0]);
+            case 25: return !(!(D.eng[0].run));
+            case 26: return D.s.ign == 0 && q12();
+            case 27: return q13();
+            case 28: return D.genOn(0) && D.genOn(1) && D.genOn(2) && D.genOn(3);
+            case 29: return !D.s.apuMaster;
+            case 30: return st.nav;
+            case 31: return st.taxi;
+            case 32: {
+                var f1 = flapname();
+                return f1 == "1+F" || f1 == "2";
+            }
+            case 33: return !(!D.cp.sbArmed);
+            case 34: return !f.parking;
+            case 35: return !(config() != "");
+            case 36: return st.landing && st.strobe;
+            case 37: return st.mode == switches.ALT || st.mode == switches.ON;
+            case 38: return D.thrLimit().contains("FLX") || D.thrLimit().contains("TOGA") || has("airborne");
+            case 39: return has("airborne");
+            case 40: return has("airborne") && handle() == "UP";
+            case 41: return has("airborne") && D.thrLimit() == "CL";
+            case 42: return !(!sys.ap.on);
+            case 43: return !(!(D.cp != null)) && (D.cp.lnav0 || D.cp.flch0 || D.cp.vsMode0);
+            case 44: return has("airborne") && f.flaps < 0.01;
+            case 45: return !st.landing && r.altitude > 10000;
+            case 46: return D.s.abSet >= 3 && D.s.abSet <= 4;
+            case 47: return !(!(D.s.efis[0].ls));
+            case 48: return sys.ap.lateral == kap.APR || !(!(((sys.ap.armside == kap.NONE ? "" : kap.SIDE[sys.ap.armside])) != ""));
+            case 49: return st.landing;
+            case 50: return handle() == "DOWN" && green();
+            case 51: return !(!D.cp.sbArmed) || f.speedbrake > 0.05;
+            case 52: return flapname() == "FULL";
+            case 53: return abs(r.ias - 145) < 10;
+            case 54: return f.parking;
+            case 55: return D.s.apu >= 1 || D.extOn();
+            case 56: return q15();
+            case 57: return q16();
+            case 58: return !st.beacon && !q17();
+            case 59: return !D.s.apuMaster;
+            case 60: return !D.bat();
+        }
+        return false;
+    }
+    String todo(int n) {
+        switch (n) {
+            case 5: return q3() ? "NAV" : "ALIGN " + say.whole(max(0.0, mx.round(30 - D.s.irsT[0]))) + " s";
+            case 7: return !D.bat() ? "Önce BAT 1 / 2" : !D.s.apuMaster ? "Önce APU MASTER SW" : "%" + say.whole(mx.round(D.s.apu * 100));
+            case 14: return D.abName();
+            case 15: return sw(st.beacon);
+            case 18: return D.s.ign != 1 ? "Önce ENG START → IGN START" : D.s.apu < 1 && !q8() && !D.extOn() ? "Önce APU + APU BLEED" : "MASTER 4 → ON";
+            case 19: return "Bekle… N2 %" + say.whole(mx.round(D.n2(3))) + " · N1 %" + say.whole(mx.round(D.n1(3))) + " · EGT " + say.whole(mx.round(D.egt(3)));
+            case 20: return D.s.ign != 1 ? "Önce ENG START → IGN START" : D.s.apu < 1 && !q9() && !D.extOn() ? "Önce APU + APU BLEED" : "MASTER 3 → ON";
+            case 21: return "Bekle… N2 %" + say.whole(mx.round(D.n2(2))) + " · N1 %" + say.whole(mx.round(D.n1(2))) + " · EGT " + say.whole(mx.round(D.egt(2)));
+            case 22: return D.s.ign != 1 ? "Önce ENG START → IGN START" : D.s.apu < 1 && !q10() && !D.extOn() ? "Önce APU + APU BLEED" : "MASTER 2 → ON";
+            case 23: return "Bekle… N2 %" + say.whole(mx.round(D.n2(1))) + " · N1 %" + say.whole(mx.round(D.n1(1))) + " · EGT " + say.whole(mx.round(D.egt(1)));
+            case 24: return D.s.ign != 1 ? "Önce ENG START → IGN START" : D.s.apu < 1 && !q11() && !D.extOn() ? "Önce APU + APU BLEED" : "MASTER 1 → ON";
+            case 25: return "Bekle… N2 %" + say.whole(mx.round(D.n2(0))) + " · N1 %" + say.whole(mx.round(D.n1(0))) + " · EGT " + say.whole(mx.round(D.egt(0)));
+            case 30: return sw(st.nav);
+            case 32: return "CONF " + flapname() + " → 1+F / 2";
+            case 35: return config();
+            case 38: return D.thrLimit();
+            case 41: return D.thrLimit();
+            case 46: return D.abName();
+            case 49: return sw(st.landing);
+            case 52: return "CONF " + flapname() + " → FULL";
+        }
+        return "";
+    }
+    priv bool q1() {
+        for (x : D.s.master) {
+            if (!(!x)) return false;
+        }
+        return true;
+    }
+    priv bool q2() {
+        for (x : D.s.irs) {
+            if (!(x == 2)) return false;
+        }
+        return true;
+    }
+    priv bool q3() {
+        for (x : D.s.irs) {
+            if (!(x == 2)) return false;
+        }
+        return true;
+    }
+    priv bool q4() {
+        for (x : D.s.feed) {
+            if (!(x)) return false;
+        }
+        return true;
+    }
+    priv bool q5() {
+        for (x : D.s.hyd) {
+            if (!(x[0] && x[1])) return false;
+        }
+        return true;
+    }
+    priv bool q6() {
+        for (x : D.s.pack0) {
+            if (!(!x)) return false;
+        }
+        return true;
+    }
+    priv bool q7() {
+        for (x : D.eng) {
+            if (!(x.run)) return false;
+        }
+        return true;
+    }
+    priv bool q8() {
+        for (x : D.eng) {
+            if (x.run) return true;
+        }
+        return false;
+    }
+    priv bool q9() {
+        for (x : D.eng) {
+            if (x.run) return true;
+        }
+        return false;
+    }
+    priv bool q10() {
+        for (x : D.eng) {
+            if (x.run) return true;
+        }
+        return false;
+    }
+    priv bool q11() {
+        for (x : D.eng) {
+            if (x.run) return true;
+        }
+        return false;
+    }
+    priv bool q12() {
+        for (x : D.eng) {
+            if (!(x.run)) return false;
+        }
+        return true;
+    }
+    priv bool q13() {
+        for (x : D.s.pack0) {
+            if (!(x)) return false;
+        }
+        return true;
+    }
+    priv bool q15() {
+        for (x : D.s.master) {
+            if (!(!x)) return false;
+        }
+        return true;
+    }
+    priv bool q16() {
+        for (x : D.s.feed) {
+            if (!(!x)) return false;
+        }
+        return true;
+    }
+    priv bool q17() {
+        for (x : D.eng) {
+            if (x.run) return true;
+        }
+        return false;
+    }
+    String[][] warnings() { return D.cas(r); }
+}
+
+// b744
+class B744 extends checks.Checks {
+    b744deck.B744Deck D;
+    B744(captain.Captain c) {
+        super(c);
+        list("Preflight (cold & dark)");
+        item("Parking brake", "SET", "Orta konsolun solunda kırmızı park freni kolu", "Parking brake");
+        item("FUEL CONTROL switches", "CUTOFF", "Orta konsol: dört FUEL CONTROL şalteri CUTOFF", "Fuel cutoff 1");
+        item("Gear lever", "DOWN", "Ana panel, orta sağ: tekerlek başlıklı kol", "Gear lever");
+        item("BATTERY", "ON", "Tavan paneli, elektrik bölümü: BATTERY butonu (OFF yazısı söner)", "Battery");
+        item("STANDBY POWER", "AUTO", "Tavan paneli: STANDBY POWER düğmesi AUTO", "Standby power");
+        item("IRS (L / C / R)", "NAV", "Tavan paneli, arka: üç IRS seçicisi NAV (hizalama ~30 s)", "IRS");
+        item("APU selector", "START → ON", "Tavan paneli: APU düğmesi START, ON konumuna geri yaylanır", "APU");
+        item("APU", "RUNNING", "EICAS: APU RUNNING (~50 s)", "");
+        item("APU GEN 1 / 2 (or EXT PWR)", "ON", "Tavan paneli, elektrik: APU GEN 1 ve 2 (AVAIL → ON) ya da EXT PWR 1", "APU gen");
+        item("Hydraulic pumps", "ENG ON · DEMAND AUTO", "Tavan paneli, hidrolik: dört DEMAND PUMP düğmesi AUTO, ENGINE PUMP butonları ON", "Demand pumps");
+        item("Fuel pumps", "MAIN 1-4 FWD / AFT ON", "Tavan paneli, yakıt: MAIN 1-4 FWD ve AFT pompaları", "Fuel pumps");
+        item("Window heat · yaw dampers", "ON", "Tavan paneli: WINDOW HEAT L / R, YAW DAMPER UPR / LWR", "Window heat");
+        item("Seat belts", "ON / AUTO", "Orta konsol arka: SEAT BELTS düğmesi", "Seat belts");
+        item("MCP", "A/T ARM · F/D ON · speed / heading / altitude", "Glareshield: A/T ARM, F/D, IAS, HDG, ALT pencereleri", "A/T arm");
+        list("Engine Start");
+        item("Beacon", "ON", "Tavan paneli, ışıklar: BEACON", "Beacon");
+        item("Packs", "OFF (start: more bleed)", "Tavan paneli, hava: PACK 1 / 2 / 3 düğmeleri OFF", "Packs");
+        item("APU BLEED", "ON", "Tavan paneli, hava: APU BLEED butonu", "APU bleed");
+        item("ENGINE START 4", "PULL", "Tavan paneli, motor bölümü: START 4 düğmesini çek (bleed havası: APU BLEED)", "Engine 4 start");
+        item("FUEL CONTROL 4", "RUN (N2 > 20 %)", "Orta konsol, gaz kollarının arkası: FUEL CONTROL 4 → RUN (N2 %20'yi geçince)", "Fuel cutoff 4");
+        item("Engine 4", "STABILIZED", "N2 ~%65, EGT düşüyor, START düğmesi kendiliğinden içeri girer", "");
+        item("ENGINE START 3", "PULL", "Tavan paneli, motor bölümü: START 3 düğmesini çek (bleed havası: APU BLEED)", "Engine 3 start");
+        item("FUEL CONTROL 3", "RUN (N2 > 20 %)", "Orta konsol, gaz kollarının arkası: FUEL CONTROL 3 → RUN (N2 %20'yi geçince)", "Fuel cutoff 3");
+        item("Engine 3", "STABILIZED", "N2 ~%65, EGT düşüyor, START düğmesi kendiliğinden içeri girer", "");
+        item("ENGINE START 2", "PULL", "Tavan paneli, motor bölümü: START 2 düğmesini çek (bleed havası: APU BLEED)", "Engine 2 start");
+        item("FUEL CONTROL 2", "RUN (N2 > 20 %)", "Orta konsol, gaz kollarının arkası: FUEL CONTROL 2 → RUN (N2 %20'yi geçince)", "Fuel cutoff 2");
+        item("Engine 2", "STABILIZED", "N2 ~%65, EGT düşüyor, START düğmesi kendiliğinden içeri girer", "");
+        item("ENGINE START 1", "PULL", "Tavan paneli, motor bölümü: START 1 düğmesini çek (bleed havası: APU BLEED)", "Engine 1 start");
+        item("FUEL CONTROL 1", "RUN (N2 > 20 %)", "Orta konsol, gaz kollarının arkası: FUEL CONTROL 1 → RUN (N2 %20'yi geçince)", "Fuel cutoff 1");
+        item("Engine 1", "STABILIZED", "N2 ~%65, EGT düşüyor, START düğmesi kendiliğinden içeri girer", "");
+        item("Packs", "NORM", "PACK 1 / 2 / 3 → NORM", "Packs");
+        list("Before Taxi");
+        item("Generators", "GEN CONT 1-4 ON (online)", "Tavan paneli: GEN CONT 1-4 (OFF yazısı söner)", "Gen 1");
+        item("APU selector", "OFF", "Motorlar çalışınca APU kapatılır", "APU");
+        item("Nav lights", "ON", "Işık paneli: NAV", "Nav lights");
+        item("Taxi lights", "ON", "Işık paneli: RUNWAY TURNOFF (taksi ışığı ile)", "Taxi light");
+        item("Autobrake", "RTO", "Ana panel, orta: AUTOBRAKES düğmesi RTO", "Autobrake");
+        item("Transponder", "XPNDR / TA-RA", "Orta konsol: transponder mod düğmesi", "Transponder mode");
+        item("Parking brake", "RELEASE", "Park freni kolu", "Parking brake");
+        list("Before Takeoff");
+        item("Flaps", "10 or 20", "Orta konsol: flap kolu (tık: bir kademe aşağı)", "Flaps");
+        item("Stab trim", "TAKEOFF", "T / Y tuşları (stab trim)", "");
+        item("Speedbrake", "DOWN", "Orta konsol sol: speedbrake kolu ileri", "Speedbrake");
+        item("Landing lights", "ON", "Işık paneli: LANDING INBD / OUTBD", "Landing lights");
+        item("Strobe", "ON", "Işık paneli: STROBE", "Strobe");
+        item("Transponder", "TA/RA (ALT)", "Transponder mod düğmesi ALT", "Transponder mode");
+        item("EICAS", "no CONFIG warning", "", "");
+        list("Takeoff & Climb");
+        item("TO/GA (A/T THR REF)", "PUSH", "Gaz kollarına Shift+tık (A/T ARM açık) ya da kolları ileri it", "TO/GA");
+        item("Rotate", "160 KIAS (Vr)", "", "");
+        item("Gear", "UP (positive rate)", "İniş takımı kolu yukarı", "Gear lever");
+        item("A/P", "CMD (above 250 ft)", "Glareshield: A/P CMD L", "A/P");
+        item("LNAV / VNAV", "SELECT", "Glareshield: LNAV (varış havalimanı) ve VNAV / FLCH", "LNAV");
+        item("Flaps", "UP (flap speeds)", "Flap kolu: Shift+tık ile kademe kademe yukarı", "Flaps");
+        item("Autobrake", "OFF", "AUTOBRAKES düğmesi OFF", "Autobrake");
+        item("Landing lights", "OFF (above 10,000 ft)", "Işık paneli: LANDING", "Landing lights");
+        list("Approach & Landing");
+        item("Autobrake", "2 / 3", "AUTOBRAKES düğmesi", "Autobrake");
+        item("Landing lights", "ON", "Işık paneli: LANDING", "Landing lights");
+        item("APP", "ARM (ILS)", "Glareshield: APP", "APP");
+        item("Speedbrake", "ARMED", "Speedbrake kolu: tık → ARMED", "Speedbrake");
+        item("Gear", "DOWN", "İniş takımı kolu aşağı", "Gear lever");
+        item("Flaps", "25 / 30", "Flap kolu 25 / 30", "Flaps");
+        item("Airspeed", "Vref30 + 5 (157 KIAS)", "", "");
+        list("Shutdown");
+        item("Parking brake", "SET", "Park freni kolu", "Parking brake");
+        item("APU / EXT power", "ON", "APU START → APU GEN ya da EXT PWR (motorlar kapanmadan önce)", "APU");
+        item("FUEL CONTROL switches", "CUTOFF", "Orta konsol: dört FUEL CONTROL → CUTOFF", "Fuel cutoff 1");
+        item("Fuel pumps", "OFF", "Yakıt paneli: tüm pompalar", "Fuel pumps");
+        item("Beacon", "OFF", "Motorlar durunca BEACON", "Beacon");
+        item("APU selector", "OFF", "APU düğmesi OFF", "APU");
+        item("IRS", "OFF", "Üç IRS seçicisi OFF", "IRS");
+        item("BATTERY", "OFF", "Tavan paneli: BATTERY", "Battery");
+    }
+    bool done(int n) {
+        switch (n) {
+            case 0: return f.parking;
+            case 1: return q1();
+            case 2: return handle() == "DOWN";
+            case 3: return !(!D.s.bat);
+            case 4: return D.s.stby == 1;
+            case 5: return q2();
+            case 6: return D.s.apuSel > 0 && (D.s.apu > 0 || D.s.apuStart);
+            case 7: return D.s.apu >= 1;
+            case 8: return D.acPower();
+            case 9: return q4() && q5();
+            case 10: return q6();
+            case 11: return q7() && q8();
+            case 12: return D.s.seatbelt >= 1;
+            case 13: return !(!(D.cp != null)) && D.cp.at.arm && D.cp.fd[0] && D.cp.mcp.alt >= 3000;
+            case 14: return st.beacon;
+            case 15: return q9();
+            case 16: return !(!D.s.apuBleed);
+            case 17: return !(!D.s.start[3]) || D.n2(3) > 20 || !(!(D.eng[3].run));
+            case 18: return !(!D.s.fuelRun[3]);
+            case 19: return !(!(D.eng[3].run));
+            case 20: return !(!D.s.start[2]) || D.n2(2) > 20 || !(!(D.eng[2].run));
+            case 21: return !(!D.s.fuelRun[2]);
+            case 22: return !(!(D.eng[2].run));
+            case 23: return !(!D.s.start[1]) || D.n2(1) > 20 || !(!(D.eng[1].run));
+            case 24: return !(!D.s.fuelRun[1]);
+            case 25: return !(!(D.eng[1].run));
+            case 26: return !(!D.s.start[0]) || D.n2(0) > 20 || !(!(D.eng[0].run));
+            case 27: return !(!D.s.fuelRun[0]);
+            case 28: return !(!(D.eng[0].run));
+            case 29: return q18();
+            case 30: return D.genOn(0) && D.genOn(1) && D.genOn(2) && D.genOn(3);
+            case 31: return D.s.apuSel == 0;
+            case 32: return st.nav;
+            case 33: return st.taxi;
+            case 34: return D.s.abStep == -2;
+            case 35: return st.mode == switches.ON || st.mode == switches.ALT;
+            case 36: return !f.parking;
+            case 37: {
+                var f1 = flapname();
+                return f1 == "10" || f1 == "20";
+            }
+            case 38: return f.trim > -0.3 && f.trim < 0.5;
+            case 39: return !(f.speedbrake > 0.05);
+            case 40: return st.landing;
+            case 41: return st.strobe;
+            case 42: return st.mode == switches.ALT;
+            case 43: return !(config() != "");
+            case 44: return D.cp.at.on && D.cp.at.mode == "N1" || st.throttle > 0.9 || has("airborne");
+            case 45: return has("airborne");
+            case 46: return has("airborne") && handle() == "UP";
+            case 47: return !(!sys.ap.on);
+            case 48: return !(!(D.cp != null)) && (D.cp.lnav0 || D.cp.flch0 || D.cp.vsMode0);
+            case 49: return has("airborne") && f.flaps < 0.01;
+            case 50: return has("airborne") && D.s.abStep == -1;
+            case 51: return !st.landing && r.altitude > 10000;
+            case 52: return D.s.abStep >= 2 && D.s.abStep <= 3;
+            case 53: return st.landing;
+            case 54: return sys.ap.lateral == kap.APR || !(!(((sys.ap.armside == kap.NONE ? "" : kap.SIDE[sys.ap.armside])) != ""));
+            case 55: return !(!D.cp.sbArmed) || f.speedbrake > 0.05;
+            case 56: return handle() == "DOWN" && green();
+            case 57: {
+                var f1 = flapname();
+                return f1 == "25" || f1 == "30";
+            }
+            case 58: return abs(r.ias - 152 - 5) < 10;
+            case 59: return f.parking;
+            case 60: return D.s.apu >= 1 && q20() || q21();
+            case 61: return q22();
+            case 62: return q23();
+            case 63: return !st.beacon && !q24();
+            case 64: return D.s.apuSel == 0;
+            case 65: return q25();
+            case 66: return !D.s.bat;
+        }
+        return false;
+    }
+    String todo(int n) {
+        switch (n) {
+            case 0: return f.parking ? "" : "Çek (V)";
+            case 3: return sw(!(!D.s.bat));
+            case 5: return q3();
+            case 6: return !D.s.bat ? "Önce BATTERY" : "Düğmeyi START konumuna çevir";
+            case 7: return "%" + say.whole(mx.round(D.s.apu * 100));
+            case 14: return sw(st.beacon);
+            case 17: return D.s.apu < 1 && !q10() && !q11() ? "Önce APU + APU BLEED (veya çalışan motor)" : "START 4 → çek";
+            case 18: return D.n2(3) < 20 ? "N2 %" + say.whole(mx.round(D.n2(3))) + " — %20'yi bekle" : "Şimdi → RUN (tıkla)";
+            case 19: return "Bekle… N2 %" + say.whole(mx.round(D.n2(3))) + " · N1 %" + say.whole(mx.round(D.n1(3))) + " · EGT " + say.whole(mx.round(D.egt(3)));
+            case 20: return D.s.apu < 1 && !q12() && !q13() ? "Önce APU + APU BLEED (veya çalışan motor)" : "START 3 → çek";
+            case 21: return D.n2(2) < 20 ? "N2 %" + say.whole(mx.round(D.n2(2))) + " — %20'yi bekle" : "Şimdi → RUN (tıkla)";
+            case 22: return "Bekle… N2 %" + say.whole(mx.round(D.n2(2))) + " · N1 %" + say.whole(mx.round(D.n1(2))) + " · EGT " + say.whole(mx.round(D.egt(2)));
+            case 23: return D.s.apu < 1 && !q14() && !q15() ? "Önce APU + APU BLEED (veya çalışan motor)" : "START 2 → çek";
+            case 24: return D.n2(1) < 20 ? "N2 %" + say.whole(mx.round(D.n2(1))) + " — %20'yi bekle" : "Şimdi → RUN (tıkla)";
+            case 25: return "Bekle… N2 %" + say.whole(mx.round(D.n2(1))) + " · N1 %" + say.whole(mx.round(D.n1(1))) + " · EGT " + say.whole(mx.round(D.egt(1)));
+            case 26: return D.s.apu < 1 && !q16() && !q17() ? "Önce APU + APU BLEED (veya çalışan motor)" : "START 1 → çek";
+            case 27: return D.n2(0) < 20 ? "N2 %" + say.whole(mx.round(D.n2(0))) + " — %20'yi bekle" : "Şimdi → RUN (tıkla)";
+            case 28: return "Bekle… N2 %" + say.whole(mx.round(D.n2(0))) + " · N1 %" + say.whole(mx.round(D.n1(0))) + " · EGT " + say.whole(mx.round(D.egt(0)));
+            case 32: return sw(st.nav);
+            case 34: return D.abName();
+            case 36: return f.parking ? "Bırak (V)" : "";
+            case 37: return "Flap " + flapname() + " → 10 / 20";
+            case 40: return sw(st.landing);
+            case 43: return config();
+            case 45: return "" + say.whole(mx.round(r.ias)) + " kt… " + "160" + "'te lövyeyi çek (S), ~10° burun yukarı";
+            case 51: return st.landing ? (r.altitude > 10000 ? "Tıkla → OFF" : "" + say.whole(mx.round(r.altitude)) + " ft, 10.000'i bekle") : "" + say.whole(mx.round(r.altitude)) + " / 10.000 ft";
+            case 52: return D.abName();
+            case 53: return sw(st.landing);
+            case 57: return "Flap " + flapname() + " → 25 / 30";
+            case 59: return f.parking ? "" : "Çek (V)";
+            case 66: return sw(!(!D.s.bat), false);
+        }
+        return "";
+    }
+    priv bool q1() {
+        for (x : D.s.fuelRun) {
+            if (!(!x)) return false;
+        }
+        return true;
+    }
+    priv bool q2() {
+        for (x : D.s.irs) {
+            if (!(x >= 1)) return false;
+        }
+        return true;
+    }
+    priv String q3() {
+        String[] all = {};
+        for (i : 0..D.s.irs.length - 1) {
+            var x = D.s.irs[i];
+            all.add(pick({"OFF", "ALIGN", "NAV", "ATT"}, (int) x));
+        }
+        return all.join(" / ");
+    }
+    priv bool q4() {
+        for (x : D.s.dem) {
+            if (!(x >= 1)) return false;
+        }
+        return true;
+    }
+    priv bool q5() {
+        for (x : D.s.edp) {
+            if (!(x)) return false;
+        }
+        return true;
+    }
+    priv bool q6() {
+        for (x : D.s.pump) {
+            if (!(x[0] && x[1])) return false;
+        }
+        return true;
+    }
+    priv bool q7() {
+        for (x : D.s.wh) {
+            if (!(x)) return false;
+        }
+        return true;
+    }
+    priv bool q8() {
+        for (x : D.s.yd) {
+            if (!(x)) return false;
+        }
+        return true;
+    }
+    priv bool q9() {
+        for (x : D.s.pack0) {
+            if (!(x == 0)) return false;
+        }
+        return true;
+    }
+    priv bool q10() {
+        for (x : D.eng) {
+            if (x.run) return true;
+        }
+        return false;
+    }
+    priv bool q11() {
+        for (x : D.s.ext) {
+            if (x) return true;
+        }
+        return false;
+    }
+    priv bool q12() {
+        for (x : D.eng) {
+            if (x.run) return true;
+        }
+        return false;
+    }
+    priv bool q13() {
+        for (x : D.s.ext) {
+            if (x) return true;
+        }
+        return false;
+    }
+    priv bool q14() {
+        for (x : D.eng) {
+            if (x.run) return true;
+        }
+        return false;
+    }
+    priv bool q15() {
+        for (x : D.s.ext) {
+            if (x) return true;
+        }
+        return false;
+    }
+    priv bool q16() {
+        for (x : D.eng) {
+            if (x.run) return true;
+        }
+        return false;
+    }
+    priv bool q17() {
+        for (x : D.s.ext) {
+            if (x) return true;
+        }
+        return false;
+    }
+    priv bool q18() {
+        for (x : D.s.pack0) {
+            if (!(x >= 1)) return false;
+        }
+        return true;
+    }
+    priv bool q20() {
+        for (x : D.s.apuGen) {
+            if (x) return true;
+        }
+        return false;
+    }
+    priv bool q21() {
+        for (x : D.s.ext) {
+            if (x) return true;
+        }
+        return false;
+    }
+    priv bool q22() {
+        for (x : D.s.fuelRun) {
+            if (!(!x)) return false;
+        }
+        return true;
+    }
+    priv bool q23() {
+        for (l : D.s.pump) for (x : l) {
+            if (!(!x)) return false;
+        }
+        return true;
+    }
+    priv bool q24() {
+        for (x : D.eng) {
+            if (x.run) return true;
+        }
+        return false;
+    }
+    priv bool q25() {
+        for (x : D.s.irs) {
+            if (!(x == 0)) return false;
+        }
+        return true;
+    }
+    String[][] warnings() { return D.cas(r); }
+}
+
+// b779
+class B779 extends checks.Checks {
+    b779deck.B779Deck D;
+    B779(captain.Captain c) {
+        super(c);
+        list("Preflight (cold & dark)");
+        item("Parking brake", "SET", "Orta konsol solunda park freni kolu (V)", "Parking brake");
+        item("FUEL CONTROL switches", "CUTOFF", "Orta konsol: iki FUEL CONTROL şalteri aşağı", "Fuel cutoff 1");
+        item("Gear lever", "DOWN", "Ana panel sağda: tekerlek başlıklı kol", "Gear lever");
+        item("BATTERY", "ON", "Tavan paneli, elektrik bölümü: BATTERY butonu (OFF ışığı söner)", "Battery");
+        item("APU selector", "START → ON", "Tavan paneli: APU düğmesi sağa START, ON'a geri döner", "APU");
+        item("APU", "RUNNING", "EICAS: APU RUNNING (~45 s)", "");
+        item("APU GEN / APU BLEED", "ON", "APU GEN butonu (elektrik) + APU BLEED (hava paneli)", "APU gen");
+        item("Hydraulic pumps", "L/R ENG ON · ELEC AUTO", "Tavan paneli, hidrolik: L/R ENG butonları, L/R ELEC düğmeleri AUTO", "Hyd pumps");
+        item("Fuel pumps", "ON (L + R)", "Tavan paneli, yakıt: L FWD / AFT ve R FWD / AFT pompaları", "Fuel pumps");
+        item("Window heat", "ON", "Tavan paneli: dört WINDOW HEAT butonu", "Window heat");
+        item("Seat belts", "ON / AUTO", "Tavan paneli: SEAT BELTS düğmesi", "Seat belts");
+        item("Altimeter", "SET", "EFIS paneli: BARO düğmesi", "Altimeter setting");
+        item("MCP", "A/T ARM · F/D ON · speed / heading / altitude", "Glareshield: A/T ARM şalterleri, F/D, IAS, HDG, ALT pencereleri", "A/T arm");
+        list("Engine Start");
+        item("Beacon", "ON", "Tavan paneli, ışıklar: BEACON", "Beacon");
+        item("Packs", "OFF (start: more bleed)", "Hava paneli: PACK L / R", "Packs");
+        item("Engine R START selector", "START", "Tavan paneli, motor bölümü: R START seçicisi → START (APU havası gerekir)", "Engine 2 start");
+        item("FUEL CONTROL R", "RUN (N2 > 20 %)", "Orta konsol, gaz kollarının arkası: FUEL CONTROL R → RUN (N2 %20'yi geçince)", "Fuel cutoff 2");
+        item("Engine R", "STABILIZED", "N2 ~%60, EGT düşüyor, seçici NORM'a döner", "");
+        item("Engine L START selector", "START", "Tavan paneli, motor bölümü: L START seçicisi → START (APU havası gerekir)", "Engine 1 start");
+        item("FUEL CONTROL L", "RUN (N2 > 20 %)", "Orta konsol, gaz kollarının arkası: FUEL CONTROL L → RUN (N2 %20'yi geçince)", "Fuel cutoff 1");
+        item("Engine L", "STABILIZED", "N2 ~%60, EGT düşüyor, seçici NORM'a döner", "");
+        item("Packs", "AUTO", "Hava paneli: PACK L / R tekrar açık", "Packs");
+        item("APU selector", "OFF", "Motorlar çalışınca APU kapatılır", "APU");
+        list("Before Taxi");
+        item("Generators", "L / R GEN CTRL ON", "Tavan paneli: L ve R GEN CTRL", "Gen 1");
+        item("Nav lights", "ON", "Işık paneli: NAV", "Nav lights");
+        item("Taxi light", "ON", "Işık paneli: TAXI", "Taxi light");
+        item("Autobrake", "RTO", "Ana panel, iniş takımı kolunun solu: AUTOBRAKE düğmesi RTO", "Autobrake");
+        item("Transponder", "XPNDR / TA-RA", "Orta konsol: transponder mod düğmesi", "Transponder mode");
+        item("Parking brake", "RELEASE", "Park freni kolu (V)", "Parking brake");
+        list("Before Takeoff");
+        item("Flaps", "15 or 20", "Orta konsol: flap kolu (tık: bir kademe aşağı)", "Flaps");
+        item("Wingtips", "EXTENDED", "Tavan paneli: WINGTIP düğmesi (yerde, ~20 s) — U tuşu", "Wingtips");
+        item("Stab trim", "TAKEOFF", "Orta konsol trim / T ve Y tuşları", "Elevator trim");
+        item("Speedbrake", "DOWN", "Orta konsol sol: speedbrake kolu ileri", "Speedbrake");
+        item("Landing lights", "ON", "Işık paneli: LANDING L / NOSE / R", "Landing lights");
+        item("Strobe", "ON", "Işık paneli: STROBE", "Strobe");
+        item("Transponder", "TA/RA (ALT)", "Transponder mod düğmesi ALT", "Transponder mode");
+        item("EICAS", "no CONFIG warning", "", "");
+        list("Takeoff & Climb");
+        item("TO/GA (A/T THR REF)", "PUSH", "Gaz kollarına Shift+tık (A/T ARM açık) ya da kolları ileri it", "TO/GA");
+        item("Rotate", "155 KIAS (Vr)", "", "");
+        item("Gear", "UP (positive rate)", "İniş takımı kolu yukarı", "Gear lever");
+        item("A/P", "ENGAGE (above 200 ft)", "Glareshield: A/P butonu", "A/P");
+        item("LNAV / FLCH", "SELECT", "Glareshield: LNAV (varış havalimanı) ve FLCH SPD", "LNAV");
+        item("Flaps", "UP (flap speeds)", "Flap kolu: Shift+tık ile kademe kademe yukarı", "Flaps");
+        item("Autobrake", "OFF", "AUTOBRAKE düğmesi OFF", "Autobrake");
+        item("Landing lights", "OFF (above 10,000 ft)", "Işık paneli: LANDING", "Landing lights");
+        list("Approach & Landing");
+        item("Autobrake", "2 / 3", "AUTOBRAKE düğmesi", "Autobrake");
+        item("Landing lights", "ON", "Işık paneli: LANDING", "Landing lights");
+        item("APP", "ARM (ILS)", "Glareshield: APP", "APP");
+        item("Speedbrake", "ARMED", "Speedbrake kolu: tık → ARMED", "Speedbrake");
+        item("Gear", "DOWN", "İniş takımı kolu aşağı", "Gear lever");
+        item("Flaps", "30", "Flap kolu 25 → 30", "Flaps");
+        item("Airspeed", "Vref30 + 5 (155 KIAS)", "", "");
+        list("Shutdown");
+        item("Parking brake", "SET", "Park freni kolu", "Parking brake");
+        item("FUEL CONTROL switches", "CUTOFF", "Orta konsol: FUEL CONTROL L / R aşağı", "Fuel cutoff 1");
+        item("Wingtips", "FOLDED", "WINGTIP düğmesi (U)", "Wingtips");
+        item("Fuel pumps", "OFF", "Yakıt paneli: tüm pompalar", "Fuel pumps");
+        item("Beacon", "OFF", "Motorlar durunca BEACON", "Beacon");
+        item("BATTERY", "OFF", "Tavan paneli: BATTERY", "Battery");
+    }
+    bool done(int n) {
+        switch (n) {
+            case 0: return f.parking;
+            case 1: return !st.fuel[0] && !st.fuel[1];
+            case 2: return handle() == "DOWN";
+            case 3: return st.battery;
+            case 4: return D.s.apuSel > 0 && (D.s.apu > 0 || D.s.apuStart);
+            case 5: return D.s.apu >= 1;
+            case 6: return !(!D.s.apuGenSw) && !(!D.s.bleedApu);
+            case 7: return D.s.ledp && D.s.redp && D.s.lacmp >= 1 && D.s.racmp >= 1;
+            case 8: return D.s.pump[0][0] != 0 && D.s.pump[0][1] != 0 && D.s.pump[2][0] != 0 && D.s.pump[2][1] != 0;
+            case 9: return q1();
+            case 10: return D.s.seatbelt >= 1;
+            case 11: return has("altSet") || abs(r.altitude - r.fieldfeet) < 60;
+            case 12: return !(!(D.cp != null)) && D.cp.at.arm && D.cp.fd[0] && D.cp.mcp.alt >= 3000;
+            case 13: return st.beacon;
+            case 14: return !D.s.lpack && !D.s.rpack;
+            case 15: return D.s.startSel[1] == 1 || r.n2[1] > 20 || r.running && r.engineon[1];
+            case 16: return !(!st.fuel[1]);
+            case 17: return r.running && r.engineon[1];
+            case 18: return D.s.startSel[0] == 1 || r.n2[0] > 20 || r.running && r.engineon[0];
+            case 19: return !(!st.fuel[0]);
+            case 20: return r.running && r.engineon[0];
+            case 21: return D.s.lpack && D.s.rpack;
+            case 22: return D.s.apuSel == 0;
+            case 23: return !(!st.gen1) && !(!st.gen2) && !(!r.genonline[0]);
+            case 24: return st.nav;
+            case 25: return st.taxi;
+            case 26: return D.s.abStep == -2;
+            case 27: return st.mode == switches.ON || st.mode == switches.ALT;
+            case 28: return !f.parking;
+            case 29: {
+                var f1 = flapname();
+                return f1 == "15" || f1 == "20";
+            }
+            case 30: return who.outside.tip > 0.99;
+            case 31: return f.trim > -0.3 && f.trim < 0.5;
+            case 32: return !(f.speedbrake > 0.05);
+            case 33: return st.landing;
+            case 34: return st.strobe;
+            case 35: return st.mode == switches.ALT;
+            case 36: return !(config() != "");
+            case 37: return D.cp.at.on && D.cp.at.mode == "N1" || st.throttle > 0.9 || has("airborne");
+            case 38: return has("airborne");
+            case 39: return has("airborne") && handle() == "UP";
+            case 40: return !(!sys.ap.on);
+            case 41: return !(!(D.cp != null)) && (D.cp.lnav0 || D.cp.flch0 || D.cp.vsMode0);
+            case 42: return has("airborne") && f.flaps < 0.01;
+            case 43: return has("airborne") && D.s.abStep == -1;
+            case 44: return !st.landing && r.altitude > 10000;
+            case 45: return D.s.abStep >= 2 && D.s.abStep <= 3;
+            case 46: return st.landing;
+            case 47: return sys.ap.lateral == kap.APR || !(!(((sys.ap.armside == kap.NONE ? "" : kap.SIDE[sys.ap.armside])) != ""));
+            case 48: return !(!D.cp.sbArmed) || f.speedbrake > 0.05;
+            case 49: return handle() == "DOWN" && green();
+            case 50: return flapname() == "30";
+            case 51: return abs(r.ias - 150 - 5) < 10;
+            case 52: return f.parking;
+            case 53: return !st.fuel[0] && !st.fuel[1];
+            case 54: return who.outside.tip < 0.01;
+            case 55: return q2();
+            case 56: return !st.beacon && !r.running;
+            case 57: return !st.battery;
+        }
+        return false;
+    }
+    String todo(int n) {
+        switch (n) {
+            case 0: return f.parking ? "" : "Çek (V)";
+            case 3: return sw(st.battery);
+            case 4: return !st.battery ? "Önce BATTERY" : "Düğmeyi sağa çevir (START)";
+            case 5: return "%" + say.whole(mx.round(D.s.apu * 100));
+            case 11: {
+                var d1 = mx.round(r.fieldfeet - r.altitude);
+                return "Çevir: " + say.whole(mx.round(r.altitude)) + " → " + say.whole(mx.round(r.fieldfeet)) + " ft (teker " + (d1 > 0 ? "yukarı ↑" : "aşağı ↓") + ")";
+            }
+            case 13: return sw(st.beacon);
+            case 15: return D.s.apu < 1 ? "Önce APU + APU BLEED (veya çalışan motor)" : "R START → START";
+            case 16: return r.n2[1] < 20 ? "N2 %" + say.whole(mx.round(r.n2[1])) + " — %20'yi bekle" : "Şimdi → RUN (tıkla)";
+            case 17: return "Bekle… N2 %" + say.whole(mx.round(r.n2[1])) + " · N1 %" + say.whole(mx.round(r.n1[1])) + " · EGT " + say.whole(mx.round(r.itt[1]));
+            case 18: return D.s.apu < 1 ? "Önce APU + APU BLEED (veya çalışan motor)" : "L START → START";
+            case 19: return r.n2[0] < 20 ? "N2 %" + say.whole(mx.round(r.n2[0])) + " — %20'yi bekle" : "Şimdi → RUN (tıkla)";
+            case 20: return "Bekle… N2 %" + say.whole(mx.round(r.n2[0])) + " · N1 %" + say.whole(mx.round(r.n1[0])) + " · EGT " + say.whole(mx.round(r.itt[0]));
+            case 24: return sw(st.nav);
+            case 25: return sw(st.taxi);
+            case 26: return D.abName();
+            case 28: return f.parking ? "Bırak (V)" : "";
+            case 29: return "Flap " + flapname() + " → 15 / 20";
+            case 30: return "%" + say.whole(mx.round(who.outside.tip * 100)) + " — U tuşu veya WINGTIP düğmesi";
+            case 33: return sw(st.landing);
+            case 36: return config();
+            case 38: return "" + say.whole(mx.round(r.ias)) + " kt… " + "155" + "'te lövyeyi çek (S), ~10° burun yukarı";
+            case 44: return st.landing ? (r.altitude > 10000 ? "Tıkla → OFF" : "" + say.whole(mx.round(r.altitude)) + " ft, 10.000'i bekle") : "" + say.whole(mx.round(r.altitude)) + " / 10.000 ft";
+            case 45: return D.abName();
+            case 46: return sw(st.landing);
+            case 50: return "Flap " + flapname() + " → 30";
+            case 52: return f.parking ? "" : "Çek (V)";
+            case 54: return "%" + say.whole(mx.round((1 - who.outside.tip) * 100));
+            case 57: return sw(st.battery, false);
+        }
+        return "";
+    }
+    priv bool q1() {
+        for (x : D.s.wh) {
+            if (!(x)) return false;
+        }
+        return true;
+    }
+    priv bool q2() {
+        for (l : D.s.pump) for (x : l) {
+            if (!(x == 0)) return false;
+        }
+        return true;
+    }
+    String[][] warnings() { return D.cas(r); }
+}
+
+// concorde
+class Concorde extends checks.Checks {
+    concordepit.Deck D;
+    Concorde(captain.Captain c) {
+        super(c);
+        list("Cold & Dark");
+        item("Parking brake", "SET", "Orta konsol arkasındaki park freni kolu (V)", "Parking brake");
+        item("Batteries", "ON", "Mühendis paneli, ELECTRIC: BATTERY şalterleri (J ile mühendis koltuğu)", "Battery");
+        item("Thrust levers", "IDLE", "Dört gaz kolu tamamen geri (F)", "Thrust levers");
+        item("Fuel pumps 1-4", "ON", "Mühendis paneli, FUEL: besleme tankları 1-4 pompa şalterleri", "Fuel pump 1");
+        item("LP valves 1-4", "OPEN", "Mühendis paneli, FUEL: LP valfleri", "LP valve 1");
+        item("Gear lever", "DOWN", "Ön panel ortasındaki iniş takımı kolu (G)", "Gear lever");
+        item("Nav lights", "ON", "Tavan paneli: NAV lights", "Nav lights");
+        item("Anti-collision", "ON", "Tavan paneli: ANTI-COLLISION / strobe", "Strobe");
+        list("Engine Start");
+        item("Engine 3 START", "ON", "Mühendis paneli (J: mühendis koltuğu), ENGINE paneli: START 3 şalteri", "Engine start 3");
+        item("HP valve 3", "OPEN", "Tavan paneli, motor kapatma bölümü: HP VALVE 3 (N2 dönmeye başlayınca)", "HP valve 3");
+        item("Engine 3", "STABILIZED", "N2 ~%60, N1 dönüyor, EGT düşüyor; START şalteri kendiliğinden kapanır", "");
+        item("Engine 4 START", "ON", "Mühendis paneli (J: mühendis koltuğu), ENGINE paneli: START 4 şalteri", "Engine start 4");
+        item("HP valve 4", "OPEN", "Tavan paneli, motor kapatma bölümü: HP VALVE 4 (N2 dönmeye başlayınca)", "HP valve 4");
+        item("Engine 4", "STABILIZED", "N2 ~%60, N1 dönüyor, EGT düşüyor; START şalteri kendiliğinden kapanır", "");
+        item("Engine 2 START", "ON", "Mühendis paneli (J: mühendis koltuğu), ENGINE paneli: START 2 şalteri", "Engine start 2");
+        item("HP valve 2", "OPEN", "Tavan paneli, motor kapatma bölümü: HP VALVE 2 (N2 dönmeye başlayınca)", "HP valve 2");
+        item("Engine 2", "STABILIZED", "N2 ~%60, N1 dönüyor, EGT düşüyor; START şalteri kendiliğinden kapanır", "");
+        item("Engine 1 START", "ON", "Mühendis paneli (J: mühendis koltuğu), ENGINE paneli: START 1 şalteri", "Engine start 1");
+        item("HP valve 1", "OPEN", "Tavan paneli, motor kapatma bölümü: HP VALVE 1 (N2 dönmeye başlayınca)", "HP valve 1");
+        item("Engine 1", "STABILIZED", "N2 ~%60, N1 dönüyor, EGT düşüyor; START şalteri kendiliğinden kapanır", "");
+        item("CSD 1-4 (generators)", "CONNECTED", "Mühendis paneli, ELECTRIC: dört CSD şalteri; jeneratörler motorla gelir", "CSD 1");
+        list("Before Taxi");
+        item("Pitot / mast heaters", "ON", "Tavan paneli: MAST heater şalterleri", "Pitot heat");
+        item("Flight directors", "ON", "Glareshield AFCS paneli: FD 1 / FD 2", "AFCS FD1");
+        item("Altimeter", "SET", "Kaptan altimetresi ayar düğmesi (tekerlek)", "Altimeter setting");
+        item("Nose / visor", "NOSE 5°", "Burun / vizör kolu (glareshield sağı): iki kademe aşağı ( ] )", "Nose lever");
+        item("Taxi lights", "ON", "Tavan paneli: TAXI lights", "Taxi light");
+        item("Parking brake", "RELEASE", "Park freni kolu (V)", "Parking brake");
+        list("Before Takeoff");
+        item("Reheat 1-4", "ARMED", "Gaz kollarının önündeki dört REHEAT şalteri (Shift+R)", "Reheat 1");
+        item("CG", "≤ 54 % (take-off)", "Mühendis: CG göstergesi; gerekirse yakıtı ileri trim tanklarına (9, 10) aktar", "Trim pumps 11");
+        item("Landing lights", "EXTEND + ON", "Tavan paneli: LANDING light EXTEND ve ON (L)", "Landing lights");
+        item("Elevon trim", "TAKEOFF", "Trim (T / Y)", "Elevator trim");
+        item("Autothrottle", "ARMED", "AFCS paneli: A/T 1", "AFCS AT1");
+        list("Takeoff & Climb");
+        item("Thrust levers", "FULL (reheat lit)", "R basılı tut: dört kol tam ileri; reheat yanar", "Thrust levers");
+        item("Rotate", "195 KIAS", "", "");
+        item("Gear lever", "UP (positive rate)", "Pozitif tırmanışta G", "Gear lever");
+        item("Reheat", "OFF (noise abatement)", "Dört REHEAT şalteri kapalı (Shift+R)", "Reheat 1");
+        item("Nose / visor", "UP (above 250 KIAS)", "Burun kolu tamamen yukarı ( [ ): vizör kalkar", "Nose lever");
+        item("Autopilot", "AP 1 ON", "AFCS paneli: AP 1", "AFCS AP1");
+        item("Landing lights", "OFF + RETRACT", "Tavan paneli: LANDING lights", "Landing lights");
+        list("Supersonic");
+        item("Fuel trim transfer", "AFT (tanks 9, 10 → 11)", "Mühendis paneli, FUEL: tank 9 / 10 pompaları + tank 11 giriş valfi (CG kıça)", "Trim pumps 9");
+        item("Reheat", "ON (M0.95 → M1.7)", "Transonik ivmelenme: dört REHEAT şalteri", "Reheat 1");
+        item("Mach 1.7", "REHEAT OFF", "M1.7: reheat kapat, kuru itki ile M2", "Reheat 1");
+        item("Intakes", "AUTO (ramps scheduling)", "Mühendis paneli, INTAKE: AUTO; rampalar M1.3 üstünde kapanır", "Intake auto 1");
+        item("CG", "58–59 % at M2", "Aktarım sürerken CG göstergesini izle", "");
+        item("Cruise", "M2.0 · FL550–600 (MACH HOLD)", "AFCS paneli: MH (Mach hold, oto-gaz) + AH / MP", "AFCS MH");
+        list("Approach");
+        item("Fuel trim transfer", "FORWARD (tank 11 → 9, 10)", "Mühendis paneli: tank 11 pompaları + tank 9 giriş valfi (CG öne)", "Trim pumps 11");
+        item("Nose / visor", "VISOR DOWN → NOSE 5°", "Burun kolu ( ] ) — 250 KIAS altında", "Nose lever");
+        item("ILS", "GL (glide) / LA armed", "AFCS paneli: GL (veya LA otomatik iniş)", "AFCS GL");
+        item("Autothrottle", "IAS ACQUIRE", "AFCS paneli: IA, hız seçiciyi 190 → 160 kt", "AFCS IA");
+        item("Gear lever", "DOWN", "G", "Gear lever");
+        item("Landing lights", "ON", "L", "Landing lights");
+        list("Landing");
+        item("Gear", "DOWN (4 green)", "Takım ışıkları yeşil", "Gear lever");
+        item("Nose", "12.5°", "Burun kolu en alt ( ] )", "Nose lever");
+        item("Speed", "Vref 160 KIAS (~11° pitch)", "", "");
+        item("Autopilot", "OFF (or LA)", "AP 1 / AP 2", "");
+        item("Reverse", "AFTER TOUCHDOWN", "İç motorlar: ters itki (Shift+F)", "");
+        list("Shutdown");
+        item("Parking brake", "SET", "Park freni (V)", "Parking brake");
+        item("Thrust levers", "IDLE", "F", "Thrust levers");
+        item("Nose / visor", "NOSE 5° (parked)", "[ / ]", "Nose lever");
+        item("HP valves 1-4", "SHUT", "Tavan paneli: dört HP VALVE", "HP valve 1");
+        item("Engines", "STOPPED", "", "");
+        item("Exterior lights", "OFF", "", "");
+        item("Batteries", "OFF", "Mühendis paneli: BATTERY", "Battery");
+    }
+    bool done(int n) {
+        switch (n) {
+            case 0: return f.parking;
+            case 1: return !(!st.battery);
+            case 2: return st.throttle < 0.05;
+            case 3: return q1();
+            case 4: return q4();
+            case 5: return handle() == "DOWN";
+            case 6: return st.nav;
+            case 7: return st.strobe;
+            case 8: return !(!(D.eng[2].starter)) || !(!(D.eng[2].starting)) || !(!(D.eng[2].run));
+            case 9: return !(!(D.eng[2].hp));
+            case 10: return !(!(D.eng[2].run));
+            case 11: return !(!(D.eng[3].starter)) || !(!(D.eng[3].starting)) || !(!(D.eng[3].run));
+            case 12: return !(!(D.eng[3].hp));
+            case 13: return !(!(D.eng[3].run));
+            case 14: return !(!(D.eng[1].starter)) || !(!(D.eng[1].starting)) || !(!(D.eng[1].run));
+            case 15: return !(!(D.eng[1].hp));
+            case 16: return !(!(D.eng[1].run));
+            case 17: return !(!(D.eng[0].starter)) || !(!(D.eng[0].starting)) || !(!(D.eng[0].run));
+            case 18: return !(!(D.eng[0].hp));
+            case 19: return !(!(D.eng[0].run));
+            case 20: return q7() && !(!r.genonline[0]) && !(!r.genonline[1]);
+            case 21: return st.pitotheat;
+            case 22: return q8();
+            case 23: return has("altSet") || abs(r.altitude - r.fieldfeet) < 60;
+            case 24: return notch() == 2;
+            case 25: return st.taxi;
+            case 26: return !f.parking;
+            case 27: return q9();
+            case 28: return D.cg <= 54.2;
+            case 29: return st.landing;
+            case 30: return f.trim > -0.15 && f.trim < 0.4;
+            case 31: return q12();
+            case 32: return st.throttle > 0.95 && r.ab[0] > 0.5 || has("airborne");
+            case 33: return has("airborne");
+            case 34: return has("airborne") && handle() == "UP";
+            case 35: return has("airborne") && q13();
+            case 36: return has("airborne") && notch() == 0;
+            case 37: return !(!sys.ap.on);
+            case 38: return !st.landing && r.altitude > 10000;
+            case 39: return D.transferring == "aft" || D.cg >= 57;
+            case 40: return has("transonic") || r.mach > 0.93 && q14();
+            case 41: return r.mach > 1.65 && q15();
+            case 42: return q16();
+            case 43: return r.mach > 1.9 && D.cg > 57.5;
+            case 44: return r.mach > 1.95 && D.speed == "mach-with-throttle";
+            case 45: return D.transferring == "fwd" || D.cg < 55 && r.mach < 1;
+            case 46: return notch() >= 2;
+            case 47: return sys.ap.lateral == kap.APR || (sys.ap.armside == kap.NONE ? "" : kap.SIDE[sys.ap.armside]) == "APR";
+            case 48: return D.speed == "speed-with-throttle";
+            case 49: return handle() == "DOWN";
+            case 50: return st.landing;
+            case 51: return handle() == "DOWN" && green();
+            case 52: return notch() == 3;
+            case 53: return abs(r.ias - 160) < 10;
+            case 54: return !sys.ap.on || D.vertical == "autoland";
+            case 55: return max(r.rev[0], r.rev[1]) > 0.05 || has("airborne") && r.gs < 30;
+            case 56: return f.parking;
+            case 57: return st.throttle < 0.05;
+            case 58: return notch() == 2;
+            case 59: return q17();
+            case 60: return !r.running;
+            case 61: return !st.landing && !st.taxi && !st.strobe;
+            case 62: return !st.battery;
+        }
+        return false;
+    }
+    String todo(int n) {
+        switch (n) {
+            case 0: return f.parking ? "" : "Çek (V)";
+            case 1: return sw(st.battery);
+            case 2: return "Gaz %" + say.whole(mx.round(st.throttle * 100)) + " → %0 (F)";
+            case 3: return "" + ("" + q2()) + "/4 açık";
+            case 4: return "" + ("" + q5()) + "/4 açık";
+            case 6: return sw(st.nav);
+            case 8: return !st.battery ? "Önce batarya" : "START 3 → ON";
+            case 9: return "N2 %" + say.whole(mx.round(r.n2[(int) 2 < 2 ? 0 : 1])) + " — HP " + "3" + " → OPEN";
+            case 10: return "Bekle… %" + say.whole(mx.round(D.eng[2].f * 100));
+            case 11: return !st.battery ? "Önce batarya" : "START 4 → ON";
+            case 12: return "N2 %" + say.whole(mx.round(r.n2[(int) 3 < 2 ? 0 : 1])) + " — HP " + "4" + " → OPEN";
+            case 13: return "Bekle… %" + say.whole(mx.round(D.eng[3].f * 100));
+            case 14: return !st.battery ? "Önce batarya" : "START 2 → ON";
+            case 15: return "N2 %" + say.whole(mx.round(r.n2[(int) 1 < 2 ? 0 : 1])) + " — HP " + "2" + " → OPEN";
+            case 16: return "Bekle… %" + say.whole(mx.round(D.eng[1].f * 100));
+            case 17: return !st.battery ? "Önce batarya" : "START 1 → ON";
+            case 18: return "N2 %" + say.whole(mx.round(r.n2[(int) 0 < 2 ? 0 : 1])) + " — HP " + "1" + " → OPEN";
+            case 19: return "Bekle… %" + say.whole(mx.round(D.eng[0].f * 100));
+            case 23: {
+                var d1 = mx.round(r.fieldfeet - r.altitude);
+                return "Çevir: " + say.whole(mx.round(r.altitude)) + " → " + say.whole(mx.round(r.fieldfeet)) + " ft (teker " + (d1 > 0 ? "yukarı ↑" : "aşağı ↓") + ")";
+            }
+            case 24: return "" + f.s.flapnames[notch()] + " → BURUN 5°";
+            case 26: return f.parking ? "Bırak (V)" : "";
+            case 27: return "" + ("" + q10()) + "/4";
+            case 28: return "CG %" + say.fixed(D.cg, 1);
+            case 33: return "" + say.whole(mx.round(r.ias)) + " kt… " + "195" + "'te ~13° burun yukarı";
+            case 34: return f.onground ? "Önce kalkış" : r.vsi > 100 ? "Kolu kaldır (G)" : "Pozitif tırmanışı bekle";
+            case 39: return "CG %" + say.fixed(D.cg, 1) + " → %58";
+            case 41: return "M" + say.fixed(r.mach, 2);
+            case 43: return "M" + say.fixed(r.mach, 2) + " · CG %" + say.fixed(D.cg, 1);
+            case 45: return "CG %" + say.fixed(D.cg, 1) + " → %54";
+            case 50: return sw(st.landing);
+            case 56: return f.parking ? "" : "Çek (V)";
+            case 57: return "Gaz %" + say.whole(mx.round(st.throttle * 100)) + " → %0 (F)";
+            case 59: return "" + ("" + q18()) + " açık";
+            case 60: return "N2 %" + say.whole(mx.round(r.n2[0])) + " / %" + say.whole(mx.round(r.n2[1])) + " — yakıtı kes";
+            case 61: return "LANDING, TAXI, STROBE → OFF";
+        }
+        return "";
+    }
+    priv bool q1() {
+        for (x : D.pumps) {
+            if (!(x)) return false;
+        }
+        return true;
+    }
+    priv int q2() {
+        int n = 0;
+        for (x : D.pumps) {
+            if (x) n++;
+        }
+        return n;
+    }
+    priv int q3() {
+        int n = 0;
+        for (x : D.pumps) {
+            if (x) n++;
+        }
+        return n;
+    }
+    priv bool q4() {
+        for (x : D.lp) {
+            if (!(x)) return false;
+        }
+        return true;
+    }
+    priv int q5() {
+        int n = 0;
+        for (x : D.lp) {
+            if (x) n++;
+        }
+        return n;
+    }
+    priv int q6() {
+        int n = 0;
+        for (x : D.lp) {
+            if (x) n++;
+        }
+        return n;
+    }
+    priv bool q7() {
+        for (x : D.csd) {
+            if (!(x)) return false;
+        }
+        return true;
+    }
+    priv bool q8() {
+        for (x : D.fd) {
+            if (x) return true;
+        }
+        return false;
+    }
+    priv bool q9() {
+        for (x : D.eng) {
+            if (!(x.reheat)) return false;
+        }
+        return true;
+    }
+    priv int q10() {
+        int n = 0;
+        for (x : D.eng) {
+            if (x.reheat) n++;
+        }
+        return n;
+    }
+    priv int q11() {
+        int n = 0;
+        for (x : D.eng) {
+            if (x.reheat) n++;
+        }
+        return n;
+    }
+    priv bool q12() {
+        for (x : D.thrust) {
+            if (x) return true;
+        }
+        return false;
+    }
+    priv bool q13() {
+        for (x : D.eng) {
+            if (!(!x.reheat)) return false;
+        }
+        return true;
+    }
+    priv bool q14() {
+        for (x : D.eng) {
+            if (!(x.reheat)) return false;
+        }
+        return true;
+    }
+    priv bool q15() {
+        for (x : D.eng) {
+            if (!(!x.reheat)) return false;
+        }
+        return true;
+    }
+    priv bool q16() {
+        for (x : D.auto) {
+            if (!(x)) return false;
+        }
+        return true;
+    }
+    priv bool q17() {
+        for (x : D.eng) {
+            if (!(!x.hp)) return false;
+        }
+        return true;
+    }
+    priv int q18() {
+        int n = 0;
+        for (x : D.eng) {
+            if (x.hp) n++;
+        }
+        return n;
+    }
+    priv int q19() {
+        int n = 0;
+        for (x : D.eng) {
+            if (x.hp) n++;
+        }
+        return n;
+    }
+}
+
+// an225
+class An225 extends checks.Checks {
+    an225pit.Cabin D;
+    An225(captain.Captain c) {
+        super(c);
+        list("Before Start");
+        item("Parking brake (СТОЯНОЧНЫЙ ТОРМОЗ)", "SET", "Orta konsolun arkasındaki sarı T kolu (veya V)", "Parking brake");
+        item("Batteries (АККУМУЛЯТОРЫ)", "ON", "Elektrik mühendisi paneli (J ile koltuk değiştir): kapaklı АККУМ. şalteri", "Battery");
+        item("Thrust levers (РУД 1-6)", "IDLE", "Orta konsoldaki altı sarı topuzlu kol: tamamen geri (F)", "Thrust levers");
+        item("Gear lever (ШАССИ)", "DOWN", "Orta paneldeki kırmızı topuzlu kol", "Gear lever");
+        item("Beacon (МАЯК)", "ON", "Tavan paneli: МАЯК", "Beacon");
+        item("APU master (ВСУ)", "ON", "Mühendis üst paneli sağ: ВСУ şalteri", "APU");
+        item("APU (ЗАПУСК ВСУ)", "RUNNING", "ЗАПУСК ВСУ butonu, ~25 s; \"ВСУ РАБОТАЕТ\" yeşil yanar", "APU start");
+        item("APU bleed (ОТБОР ВОЗДУХА)", "ON", "ОТБОР şalteri: motor marşı için hava", "APU bleed");
+        item("Avionics (ПНК)", "ON", "Elektrik mühendisi paneli: ПНК", "Avionics");
+        item("Fuel pumps (НАСОСЫ 1-4)", "ON", "Mühendis üst paneli, yakıt şeması: dört pompa şalteri", "Fuel pumps 1");
+        item("Fuel crossfeed (КОЛЬЦЕВАНИЕ)", "CLOSED", "Yakıt şemasının ortasındaki şalter", "Crossfeed");
+        list("Engine Start");
+        item("Stop-cock 3 (СТОП-КРАН)", "OPEN", "Mühendis üst paneli, yakıt şemasında motor 3 vanası (J: mühendis koltuğu)", "Fuel cock 3");
+        item("Engine 3 (ЗАПУСК 3)", "START", "Mühendis üst paneli sağ: ЗАПУСК 3 — APU havası (ВСУ + ОТБОР) veya çalışan motor gerekir", "Engine 3 start");
+        item("Engine 3", "STABILIZED (n ВД > 55 %)", "БАСК / УТП: n2 ~%55-60, Т газ düşüyor, Р масла yeşil", "");
+        item("Stop-cock 4 (СТОП-КРАН)", "OPEN", "Mühendis üst paneli, yakıt şemasında motor 4 vanası (J: mühendis koltuğu)", "Fuel cock 4");
+        item("Engine 4 (ЗАПУСК 4)", "START", "Mühendis üst paneli sağ: ЗАПУСК 4 — APU havası (ВСУ + ОТБОР) veya çalışan motor gerekir", "Engine 4 start");
+        item("Engine 4", "STABILIZED (n ВД > 55 %)", "БАСК / УТП: n2 ~%55-60, Т газ düşüyor, Р масла yeşil", "");
+        item("Stop-cock 2 (СТОП-КРАН)", "OPEN", "Mühendis üst paneli, yakıt şemasında motor 2 vanası (J: mühendis koltuğu)", "Fuel cock 2");
+        item("Engine 2 (ЗАПУСК 2)", "START", "Mühendis üst paneli sağ: ЗАПУСК 2 — APU havası (ВСУ + ОТБОР) veya çalışan motor gerekir", "Engine 2 start");
+        item("Engine 2", "STABILIZED (n ВД > 55 %)", "БАСК / УТП: n2 ~%55-60, Т газ düşüyor, Р масла yeşil", "");
+        item("Stop-cock 5 (СТОП-КРАН)", "OPEN", "Mühendis üst paneli, yakıt şemasında motor 5 vanası (J: mühendis koltuğu)", "Fuel cock 5");
+        item("Engine 5 (ЗАПУСК 5)", "START", "Mühendis üst paneli sağ: ЗАПУСК 5 — APU havası (ВСУ + ОТБОР) veya çalışan motor gerekir", "Engine 5 start");
+        item("Engine 5", "STABILIZED (n ВД > 55 %)", "БАСК / УТП: n2 ~%55-60, Т газ düşüyor, Р масла yeşil", "");
+        item("Stop-cock 1 (СТОП-КРАН)", "OPEN", "Mühendis üst paneli, yakıt şemasında motor 1 vanası (J: mühendis koltuğu)", "Fuel cock 1");
+        item("Engine 1 (ЗАПУСК 1)", "START", "Mühendis üst paneli sağ: ЗАПУСК 1 — APU havası (ВСУ + ОТБОР) veya çalışan motor gerekir", "Engine 1 start");
+        item("Engine 1", "STABILIZED (n ВД > 55 %)", "БАСК / УТП: n2 ~%55-60, Т газ düşüyor, Р масла yeşil", "");
+        item("Stop-cock 6 (СТОП-КРАН)", "OPEN", "Mühendis üst paneli, yakıt şemasında motor 6 vanası (J: mühendis koltuğu)", "Fuel cock 6");
+        item("Engine 6 (ЗАПУСК 6)", "START", "Mühendis üst paneli sağ: ЗАПУСК 6 — APU havası (ВСУ + ОТБОР) veya çalışan motor gerekir", "Engine 6 start");
+        item("Engine 6", "STABILIZED (n ВД > 55 %)", "БАСК / УТП: n2 ~%55-60, Т газ düşüyor, Р масла yeşil", "");
+        item("Generators 1-6 (ГЕН)", "ON", "Elektrik mühendisi paneli: altı ГЕН şalteri", "Gen 1");
+        item("APU bleed", "OFF", "ОТБОР şalteri kapat", "APU bleed");
+        item("APU master", "OFF", "ВСУ şalteri kapat", "APU");
+        list("Before Taxi");
+        item("Pitot heat (ОБОГРЕВ ПВД)", "ON", "Tavan paneli: ОБОГР.ПВД", "Pitot heat");
+        item("Nav lights (АНО)", "ON", "Tavan paneli: АНО", "Nav lights");
+        item("Taxi lights (РУЛЁЖНЫЕ)", "ON", "Tavan paneli: РУЛЁЖ", "Taxi light");
+        item("Altimeter (Р0)", "SET", "Altimetrenin sağ altındaki düğme (mm Hg)", "Altimeter setting");
+        item("Transponder (ОТВЕТЧИК)", "SBY", "Tavan paneli: transponder mod düğmesi", "Transponder mode");
+        item("Flaps (ЗАКРЫЛКИ)", "20°–30° (takeoff)", "Orta konsol sağındaki beyaz toplu kol ([ ve ])", "Flaps");
+        item("Parking brake", "RELEASE", "Sarı T kolu (V)", "Parking brake");
+        list("Before Takeoff");
+        item("Stab trim (ТРИМ СТАБ)", "TAKEOFF", "Orta konsol arkasındaki kırmızı yakalı düğme (T / Y)", "Elevator trim");
+        item("Spoilers (ИНТЕРЦЕПТОРЫ)", "RETRACTED", "Orta konsol solundaki gri T kolu (N)", "Speedbrake");
+        item("Landing lights (ФАРЫ)", "ON", "Tavan paneli: ФАРЫ (L)", "Landing lights");
+        item("Strobes (ИМПУЛЬСНЫЕ)", "ON", "Tavan paneli: ИМП.", "Strobe");
+        item("Transponder", "ALT", "Mod düğmesini ALT konumuna çevir", "Transponder mode");
+        item("Speed selector (ПЗС Vпр)", "SET V2 + 20", "Glareshield en solu: Vпр düğmesi", "Speed knob");
+        list("Takeoff & Climb");
+        item("Thrust levers", "TAKEOFF (115–120°)", "R basılı tut: altı kol tam ileri (УПРТ 115-120°)", "Thrust levers");
+        item("Rotate", "140 KIAS (259 km/h)", "", "");
+        item("Gear lever", "UP (positive rate)", "Pozitif tırmanışta G", "Gear lever");
+        item("Flaps", "UP (above 190 KIAS / 350 km/h)", "[ tuşu ile kademe kademe", "Flaps");
+        item("Autopilot (АП)", "ON", "Glareshield: САУ panelinde АП", "AP");
+        item("Landing lights", "OFF (above 3000 m)", "Tavan paneli: ФАРЫ", "Landing lights");
+        list("Approach");
+        item("Spoilers", "RETRACTED", "Spoiler kolu ileri (N)", "Speedbrake");
+        item("Landing lights", "ON", "Tavan paneli: ФАРЫ", "Landing lights");
+        item("САУ mode selector", "ЗАХОД (ILS)", "САУ panelindeki döner seçici: ЗАХОД", "APP");
+        item("Flaps", "30°", "] tuşu", "Flaps");
+        item("Gear lever", "DOWN", "G tuşu veya orta paneldeki kol", "Gear lever");
+        list("Landing");
+        item("Gear", "DOWN (all green)", "ПЕР / ЛЕВ / ПРАВ yeşil", "Gear lever");
+        item("Flaps", "40° (full)", "] tuşu ile 40°", "Flaps");
+        item("Autopilot", "OFF", "АП / ОТКЛ", "AP");
+        item("Airspeed", "Vref+5 (135 kt / 250 km/h)", "", "");
+        item("Reverse (engines 2-5)", "AFTER TOUCHDOWN", "Yere değince: dört sarı ters itki kolu (Shift+F)", "Reverse");
+        list("Shutdown");
+        item("Parking brake", "SET", "Sarı T kolu (V)", "Parking brake");
+        item("Thrust levers", "IDLE", "Gaz kolları tamamen geri (F)", "Thrust levers");
+        item("Exterior lights", "OFF", "", "");
+        item("Stop-cocks 1-6", "CLOSED", "Mühendis üst paneli: altı СТОП-КРАН şalteri", "Fuel cock 1");
+        item("Engines", "STOPPED", "", "");
+        item("Generators", "OFF", "Elektrik mühendisi: ГЕН 1-6", "Gen 1");
+        item("Avionics (ПНК)", "OFF", "ПНК şalteri", "Avionics");
+        item("Batteries", "OFF", "АККУМ. şalteri", "Battery");
+    }
+    bool done(int n) {
+        switch (n) {
+            case 0: return f.parking;
+            case 1: return st.battery;
+            case 2: return st.throttle < 0.05;
+            case 3: return handle() == "DOWN";
+            case 4: return st.beacon;
+            case 5: return !(!D.master);
+            case 6: return D.apu > 0.99;
+            case 7: return !(!D.bleed);
+            case 8: return st.avionics;
+            case 9: return !(!(D != null)) && q1();
+            case 10: return !st.crossfeed;
+            case 11: return D.six[2].cock;
+            case 12: return D.six[2].started || D.six[2].spool > 0.5;
+            case 13: return D.six[2].spool > 0.9;
+            case 14: return D.six[3].cock;
+            case 15: return D.six[3].started || D.six[3].spool > 0.5;
+            case 16: return D.six[3].spool > 0.9;
+            case 17: return D.six[1].cock;
+            case 18: return D.six[1].started || D.six[1].spool > 0.5;
+            case 19: return D.six[1].spool > 0.9;
+            case 20: return D.six[4].cock;
+            case 21: return D.six[4].started || D.six[4].spool > 0.5;
+            case 22: return D.six[4].spool > 0.9;
+            case 23: return D.six[0].cock;
+            case 24: return D.six[0].started || D.six[0].spool > 0.5;
+            case 25: return D.six[0].spool > 0.9;
+            case 26: return D.six[5].cock;
+            case 27: return D.six[5].started || D.six[5].spool > 0.5;
+            case 28: return D.six[5].spool > 0.9;
+            case 29: return !(!(D != null)) && q8();
+            case 30: return !D.bleed;
+            case 31: return !D.master;
+            case 32: return st.pitotheat;
+            case 33: return st.nav;
+            case 34: return st.taxi;
+            case 35: return has("altSet") || abs(r.altitude - r.fieldfeet) < 60;
+            case 36: return st.mode != switches.OFF;
+            case 37: return f.flaps > 0.4 && f.flaps < 0.8;
+            case 38: return !f.parking;
+            case 39: return f.trim > -0.15 && f.trim < 0.4;
+            case 40: return !(f.speedbrake > 0.05);
+            case 41: return st.landing;
+            case 42: return st.strobe;
+            case 43: return st.mode == switches.ALT;
+            case 44: return D.speed >= mx.round(150 * 1.852);
+            case 45: return st.throttle > 0.95 || has("airborne");
+            case 46: return has("airborne");
+            case 47: return has("airborne") && handle() == "UP";
+            case 48: return has("airborne") && f.flaps < 0.01;
+            case 49: return !(!sys.ap.on);
+            case 50: return !st.landing && r.altitude > 9800;
+            case 51: return !(f.speedbrake > 0.05);
+            case 52: return st.landing;
+            case 53: return sys.ap.lateral == kap.APR || sys.ap.armside == kap.APR;
+            case 54: return f.flaps > 0.7;
+            case 55: return handle() == "DOWN";
+            case 56: return handle() == "DOWN" && green();
+            case 57: return f.flaps > 0.95;
+            case 58: return !sys.ap.on;
+            case 59: return abs(r.ias - 135) < 8;
+            case 60: return max(r.rev[0], r.rev[1]) > 0.05 || has("airborne") && r.gs < 30;
+            case 61: return f.parking;
+            case 62: return st.throttle < 0.05;
+            case 63: return !st.landing && !st.taxi && !st.strobe;
+            case 64: return !(!(D != null)) && q9();
+            case 65: return !r.running;
+            case 66: return !(!(D != null)) && q10();
+            case 67: return !st.avionics;
+            case 68: return !st.battery;
+        }
+        return false;
+    }
+    String todo(int n) {
+        switch (n) {
+            case 0: return f.parking ? "" : "Çek (V)";
+            case 1: return sw(st.battery);
+            case 2: return "Gaz %" + say.whole(mx.round(st.throttle * 100)) + " → %0 (F)";
+            case 6: return !st.battery ? "Önce akü" : !D.master ? "Önce ВСУ şalteri" : D.cranking ? "Bekle… %" + say.whole(mx.round(D.apu * 100)) : "ЗАПУСК ВСУ butonuna bas";
+            case 11: return "Tıkla → ОТКР";
+            case 12: return !st.battery ? "Önce akü" : !(D.apu > 0.99 && D.bleed) && !q2() ? "Marş havası yok: ВСУ + ОТБОР" : "ЗАПУСК 3 butonuna bas";
+            case 13: return "Bekle… %" + say.whole(mx.round(D.six[2].spool * 100));
+            case 14: return "Tıkla → ОТКР";
+            case 15: return !st.battery ? "Önce akü" : !(D.apu > 0.99 && D.bleed) && !q3() ? "Marş havası yok: ВСУ + ОТБОР" : "ЗАПУСК 4 butonuna bas";
+            case 16: return "Bekle… %" + say.whole(mx.round(D.six[3].spool * 100));
+            case 17: return "Tıkla → ОТКР";
+            case 18: return !st.battery ? "Önce akü" : !(D.apu > 0.99 && D.bleed) && !q4() ? "Marş havası yok: ВСУ + ОТБОР" : "ЗАПУСК 2 butonuna bas";
+            case 19: return "Bekle… %" + say.whole(mx.round(D.six[1].spool * 100));
+            case 20: return "Tıkla → ОТКР";
+            case 21: return !st.battery ? "Önce akü" : !(D.apu > 0.99 && D.bleed) && !q5() ? "Marş havası yok: ВСУ + ОТБОР" : "ЗАПУСК 5 butonuna bas";
+            case 22: return "Bekle… %" + say.whole(mx.round(D.six[4].spool * 100));
+            case 23: return "Tıkla → ОТКР";
+            case 24: return !st.battery ? "Önce akü" : !(D.apu > 0.99 && D.bleed) && !q6() ? "Marş havası yok: ВСУ + ОТБОР" : "ЗАПУСК 1 butonuna bas";
+            case 25: return "Bekle… %" + say.whole(mx.round(D.six[0].spool * 100));
+            case 26: return "Tıkla → ОТКР";
+            case 27: return !st.battery ? "Önce akü" : !(D.apu > 0.99 && D.bleed) && !q7() ? "Marş havası yok: ВСУ + ОТБОР" : "ЗАПУСК 6 butonuna bas";
+            case 28: return "Bekle… %" + say.whole(mx.round(D.six[5].spool * 100));
+            case 38: return f.parking ? "Bırak (V)" : "";
+            case 43: return "Çevir: " + switches.MODES[st.mode] + " → ALT";
+            case 45: return "Gaz %" + say.whole(mx.round(st.throttle * 100)) + " → %100 (R basılı)";
+            case 46: return "" + say.whole(mx.round(r.ias)) + " kt… " + "140" + " kt'ta lövyeyi çek, ~8° burun yukarı";
+            case 47: return f.onground ? "Önce kalkış" : r.vsi > 100 ? "Kolu kaldır (G)" : "Pozitif tırmanışı bekle";
+            case 52: return sw(st.landing);
+            case 57: return "Flap " + say.whole(mx.round(f.flaps * 40)) + "° → 40° ( ] )";
+            case 58: return "AP butonuna bas";
+            case 61: return f.parking ? "" : "Çek (V)";
+            case 62: return "Gaz %" + say.whole(mx.round(st.throttle * 100)) + " → %0 (F)";
+            case 63: return "LANDING, TAXI, STROBE → OFF";
+            case 65: return "N2 %" + say.whole(mx.round(r.n2[0])) + " / %" + say.whole(mx.round(r.n2[1])) + " — yakıtı kes";
+            case 66: return "GEN 1 " + (st.gen1 ? "→ OFF" : "✓") + " · GEN 2 " + (st.gen2 ? "→ OFF" : "✓");
+        }
+        return "";
+    }
+    priv bool q1() {
+        for (x : D.pumps) {
+            if (!(x)) return false;
+        }
+        return true;
+    }
+    priv bool q2() {
+        for (x : D.six) {
+            if (x.spool > 0.9) return true;
+        }
+        return false;
+    }
+    priv bool q3() {
+        for (x : D.six) {
+            if (x.spool > 0.9) return true;
+        }
+        return false;
+    }
+    priv bool q4() {
+        for (x : D.six) {
+            if (x.spool > 0.9) return true;
+        }
+        return false;
+    }
+    priv bool q5() {
+        for (x : D.six) {
+            if (x.spool > 0.9) return true;
+        }
+        return false;
+    }
+    priv bool q6() {
+        for (x : D.six) {
+            if (x.spool > 0.9) return true;
+        }
+        return false;
+    }
+    priv bool q7() {
+        for (x : D.six) {
+            if (x.spool > 0.9) return true;
+        }
+        return false;
+    }
+    priv bool q8() {
+        for (x : D.gens) {
+            if (!(x)) return false;
+        }
+        return true;
+    }
+    priv bool q9() {
+        for (x : D.six) {
+            if (!(!x.cock)) return false;
+        }
+        return true;
+    }
+    priv bool q10() {
+        for (x : D.gens) {
+            if (!(!x)) return false;
+        }
+        return true;
+    }
+}
+
+// lj35
+class Lj35 extends checks.Checks {
+    Lj35(captain.Captain c) {
+        super(c);
+        list("Before Start");
+        item("Parking brake", "SET", "V tuşu veya orta konsoldaki park freni kolu", "Parking brake");
+        item("Battery", "ON", "Elektrik panelindeki BAT şalteri", "Battery|BAT");
+        item("Avionics master", "OFF", "AVIONICS şalteri: motorlar çalışana kadar kapalı", "Avionics|Avionics BUS 1");
+        item("Thrust levers", "IDLE", "Orta konsoldaki iki gaz kolu: tamamen geri (F)", "Thrust levers|Throttle");
+        item("Fuel crossfeed", "OFF", "Yakıt panelindeki CROSSFEED şalteri", "Crossfeed");
+        item("Gear lever", "DOWN (3 green)", "Ön paneldeki tekerlek başlıklı kol (G) — 3 yeşil ışık", "Gear lever|Gear");
+        item("Beacon", "ON", "Işık şalterleri: BEACON", "Beacon|BEACON");
+        list("Engine Start");
+        item("Engine 1 start", "PRESS", "Sol motor START butonuna bas: marş N2'yi döndürür, ateşleme otomatik", "Engine 1 start|Start 1");
+        item("Engine 1 fuel", "IDLE (at 10 % N2)", "Sol gaz kolunun yakıt kesme mandalı: CUTOFF → IDLE (N2 %10'u geçince)", "Fuel cutoff 1|Fuel cutoff");
+        item("Engine 1", "STABILIZED (N2 > 50 %)", "N2 ~%50, N1 ~%25, ITT düşüyor, yağ basıncı yeşil", "");
+        item("Gen 1", "ON", "GEN 1 şalteri", "Gen 1|GEN");
+        item("Engine 2 start", "PRESS", "Sağ motor START butonuna bas: marş N2'yi döndürür, ateşleme otomatik", "Engine 2 start|Start 2");
+        item("Engine 2 fuel", "IDLE (at 10 % N2)", "Sağ gaz kolunun yakıt kesme mandalı: CUTOFF → IDLE (N2 %10'u geçince)", "Fuel cutoff 2|Fuel cutoff");
+        item("Engine 2", "STABILIZED (N2 > 50 %)", "N2 ~%50, N1 ~%25, ITT düşüyor, yağ basıncı yeşil", "");
+        item("Gen 2", "ON", "GEN 2 şalteri", "Gen 2|GEN");
+        item("Avionics master", "ON", "AVIONICS şalteri: telsizler ve otopilot açılır", "Avionics|Avionics BUS 1");
+        list("Before Taxi");
+        item("Pitot heat", "ON", "PITOT HEAT şalteri", "Pitot heat|PITOT");
+        item("Nav lights", "ON", "Işık şalterleri: NAV", "Nav lights|NAV O");
+        item("Taxi light", "ON", "Işık şalterleri: TAXI", "Taxi light|TAXI O");
+        item("Altimeter", "SET", "Altimetre ayar düğmesi: tekerle çevir", "Altimeter setting");
+        item("Transponder", "SBY", "Transponder mod düğmesi", "Transponder mode");
+        item("Parking brake", "RELEASE", "V tuşu veya park freni kolu", "Parking brake");
+        list("Before Takeoff");
+        item("Flaps", "8° or 20° (takeoff)", "Flap kolu ([ ve ] tuşları): 8° veya 20°", "Flaps");
+        item("Elevator trim", "TAKEOFF", "Trim: T burun yukarı, Y burun aşağı", "Elevator trim|Trim");
+        item("Speedbrake", "RETRACTED", "Spoiler kolu tamamen ileri (N)", "Speedbrake");
+        item("Gear lever", "DOWN (3 green)", "İniş takımı kolu aşağıda, 3 yeşil", "Gear lever|Gear");
+        item("Landing lights", "ON", "Işık şalterleri: LANDING (veya L tuşu)", "Landing lights|LAND O");
+        item("Strobes", "ON", "Işık şalterleri: STROBE", "Strobe|STROBE");
+        item("Transponder", "ALT", "Transponder mod düğmesini ALT'a çevir", "Transponder mode");
+        item("Parking brake", "RELEASED", "V tuşu", "Parking brake");
+        list("Takeoff & Climb");
+        item("Thrust levers", "TAKEOFF (full)", "R tuşunu basılı tut: iki kol tam ileri", "Thrust levers|Throttle");
+        item("Rotate", "120 KIAS (Vr)", "", "");
+        item("Gear lever", "UP (positive rate)", "Pozitif tırmanış görünce G tuşu", "Gear lever|Gear");
+        item("Flaps", "UP (above 150 KIAS)", "[ tuşu ile kademe kademe", "Flaps");
+        item("Climb speed", "250 KIAS", "", "");
+        item("Landing lights", "OFF (above 10,000 ft)", "Işık şalterleri: LANDING (veya L tuşu)", "Landing lights|LAND O");
+        list("Approach");
+        item("Speedbrake", "RETRACTED", "Spoiler kolu ileri (N)", "Speedbrake");
+        item("Landing lights", "ON", "Işık şalterleri: LANDING (veya L tuşu)", "Landing lights|LAND O");
+        item("Airspeed", "160 → 140 KIAS", "", "");
+        item("Flaps", "8° → 20°", "] tuşu ile 8°, sonra 20°", "Flaps");
+        item("Gear lever", "DOWN (glidepath)", "Süzülüş yolu yakalanınca G tuşu", "Gear lever|Gear");
+        list("Landing");
+        item("Gear lever", "DOWN (3 green)", "İniş takımı kolu aşağı (G), 3 yeşil ışık", "Gear lever|Gear");
+        item("Flaps", "40° (full)", "] tuşu ile 40°", "Flaps");
+        item("Speedbrake", "RETRACTED", "Spoiler kolu ileri (N)", "Speedbrake");
+        item("Autopilot", "OFF", "", "");
+        item("Airspeed", "Vref+5 (130 KIAS)", "", "");
+        list("Shutdown");
+        item("Parking brake", "SET", "V tuşu veya park freni kolu", "Parking brake");
+        item("Thrust levers", "IDLE", "Gaz kolları tamamen geri (F)", "Thrust levers|Throttle");
+        item("Avionics master", "OFF", "AVIONICS şalteri", "Avionics|Avionics BUS 1");
+        item("Exterior lights", "OFF", "", "");
+        item("Engine 1 fuel", "CUTOFF", "Sol gaz kolunun yakıt kesme mandalı: CUTOFF", "Fuel cutoff 1|Fuel cutoff");
+        item("Engine 2 fuel", "CUTOFF", "Sağ gaz kolunun yakıt kesme mandalı: CUTOFF", "Fuel cutoff 2|Fuel cutoff");
+        item("Engines", "STOPPED", "", "");
+        item("Generators", "OFF", "GEN 1 ve GEN 2 şalterleri", "Gen 1|GEN");
+        item("Battery", "OFF", "BAT şalteri", "Battery|BAT");
+    }
+    bool done(int n) {
+        switch (n) {
+            case 0: return f.parking;
+            case 1: return st.battery;
+            case 2: return !st.avionics;
+            case 3: return st.throttle < 0.05;
+            case 4: return !st.crossfeed;
+            case 5: return handle() == "DOWN" && green();
+            case 6: return st.beacon;
+            case 7: return has("e1start") || r.running && r.engineon[0];
+            case 8: return !(!st.fuel[0]);
+            case 9: return r.running && r.engineon[0];
+            case 10: return !(!st.gen1);
+            case 11: return has("e2start") || r.running && r.engineon[1];
+            case 12: return !(!st.fuel[1]);
+            case 13: return r.running && r.engineon[1];
+            case 14: return !(!st.gen2);
+            case 15: return st.avionics;
+            case 16: return st.pitotheat;
+            case 17: return st.nav;
+            case 18: return st.taxi;
+            case 19: return has("altSet") || abs(r.altitude - r.fieldfeet) < 60;
+            case 20: return st.mode != switches.OFF;
+            case 21: return !f.parking;
+            case 22: return f.flaps > 0.1 && f.flaps < 0.6;
+            case 23: return f.trim > -0.15 && f.trim < 0.4;
+            case 24: return !(f.speedbrake > 0.05);
+            case 25: return handle() == "DOWN" && green();
+            case 26: return st.landing;
+            case 27: return st.strobe;
+            case 28: return st.mode == switches.ALT;
+            case 29: return !f.parking;
+            case 30: return st.throttle > 0.95 || has("airborne");
+            case 31: return has("airborne");
+            case 32: return has("airborne") && handle() == "UP";
+            case 33: return has("airborne") && f.flaps < 0.01;
+            case 34: return has("airborne") && abs(r.ias - 250) < 15;
+            case 35: return !st.landing && r.altitude > 10000;
+            case 36: return !(f.speedbrake > 0.05);
+            case 37: return st.landing;
+            case 38: return r.ias < 170;
+            case 39: return f.flaps > 0.19;
+            case 40: return handle() == "DOWN";
+            case 41: return handle() == "DOWN" && green();
+            case 42: return f.flaps > 0.95;
+            case 43: return !(f.speedbrake > 0.05);
+            case 44: return !sys.ap.on;
+            case 45: return abs(r.ias - 130) < 8;
+            case 46: return f.parking;
+            case 47: return st.throttle < 0.05;
+            case 48: return !st.avionics;
+            case 49: return !st.landing && !st.taxi && !st.strobe;
+            case 50: return !st.fuel[0];
+            case 51: return !st.fuel[1];
+            case 52: return !r.running;
+            case 53: return !st.gen1 && !st.gen2;
+            case 54: return !st.battery;
+        }
+        return false;
+    }
+    String todo(int n) {
+        switch (n) {
+            case 0: return f.parking ? "" : "Çek (V)";
+            case 1: return sw(st.battery);
+            case 2: return sw(st.avionics, false);
+            case 3: return "Gaz %" + say.whole(mx.round(st.throttle * 100)) + " → %0 (F)";
+            case 4: return sw(!(!st.crossfeed), false);
+            case 5: return handle() != "DOWN" ? "Kolu indir (G)" : green() ? "" : r.powered == false ? "Batarya ON → 3 yeşil ışık" : "Bekle… takım iniyor";
+            case 6: return sw(st.beacon);
+            case 7: return !st.battery ? "Önce batarya ON" : sys.startfail[0] == "power" ? "Marş için güç yok (batarya / GEN)" : "START 1'e bas";
+            case 8: return r.n2[0] < 10 ? "N2 %" + say.whole(mx.round(r.n2[0])) + " — %10'u geçince → IDLE" : "Şimdi → IDLE (tıkla)";
+            case 9: return "Bekle… N2 %" + say.whole(mx.round(r.n2[0])) + " · N1 %" + say.whole(mx.round(r.n1[0])) + " · ITT " + say.whole(mx.round(r.itt[0])) + "°C";
+            case 10: return sw(!(!st.gen1));
+            case 11: return !st.battery ? "Önce batarya ON" : sys.startfail[1] == "power" ? "Marş için güç yok (batarya / GEN)" : "START 2'e bas";
+            case 12: return r.n2[1] < 10 ? "N2 %" + say.whole(mx.round(r.n2[1])) + " — %10'u geçince → IDLE" : "Şimdi → IDLE (tıkla)";
+            case 13: return "Bekle… N2 %" + say.whole(mx.round(r.n2[1])) + " · N1 %" + say.whole(mx.round(r.n1[1])) + " · ITT " + say.whole(mx.round(r.itt[1])) + "°C";
+            case 14: return sw(!(!st.gen2));
+            case 15: return sw(st.avionics, true);
+            case 16: return sw(st.pitotheat);
+            case 17: return sw(st.nav);
+            case 18: return sw(st.taxi);
+            case 19: {
+                var d1 = mx.round(r.fieldfeet - r.altitude);
+                return "Çevir: " + say.whole(mx.round(r.altitude)) + " → " + say.whole(mx.round(r.fieldfeet)) + " ft (teker " + (d1 > 0 ? "yukarı ↑" : "aşağı ↓") + ")";
+            }
+            case 20: return "Çevir: " + switches.MODES[st.mode] + " → SBY";
+            case 21: return f.parking ? "Bırak (V)" : "";
+            case 22: return "Flap " + say.whole(mx.round(f.flaps * 40)) + "° → 8° veya 20° ( " + (f.flaps < 0.1 ? "]" : "[") + " )";
+            case 23: return "Trim " + (f.trim < -0.15 ? "burun yukarı (T)" : "burun aşağı (Y)");
+            case 24: return "Spoiler kapat (N)";
+            case 25: return handle() != "DOWN" ? "Kolu indir (G)" : green() ? "" : r.powered == false ? "Batarya ON → 3 yeşil ışık" : "Bekle… takım iniyor";
+            case 26: return sw(st.landing);
+            case 27: return sw(st.strobe);
+            case 28: return "Çevir: " + switches.MODES[st.mode] + " → ALT";
+            case 29: return f.parking ? "Bırak (V)" : "";
+            case 30: return "Gaz %" + say.whole(mx.round(st.throttle * 100)) + " → %100 (R basılı)";
+            case 31: return "" + say.whole(mx.round(r.ias)) + " kt… " + "120" + "'te lövyeyi çek (S), ~10° burun yukarı";
+            case 32: return f.onground ? "Önce kalkış" : r.vsi > 100 ? "Kolu kaldır (G)" : "Pozitif tırmanışı bekle";
+            case 33: return r.ias < 150 ? "" + say.whole(mx.round(r.ias)) + " kt — 150'yi bekle" : "Flap " + say.whole(mx.round(f.flaps * 40)) + "° → 0° ( [ )";
+            case 34: return "" + say.whole(mx.round(r.ias)) + " → 250 kt (" + (r.ias > 250 ? "burnu kaldır" : "burnu indir") + ")";
+            case 35: return st.landing ? (r.altitude > 10000 ? "Tıkla → OFF" : "" + say.whole(mx.round(r.altitude)) + " ft, 10.000'i bekle") : "" + say.whole(mx.round(r.altitude)) + " / 10.000 ft";
+            case 36: return "Spoiler kapat (N)";
+            case 37: return sw(st.landing);
+            case 38: return "" + say.whole(mx.round(r.ias)) + " → 160 kt (gazı azalt, gerekirse spoiler)";
+            case 39: return "Flap " + say.whole(mx.round(f.flaps * 40)) + "° → 20° ( ] )";
+            case 40: return handle() != "DOWN" ? "Kolu indir (G)" : "";
+            case 41: return handle() != "DOWN" ? "Kolu indir (G)" : green() ? "" : r.powered == false ? "Batarya ON → 3 yeşil ışık" : "Bekle… takım iniyor";
+            case 42: return "Flap " + say.whole(mx.round(f.flaps * 40)) + "° → 40° ( ] )";
+            case 43: return "Spoiler kapat (N)";
+            case 44: return "AP butonuna bas";
+            case 45: return "" + say.whole(mx.round(r.ias)) + " → " + "130" + " kt";
+            case 46: return f.parking ? "" : "Çek (V)";
+            case 47: return "Gaz %" + say.whole(mx.round(st.throttle * 100)) + " → %0 (F)";
+            case 48: return sw(st.avionics, false);
+            case 49: return "LANDING, TAXI, STROBE → OFF";
+            case 50: return "Kes → CUTOFF (tıkla)";
+            case 51: return "Kes → CUTOFF (tıkla)";
+            case 52: return "N2 %" + say.whole(mx.round(r.n2[0])) + " / %" + say.whole(mx.round(r.n2[1])) + " — yakıtı kes";
+            case 53: return "GEN 1 " + (st.gen1 ? "→ OFF" : "✓") + " · GEN 2 " + (st.gen2 ? "→ OFF" : "✓");
+            case 54: return sw(st.battery, false);
+        }
+        return "";
+    }
+}

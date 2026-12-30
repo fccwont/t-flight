@@ -1,0 +1,117 @@
+// Small maths used everywhere. The functions of C stand at the top: the browser build of the tests brings its own.
+extern double asin(double x);
+extern double acos(double x);
+extern double atan(double x);
+extern double exp(double x);
+extern double log(double x);
+extern double tanh(double x);
+
+final double PI = 3.141592653589793;
+final double DEG = PI / 180;
+
+// Where a number can be missing.
+final double NIL = -1e300;
+bool some(double x) { return x != 0 && x > NIL; }
+double known(double x) { return x < 0 ? NIL : x; }          // (many places say -1 for that)
+double round(double x) { return floor(x + 0.5); }
+double trunc(double x) { return x < 0 ? ceil(x) : floor(x); }
+double log10(double x) { return log(x) / 2.302585092994046; }
+double clamp(double x, double a, double b) { return max(a, min(b, x)); }
+double smooth(double e0, double e1, double x) {
+    double t = clamp((x - e0) / (e1 - e0), 0, 1);
+    return t * t * (3 - 2 * t);
+}
+double approach(double x, double target, double rate) { return x + clamp(target - x, -rate, rate); }
+double sign(double x) { return x > 0 ? 1.0 : x < 0 ? -1.0 : 0.0; }
+priv long dice = 12345;
+// Any number from 0 up to 1, for shaking and flickering.
+double chance() {
+    dice = (dice * 1103515245 + 12345) % 2147483648;
+    return dice / 2147483648.0;
+}
+bool finite(double x) { return abs(x) <= 1.7e308; }
+
+// Length of a vector, rounded the way JavaScript's Math.hypot rounds (Kahan sum of the scaled squares): with these the
+// physics gives the same flight as the browser game, bit for bit.
+double hypot2(double a, double b) {
+    a = abs(a);
+    b = abs(b);
+    double m = a > b ? a : b;
+    if (m == 0) return 0;
+    double n = a / m;
+    double s = n * n;
+    n = b / m;
+    return sqrt(s + n * n) * m;
+}
+double hypot3(double a, double b, double c) {
+    a = abs(a);
+    b = abs(b);
+    c = abs(c);
+    double m = max(max(a, b), c);
+    if (m == 0) return 0;
+    double n = a / m;
+    double sum = n * n;
+    n = b / m;
+    double s = n * n;
+    double p = sum + s;
+    double k = (p - sum) - s;
+    n = c / m;
+    return sqrt(p + (n * n - k)) * m;
+}
+double hypot4(double a, double b, double c, double d) {
+    a = abs(a);
+    b = abs(b);
+    c = abs(c);
+    d = abs(d);
+    double m = max(max(a, b), max(c, d));
+    if (m == 0) return 0;
+    double n = a / m;
+    double sum = n * n;
+    n = b / m;
+    double s = n * n;
+    double p = sum + s;
+    double k = (p - sum) - s;
+    sum = p;
+    n = c / m;
+    s = n * n - k;
+    p = sum + s;
+    k = (p - sum) - s;
+    n = d / m;
+    return sqrt(p + (n * n - k)) * m;
+}
+
+// Turns (x, y, z) by the unit quaternion q = {x, y, z, w}.
+fun turn(double[] q, double x, double y, double z, double[] out) {
+    double qx = q[0];
+    double qy = q[1];
+    double qz = q[2];
+    double qw = q[3];
+    double tx = 2 * (qy * z - qz * y);
+    double ty = 2 * (qz * x - qx * z);
+    double tz = 2 * (qx * y - qy * x);
+    out[0] = x + qw * tx + qy * tz - qz * ty;
+    out[1] = y + qw * ty + qz * tx - qx * tz;
+    out[2] = z + qw * tz + qx * ty - qy * tx;
+}
+// Rotation of `angle` around the axis (x, y, z).
+fun axisangle(double x, double y, double z, double angle, double[] out) {
+    double l = hypot3(x, y, z);
+    if (l > 0) { x /= l; y /= l; z /= l; }
+    else { x = 0; y = 0; z = 0; }
+    double s = sin(angle / 2);
+    out[0] = x * s;
+    out[1] = y * s;
+    out[2] = z * s;
+    out[3] = cos(angle / 2);
+}
+// a * b: first b, then a.
+fun qmul(double[] a, double[] b, double[] out) {
+    double x = a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1];
+    double y = a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0];
+    double z = a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3];
+    double w = a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2];
+    out[0] = x;
+    out[1] = y;
+    out[2] = z;
+    out[3] = w;
+}

@@ -1,0 +1,301 @@
+// The ground of the whole map in the picture: pieces of terrain (ground.rpp), photos (photo.rpp), land cover and slopes of the tiles,
+// drawn with the terrain shader of the recording. Stands in for the terrain that was recorded with it.
+pack blocks;
+pack earth;
+pack frame;
+pack ground;
+pack jpeg;
+pack mx;
+pack opengl;
+pack photo;
+
+// What the graphics chip has for one tile.
+priv class Soil {
+    earth.Tile tile; photo.Album album; jpeg.Image over; bool read;
+    int cover = -1; int relief = -1; int overview = -1;     // numbers of its pictures
+    int values; float* rect; float* white; u8* table;
+    int stage;                      // pictures come one after another, each in another picture of the game
+    bool used;
+    fun load(String scenery) {
+        over = jpeg.read("{scenery}/{tile.name}/photo/ov.jpg");
+        read = true;
+    }
+}
+// A piece as the scene sees it: a node, the draw in the picture, the draw in the shadow picture. Used again for other pieces.
+priv class Slot { int node; int main; int far = -1; ground.Piece piece; }
+
+class Land {
+    frame.Frame f; earth.Earth earth; ground.Ground ground; photo.Photos photos;
+    int missing;                    // pieces that are not built yet
+    priv Soil[] soils = {}; priv Slot[] slots = {}; priv int[] idle = {};
+    priv frame.Step like; priv frame.Step likefar; priv frame.Program p;
+    priv int pile; priv int[] calls = {}; priv ground.Piece[] before = {};
+    priv final int ACROSS = 2048;
+
+    bool good() { return like != null; }
+    Land(frame.Frame scene, earth.Earth map) {
+        f = scene;
+        earth = map;
+        int root = f.find("earth-terrain");
+        if (root < 0) return;
+        like = f.below(f.mainpass, root);
+        likefar = f.below(f.farpass, root);
+        if (like == null) return;
+        p = f.programs[like.program];
+        ground = new ground.Ground(earth);
+        ground.triangles();
+        for (n : ground.counts) calls.add(f.call(n));
+        ground.placeat = glGetAttribLocation(p.id, "position");
+        ground.normalat = glGetAttribLocation(p.id, "normal");
+        ground.seaat = glGetAttribLocation(p.id, "aSea");
+        if (likefar != null && glGetAttribLocation(f.programs[likefar.program].id, "position") != ground.placeat) likefar = null;
+        ground.gone = (piece) -> leave(piece);
+        // the ground of the two nearest airports (fields.rpp)
+        for (i : 0..1) {
+            fields.add(f.adopt(0, (int) GL_TEXTURE_2D, 1, 1));
+            f.paint(like, "uAgMask{i}", fields[i]);
+            rects.add(f.live("uAgRect{i}", 4));
+            ways.add(f.live("uAgOpt{i}", 4));
+            airfield(i, 0, {0, 0, -1, -1}, {1, 0, 0, 0});
+        }
+        ground.most = 300;
+        photos = new photo.Photos(36, 11000);
+        pile = f.adopt(photos.pile, (int) GL_TEXTURE_2D_ARRAY, photo.POINTS, photo.POINTS);
+        for (i : 1..12) soils.add(room());
+    }
+    priv int[] fields = {}; priv frame.Live[] rects = {}; priv frame.Live[] ways = {}; priv u32 plain;
+    int[] masks() { return fields; }
+    // Its mask (red = grass, green = paved, blue = light of lamps), the rectangle x, z, width, height it covers, its way (sim/world/earth/aptgen.js).
+    fun airfield(int n, u32 mask, double[] rect, double[] way) {
+        unsafe {
+            if (plain == 0) {
+                glCreateTextures(GL_TEXTURE_2D, 1, &plain);
+                glTextureStorage2D(plain, 1, GL_RGBA8, 1, 1);
+                glClearTexImage(plain, 0, GL_RGBA, GL_FLOAT, null);
+            }
+            for (i : 0..3) {
+                rects[n].data[i] = rect[i];
+                ways[n].data[i] = way[i];
+            }
+        }
+        rects[n].stamp++;
+        ways[n].stamp++;
+        f.replace(fields[n], mask == 0 ? plain : mask);
+    }
+    priv Soil room() {
+        var s = new Soil();
+        s.values = f.like(like);
+        unsafe {
+            s.rect = (float*) f.own(s.values, p, "uTile", 4, 1);
+            s.white = (float*) f.own(s.values, p, "uPhWB", 3, 1);
+            s.table = (u8*) f.own(s.values, p, "uPhInd", 24, 16);
+        }
+        return s;
+    }
+
+    // ---- tiles ----
+    priv fun arrive(earth.Tile t) {
+        for (i : 0..soils.length - 1) {
+            var s = soils[i];
+            if (s.used) cont;
+            s.used = true;
+            s.tile = t;
+            s.stage = 0;
+            s.read = false;
+            unsafe {
+                s.rect[0] = t.x0;
+                s.rect[1] = t.z0;
+                s.rect[2] = t.w;
+                s.rect[3] = t.h;
+                for (k : 0..2) s.white[k] = 1;
+                s.album = photos.open(t, earth.scenery, s.table);
+            }
+            var one = s;
+            var w = new Thread(() -> one.load(earth.scenery));
+            w.start();
+            return;
+        }
+        t.failed = true;                // more tiles than places
+    }
+    priv fun depart(Soil s) {
+        ground.drop(s.tile);
+        photos.shut(s.album);
+        for (n : {s.cover, s.relief, s.overview}) {
+            if (n < 0 || f.textures[n] == 0) cont;
+            unsafe { glDeleteTextures(1, &f.textures[n]); }
+            f.replace(n, 0);
+        }
+        s.used = false;
+        s.tile = null;
+    }
+    priv int upload(int number, u8* points, u32 order, int wide, double sharp, bool small) {
+        unsafe {
+            u32 t = 0;
+            glCreateTextures(GL_TEXTURE_2D, 1, &t);
+            glTextureStorage2D(t, 12, GL_RGBA8, wide, wide);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+            glTextureSubImage2D(t, 0, 0, 0, wide, wide, order, GL_UNSIGNED_BYTE, points);
+            glGenerateTextureMipmap(t);
+            if (small) t = blocks.press(t, wide, wide, 12);
+            glTextureParameteri(t, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+            glTextureParameteri(t, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTextureParameteri(t, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTextureParameteri(t, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glTextureParameterf(t, GL_TEXTURE_MAX_ANISOTROPY, sharp);
+            if (number < 0) return f.adopt(t, (int) GL_TEXTURE_2D, wide, wide);
+            f.replace(number, t);
+            return number;
+        }
+    }
+    // One more picture of a tile on its way to the graphics chip. True when it was the last one.
+    priv bool grow(Soil s) {
+        unsafe {
+            switch (s.stage) {
+                case 0: s.cover = upload(s.cover, s.tile.cover, GL_RGBA, ACROSS, 4, false);
+                case 1:
+                    s.relief = upload(s.relief, s.tile.relief, GL_RGBA, ACROSS, 4, false);
+                    s.tile.lighter();
+                case 2:
+                    if (!s.read) return false;
+                    if (s.over.there() && s.over.wide == ACROSS && s.over.high == ACROSS) {
+                        if (!graded(s.tile)) balance(s);
+                        s.overview = upload(s.overview, s.over.points, GL_BGRA, ACROSS, 8, true);
+                    }
+                    s.over.drop();
+                    s.tile.seen = true;
+            }
+        }
+        s.stage++;
+        return s.stage > 2;
+    }
+    priv bool graded(earth.Tile t) { return readfile("{earth.scenery}/{t.name}/tile.json").contains("\"grade\":\"g1\""); }
+    // White balance of a tile whose photos were not graded with the others: the mean of the land goes three quarters of the way to a
+    // natural earth tone of the same brightness.
+    priv fun balance(Soil s) {
+        double r = 0;
+        double g = 0;
+        double b = 0;
+        int n = 0;
+        unsafe {
+            for (i : 0..127) for (j : 0..127) {
+                u8* q = &s.over.points[(i * 16 * ACROSS + j * 16) * 4];
+                double x = q[2];
+                double y = q[1];
+                double z = q[0];
+                if (z > x && z > y * 0.95 || x + y + z > 700 || x + y + z < 40) cont;       // water, cloud, nothing
+                r += pow(x / 255, 2.2);
+                g += pow(y / 255, 2.2);
+                b += pow(z / 255, 2.2);
+                n++;
+            }
+            if (n < 800) return;
+            double have = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            double want = 0.2126 * 0.205 + 0.7152 * 0.200 + 0.0722 * 0.140;
+            s.white[0] = mx.clamp(1 + (0.205 / want * have / r - 1) * 0.75, 0.72, 1.35);
+            s.white[1] = mx.clamp(1 + (0.200 / want * have / g - 1) * 0.75, 0.72, 1.35);
+            s.white[2] = mx.clamp(1 + (0.140 / want * have / b - 1) * 0.75, 0.72, 1.35);
+        }
+    }
+
+    // ---- pieces ----
+    priv Slot place(ground.Piece q) {
+        if (q.slot >= 0) return slots[q.slot];
+        int n = slots.length;
+        if (idle.length > 0) {
+            n = idle[idle.length - 1];
+            idle.remove(idle.length - 1);
+        } else {
+            var s = new Slot();
+            s.node = f.spot();
+            s.main = f.copy(like, like.values, s.node);
+            f.extra.add(s.main);
+            if (likefar != null) {
+                s.far = f.copy(likefar, likefar.values, s.node);
+                f.extrafar.add(s.far);
+            }
+            slots.add(s);
+        }
+        var s = slots[n];
+        q.slot = n;
+        s.piece = q;
+        // where it is and how big
+        var o = f.nodes[s.node];
+        o.own[12] = q.x0;
+        o.own[14] = q.z0;
+        o.x = q.w / 2;
+        o.z = q.h / 2;
+        o.y = (max(q.least, 0.0) + max(q.most, 0.0)) / 2;
+        o.r = mx.hypot3(q.w / 2, q.h / 2, max(q.most, 0.0) - o.y + 20);
+        o.moved = true;
+        // the pictures and values of its tile
+        for (e : soils) {
+            if (e.tile != q.tile) cont;
+            var d = f.steps[s.main];
+            d.values = e.values;
+            f.paint(d, "uLand", e.cover);
+            f.paint(d, "uLandW", e.relief);
+            if (e.overview >= 0) f.paint(d, "uPhOv", e.overview);
+            f.paint(d, "uPhArr", pile);
+        }
+        f.vaos[f.steps[s.main].vao] = q.vao;
+        if (s.far >= 0) f.vaos[f.steps[s.far].vao] = q.vao;
+        return s;
+    }
+    priv fun leave(ground.Piece q) {
+        if (q.slot < 0) return;
+        var s = slots[q.slot];
+        f.nodes[s.node].visible = false;
+        s.piece = null;
+        idle.add(q.slot);
+        q.slot = -1;
+    }
+    // Before the map gets another middle.
+    fun clear() {
+        for (s : soils) {
+            if (!s.used) cont;
+            while (!s.read) sleep(2);
+            s.over.drop();
+            depart(s);
+        }
+        before = {};
+    }
+    // eye = the camera, focus = the aircraft, angle = from the lower to the upper edge of the picture in degrees; atonce = nothing may
+    // be missing afterwards.
+    fun update(double[] eye, double[] focus, double angle, bool atonce = false) {
+        if (like == null) return;
+        // tiles that came or went
+        for (s : soils) if (s.used && !s.tile.loaded) depart(s);
+        for (t : earth.tiles) {
+            if (!t.loaded || t.seen || t.failed) cont;
+            bool known = false;
+            for (s : soils) if (s.used && s.tile == t) known = true;
+            if (!known) arrive(t);
+        }
+        for (s : soils) {
+            if (!s.used || s.tile.seen) cont;
+            if (!atonce) {
+                grow(s);
+                break;
+            }
+            while (!grow(s)) {
+                if (s.stage == 2 && !s.read) sleep(2);
+            }
+        }
+        photos.update(eye[0], eye[1], eye[2], atonce);
+        for (s : soils) {
+            if (!s.used || !s.album.changed) cont;
+            s.album.changed = false;
+            f.changed(p, "uPhInd");
+        }
+        ground.pixels = f.nowhigh / (2 * tan(angle * mx.DEG / 2));
+        missing = ground.update(eye, focus, atonce);
+        for (q : before) if (q.slot >= 0) f.nodes[slots[q.slot].node].visible = false;
+        for (q : ground.shown) {
+            var s = place(q);
+            f.nodes[s.node].visible = true;
+            f.steps[s.main].at = calls[q.set];
+            if (s.far >= 0) f.steps[s.far].at = calls[q.set];
+        }
+        before = ground.shown;
+    }
+}

@@ -1,0 +1,160 @@
+// What the pilot of a civil aircraft feels: gusts that roll and pitch it, the unevenness of the ground, and keys that behave like a hand
+// on the yoke. Port of sim/feel.js.
+pack flight;
+pack mx;
+pack spec;
+
+priv double hash(long i, long s) {
+    u32 h = (u32) ((u64) (i & 0xFFFFFFFF) * 374761393 & 0xFFFFFFFF) ^ (u32) ((u64) s * 668265263 & 0xFFFFFFFF);
+    h = (u32) ((u64) (h ^ (h >> 13)) * 1274126177 & 0xFFFFFFFF);
+    return (double) (h ^ (h >> 16)) / 2147483648 - 1;
+}
+double noise(double x, int s) {
+    double i = floor(x);
+    double f = x - i;
+    double u = f * f * f * (f * (f * 6 - 15) + 10);
+    return hash((long) i, s) * (1 - u) + hash((long) i + 1, s) * u;
+}
+// Metres above the smooth surface at a wheel: joints of slabs and long waves on tarmac, much rougher beside it.
+double roughness(double x, double z, bool paved) {
+    double s = x * 0.62 + z * 0.79;
+    double t = x * 0.79 - z * 0.62;
+    if (paved) return 0.005 * noise(s / 1.7, 71) + 0.009 * noise(s / 7 + t / 23, 72) + 0.0035 * noise(t / 1.3, 73);
+    return 0.012 * noise(s / 1.3, 74) + 0.022 * noise(s / 4.7 + t / 9, 75) + 0.009 * noise(t / 1.1, 76);
+}
+
+// Turbulence: a sum of eddies fixed in the moving air, so a fast aircraft meets the same bumps quicker and one tip of the wing another
+// gust than the other. Large eddies are stronger, up to a few hundred metres.
+priv class Eddy { double l; double a; double[][] d = {}; double weight; double lift = 1; }
+double strength(double setting, double agl, double wind) {
+    if (setting <= 0) return 0;
+    return mx.hypot2((0.1 * setting + 0.07 * setting * setting) * (0.4 + 0.6 * mx.clamp(agl / 300, 0, 1)), 0.1 * wind * min(1.0, setting / 2) * mx.exp(-max(0.0, agl) / 250));
+}
+class Turbulence {
+    priv double b; priv double l; priv double t; priv double[] drift = {0, 0, 0}; double[] gust = {0, 0, 0}; double[] sum = {0, 0, 0}; priv Eddy[] all = {};
+    priv double[] f = {0, 0, 0}; priv double[] r = {0, 0, 0}; priv double[] u = {0, 0, 0}; priv double[] a = {0, 0, 0}; priv double[] c = {0, 0, 0};
+
+    Turbulence(double span, double length) {
+        b = span;
+        l = length;
+        double[][] sizes = {{13, 3.0}, {27, 3.9}, {57, 4.9}, {120, 5.4}, {250, 6.3}, {520, 6.0}};
+        for (i : 0..5) {
+            var e = new Eddy();
+            e.l = sizes[i][0];
+            e.a = sizes[i][1] / 10.2;
+            for (k : 0..2) for (j : 0..2) {
+                double q = i * 2.4 + 0.7 + k * 0.7 + j * 1.047;
+                e.d.add({cos(q) / e.l, 0.35 * sin(q * 1.7) / e.l, sin(q) / e.l, 11.0 + i * 9 + k * 3 + j});
+            }
+            double s = 0.9 * b / e.l;
+            e.weight = e.a / (1 + s * s);                    // smaller ones than the wing average out over it
+            all.add(e);
+        }
+    }
+    priv fun at(double x, double y, double z, double k, double[] out) {
+        for (i : 0..2) out[i] = 0;
+        for (e : all) {
+            double w = e.weight * k;
+            for (j : 0..8) {
+                var p = e.d[j];
+                out[j / 3] += (j > 2 && j < 6 ? w * e.lift : w) * noise(x * p[0] + y * p[1] + z * p[2], (int) p[3]);
+            }
+        }
+    }
+    priv double dot(double[] p, double[] q) { return p[0] * q[0] + p[1] * q[1] + p[2] * q[2]; }
+    // strong and wind in m/s; fills sum (the gust, in the world) and gust (its turning over the airframe, rad/s).
+    fun update(double dt, flight.Flight fm, double strong, double[] wind, double agl) {
+        for (i : 0..2) drift[i] += wind[i] * dt;
+        t += dt;
+        if (strong < 0.01) {
+            for (i : 0..2) {
+                gust[i] = 0;
+                sum[i] = 0;
+            }
+            return;
+        }
+        for (e : all) e.lift = mx.clamp(0.12 + agl / (0.9 * e.l), 0, 1);     // the ground stops large ones from going up and down
+        double patch = 0.5 + 0.5 * noise(t / 7, 5);
+        double k = strong * (0.6 + 0.8 * patch * patch + 0.2 * patch);
+        double x = fm.pos[0] - drift[0];
+        double y = fm.pos[1];
+        double z = fm.pos[2] - drift[2];
+        at(x, y, z, k, sum);
+        mx.turn(fm.q, 0, 0, -1, f);
+        mx.turn(fm.q, 1, 0, 0, r);
+        mx.turn(fm.q, 0, 1, 0, u);
+        double h = b * 0.3;
+        double n = l * 0.45;
+        at(x + r[0] * h, y + r[1] * h, z + r[2] * h, k, a);
+        at(x - r[0] * h, y - r[1] * h, z - r[2] * h, k, c);
+        double gz = -(dot(a, u) - dot(c, u)) / (2 * h);
+        at(x - f[0] * n, y - f[1] * n, z - f[2] * n, k, a);
+        double gx = (dot(a, u) - dot(sum, u)) / n;
+        double gy = -(dot(a, r) - dot(sum, r)) / n;
+        double near = fm.onground ? 0.0 : mx.clamp(agl / 10, 0, 1);
+        gust[0] = near * mx.clamp(gx, -0.5, 0.5);
+        gust[1] = near * mx.clamp(gy, -0.5, 0.5);
+        gust[2] = near * mx.clamp(gz, -0.5, 0.5);
+    }
+}
+
+// Keys as a hand on the yoke: the deflection eases in and out, quicker in a light aircraft than in a heavy one, and a held key asks for a
+// pull, a roll rate and a rudder that suit the speed. Aerobatic aircraft keep full travel.
+class Hands {
+    bool free; double w; double fine; double v0; double rate; double nod; double helix; double air = 9; double[] out = {0, 0, 0};
+    priv double[][] k = {{0, 0}, {0, 0}, {0, 0}}; priv double held; priv double was;
+
+    Hands(spec.Spec s, double vs, double vr, bool aerobatic) {
+        double lg = mx.log10(max(0.6, s.mass / 1000));
+        free = aerobatic;
+        w = mx.clamp(12 - 3.2 * lg, 6, 12);
+        fine = mx.clamp(0.35 + 0.25 * lg, 0.35, 0.8);
+        v0 = max(vs * sqrt(mx.clamp(2.9 - lg, 1.15, 2.9)), 1.08 * vr);
+        rate = mx.clamp(50 - 20 * lg, 13, 50) * mx.DEG;
+        nod = mx.clamp(12 - 5 * lg, 3, 12) * mx.DEG;
+        double a = 0;
+        double b = 0;
+        for (x : s.surfaces) {
+            if (x.vertical) cont;
+            a += x.area * abs(x.px) * abs(x.aileron);
+            b += 6.28 * x.ar / (x.ar + 2) * x.area * x.px * x.px;
+        }
+        helix = 0.42 * a / max(1.0, b);
+    }
+    fun reset() {
+        for (i : 0..2) {
+            k[i] = {0, 0};
+            out[i] = 0;
+        }
+        air = 9;
+        held = 0;
+        was = 0;
+    }
+    priv double ease(double[] s, double to, double speed, double dt) {
+        double a = s[0] - to;
+        double b = s[1] + speed * a;
+        double e = mx.exp(-speed * dt);
+        s[0] = to + (a + b * dt) * e;
+        s[1] = (b - speed * (a + b * dt)) * e;
+        return s[0];
+    }
+    priv double share(double v, double kt) {
+        if (free) return 1;
+        double q = v / max(kt, 1.0);
+        return min(1.0, q * q);
+    }
+    // keys: pull, right, right (-1 .. 1); kt = indicated airspeed, tas in m/s, q0 = pitch rate (rad/s, up)
+    fun update(double dt, double[] keys, double kt, double tas, double q0, bool ground) {
+        air = ground ? 0 : air + dt;
+        double roll = free ? 1 : min(1.0, rate / max(1e-3, helix * tas));
+        held = keys[0] != 0 && keys[0] == was ? held + dt : 0;
+        was = keys[0];
+        double part = free && keys[2] == 0 ? 0.5 + 0.5 * mx.clamp((held - 0.3) / 1.2, 0, 1) : 1;
+        for (i : 0..2) {
+            double x = ease(k[i], keys[i] * (i > 0 ? 1.0 : part), w * (keys[i] != 0 ? 1.0 : i > 0 || !free ? 1.35 : 0.7), dt);
+            double v = mx.clamp(x * (fine + (1 - fine) * x * x), -1, 1);
+            if (i == 0) v *= max(free ? mx.clamp((air - 2) / 2, 0, 1) : 0, mx.clamp(1.6 - 0.8 * q0 * mx.sign(v) / nod, 0.25, 1));
+            out[i] = abs(v) < 1e-4 ? 0 : v * (i == 1 ? roll : i == 0 && v < 0 ? share(v0 * 0.8, kt) : share(v0, kt));
+        }
+    }
+}

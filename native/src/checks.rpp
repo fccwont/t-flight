@@ -1,0 +1,438 @@
+// The check lists of the civil aircraft: which items are done (looked at in the switches and gauges themselves), what to do for the next
+// one, and the window that shows them. A click on an item turns the pilot's head to the switch. The lists of each type are made by
+// tools/native/port/checks.mjs (checksairliners.rpp, checkssingles.rpp). Port of sim/ui/checklist.js.
+pack captain;
+pack cockpit;
+pack flight;
+pack mx;
+pack opengl;
+pack paint;
+pack say;
+pack small;
+pack switches;
+pack systems;
+pack web;
+pack windows;
+
+final int ROW = 28;
+
+class Item { String what; String goal; String hint; String guide; int n; bool done; String todo = ""; double top; double high; }
+class Page { String name; Item[] items = {}; bool done; }
+
+abstract class Checks {
+    captain.Captain who; systems.Systems sys; flight.Flight f; switches.Switches st; systems.Readings r; String id;
+    Page[] pages = {}; int active; String guide = "";           // guide = the switch for the next item, "" = none
+    priv int count; priv Map<String, double> mem = new Map(); priv double[] turned3 = {0, 0, 0}; priv double wait; priv double since = 1; priv double begun = -1;
+
+    Checks(captain.Captain c) {
+        if (c == null) return;                  // (military: warlist.rpp)
+        who = c;
+        sys = c.sys;
+        f = c.f;
+        st = sys.st;
+        r = sys.r;
+        id = c.s.id;
+        begun = sys.resets;
+    }
+    abstract bool done(int n);
+    abstract String todo(int n);
+
+    // ---- what the lists are made of ----
+    fun list(String name) {
+        var p = new Page();
+        p.name = name;
+        pages.add(p);
+    }
+    fun item(String what, String goal, String hint, String guide) {
+        var i = new Item();
+        i.what = what.trim();
+        i.goal = goal;
+        i.hint = hint;
+        i.guide = guide;
+        i.n = count;
+        count++;
+        pages[pages.length - 1].items.add(i);
+    }
+    String sw(bool on, bool want = true) { return on == want ? "" : "Tıkla → " + (want ? "ON" : "OFF"); }
+    double turned(double a) { return ((a % 360) + 540) % 360 - 180; }
+    String three(double a) { return say.padded("" + ((mx.round(a) % 360 + 360) % 360), 3, "0") + "°"; }
+    String handle() { return st.geardown ? "DOWN" : "UP"; }
+    bool green() { return r.green[0] && r.green[1] && r.green[2]; }
+    int notch() {
+        int best = 0;
+        var all = f.s.flapnotches;
+        for (i : 0..all.length - 1) if (abs(all[i] - f.flaps) < abs(all[best] - f.flaps)) best = i;
+        return best;
+    }
+    String flapname() {
+        if (id == "g120tp" || id == "sf50") {
+            int i = (int) mx.round(f.flaps * 2);
+            return i <= 0 ? "UP" : id == "sf50" ? (i == 1 ? "%50" : "%100") : i == 1 ? "T/O" : "LDG";
+        }
+        int i = notch();
+        return i < f.s.flapnames.length ? f.s.flapnames[i] : "";
+    }
+    // Speed of the core of a turboprop, per cent.
+    double core(int i) {
+        if (sys instanceof small.King) {
+            var k = (small.King) sys;
+            return k.both[i].ng;
+        }
+        return r.ng;
+    }
+    bool runs(int i) {
+        switch (id) {
+            case "sf50": return r.running && r.n2[0] >= 45;
+            case "g120tp": return r.running && r.ng >= 50;
+            case "b350": return r.engineon[i] && core(i) > 50;
+            def: return r.np[i] > 500 && r.engineon[i];
+        }
+    }
+    bool mags(int i) { return sys.on("engine{i}.magL") && sys.on("engine{i}.magR"); }
+    String magnetos() {
+        String[] all = {"0", "1", "2", "1+2", "1+2"};
+        return all[(int) mx.clamp(sys.amount("engine.magnetos"), 0, 4)];
+    }
+    double side(int n, String what) { return st.get("engine{n}.{what}"); }
+    String both(String what) { return "%{mx.round(side(1, what) * 100)} / %{mx.round(side(2, what) * 100)}"; }
+    String tank() { return small.TANK[(int) mx.clamp(sys.amount("fuel.selector"), 0, small.TANK.length - 1)]; }
+    double litres(int i) {
+        if (sys instanceof small.Extra) {
+            var e = (small.Extra) sys;
+            return e.litres(i);
+        }
+        if (sys instanceof small.Cap) {
+            var c = (small.Cap) sys;
+            return c.litres(i);
+        }
+        return 0;
+    }
+    bool spinning() {
+        if (!(sys instanceof small.Extra)) return false;
+        var e = (small.Extra) sys;
+        return e.turning > 0.5;
+    }
+    bool flown(String what) {
+        if (!(sys instanceof small.Extra)) return false;
+        var e = (small.Extra) sys;
+        return what == "spin" ? e.spun : e.hammered;
+    }
+    double gyrooff() { return 0; }
+    double primed() {
+        if (sys instanceof small.Skyhawk) {
+            var s = (small.Skyhawk) sys;
+            return s.main.prime;
+        }
+        if (sys instanceof small.Tourer) {
+            var t = (small.Tourer) sys;
+            return t.main.prime;
+        }
+        return 0;
+    }
+    // A pulled circuit breaker?
+    bool fuseout() {
+        for (k : st.more) if (k.startswith("cb.") && st.more[k] == 0) return true;
+        return false;
+    }
+    String[][] warnings() { return {}; }                        // the messages of the engine display (airliners)
+    String config() {
+        String[] all = {};
+        for (m : warnings()) if (m.length > 0 && m[0].startswith("CONFIG")) all.add(m[0]);
+        return all.join(", ");
+    }
+
+    // ---- what has happened stays ticked ----
+    bool has(String what) { return mem.getor(what, 0.0) != 0; }
+    double had(String what) { return mem.getor(what, 0.0); }
+    fun note(String what) { mem[what] = 1; }
+    fun fresh() {
+        mem = new Map();
+        turned3 = {0, 0, 0};
+        active = 0;
+        since = 1;
+        wait = 0;
+    }
+    priv fun mark(String what, int b) {
+        int now = (int) had(what);
+        if (now / b % 2 == 0) mem[what] = now + b;
+    }
+    // One figure after the other: how far it has turned about an axis.
+    priv fun figures(double dt) {
+        if (f.onground) {
+            turned3 = {0, 0, 0};
+            return;
+        }
+        double k = dt * 57.3;
+        double x = f.w[0];
+        double y = f.w[1];
+        double z = f.w[2];
+        turned3[0] = abs(x) > 0.12 && abs(z) < 0.6 ? turned3[0] + x * k : turned3[0] * mx.exp(-dt / 2);
+        if (turned3[0] > 330) note("loop");
+        turned3[1] = abs(z) > 0.4 && abs(y) < 0.8 ? turned3[1] + z * k : turned3[1] * mx.exp(-dt / 2);
+        if (abs(turned3[1]) > 330) note("roll");
+        if (abs(r.truebank) > 150) mem["invT"] = had("invT") + dt;
+        double all = mx.hypot3(x, y, z);
+        bool spin = f.extramoment[0] != 0 || f.extramoment[1] != 0 || f.extramoment[2] != 0;
+        turned3[2] = spin && all > 1.2 ? turned3[2] + all * k : turned3[2] * mx.exp(-dt / 12);
+        if (turned3[2] > 400) note("spin");
+    }
+    fun track(double dt) {
+        if (begun != sys.resets) {
+            begun = sys.resets;
+            fresh();
+        }
+        if (!f.onground && r.agl > (who.single ? 10 : 15)) note("airborne");
+        if (abs(st.baro - 29.92) > 0.005) note("altSet");
+        double key = sys.amount("engine.magnetos");
+        if (who.single) {
+            if (r.running && r.rpm > 1300) {
+                if (key == 1) mark("magChk", 1);
+                if (key == 2) mark("magChk", 2);
+            }
+            if (f.pitch > 0.4) note("stickBack");
+            if (r.running && sys.on("engine.carbHeat")) note("carbChk");
+            if (r.running || primed() > 0.6) note("primed");
+            return;
+        }
+        if (who.twin) {
+            for (i : 0..1) {
+                if (!runs(i)) cont;
+                bool left = side(i + 1, "magL") != 0;
+                bool right = side(i + 1, "magR") != 0;
+                if (r.np[i] > 1300) {
+                    if (left && !right) mark("magChk{i}", 1);
+                    if (right && !left) mark("magChk{i}", 2);
+                }
+                if (side(i + 1, "prop") < 0.1) note("feather{i}");
+            }
+            return;
+        }
+        if (who.jetlike) {
+            for (i : 0..1) if (r.n2[i] > 5 || r.engineon[i] && r.running) note("e{i + 1}start");
+            if (id == "b350") {
+                for (i : 0..1) if (f.onground && runs(i) && r.feather[i] > 0.5) note("fth{i}");
+                if (f.onground && st.reverse > 0.1) note("rev");
+                else if (!f.onground) mem["rev"] = 0;
+            }
+            if (id == "g120tp") figures(dt);
+            if (r.mach > 1.2) note("transonic");
+            return;
+        }
+        // the Cessna 172
+        bool pump = sys.on("engine.fuelPump") && st.mixture > 0.5;
+        if (pump) mem["pumpT"] = had("pumpT") + dt;
+        if (primed() > 0.3 || pump && had("pumpT") > 3 || r.running) note("primed");
+        if (r.running && r.rpm > 1500) {
+            if (key == 1) note("magR");
+            if (key == 2) note("magL");
+            if (has("magL") && has("magR") && key == 3) note("runupDone");
+        }
+    }
+
+    // ---- the items ----
+    priv fun look(Page p) {
+        bool all = true;
+        for (i : p.items) {
+            i.done = done(i.n);
+            if (!i.done) all = false;
+        }
+        p.done = all;
+    }
+    // Every picture; shown = the window is open.
+    fun update(double dt, bool shown) {
+        track(dt);
+        if (!shown) {
+            since = 1;
+            guide = "";
+            return;
+        }
+        since += dt;
+        if (since < 0.2) return;
+        for (p : pages) look(p);
+        var p = pages[active];
+        guide = "";
+        for (i : p.items) if (!i.done) {
+            if (guide == "") guide = i.guide == "" ? "-" : i.guide;
+            i.todo = todo(i.n).replace("✓", "tamam");
+        }
+        if (guide == "-") guide = "";
+        // on to the next list a moment after this one is complete
+        if (p.done && active < pages.length - 1) {
+            wait += since;
+            if (wait > 1.5) {
+                wait = 0;
+                active++;
+                since = 1;
+                return;
+            }
+        } else wait = 0;
+        since = 0;
+    }
+    // For the display of the 777 and the A380: the first list that is not complete.
+    cockpit.Checklist paper() {
+        Page p = null;
+        for (q : pages) {
+            look(q);
+            if (p == null && !q.done) p = q;
+        }
+        if (p == null) p = pages[pages.length - 1];
+        var c = new cockpit.Checklist();
+        c.name = p.name;
+        for (i : p.items) c.items.add(new cockpit.Checkitem(i.what, i.goal, i.done));
+        return c;
+    }
+}
+
+class Sheet extends windows.Window {
+    Checks c; fun(String) locate; fun() click; priv double down; priv double tall = 400;
+
+    Sheet(Checks what, String name) {
+        c = what;
+        id = "check";
+        title = "Kontrol listesi";
+        about = name;
+        w = 380;
+        h = 420;
+        y = 150;
+    }
+    priv fun tick(windows.Pane p, double x, double y, u32 colour, double k = 1) {
+        p.g.pen = colour;
+        p.g.width = 1.6;
+        p.g.start();
+        p.g.move(x, y + 4 * k);
+        p.g.line(x + 3.2 * k, y + 7.2 * k);
+        p.g.line(x + 9 * k, y);
+        p.g.stroke();
+    }
+    // The names of the lists, in as many lines as they need.
+    priv double tabs(windows.Pane p) {
+        double x1 = 4;
+        double y1 = 0;
+        for (i : 0..c.pages.length - 1) {
+            var q = c.pages[i];
+            bool on = i == c.active;
+            double wide = p.wide(q.name, 12) + 16 + (q.done ? 13 : 0);
+            if (x1 + wide > w - 4) {
+                x1 = 4;
+                y1 += 29;
+            }
+            bool o = p.over(x1, y1, wide, 29);
+            u32 colour = (u32) (on ? windows.TXT : q.done ? windows.OK : o ? windows.TXT : windows.DIM);
+            if (q.done) tick(p, x1 + 8, y1 + 11, windows.OK, 0.9);
+            p.text(q.name, x1 + 8 + (q.done ? 13 : 0), y1 + 18.5, colour, 12);
+            if (on) p.area(x1, y1 + 27, wide, 2, windows.ACC);
+            if (o && p.click) {
+                c.active = i;
+                down = 0;
+                if (click != null) click();
+            }
+            x1 += wide;
+        }
+        p.area(0, y1 + 29, w, 1, windows.LINE);
+        return y1 + 30;
+    }
+    // One item; gives its height.
+    priv double row(windows.Pane p, Item i, double y1, bool next) {
+        bool far = i.guide != "";
+        double room = (w - 22 - 24) * 0.56;                     // for the goal at the right
+        String[] goal = p.wrapped(i.goal, room - (far ? 16 : 0), 12, 600);
+        String act = i.done ? "" : i.todo;
+        String[] acts = act == "" ? {} : p.wrapped(act, room - 14, 11, 600);
+        double right = 0;
+        for (g : goal) right = max(right, p.wide(g, 12, 600) + (far ? 16 : 0));
+        for (a : acts) right = max(right, p.wide(a, 11, 600) + 14);
+        double left = w - 34 - right - 20;
+        String[] names = p.wrapped(i.what, left, 13);
+        String[] hint = next && i.hint != "" ? p.wrapped(i.hint, left, 12) : {};
+        double a1 = names.length * 18.0 + hint.length * 17.0 + (hint.length > 0 ? 2 : 0);
+        double b1 = goal.length * 17.0 + (acts.length > 0 ? 6 + acts.length * 15.0 : 0);
+        double high = max(max(a1, b1), 18.0) + 12;
+        bool o = far && p.over(0, y1, w, high);
+        if (next) {
+            p.area(1, y1, w - 2, high, windows.ACCBG);
+            p.area(1, y1, 2, high, windows.ACC);
+        } else if (o) p.area(1, y1, w - 2, high, windows.BG2);
+        double mid = y1 + high / 2;
+        p.panel(12, mid - 8, 16, 16, windows.BG0, i.done ? windows.OK : windows.LINE3, 2);
+        if (i.done) tick(p, 15.5, mid - 3.8, windows.OK);
+        double ty = mid - a1 / 2;
+        for (n : names) {
+            p.text(n, 36, ty + 13.5, i.done ? windows.DIM : windows.TXT);
+            ty += 18;
+        }
+        ty += 2;
+        for (n : hint) {
+            p.text(n, 36, ty + 12, windows.DIM, 12);
+            ty += 17;
+        }
+        ty = mid - b1 / 2;
+        for (k : 0..goal.length - 1) {
+            bool last = k == goal.length - 1;
+            p.text(goal[k], w - 12 - (far && last ? 16 : 0), ty + 12.5, i.done ? windows.MUTE : windows.ACC2, 12, 600, paint.RIGHT);
+            if (far && last) {
+                // a small sight: shows where it is
+                p.g.pen = o ? windows.TXT : windows.MUTE;
+                p.g.width = 1.2;
+                p.g.start();
+                p.g.arc(w - 18, ty + 8.5, 3.6, 0, 2 * mx.PI);
+                p.g.stroke();
+                p.area(w - 19, ty + 7.5, 2, 2, o ? windows.TXT : windows.MUTE);
+            }
+            ty += 17;
+        }
+        if (acts.length > 0) {
+            ty += 3;
+            double wide = 0;
+            for (a : acts) wide = max(wide, p.wide(a, 11, 600));
+            p.panel(w - 12 - wide - 12, ty, wide + 12, acts.length * 15.0 + 3, (u32) (next ? windows.WARN : 0), (u32) (next ? windows.WARN : 0x802EA9E8), 2);
+            for (a : acts) {
+                p.text(a, w - 18, ty + 12.5, (u32) (next ? 0xFF00151D : windows.WARN), 11, 600, paint.RIGHT);
+                ty += 15;
+            }
+        }
+        if (o && p.click) {
+            if (locate != null) locate(i.guide);
+            if (click != null) click();
+        }
+        return high;
+    }
+    fun draw(windows.Pane p) {
+        p.signs = {"an225", "mig29", "su35"}.indexof(c.id) >= 0;
+        inside(p);
+        p.signs = false;
+    }
+    priv fun inside(windows.Pane p) {
+        double top = tabs(p);
+        var page = c.pages[c.active];
+        double most = 900 * 0.88 - windows.TITLE;                                              // (never higher than the picture)
+        bool scrolls = top + tall > h + 1;
+        if (p.wheel != 0 && scrolls) down = mx.clamp(down - p.wheel * 60, 0, max(0.0, top + tall - h));
+        if (!scrolls) down = 0;
+        p.g.save();
+        p.g.start();
+        p.g.box(1, top, w - 2, h - top - 1);
+        p.g.clip();
+        double y1 = top + 8 - down;
+        int done = 0;
+        bool next = true;
+        for (i : page.items) {
+            if (i.done) done++;
+            bool me = !i.done && next;
+            if (me) next = false;
+            i.top = y1 + down;
+            y1 += row(p, i, y1, me);
+        }
+        y1 += 8;
+        String end = next && c.active < c.pages.length - 1 ? " · sıradaki liste açılıyor" : "";
+        p.text("{done}/{page.items.length} tamam{end}", 12, y1 + 12, windows.DIM, 12);
+        y1 += 24;
+        p.g.restore();
+        tall = y1 + down - top;
+        h = min(most, top + tall);
+        if (scrolls) {
+            double room = h - top - 8;
+            double part = mx.clamp(room / tall, 0.08, 1);
+            p.panel(w - 7, top + 4 + (room - room * part) * down / max(1.0, tall - (h - top)), 4, room * part, windows.BG4, 0, 2);
+        }
+    }
+}

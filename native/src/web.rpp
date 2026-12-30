@@ -1,0 +1,216 @@
+// The drawing surface of a browser as far as the displays of the civil aircraft use it: canvas.rpp plus what a canvas remembers about
+// letters (font, side, line they stand on) and the shapes that only these displays draw.
+pack canvas;
+pack mx;
+pack paint;
+pack say;
+
+final int LEFT = 0;
+final int CENTER = 1;
+final int RIGHT = 2;
+final int LETTERS = 0;          // y of a text = the line its letters stand on
+final int MIDDLE = 1;
+final int TOP = 2;
+final int BOTTOM = 3;
+
+int sideof(String s) { return s == "center" ? CENTER : s == "right" || s == "end" ? RIGHT : LEFT; }
+int baseof(String s) { return s == "middle" ? MIDDLE : s == "top" || s == "hanging" ? TOP : s == "bottom" ? BOTTOM : LETTERS; }
+u32 rgba(double r, double g, double b, double a = 1) {
+    return paint.ink((int) mx.clamp(r + 0.5, 0, 255), (int) mx.clamp(g + 0.5, 0, 255), (int) mx.clamp(b + 0.5, 0, 255), a);
+}
+priv int nibble(int c) { return c >= 97 ? c - 87 : c >= 65 ? c - 55 : c - 48; }
+// "#0af", "#00aaff", "rgb(0,170,255)", "rgba(...)"
+u32 colour(String s) {
+    if (s == null || s == "") return 0;
+    if (s.startswith("#")) {
+        int[] v = {};
+        for (i : 1..s.length - 1) v.add(nibble(s.code(i)));
+        if (v.length < 6) return paint.ink(v[0] * 17, v[1] * 17, v[2] * 17);
+        return paint.ink(v[0] * 16 + v[1], v[2] * 16 + v[3], v[4] * 16 + v[5], v.length > 7 ? (v[6] * 16 + v[7]) / 255.0 : 1.0);
+    }
+    int a = s.indexof("(");
+    if (a > 0) {
+        var p = s.substring(a + 1, s.length - 1).split(",");
+        return rgba(say.value(p[0]), say.value(p[1]), say.value(p[2]), p.length > 3 ? say.value(p[3]) : 1.0);
+    }
+    return (u32) (s == "white" ? 0xFFFFFFFF : 0xFF000000);
+}
+
+class Letters { double size; int weight; String face; int side; int base; }
+
+class Web extends canvas.Canvas {
+    int side0; int base0; double lastx; double lasty;
+    priv Letters[] kept = {}; priv Map<String, Letters> seen = new Map();
+
+    Web(paint.Paint painter) {
+        super(painter);
+        g.round = false;
+    }
+    // ---- what it remembers ----
+    // "bold 15px Arial", "600 20px \"Roboto Condensed\",\"Arial Narrow\",Arial"
+    fun css(String s) {
+        var k = seen.getor(s, null);
+        if (k == null) {
+            k = new Letters();
+            k.weight = 400;
+            k.size = size;
+            k.face = face;
+            var l = s.split(" ");
+            for (i : 0..l.length - 1) {
+                if (l[i] == "bold") k.weight = 700;
+                else if (l[i].endswith("px")) {
+                    k.size = say.value(l[i]);
+                    int at = s.indexof(l[i]) + l[i].length + 1;
+                    if (at < s.length) k.face = faced(s.substring(at).split(",")[0].replace("\"", "").trim());
+                    break;
+                } else if (l[i].length == 3 && say.value(l[i]) > 0) k.weight = (int) say.value(l[i]);
+            }
+            seen[s] = k;
+        }
+        font(k.size, k.weight, k.face);
+    }
+    // Fonts of the browser game that Windows does not have.
+    priv String faced(String f) {
+        if (f == "monospace" || f == "Roboto Mono") return "Consolas";
+        if (f == "sans-serif" || f == "Helvetica") return "Arial";
+        return f == "Roboto Condensed" ? "Arial Narrow" : f;
+    }
+    String fontname() { return "{weight} {size}px {face}"; }
+    fun side(int k) { side0 = k; }
+    fun base(int k) { base0 = k; }
+    u32 area() { return g.area; }
+    u32 line() { return g.pen; }
+    double thick() { return g.width; }
+    double faded() { return g.alpha; }
+    fun save() {
+        super.save();
+        var k = new Letters();
+        k.size = size;
+        k.weight = weight;
+        k.face = face;
+        k.side = side0;
+        k.base = base0;
+        kept.add(k);
+    }
+    fun restore() {
+        super.restore();
+        if (kept.length == 0) return;
+        var k = kept[kept.length - 1];
+        kept.remove(kept.length - 1);
+        size = k.size;
+        weight = k.weight;
+        face = k.face;
+        side0 = k.side;
+        base0 = k.base;
+    }
+    // Every display begins like a new one.
+    fun fresh() {
+        size = 10;
+        weight = 400;
+        face = "Arial";
+        side0 = LEFT;
+        base0 = LETTERS;
+        kept = {};
+        g.round = false;
+        g.width = 1;
+        g.dash = {};
+        g.alpha = 1;
+    }
+
+    // ---- paths ----
+    fun moveto(double x, double y) {
+        g.move(x, y);
+        lastx = x;
+        lasty = y;
+    }
+    fun lineto(double x, double y) {
+        g.line(x, y);
+        lastx = x;
+        lasty = y;
+    }
+    // The first point of a line or the next one.
+    fun to(bool first, double x, double y) {
+        if (first) moveto(x, y);
+        else lineto(x, y);
+    }
+    fun roundrect(double x, double y, double w, double h, double r) {
+        double k = min(r, min(abs(w), abs(h)) / 2);
+        g.move(x + k, y);
+        g.line(x + w - k, y);
+        g.arc(x + w - k, y + k, k, -mx.PI / 2, 0);
+        g.line(x + w, y + h - k);
+        g.arc(x + w - k, y + h - k, k, 0, mx.PI / 2);
+        g.line(x + k, y + h);
+        g.arc(x + k, y + h - k, k, mx.PI / 2, mx.PI);
+        g.line(x, y + k);
+        g.arc(x + k, y + k, k, mx.PI, mx.PI * 1.5);
+        g.close();
+    }
+    fun ellipse(double x, double y, double rx, double ry, double lean, double from, double to, bool back = false) {
+        double whole = 2 * mx.PI;
+        double sweep = to - from;
+        if (!back) sweep = sweep >= whole ? whole : sweep - floor(sweep / whole) * whole;
+        else sweep = sweep <= -whole ? -whole : sweep - ceil(sweep / whole) * whole;
+        double k = cos(lean);
+        double s = sin(lean);
+        for (i : 0..32) {
+            double t = from + sweep * i / 32;
+            double a = cos(t) * rx;
+            double b = sin(t) * ry;
+            g.line(x + a * k - b * s, y + a * s + b * k);
+        }
+    }
+    fun bow(double x1, double y1, double x2, double y2) {
+        g.curve(x1, y1, x2, y2);
+        lastx = x2;
+        lasty = y2;
+    }
+    fun bezier(double x1, double y1, double x2, double y2, double x3, double y3) {
+        double x0 = lastx;
+        double y0 = lasty;
+        for (i : 1..14) {
+            double t = i / 14.0;
+            double u = 1 - t;
+            g.line(u * u * u * x0 + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t * t * t * x3, u * u * u * y0 + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t * y3);
+        }
+        lastx = x3;
+        lasty = y3;
+    }
+    // Takes the paint away again.
+    fun empty(double x, double y, double w, double h) {
+        if (x <= 0 && y <= 0 && x + w >= wide && y + h >= high) {
+            wipe();
+            return;
+        }
+        u32 keep = g.area;
+        g.area = 0xFF000000;
+        g.fillbox(x, y, w, h);
+        g.area = keep;
+    }
+
+    // ---- letters ----
+    priv double down() {
+        if (base0 == MIDDLE) return middle() * size;
+        if (base0 == TOP) return size * 0.8;
+        if (base0 == BOTTOM) return -size * 0.2;
+        return 0;
+    }
+    // Squeezed when it would be wider than the room there is.
+    fun say(String s, double x, double y, double room = 0) {
+        if (s == null || s == "") return;
+        double w = room > 0 ? measure(s) : 0.0;
+        if (w > room && room > 0) {
+            g.save();
+            g.shift(x, 0);
+            g.scale(room / w, 1);
+            write(s, 0, y + down(), side0);
+            g.restore();
+        } else write(s, x, y + down(), side0);
+    }
+    fun outline(String s, double x, double y) {
+        u32 keep = g.area;
+        g.area = g.pen;
+        write(s, x, y + down(), side0);
+        g.area = keep;
+    }
+}

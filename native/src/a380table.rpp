@@ -1,0 +1,199 @@
+// Which part of the FlyByWire A380X model does what (made by _dbg/civ/a380table.mjs from sim/aircraft/a380/a380xDeck.js).
+//   MAP: part | switch of the deck | property | lamp: off = lit while off, on = lit while on, bar | place while off | while on
+final String MAP = """
+PUSH_OVHD_ELEC_BAT1|btn.elec.bat.1|controls/electric/contact/batt_1|off||
+PUSH_OVHD_ELEC_BAT2|btn.elec.bat.2|controls/electric/contact/batt_2|off||
+PUSH_OVHD_ELEC_BATESS|btn.elec.bat.ess|controls/electric/contact/ess_bat|off||
+PUSH_OVHD_ELEC_BATAPU|btn.elec.bat.apu|controls/electric/contact/apu_bat|off||
+PUSH_OVHD_ELEC_EXTPWR|btn.elec.ext.1|controls/electric/contact/external_1|on||
+PUSH_OVHD_ELEC_EXTPWR2|btn.elec.ext.2|controls/electric/contact/external_2|on||
+PUSH_OVHD_ELEC_EXTPWR3|btn.elec.ext.3|controls/electric/contact/external_3|on||
+PUSH_OVHD_ELEC_EXTPWR4|btn.elec.ext.4|controls/electric/contact/external_4|on||
+PUSH_OVHD_ELEC_GEN1|btn.elec.gen.1|controls/electric/contact/engine_1|off||
+PUSH_OVHD_ELEC_GEN2|btn.elec.gen.2|controls/electric/contact/engine_2|off||
+PUSH_OVHD_ELEC_GEN3|btn.elec.gen.3|controls/electric/contact/engine_3|off||
+PUSH_OVHD_ELEC_GEN4|btn.elec.gen.4|controls/electric/contact/engine_4|off||
+PUSH_OVHD_ELEC_APUGEN|btn.elec.gen.apu.a|controls/electric/contact/apu_gen-a|off||
+PUSH_OVHD_ELEC_APUGEN2|btn.elec.gen.apu.b|controls/electric/contact/apu_gen-b|off||
+PUSH_OVHD_ELEC_BUSTIE|btn.elec.bustie|controls/electric/contact/bus_tie|off||
+PUSH_OVHD_ELEC_ACESSFEED|btn.elec.acessfeed|controls/electric/contact/ac_ess_feed|off||
+PUSH_OVHD_ELEC_GALYCAB|btn.elec.galley|controls/electric/contact/galley|off||
+PUSH_OVHD_ELEC_PAX|btn.elec.paxsystem|controls/electric/contact/pax_sys|off||
+PUSH_OVHD_ELEC_ELMU|btn.elec.elmu|controls/electric/contact/elmu|off||
+PUSH_OVHD_ELEC_COMMERCIAL|Cube.774|controls/electric/contact/commercial|off||
+PUSH_OVHD_ELEC_COMMERCIAL2|Cube.774|controls/electric/contact/commercial|off||
+PUSH_OVHD_APU_MASTERSW|btn.apu.master|controls/APU/master-switch|on||
+PUSH_OVHD_APU_START|btn.apu.start|controls/APU/start|||
+PUSH_OVHD_ANTIICE_WING|btn.antiice.wing|controls/anti-ice/wing-heat|on||
+PUSH_OVHD_ANTIICE_ENG1|btn.antiice.eng.1|controls/anti-ice/engine[0]/inlet-heat|on||
+PUSH_OVHD_ANTIICE_ENG2|btn.antiice.eng.2|controls/anti-ice/engine[1]/inlet-heat|on||
+PUSH_OVHD_ANTIICE_ENG3|btn.antiice.eng.3|controls/anti-ice/engine[2]/inlet-heat|on||
+PUSH_OVHD_ANTIICE_ENG4|btn.antiice.eng.4|controls/anti-ice/engine[3]/inlet-heat|on||
+PUSH_OVHD_AIRCOND_ENG1BLEED|btn.engbleed.1|controls/pressurization/engine[0]/bleed-on|off||
+PUSH_OVHD_AIRCOND_ENG2BLEED|btn.engbleed.2|controls/pressurization/engine[1]/bleed-on|off||
+PUSH_OVHD_AIRCOND_ENG3BLEED|btn.engbleed.3|controls/pressurization/engine[2]/bleed-on|off||
+PUSH_OVHD_AIRCOND_ENG4BLEED|btn.engbleed.4|controls/pressurization/engine[3]/bleed-on|off||
+PUSH_OVHD_AIRCOND_APUBLEED|btn.apubleed|controls/pressurization/apu/bleed-on|on||
+PUSH_OVHD_AIRCOND_PACK1|btn.pack.1|controls/pressurization/pack[0]/pack-on|off||
+PUSH_OVHD_AIRCOND_PACK2|btn.pack.2|controls/pressurization/pack[1]/pack-on|off||
+PUSH_OVHD_AIRCOND_HOTAIR|btn.hotair.1|controls/pressurization/pack[0]/hotair-on|off||
+PUSH_OVHD_AIRCOND_HOTAIR2|btn.hotair.2|controls/pressurization/pack[1]/hotair-on|off||
+PUSH_OVHD_ENGMANSTART_1|eng.manstart.1|controls/engines/engine[0]/starter|on||
+PUSH_OVHD_ENGMANSTART_2|eng.manstart.2|controls/engines/engine[1]/starter|on||
+PUSH_OVHD_ENGMANSTART_3|eng.manstart.3|controls/engines/engine[2]/starter|on||
+PUSH_OVHD_ENGMANSTART_4|eng.manstart.4|controls/engines/engine[3]/starter|on||
+PUSH_OVHD_FUEL_FEEDTK1_MAIN|btn.fuel.feedtk.1.main|consumables/fuel/tank[0]/selected|off||
+PUSH_OVHD_FUEL_FEEDTK2_MAIN|btn.fuel.feedtk.2.main|consumables/fuel/tank[1]/selected|off||
+PUSH_OVHD_FUEL_FEEDTK3_MAIN|btn.fuel.feedtk.3.main|consumables/fuel/tank[2]/selected|off||
+PUSH_OVHD_FUEL_FEEDTK4_MAIN|btn.fuel.feedtk.4.main|consumables/fuel/tank[3]/selected|off||
+PUSH_OVHD_FUEL_XFEED|btn.fuel.crossfeed.1|controls/fuel/crossfeed/pump-1|on||
+PUSH_OVHD_FUEL_XFEED2|btn.fuel.crossfeed.2|controls/fuel/crossfeed/pump-2|on||
+PUSH_OVHD_FUEL_XFEED3|btn.fuel.crossfeed.3|controls/fuel/crossfeed/pump-3|on||
+PUSH_OVHD_FUEL_XFEED4|btn.fuel.crossfeed.4|controls/fuel/crossfeed/pump-4|on||
+PUSH_OVHD_FUEL_LOUTR_PMP|btn.fuel.outer.l.pump|controls/fuel/l-outer-tk/pump|off||
+PUSH_OVHD_FUEL_ROUTR_PMP|btn.fuel.outer.r.pump|controls/fuel/r-outer-tk/pump|off||
+PUSH_OVHD_FUEL_LMIDTK_FWD|btn.fuel.mid.l.fwd.pump|controls/fuel/l-mid-tk/pump-fwd|off||
+PUSH_OVHD_FUEL_LMIDTK_AFT|btn.fuel.mid.l.aft.pump|controls/fuel/l-mid-tk/pump-aft|off||
+PUSH_OVHD_FUEL_LINRTK_FWD|btn.fuel.inr.l.fwd.pump|controls/fuel/l-inr-tk/pump-fwd|off||
+PUSH_OVHD_FUEL_LINRTK_AFT|btn.fuel.inr.l.aft.pump|controls/fuel/l-inr-tk/pump-aft|off||
+PUSH_OVHD_FUEL_RMIDTK_FWD|btn.fuel.mid.r.fwd.pump|controls/fuel/r-mid-tk/pump-fwd|off||
+PUSH_OVHD_FUEL_RMIDTK_AFT|btn.fuel.mid.r.aft.pump|controls/fuel/r-mid-tk/pump-aft|off||
+PUSH_OVHD_FUEL_RINRTK_FWD|btn.fuel.inr.r.fwd.pump|controls/fuel/r-inr-tk/pump-fwd|off||
+PUSH_OVHD_FUEL_RINRTK_AFT|btn.fuel.inr.r.aft.pump|controls/fuel/r-inr-tk/pump-aft|off||
+PUSH_OVHD_FUEL_TRIMTK_L|btn.fuel.trim.l|controls/fuel/trim-tk/pump-l|off||
+PUSH_OVHD_FUEL_TRIMTK_R|btn.fuel.trim.r|controls/fuel/trim-tk/pump-r|off||
+PUSH_OVHD_FUEL_INRTK_XFR|btn.fuel.inr.xfr|controls/fuel/xfr/inr-tks|on||
+PUSH_OVHD_FUEL_MIDTK_XFR|btn.fuel.mid.xfr|controls/fuel/xfr/mid-tks|on||
+PUSH_OVHD_FUEL_OUTRTK_XFR|btn.fuel.outer.xfr|controls/fuel/xfr/outer-tks|on||
+PUSH_OVHD_JETTISON_ARM|btn.fueljettison.arm|controls/fuel/jettison/arm|on||
+PUSH_OVHD_JETTISON_ACTIVE|btn.fueljettison.active|controls/fuel/jettison/active|on||
+PUSH_OVHD_HYD_ENG1PUMP|btn.hyd.eng.1.a|controls/hydraulics/engine[0]/pump-a|off||
+PUSH_OVHD_HYD_ENG1PUMPB|btn.hyd.eng.1.b|controls/hydraulics/engine[0]/pump-b|off||
+PUSH_OVHD_HYD_ENG2PUMP|btn.hyd.eng.2.a|controls/hydraulics/engine[1]/pump-a|off||
+PUSH_OVHD_HYD_ENG2PUMPB|btn.hyd.eng.2.b|controls/hydraulics/engine[1]/pump-b|off||
+PUSH_OVHD_HYD_ENG3PUMP|btn.hyd.eng.3.a|controls/hydraulics/engine[2]/pump-a|off||
+PUSH_OVHD_HYD_ENG3PUMPB|btn.hyd.eng.3.b|controls/hydraulics/engine[2]/pump-b|off||
+PUSH_OVHD_HYD_ENG4PUMP|btn.hyd.eng.4.a|controls/hydraulics/engine[3]/pump-a|off||
+PUSH_OVHD_HYD_ENG4PUMPB|btn.hyd.eng.4.b|controls/hydraulics/engine[3]/pump-b|off||
+SWITCH_OVHD_EXTLT_STROBE|sw.strobe|controls/lighting/strobe||0|1
+SWITCH_OVHD_EXTLT_BEACON|sw.beacon|controls/lighting/beacon||0|1
+SWITCH_OVHD_EXTLT_NAVLOGO|sw.nav|controls/lighting/nav||0|1
+SWITCH_OVHD_EXTLT_WING|sw.wing|controls/lighting/wing-lights||0|1
+SWITCH_OVHD_EXTLT_LANDL|sw.land|controls/lighting/landing-lights[0]||1|0
+SWITCH_OVHD_EXTLT_LOGO|sw.logo|controls/lighting/logo||0|1
+SWITCH_OVHD_EXTLT_RWY|sw.rwy|controls/lighting/rwy||0|1
+SWITCH_OVHD_EXTLT_NOSE|sw.nose|controls/lighting/nose||1|0.5
+SWITCH_OVHD_INTLT_SEATBELT|sw.seatbelt|controls/signs/seatbelt||0|1
+SWITCH_OVHD_INTLT_NOSMOKING|sw.nosmoking|controls/signs/no-smoking||0|1
+SWITCH_OVHD_INTLT_STORM|sw.storm|controls/lighting/internal/storm||1|0
+SWITCH_OVHD_INTLT_ANNLT|sw.annlt|controls/lighting/internal/annlt||0.5|0
+SWITCH_OVHD_INTLT_STBYCOMPAS|sw.stbycompass|controls/lighting/internal/stbycompass||0|1
+SWITCH_ENGINES_ENG1|sw.eng.1.master|controls/engines/engine[0]/cutoff|||
+SWITCH_ENGINES_ENG2|sw.eng.2.master|controls/engines/engine[1]/cutoff|||
+SWITCH_ENGINES_ENG3|sw.eng.3.master|controls/engines/engine[2]/cutoff|||
+SWITCH_ENGINES_ENG4|sw.eng.4.master|controls/engines/engine[3]/cutoff|||
+ENG_START|knob.engstart||||
+KNOB_SWITCHING_BRK|knob.autobrk||||
+PUSH_RTO_ARM|btn.autobrk|hydraulics/brakes/autobrake-rto|on||
+Plane.131|lever.gear||||
+PUSH_FCU_AP1|ap1||||
+PUSH_FCU_AP2|ap2||||
+PUSH_FCU_ATHR|a-thr||||
+PUSH_FCU_FD|fd||||
+PUSH_FCU_LOC|loc||||
+PUSH_FCU_APPR|gs||||
+PUSH_FCU_ALT|alt||||
+PUSH_FCU_SPDMACH|spd-mach||||
+PUSH_FCU_HDGTRK|vs-fpa||||
+KNOB_FCU_SPEED|spd-sel||||
+KNOB_FCU_HDG|hdg-sel||||
+KNOB_FCU_ALT|alt-sel||||
+KNOB_FCU_UPDN|vs-sel||||
+KNOB_FCU_SELECTOR_ALT|alt-sel-mode||||
+KNOB_EFIS_CS_RANGE|efis.l.rangeknob||||
+KNOB_EFIS_CS_ROSE|efis.l.modeknob||||
+KNOB_EFIS_CS_BARO1|efis.l.baro.knob||||
+KNOB_EFIS_CS_BARO2|efis.l.baro.mode|instrumentation/efis/baro-mode|||
+PUSH_EFIS_CS_CSTR|efis.l.cstr|instrumentation/efis/inputs/cstr|bar||
+PUSH_EFIS_CS_WPT|efis.l.wpt|instrumentation/efis/inputs/wpt|bar||
+PUSH_EFIS_CS_VORD|efis.l.vord|instrumentation/efis/inputs/vord|bar||
+PUSH_EFIS_CS_NDB|efis.l.ndb|instrumentation/efis/inputs/ndb|bar||
+PUSH_EFIS_CS_ARPT|efis.l.arpt|instrumentation/efis/inputs/arpt|bar||
+PUSH_EFIS_CS_TAXI|efis.l.taxi|instrumentation/efis/inputs/taxi|bar||
+PUSH_EFIS_CS_WX|efis.l.wx|instrumentation/efis/inputs/wx|bar||
+PUSH_EFIS_CS_TERR|efis.l.terr|instrumentation/efis/inputs/terr|bar||
+PUSH_EFIS_CS_TRAF|efis.l.traf|instrumentation/efis/inputs/traf|bar||
+PUSH_EFIS_CS_LS|efis.l.ls|instrumentation/efis/inputs/ls|bar||
+PUSH_EFIS_CS_VV|efis.l.w|instrumentation/efis/inputs/vv|bar||
+KNOB_EFIS_FO_RANGE|efis.r.rangeknob||||
+KNOB_EFIS_FO_ROSE|efis.r.modeknob||||
+KNOB_EFIS_FO_BARO1|efis.r.baro.knob||||
+KNOB_EFIS_FO_BARO2|efis.l.baro.mode|instrumentation/efis[1]/baro-mode|||
+PUSH_EFIS_FO_CSTR|efis.r.cstr|instrumentation/efis[1]/inputs/cstr|bar||
+PUSH_EFIS_FO_WPT|efis.r.wpt|instrumentation/efis[1]/inputs/wpt|bar||
+PUSH_EFIS_FO_VORD|efis.r.vord|instrumentation/efis[1]/inputs/vord|bar||
+PUSH_EFIS_FO_NDB|efis.r.ndb|instrumentation/efis[1]/inputs/ndb|bar||
+PUSH_EFIS_FO_ARPT|efis.r.arpt|instrumentation/efis[1]/inputs/arpt|bar||
+PUSH_EFIS_FO_TAXI|efis.r.taxi|instrumentation/efis[1]/inputs/taxi|bar||
+PUSH_EFIS_FO_WX|efis.r.wx|instrumentation/efis[1]/inputs/wx|bar||
+PUSH_EFIS_FO_TERR|efis.r.terr|instrumentation/efis[1]/inputs/terr|bar||
+PUSH_EFIS_FO_TRAF|efis.r.traf|instrumentation/efis[1]/inputs/traf|bar||
+PUSH_EFIS_FO_LS|efis.r.ls|instrumentation/efis[1]/inputs/ls|bar||
+PUSH_EFIS_FO_VV|efis.r.w|instrumentation/efis[1]/inputs/vv|bar||
+""";
+final String SDP = """
+ENG|sd.eng|eng|engine
+APU|sd.apu|apu|apu
+BLEED|sd.bleed|bleed|bleed
+COND|sd.cond|cond|cond
+PRESS|ed.press|press|cab_press
+DOOR|sd.door|door|door
+ELAC|sd.elac|elec|elec_ac
+ELDC|sd.eldc|elecdc|elec_dc
+FUEL|sd.fuel|fuel|fuel
+WHEEL|sd.wheel|wheel|wheel
+HYD|sd.hyd|hyd|hyd
+FCTL|sd.fctl|fctl|fctl
+""";
+final String ECP = """
+ALL|sd|ecam.recall()
+CLR_LH|ecam.clear|ecam.clear()
+CLR_RH|ecam.clear|ecam.clear()
+RCLLAST|ecam.rcl_last|ecam.rcl_last()
+RCL|ecam.rcl_last|ecam.rcl_last()
+CL|cl|CHECKLIST
+CHECK_LH|check.l|CHECKLIST
+CHECK_RH|check.r|CHECKLIST
+""";
+final String GUARD = """
+PUSH_OVHD_ELEC_ACESSFEED|LOCK_OVHD_ELEC_ACESSFEED
+PUSH_OVHD_FUEL_INRTK_XFR|LOCK_OVHD_FUEL_INRTK_XFR
+PUSH_OVHD_FUEL_MIDTK_XFR|LOCK_OVHD_FUEL_MIDTK_XFR
+PUSH_OVHD_FUEL_OUTRTK_XFR|LOCK_OVHD_FUEL_OUTRTK_XFR
+PUSH_OVHD_JETTISON_ARM|LOCK_OVHD_JETTISON_ARM
+PUSH_OVHD_JETTISON_ACTIVE|LOCK_OVHD_JETTISON_ACTIVE
+PUSH_OVHD_ENGMANSTART_1|LOCK_OVHD_ENGMANSTART_1
+PUSH_OVHD_HYD_ENG1_AB|LOCK_OVHD_HYD_ENG1_AB
+PUSH_OVHD_ENGMANSTART_2|LOCK_OVHD_ENGMANSTART_2
+PUSH_OVHD_HYD_ENG2_AB|LOCK_OVHD_HYD_ENG2_AB
+PUSH_OVHD_ENGMANSTART_3|LOCK_OVHD_ENGMANSTART_3
+PUSH_OVHD_HYD_ENG3_AB|LOCK_OVHD_HYD_ENG3_AB
+PUSH_OVHD_ENGMANSTART_4|LOCK_OVHD_ENGMANSTART_4
+PUSH_OVHD_HYD_ENG4_AB|LOCK_OVHD_HYD_ENG4_AB
+""";
+final String DU = """
+KNOB_EFIS_CS_PFD|pfdL|PFD parlaklığı (kaptan)
+KNOB_EFIS_CS_ND|ndL|ND parlaklığı (kaptan)
+KNOB_EFIS_CS_MFD|mfdL|MFD parlaklığı (kaptan)
+KNOB_EFIS_FO_PFD|pfdR|PFD parlaklığı (yardımcı)
+KNOB_EFIS_FO_ND|ndR|ND parlaklığı (yardımcı)
+KNOB_EFIS_FO_MFD|mfdR|MFD parlaklığı (yardımcı)
+KNOB_EFIS_EWD|ewd|EWD parlaklığı
+KNOB_EFIS_SD|sd|SD parlaklığı
+""";
+final String LAMPS = """
+LIGHTING_Knob_Panel|integ|Panel yazı ışığı (INTEG LT)
+LIGHTING_Knob_Glareshield|main|Ana panel ışığı (MAIN PNL FLOOD)
+LIGHTING_Knob_Pedestal|ped|Pedestal ışığı (PED FLOOD)
+LIGHTING_Knob_Ambient|amb|Ortam ışığı (AMBIENT)
+""";

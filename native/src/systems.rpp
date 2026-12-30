@@ -1,0 +1,873 @@
+// The systems of a civil aircraft with jet engines, first written for the Learjet 35A and stretched to every airliner: two
+// simulated engines (each stands for all engines of its side), battery and generators, tanks, hydraulics, gear handle,
+// flight instruments, radios, autopilot and warnings. The other aircraft derive from it.
+//   press("engine1.start")   a button                      set("lights.nav", 1)   a switch or lever by its path
+//   update(dt)               once per picture, before the flight model moves on       read()   fills `r` for all displays
+pack flight;
+pack json;
+pack kap;
+pack mx;
+pack navaid;
+pack spec;
+pack switches;
+pack turbine;
+
+final double FT = 3.28084;
+final double KT = 1.94384;
+final double POUND = 0.45359237;
+final double GALLON = 6.7;              // pounds a gallon of jet fuel
+
+final String[] HOW = {"cold", "ready", "air"};
+final int COLD = 0;
+final int READY = 1;
+final int AIR = 2;
+
+double lag(double x, double target, double tau, double dt) { return navaid.lag(x, target, tau, dt); }
+double fahrenheit(double c) { return c * 1.8 + 32; }
+
+// Wing tanks and the tanks at the tips, which drain into them.
+class Tanks {
+    double wingcap; double tipcap; double sidecap; double cap; double[] wing = {0, 0}; double[] tip = {0, 0}; double used;
+    Tanks(double all) {
+        wingcap = all / 2 * (1700.0 / 3000);
+        tipcap = all / 2 - wingcap;
+        sidecap = wingcap + tipcap;
+        cap = 2 * sidecap;
+    }
+    fun reset(double lbs) {
+        double half = mx.clamp(lbs, 0, cap) / 2;
+        fill(0, half);
+        fill(1, half);
+        used = 0;
+    }
+    fun fill(int i, double lbs) {
+        double v = mx.clamp(lbs, 0, sidecap);
+        wing[i] = min(v, wingcap);
+        tip[i] = v - wing[i];
+    }
+    double side(int i) { return wing[i] + tip[i]; }
+    double total() { return side(0) + side(1); }
+    int source(int i, bool cross) { return !cross ? i : side(0) >= side(1) ? 0 : 1; }
+    bool available(int i, bool cross) {
+        int s = source(i, cross);
+        return wing[s] > 0.05 || tip[s] > 0.05 || (cross && side(1 - s) > 0.05);
+    }
+    fun update(double dt, double a, double b, bool cross) {
+        for (i : 0..1) {
+            double x = min(min(tip[i], max(0, wingcap - wing[i])), 2 * dt);
+            tip[i] -= x;
+            wing[i] += x;
+        }
+        for (i : 0..1) {
+            double need = max(0, i == 0 ? a : b) / 3600 * dt;
+            int s = source(i, cross);
+            for (k : 0..(cross ? 1 : 0)) {
+                int t = k == 0 ? s : 1 - s;
+                double x = min(need, wing[t]);
+                wing[t] -= x;
+                need -= x;
+                double y = min(need, tip[t]);
+                tip[t] -= y;
+                need -= y;
+                used += x + y;
+                if (need <= 0) break;
+            }
+        }
+    }
+}
+
+// Battery, two generators and what hangs on the bus.
+class Electrics {
+    double soc = 0.95; double volts; double amps; double[] genamps = {0, 0}; bool[] online = {false, false}; double load; bool ext;
+    fun reset(double charge, bool on) {
+        soc = mx.clamp(charge, 0, 1);
+        online = {on, on};
+        volts = on ? 28.5 : 0.0;
+        amps = 0;
+        genamps = {0, 0};
+    }
+    double ocv() { return 23.4 + 2.4 * soc - (soc < 0.1 ? (0.1 - soc) * 40 : 0.0); }
+    bool canstart(bool battery, int i) { return online[1 - i] || ext || (battery && ocv() > 21); }
+    fun update(double dt, switches.Switches st, double a, double b, bool sa, bool sb, double loads, bool outside) {
+        online[0] = st.gen1 && a >= 50 && !sa;
+        online[1] = st.gen2 && b >= 50 && !sb;
+        ext = outside;
+        int n = (online[0] ? 1 : 0) + (online[1] ? 1 : 0) + (ext ? 1 : 0);
+        double crank = (sa ? 80 + 620 * mx.clamp(1 - a / 52, 0, 1) : 0.0) + (sb ? 80 + 620 * mx.clamp(1 - b / 52, 0, 1) : 0.0);
+        double voc = ocv();
+        double g = loads / 28;
+        double v = 0;
+        double bat = 0;
+        genamps[0] = 0;
+        genamps[1] = 0;
+        if (n > 0) {
+            double chg = st.battery ? mx.clamp((28.5 - voc) / 0.06, 0, 80) * mx.clamp((1 - soc) * 6, 0.05, 1) : 0.0;
+            v = mx.clamp(28.5 - max(0, g * 28.5 + crank + chg - 400 * n) * 0.02, 18, 28.5);
+            bat = st.battery ? (v >= voc ? chg : (v - voc) / 0.009) : 0.0;
+            double gen = max(0, g * v + crank + max(0, bat));
+            for (i : 0..1) genamps[i] = online[i] ? gen / n : 0.0;
+        } else if (st.battery) {
+            v = max(0, (voc - crank * 0.009) / (1 + g * 0.009));
+            bat = -(g * v + crank);
+        }
+        volts = v;
+        amps = bat;
+        load = g * v;
+        soc = mx.clamp(soc + bat * dt / 3600 / 37 * (bat > 0 ? 0.9 : 1.0), 0, 1);
+    }
+    double starter() { return mx.clamp((volts - 10) / 14, 0, 1.15); }
+}
+
+// All that is shown somewhere. Speeds in knots, heights in feet, angles in degrees, weights in pounds.
+class Readings {
+    double ias; double tas; double gs; double mach; double altitude; double pressurealt; double truealt; double agl; double vsi; double truevsi;
+    double pitch; double bank; double truepitch; double truebank; double heading; double trueheading; double compass; double track;
+    double turnrate; double slip; bool noturn; double alpha; double gload; bool stallwarning; double oat;
+    bool shaker; bool overspeed; bool gearhorn; bool flapfast; bool gearfast;
+    double rpm; double map; double fuelflow; double egt; double cht; double oiltempf; double oilpressure; double fuelleft; double fuelright; double fuelpress;
+    double volts; double amps; double altamps; double[] genamps = {0, 0}; bool[] genonline = {false, false}; double soc; double suction; double gyro;
+    bool running; bool starting; bool rough; String reason = ""; bool powered; bool avionics;
+    double[] n1 = {0, 0}; double[] n2 = {0, 0}; double[] itt = {0, 0}; double[] ff = {0, 0}; double[] oilpress = {0, 0}; double[] oiltemp = {0, 0}; double[] thrust = {0, 0};
+    double[] rev = {0, 0}; bool[] engineon = {false, false}; bool[] lit = {false, false}; bool[] starter = {false, false}; bool[] ignon = {false, false};
+    double totalfuel; double leftfuel; double rightfuel; double fuelused;
+    double gearpos = 1; bool[] green = {false, false, false}; bool gearunsafe; bool gearlocked; double speedbrake; double flapdeg;
+    double hydpress; bool hydraulics; bool reheat; double[] ab = {0, 0};
+    navaid.Signal nav1; navaid.Signal nav2; navaid.Beacon adf; navaid.Near gps; int markers;
+    String xpdr = "OFF"; bool ident; bool reply;
+    double clock; double pitotice; double fieldfeet;
+    // lamps
+    bool lowvolts; bool[] lowoil = {false, false}; bool[] lowfuel = {false, false}; bool pitotheat; bool[] genoff = {false, false}; bool hydlow;
+    bool[] revopen = {false, false}; bool[] revout = {false, false}; bool crossfeed; bool imbalance; bool spoilers; bool warning; bool caution;
+    // propellers, each side: speed, torque (per cent; the King Air also in foot-pounds), horsepower and the gauges of piston engines
+    double[] np = {0, 0}; double[] torque = {0, 0}; double[] foot = {0, 0}; double[] power = {0, 0}; double fuelcap;
+    double[] maps = {0, 0}; double[] egts = {0, 0}; double[] chts = {0, 0}; double[] feather = {0, 0}; double[] flows = {0, 0};
+    double hp; double percent; double phi = 1; double ng; double gallons; double gallonsmost; bool caps; double gmax = 1; double gmin = 1;
+    double cabinfeet; double cabinclimb; double cabindiff; double propamps; double rated = 325; bool lowvacuum;
+    Systems by;                                                                    // whose they are
+    double[] legs() { return {gearpos, gearpos, gearpos}; }
+    double[] tanks() { return {by.tanks.wing[0], by.tanks.wing[1], by.tanks.tip[0], by.tanks.tip[1], by.tanks.sidecap, by.tanks.wingcap, by.tanks.tipcap}; }
+}
+
+class Systems {
+    flight.Flight f; spec.Spec s; switches.Switches st = new switches.Switches(); Readings r = new Readings();
+    turbine.Turbine[] eng = {}; Tanks tanks; Electrics elec = new Electrics(); kap.Kap ap = new kap.Kap();
+    double vs0 = 95; double vs = 105; double vref = 125; double vr = 120; double v1 = 115; double v2 = 130; double vmo = 350; double mmo = 0.81; double vle; double[] vfe = {};
+    double qnh = 29.92; double warmer; bool rain; bool cloud; bool icing;           // the weather around; warmer: degrees above the standard
+    bool extpower; int mode; double time; double resets;                            // resets: how often a flight has begun
+    bool powered; bool avionics; double hyd; double gyro; double[] ab = {0, 0};
+    double aglfeet; flight.Dials ins = new flight.Dials(); turbine.Demand c = new turbine.Demand(); kap.Sight sight = new kap.Sight();
+    navaid.Signal nav1 = new navaid.Signal(); navaid.Signal nav2 = new navaid.Signal(); navaid.Beacon adf = new navaid.Beacon(); navaid.Near gps = new navaid.Near();
+    int markers;
+    fun(double, Systems) after;                                                     // a cockpit's own part of the systems, called at the end of update
+    fun(double, Systems) before;
+
+    int[] at = {0, 0}; int[] sides = {}; bool[] norev = {}; int count;              // which engines of the aircraft the two simulated ones stand for
+    double fuelref; double geary;
+    String[] chosen = {}; bool pending; bool tune; double throttlereset; double gearreset;
+    double aipitch; double aibank; bool aiset; double lasthead; bool headset; double vsi; double altind; bool altset; double slip; double turnrate; double compass; bool compassset;
+    double pitotice; double iasind; double clock; double ident; bool muted; double lockt; bool gearhorn; bool shaker; bool overspeed; bool flapfast; bool gearfast;
+    double presalt; String[] startfail = {"", ""};
+    double heading;                                                                 // of the slaved compass
+    priv flight.Ground under = new flight.Ground();
+    double hornflap = 0.6; double flapmax = 40;
+
+    Systems(flight.Flight what) {
+        f = what;
+        s = what.s;
+        r.by = this;
+        engines();
+        tanks = tankage(s.maxfuel > 0 ? s.maxfuel / POUND : 6000);
+        fuelref = mx.clamp(spec.given(s.raw, "fuelRef") ? s.fuelref / POUND : 4000, 0, tanks.cap);
+        speeds();
+        geary = s.legs.length > 0 ? 1e9 : -1.32;
+        for (g : s.legs) geary = min(geary, g.py);
+        hornflap = spec.num(s.raw, "flapHornAt", 0.6);
+        flapmax = spec.num(s.raw, "flapMaxDeg", 40);
+        f.enginesgiven = true;
+        f.rpmgiven = true;
+        reset(COLD);
+    }
+    Tanks tankage(double lbs) { return new Tanks(lbs); }
+    double gallon() { return GALLON; }                                              // pounds
+    // Two engines that are simulated; with more than two each of them drives all on its side.
+    fun engines() {
+        int left = 0;
+        int right = 0;
+        count = s.motors.length;
+        for (i : 0..count - 1) {
+            if (s.motors[i].x < s.motors[left].x) left = i;
+            if (s.motors[i].x > s.motors[right].x) right = i;
+        }
+        at = {left, right};
+        for (i : 0..count - 1) {
+            sides.add(s.motors[i].x < 0 ? 0 : 1);
+            norev.add(spec.yes(s.raw.get("engines").get(i), "noReverse"));
+        }
+        for (k : 0..1) eng.add(new turbine.Turbofan(s.motors[at[k]].maxthrust, spec.num(s.raw.get("engines").get(at[k]), "ffScale", 0)));
+    }
+    priv fun speeds() {
+        if (!spec.given(s.raw, "vSpeeds")) return;
+        var v = s.raw.get("vSpeeds");
+        vs0 = spec.num(v, "vs0", vs0);
+        vs = spec.num(v, "vs", vs);
+        vref = spec.num(v, "vref", vref);
+        vr = spec.num(v, "vr", vr);
+        v1 = spec.num(v, "v1", v1);
+        v2 = spec.num(v, "v2", v2);
+        vmo = spec.num(v, "vmo", vmo);
+        mmo = spec.num(v, "mmo", mmo);
+        vle = spec.num(v, "vle", 0);
+        if (!spec.given(v, "vfe")) return;
+        var x = v.get("vfe");
+        if (x.kind == 2) vfe = {x.value};
+        else for (k : 0..x.length() - 1) vfe.add(spec.at(x, k));
+    }
+
+    // --- start ------------------------------------------------------------------------------------------------------
+    fun reset(int how) {
+        mode = how;
+        resets += 1;
+        st.afresh();
+        bool on = how != COLD;
+        double oat = max(-56.5, 15 - 0.0019812 * f.pos[1] * FT);
+        for (e : eng) e.reset(on, oat);
+        tanks.reset(fuelref);
+        elec.reset(on ? 0.97 : 0.92, on);
+        ap.reset();
+        chosen = {};
+        pending = true;
+        tune = on;
+        gyro = on ? 1 : 0;
+        aiset = false;
+        headset = false;
+        vsi = 0;
+        altset = false;
+        slip = 0;
+        turnrate = 0;
+        compassset = false;
+        pitotice = 0;
+        iasind = 0;
+        clock = 0;
+        ident = 0;
+        hyd = on ? 1500 : 0;
+        muted = false;
+        lockt = 0;
+        gearhorn = false;
+        shaker = false;
+        overspeed = false;
+        startfail = {"", ""};
+        powered = on;
+        avionics = on;
+        f.speedbrake = 0;
+        ab = {0, 0};
+        st.reheat = s.raw.has("reheat") && spec.given(s.raw, "reheat") && how == READY;
+        if (!on) {
+            st.throttle = 0;
+            f.throttle = 0;
+            f.parking = true;
+            f.enginepower = 0;
+            f.enginerunning = false;
+            f.rpm = 0;
+        } else {
+            st.battery = true;
+            st.gen1 = true;
+            st.gen2 = true;
+            st.avionics = true;
+            st.beacon = true;
+            st.nav = true;
+            st.strobe = true;
+            st.taxi = how == READY;
+            st.landing = false;
+            st.panel = 0.5;
+            st.fuel = {true, true};
+            st.mode = switches.ALT;
+            st.throttle = how == READY ? 0 : 0.8;
+            f.throttle = st.throttle;
+            if (how == AIR) f.parking = false;
+            f.enginerunning = true;
+        }
+        f.gear = how == AIR ? 0 : 1;
+        st.geardown = how != AIR;
+        gearreset = f.gear;
+        throttlereset = f.throttle;
+        f.startertorque = 0;
+        share();
+        f.massdelta = (tanks.total() - fuelref) * POUND;
+        st.hdgbug = navaid.wrap360(floor(truehead() + 0.5));
+        st.altgoal = altitude(how);
+        settle(true);
+    }
+    // Overridden by aircraft with switches of their own.
+    priv double altitude(int how) { return mx.clamp(floor((f.pos[1] * FT + (how == AIR ? 0.0 : 5000.0)) / 100 + 0.5) * 100, 0, 45000); }
+    double truehead() {
+        double[] v = {0, 0, 0};
+        mx.turn(f.q, 0, 0, -1, v);
+        return navaid.wrap360(atan2(v[0], -v[2]) / mx.DEG);
+    }
+    fun conditions() {
+        double h = f.pos[1];
+        c.altft = h * FT;
+        c.oat = flight.airtemp(h) - 273.15 + warmer;
+        c.rho = flight.airdensity(h);
+        c.sigma = c.rho / 1.225;
+        c.tas = mx.hypot3(f.vel[0] - f.wind[0], f.vel[1] - f.wind[1], f.vel[2] - f.wind[2]);
+        double tk = c.oat + 273.15;
+        c.mach = c.tas / (20.0468 * sqrt(tk));
+        double m2 = 1 + 0.2 * c.mach * c.mach;
+        c.delta = flight.airpressure(h) / 101325 * (qnh / 29.92);
+        c.theta = tk / 288.15;
+        c.lapse = flight.thrustlapse(s.lapse, c.rho, c.mach);
+        c.deltat = c.delta * pow(m2, 3.5);
+        c.thetat = c.theta * m2;
+        c.qbar = 0.5 * c.rho * c.tas * c.tas;
+        c.ias = c.tas * sqrt(c.sigma) * KT;
+        c.onground = f.wow;
+    }
+    // Thrust lever for about level flight, for a start in the air.
+    double cruiselever() {
+        double S = 0;
+        double ar = 0;
+        for (x : s.surfaces) {
+            if (x.side == 0 || x.vertical) cont;
+            S += x.area;
+            if (ar == 0) ar = x.ar;
+        }
+        if (S == 0) S = 23.5;
+        if (ar == 0) ar = 6;
+        double q = max(c.qbar, 800);
+        double cl = (s.mass + f.massdelta) * 9.81 / (q * S);
+        double drag = q * S * (0.024 + cl * cl / (mx.PI * 0.78 * ar));
+        double n1 = turbine.fanfor(drag / count / max(1, eng[0].maxthrust * c.lapse), c.altft);
+        return mx.clamp(turbine.leverfor(n1, false, c.altft), 0.25, 1);
+    }
+    bool geardownlocked() { return f.gearpos >= 0.98; }
+    bool gearheld() { return f.wow && geardownlocked() && f.crashed == ""; }
+
+    // What depends on where the aircraft has been put; anything that was set by hand since stays.
+    // An aircraft with controls of its own sets them in `early`, before the engines are brought to a steady state (first: at the
+    // reset, otherwise at the first step), and corrects the rest in `late`.
+    fun early(bool first) { }
+    fun late(bool first) { }
+    priv fun settle(bool first) {
+        if (!pending) return;
+        early(first);
+        conditions();
+        if (mode == AIR && !chosen.has("engine.throttle") && f.throttle == throttlereset) {
+            f.throttle = cruiselever();
+            st.throttle = f.throttle;
+            throttlereset = f.throttle;
+        }
+        if (mode != COLD) for (e : eng) e.steady(mx.clamp(f.throttle, 0, 1), c);
+        if (mode == AIR) {
+            if (!f.wow) f.gearpos = f.gear >= 0.5 ? 1 : 0;
+        } else {
+            f.gear = 1;
+            f.gearpos = 1;
+        }
+        st.geardown = f.gear >= 0.5;
+        if (tune) tuneall();
+        if (!chosen.has("ap.hdgBug")) st.hdgbug = navaid.wrap360(floor(truehead() + 0.5));
+        if (!chosen.has("ap.altTarget")) st.altgoal = altitude(mode);
+        headset = false;
+        compassset = false;
+        altset = false;
+        vsi = mode == AIR ? f.vel[1] * 196.85 : 0.0;
+        iasind = mode == AIR ? c.ias : 0.0;
+        outputs();
+        late(first);
+        if (!first) pending = false;
+    }
+    // NAV 1 to the nearest ILS, NAV 2 to the nearest VOR, ADF to the nearest beacon.
+    fun tuneall() {
+        var ils = navaid.nearest({navaid.ILS, navaid.LOC}, f.pos);
+        var vor = navaid.nearest({navaid.VORDME, navaid.VOR}, f.pos);
+        var ndb = navaid.nearest({navaid.NDB}, f.pos);
+        if (ils != null) {
+            offer("nav1.active", navaid.fit(navaid.NAVBAND, ils.freq));
+            offer("nav1.obs", navaid.wrap360(floor(ils.course + 0.5)));
+        } else if (vor != null) offer("nav1.active", navaid.fit(navaid.NAVBAND, vor.freq));
+        if (vor != null) {
+            double v = navaid.fit(navaid.NAVBAND, vor.freq);
+            offer("nav2.active", v);
+            offer("nav2.obs", navaid.wrap360(floor(navaid.bearing(f.pos[0], f.pos[2], vor.x, vor.z) + 0.5)));
+            offer("nav1.standby", v);
+        }
+        if (ils != null) offer("nav2.standby", navaid.fit(navaid.NAVBAND, ils.freq));
+        if (ndb != null) offer("adf.active", navaid.fit(navaid.ADFBAND, ndb.freq));
+    }
+    priv fun offer(String path, double v) { if (!chosen.has(path)) st.put(path, v); }
+    fun mark(String path) { if (!chosen.has(path)) chosen.add(path); }
+
+    // --- switches ---------------------------------------------------------------------------------------------------
+    double get(String path) { return st.get(path); }
+    bool on(String path) { return st.get(path) != 0; }
+    // Switches that only this type has.
+    bool flagged(String path) { return st.more.getor(path, 0.0) != 0; }
+    double amount(String path) { return st.more.getor(path, 0.0); }
+    priv fun share() {
+        st.leftlbs = tanks.side(0);
+        st.rightlbs = tanks.side(1);
+        st.totallbs = tanks.total();
+        st.left = st.leftlbs / gallon();
+        st.right = st.rightlbs / gallon();
+    }
+    fun set(String path, bool on) { set(path, on ? 1.0 : 0.0); }
+    // A switch whose positions have names.
+    fun set(String path, String word) {
+        if (path == "gear.handle") set(path, word == "DOWN" ? 1.0 : 0.0);
+        else if (path == "xpdr.mode") set(path, 0.0 + max(0, switches.MODES.indexof(word)));
+        else set(path, word.todouble());
+    }
+    fun set(String path, double value) {
+        mark(path);
+        double v = value;
+        int b = switches.band(path);
+        if (b >= 0 && (path.endswith(".active") || path.endswith(".standby"))) v = navaid.fit(b, value);
+        else if (path.endswith(".obs")) v = navaid.wrap360(floor(value + 0.5));
+        else {
+            switch (path) {
+                case "engine.throttle": v = mx.clamp(value, 0, 1);
+                case "engine.reverse": v = mx.clamp(value, 0, 1);
+                case "lights.panel": v = mx.clamp(value, 0, 1);
+                case "engine.mixture": v = 1;
+                case "gear.handle": {
+                    if (value == 0 && gearheld()) {
+                        lockt = 2.5;
+                        v = 1;
+                    }
+                    f.gear = v != 0 ? 1 : 0;
+                }
+                case "fuel.left": {
+                    filled(0, value * gallon());
+                    return;
+                }
+                case "fuel.right": {
+                    filled(1, value * gallon());
+                    return;
+                }
+                case "fuel.leftLbs": {
+                    filled(0, value);
+                    return;
+                }
+                case "fuel.rightLbs": {
+                    filled(1, value);
+                    return;
+                }
+                case "fuel.totalLbs": {
+                    tanks.reset(value);
+                    share();
+                    return;
+                }
+                case "ap.hdgBug": v = navaid.wrap360(floor(value + 0.5));
+                case "adf.card": v = navaid.wrap360(floor(value + 0.5));
+                case "ap.altTarget": v = mx.clamp(floor(value / 100 + 0.5) * 100, 0, 45000);
+                case "ap.vsTarget": v = mx.clamp(floor(value / 100 + 0.5) * 100, -1500, 1500);
+                case "altimeter.baro": v = mx.clamp(floor((value == 0 ? 29.92 : value) * 100 + 0.5) / 100, 27.5, 31.5);
+                case "dg.offset": v = navaid.wrap180(value);
+            }
+        }
+        if (!st.put(path, v)) return;
+        if (path == "engine.throttle") f.throttle = v;
+        if (path == "ap.altTarget") {
+            look();
+            ap.chosen(st, sight);
+        }
+    }
+    priv fun filled(int i, double lbs) {
+        tanks.fill(i, lbs);
+        share();
+    }
+    fun toggle(String path) {
+        double now = st.get(path);
+        if (path == "xpdr.mode") set(path, now >= 3 ? 0.0 : now + 1);
+        else if (path == "engine.reverse" || path == "lights.panel" || st.kind(path) == 1) set(path, now > 0 ? 0.0 : 1.0);
+    }
+    fun adjust(String path, double delta) {
+        double now = st.get(path);
+        int b = switches.band(path);
+        if (b >= 0 && (path.endswith(".active") || path.endswith(".standby"))) {
+            mark(path);
+            st.put(path, navaid.dialled(b, now, delta));
+        } else if (path == "xpdr.code") {
+            int place = abs(delta) >= 1000 ? 1000 : abs(delta) >= 100 ? 100 : abs(delta) >= 10 ? 10 : 1;
+            int all = (int) now;
+            int digit = all / place % 10;
+            int next = (digit + (delta > 0 ? 1 : 7)) % 8;
+            set(path, all + (next - digit) * place);
+        } else if (path == "xpdr.mode") set(path, mx.clamp(now + mx.sign(delta), 0, 3));
+        else if (path == "gear.handle") set(path, delta > 0 ? 0.0 : 1.0);
+        else if (path == "ap.hdgBug" || path == "adf.card" || path.endswith(".obs")) {
+            mark(path);
+            st.put(path, navaid.wrap360(floor(now + delta + 0.5)));
+        } else if (st.kind(path) == 1) set(path, delta > 0 ? 1.0 : 0.0);
+        else set(path, now + delta);
+    }
+    bool start(int i) {
+        bool can = elec.canstart(st.battery, i);
+        startfail[i] = can || eng[i].starter ? "" : "power";
+        return eng[i].press(can);
+    }
+    fun press(String button) {
+        int dot = button.indexof(".");
+        String a = dot < 0 ? button : button.substring(0, dot);
+        String b = dot < 0 ? "" : button.substring(dot + 1, button.length);
+        if (a == "ap") {
+            if (b == "DISC") ap.drop(f);
+            else {
+                look();
+                ap.press(b, sight, st, f);
+            }
+            return;
+        }
+        var radio = st.radio(a);
+        if (b == "swap" && radio != null) {
+            double t = radio.active;
+            radio.active = radio.standby;
+            radio.standby = t;
+            mark(a + ".active");
+            return;
+        }
+        int i = a == "engine1" ? 0 : a == "engine2" ? 1 : -1;
+        if (i >= 0 && b == "start") {
+            start(i);
+            return;
+        }
+        if (i >= 0 && b == "abort") {
+            if (eng[i].starter) eng[i].press(false);
+            return;
+        }
+        switch (button) {
+            case "engine.start": {
+                for (k : 0..1) {
+                    if (eng[k].running() || eng[k].starter) cont;
+                    start(k);
+                    return;
+                }
+            }
+            case "gear.hornMute": muted = true;
+            case "gear.toggle": toggle("gear.handle");
+            case "xpdr.ident": ident = 18;
+            case "xpdr.vfr": st.code = "1200";
+            case "dg.sync": set("dg.offset", 0);
+            case "altimeter.std": set("altimeter.baro", 29.92);
+            case "clock.reset": clock = 0;
+            case "clock.startStop": st.clockruns = !st.clockruns;
+        }
+    }
+    fun release(String path) { }                                                    // a switch with a spring is let go
+
+    // --- simulation -------------------------------------------------------------------------------------------------
+    double loads() {
+        double a = 22 + (st.beacon ? 3.0 : 0.0) + (st.strobe ? 6.0 : 0.0) + (st.nav ? 4.0 : 0.0) + (st.taxi ? 8.0 : 0.0) + (st.landing ? 16.0 : 0.0) + 5 * st.panel;
+        if (st.pitotheat) a += 24;
+        if (st.avionics) a += 28;
+        if (st.auxpump) a += 45;
+        for (e : eng) if (e.ignon) a += 3;
+        return a;
+    }
+    double boost() { return s.raw.has("reheat") && spec.given(s.raw, "reheat") ? spec.num(s.raw.get("reheat"), "gain", 0) : 0.0; }
+    fun outputs() {
+        double pw = 0;
+        double n1s = 0;
+        double gain = boost();
+        for (i : 0..1) {
+            var e = eng[i];
+            double t = f.crashed != "" ? 0.0 : e.thrust * (1 + ab[i] * gain);
+            f.jetthrust[at[i]] = t;
+            if (count > 2) for (k : 0..count - 1) if (sides[k] == i) f.jetthrust[k] = t < 0 && norev[k] ? 0.0 : t;
+            if (e.lit) pw += turbine.share(e.n1, 0) / 2;
+            n1s += e.n1 / 2;
+        }
+        f.enginepower = f.crashed != "" ? 0.0 : mx.clamp(pw, 0, 1);
+        f.enginerunning = eng[0].running() || eng[1].running();
+        f.startertorque = 0;
+        f.rpm = n1s * 27;
+        f.massdelta = (tanks.total() - fuelref) * POUND;
+    }
+    double feet() {
+        if (f.ground == null) return (f.pos[1] + geary) * FT;
+        f.ground(f.pos[0], f.pos[2], under);
+        return (f.pos[1] + geary - under.height) * FT;
+    }
+    double leverof(int i) { return st.split ? mx.clamp(st.levers[i], 0, 1) : st.throttle; }
+
+    fun update(double dt) {
+        if (dt <= 0) return;
+        dt = min(dt, 0.25);
+        if (before != null) before(dt, this);
+        if (pending) settle(false);
+        time += dt;
+        st.throttle = mx.clamp(f.throttle, 0, 1);
+        lockt = max(0, lockt - dt);
+        if (f.gear < 0.5 && gearheld()) {               // the handle is locked while the wheels carry weight
+            f.gear = 1;
+            lockt = 2.5;
+        }
+        st.geardown = f.gear >= 0.5;
+        conditions();
+        f.read(ins);
+        c.ias = ins.ias;
+        electricity(dt);
+        hydraulics(dt);
+        thrusting(dt);
+        reheating(dt);
+        burning(dt);
+        share();
+        outputs();
+        instruments(dt);
+        receivers();
+        warnings();
+        look();
+        ap.update(dt, sight, st, f);
+        if (after != null) after(dt, this);
+    }
+    fun electricity(double dt) {
+        elec.update(dt, st, eng[0].n2, eng[1].n2, eng[0].starter, eng[1].starter, loads(), extpower);
+        powered = elec.volts > 18;
+        avionics = powered && st.avionics;
+    }
+    // Pumps on the engines, an electric one, and an accumulator that lasts for a while.
+    fun hydraulics(double dt) {
+        bool pumps = eng[0].n2 > 30 || eng[1].n2 > 30;
+        double goal = pumps ? 1500.0 : st.auxpump && powered ? 1400.0 : 0.0;
+        bool moving = abs(f.gearpos - (f.gear >= 0.5 ? 1.0 : 0.0)) > 0.01 || abs(f.flap - f.flaps) > 1e-3;
+        if (goal >= hyd) hyd = lag(hyd, goal, pumps ? 1.0 : 3.0, dt);
+        else hyd = max(goal, lag(hyd, goal, 120, dt) - (moving ? 60 * dt : 0.0));
+        f.hydraulics = hyd > 900;
+        f.flapmotor = hyd > 900 && powered;
+    }
+    fun thrusting(double dt) {
+        bool dead = f.crashed != "" || f.engine != flight.FINE;
+        bool pressure = hyd > 900;
+        double wish = mx.clamp(st.reverse, 0, 1);
+        for (i : 0..1) {
+            var e = eng[i];
+            double lever = leverof(i);
+            // the reversers open with weight on the wheels and the levers near idle; they stay out until the fan has slowed down
+            bool hold = wish <= 0 && e.rev > 0.5 && e.lit && e.n1 > turbine.N1IDLE + 8 && f.wow && pressure;
+            c.deploy = (wish > 0 && f.wow && pressure && (e.rev > 0.02 || lever <= 0.1)) || hold;
+            c.lever = e.rev > 0.02 ? 0.0 : lever;
+            c.revcmd = wish > 0 ? max(wish, lever) : 0.0;
+            c.fuel = st.fuel[i] && tanks.available(i, st.crossfeed);
+            c.fuellever = st.fuel[i];
+            c.ign = st.ign[i] && powered;
+            c.ignpower = elec.volts > 12;
+            c.starter = e.starter ? elec.starter() : 0.0;
+            c.onground = f.wow;
+            c.disabled = dead;
+            e.update(dt, c);
+        }
+    }
+    // Afterburners of Concorde: with the switches on and the levers right in front.
+    fun reheating(double dt) {
+        if (!spec.given(s.raw, "reheat")) return;
+        var h = s.raw.get("reheat");
+        for (i : 0..1) {
+            var e = eng[i];
+            bool burns = st.reheat && e.lit && e.rev < 0.02 && leverof(i) >= spec.num(h, "lever", 0.92) && e.n1 > spec.num(h, "n1", 88) && f.crashed == "" && f.engine == flight.FINE;
+            ab[i] = mx.approach(ab[i], burns ? 1.0 : 0.0, dt / (burns ? spec.num(h, "spoolUp", 1.5) : 0.6));
+        }
+    }
+    fun burning(double dt) {
+        double k = spec.given(s.raw, "reheat") ? spec.num(s.raw.get("reheat"), "ff", 1) : 0.0;
+        tanks.update(dt, eng[0].ff * (1 + k * ab[0]), eng[1].ff * (1 + k * ab[1]), st.crossfeed);
+    }
+    fun instruments(double dt) {
+        double drive = powered ? 1 : 0;
+        gyro = lag(gyro, drive, drive > gyro ? 25.0 : 150.0, dt);
+        double rig = mx.smooth(0.3, 0.85, gyro);
+        if (!aiset) {
+            aiset = true;
+            aipitch = rig > 0.5 ? ins.pitch : -8;
+            aibank = rig > 0.5 ? ins.bank : 12;
+        }
+        double tau = 0.03 + (1 - rig) * 8;
+        aipitch = lag(aipitch, rig * ins.pitch - (1 - rig) * 8, tau, dt);
+        aibank = navaid.wrap180(aibank + navaid.wrap180(rig * ins.bank + (1 - rig) * 12 - aibank) * (1 - mx.exp(-dt / tau)));
+        if (!headset) {
+            headset = true;
+            lasthead = ins.heading;
+        }
+        double turned = navaid.wrap180(ins.heading - lasthead);
+        lasthead = ins.heading;
+        st.gyrooffset = navaid.wrap180(st.gyrooffset - turned * (1 - rig));
+        if (rig > 0.95) st.gyrooffset = mx.approach(st.gyrooffset, 0, (abs(st.gyrooffset) > 5 ? 1.0 : 0.05) * dt);
+        heading = navaid.wrap360(ins.heading + st.gyrooffset);
+        turnrate = lag(turnrate, ins.turnrate * rig, 0.4, dt);
+        slip = lag(slip, ins.slip, 0.35, dt);
+        double h = ins.heading * mx.DEG;
+        double needle = ins.heading - 0.5 * ins.bank * cos(h) - (f.wow ? 0.0 : mx.clamp(-2 * f.accel[2], -8, 8) * sin(h));
+        if (!compassset) {
+            compassset = true;
+            compass = ins.heading;
+        }
+        compass = navaid.wrap360(compass + navaid.wrap180(needle - compass) * (1 - mx.exp(-dt / 1.2)));
+
+        double p = navaid.inhg(c.altft) * (qnh / 29.92);
+        double shown = navaid.altimeter(p, st.baro);
+        altind = altset ? lag(altind, shown, 0.25, dt) : shown;
+        altset = true;
+        presalt = navaid.altimeter(p, 29.92);
+        vsi = lag(vsi, f.vel[1] * 196.85, 1, dt);
+        if (st.pitotheat && powered) pitotice = max(0, pitotice - dt / 20);
+        else if (icing || (c.oat < 1 && (rain || cloud))) pitotice = min(1.2, pitotice + dt / 90);
+        iasind = pitotice < 1 ? lag(iasind, ins.ias, 0.15, dt) : lag(iasind, 0, 25, dt);
+        if (st.clockruns) clock += dt;
+        ident = max(0, ident - dt);
+    }
+    fun receivers() {
+        nav1.listen(st.nav1.active, st.nav1.obs, f.pos, avionics);
+        nav2.listen(st.nav2.active, st.nav2.obs, f.pos, avionics);
+        nav1.standby = st.nav1.standby;
+        nav2.standby = st.nav2.standby;
+        markers = navaid.markers(f.pos, avionics);
+        adf.listen(st.adf.active, f.pos, ins.heading, avionics);
+        adf.standby = st.adf.standby;
+        adf.card = st.card;
+        gps.look(f.pos, mx.hypot2(f.vel[0], f.vel[2]) * KT, avionics);
+    }
+    fun warnings() {
+        aglfeet = feet();
+        bool idle = st.throttle < 0.12 && aglfeet < 1000;
+        if (!idle) muted = false;
+        gearhorn = powered && !f.wow && !geardownlocked() && ((idle && !muted) || f.flap > hornflap);
+        shaker = powered && !f.wow && ins.stall;
+        overspeed = powered && (iasind > vmo + 1 || c.mach > mmo + 0.005);
+        double most = 1e9;
+        if (vfe.length == 1 && f.flap > 0.02) most = vfe[0];
+        if (vfe.length > 1) most = f.flap > 0.55 ? (vfe.length > 2 ? vfe[2] : 1e9) : f.flap > 0.25 ? vfe[1] : f.flap > 0.02 ? vfe[0] : 1e9;
+        flapfast = iasind > most + 2;
+        gearfast = vle > 0 && f.gearpos > 0.02 && iasind > vle + 2;
+    }
+    // What the autopilot sees.
+    fun look() {
+        sight.powered = avionics;
+        sight.gyros = gyro > 0.7;
+        sight.alt = altset ? altind : f.pos[1] * FT;
+        sight.vs = f.vel[1] * 196.85;
+        sight.pitch = ins.pitch;
+        sight.bank = ins.bank;
+        sight.pitchrate = f.w[0] / mx.DEG;
+        sight.rollrate = -f.w[2] / mx.DEG;
+        sight.heading = heading;
+        sight.tas = c.tas > 0 ? c.tas : mx.hypot3(f.vel[0], f.vel[1], f.vel[2]);
+        sight.gs = mx.hypot2(f.vel[0], f.vel[2]);
+        sight.nav = nav1;
+    }
+
+    // --- for the displays -------------------------------------------------------------------------------------------
+    fun read() {
+        r.ias = iasind;
+        r.tas = mx.hypot3(f.vel[0] - f.wind[0], f.vel[1] - f.wind[1], f.vel[2] - f.wind[2]) * KT;
+        r.gs = mx.hypot2(f.vel[0], f.vel[2]) * KT;
+        r.mach = c.mach;
+        r.altitude = altind;
+        r.pressurealt = presalt;
+        r.truealt = f.pos[1] * FT;
+        r.agl = feet();
+        r.vsi = vsi;
+        r.truevsi = f.vel[1] * 196.85;
+        r.pitch = aipitch;
+        r.bank = aibank;
+        r.truepitch = ins.pitch;
+        r.truebank = ins.bank;
+        r.heading = heading;
+        r.trueheading = ins.heading;
+        r.compass = compass;
+        r.track = navaid.wrap360(atan2(f.vel[0], -f.vel[2]) / mx.DEG);
+        r.turnrate = turnrate;
+        r.slip = slip;
+        r.noturn = gyro < 0.6;
+        r.alpha = ins.alpha;
+        r.gload = ins.gload;
+        r.stallwarning = powered && ins.stall;
+        r.oat = c.oat;
+        r.shaker = shaker;
+        r.overspeed = overspeed;
+        r.gearhorn = gearhorn;
+        r.flapfast = flapfast;
+        r.gearfast = gearfast;
+        r.powered = powered;
+        r.avionics = avionics;
+        for (i : 0..1) {
+            var e = eng[i];
+            r.n1[i] = e.n1;
+            r.n2[i] = e.n2;
+            r.itt[i] = e.itt;
+            r.ff[i] = e.ff;
+            r.oilpress[i] = e.oilpress;
+            r.oiltemp[i] = e.oiltemp;
+            r.thrust[i] = e.thrust;
+            r.rev[i] = e.rev;
+            r.engineon[i] = e.running();
+            r.lit[i] = e.lit;
+            r.starter[i] = e.starter;
+            r.ignon[i] = powered && e.ignon;
+            r.genamps[i] = elec.genamps[i];
+            r.genonline[i] = elec.online[i];
+            r.lowoil[i] = powered && e.oilpress < turbine.OILLOW;
+            r.lowfuel[i] = powered && tanks.wing[i] < 400;
+            r.genoff[i] = powered && !elec.online[i];
+            r.revopen[i] = powered && e.rev > 0.02;
+            r.revout[i] = powered && e.rev > 0.98;
+            r.ab[i] = ab[i];
+        }
+        double burn = (r.ff[0] + r.ff[1]) / gallon();
+        double low = min(r.oilpress[0], r.oilpress[1]);
+        double warm = fahrenheit((r.oiltemp[0] + r.oiltemp[1]) / 2);
+        r.rpm = (r.n1[0] + r.n1[1]) / 2 * 27;
+        r.map = navaid.inhg(c.altft);
+        r.fuelflow = powered ? burn : 0.0;
+        r.egt = powered ? fahrenheit((r.itt[0] + r.itt[1]) / 2) : 0.0;
+        r.cht = powered ? warm : 0.0;
+        r.oiltempf = r.cht;
+        r.oilpressure = powered ? low : 0.0;
+        r.leftfuel = tanks.side(0);
+        r.rightfuel = tanks.side(1);
+        r.totalfuel = r.leftfuel + r.rightfuel;
+        r.fuelused = tanks.used;
+        r.fuelcap = tanks.cap;
+        r.fuelleft = powered ? r.leftfuel / gallon() : 0.0;
+        r.fuelright = powered ? r.rightfuel / gallon() : 0.0;
+        r.gallons = r.totalfuel / gallon();
+        r.gallonsmost = tanks.cap / gallon();
+        r.fuelpress = powered && (eng[0].lit || eng[1].lit) ? 25.0 : 0.0;
+        r.volts = elec.volts;
+        r.amps = elec.amps;
+        r.altamps = elec.genamps[0] + elec.genamps[1];
+        r.soc = elec.soc;
+        r.suction = powered ? 5 : 0;
+        r.gyro = gyro;
+        r.running = r.engineon[0] || r.engineon[1];
+        r.starting = r.starter[0] || r.starter[1];
+        r.reason = eng[0].reason != "" ? eng[0].reason : eng[1].reason;
+        r.gearpos = f.gearpos;
+        bool unsure = f.gearpos > 0.02 && f.gearpos < 0.98;
+        for (i : 0..2) r.green[i] = powered && f.gearpos >= 0.98 && f.state[spec.NOSEGEAR + i] != flight.GONE;
+        r.gearunsafe = powered && (unsure || (st.geardown ? f.gearpos < 0.98 : f.gearpos > 0.02));
+        r.gearlocked = lockt > 0;
+        r.speedbrake = f.brakepos;
+        r.flapdeg = f.flap * flapmax;
+        r.hydpress = hyd;
+        r.hydraulics = hyd > 900;
+        r.reheat = st.reheat;
+        r.nav1 = nav1;
+        r.nav2 = nav2;
+        r.adf = adf;
+        r.gps = gps;
+        r.markers = markers;
+        r.xpdr = avionics ? switches.MODES[st.mode] : "OFF";
+        r.ident = ident > 0;
+        r.reply = avionics && st.mode >= switches.ON && sin(time * 9) > 0.6;
+        r.clock = clock;
+        r.pitotice = pitotice;
+        r.lowvolts = st.battery && elec.volts > 5 && elec.volts < 24.5;
+        r.pitotheat = powered && st.pitotheat;
+        r.hydlow = powered && hyd <= 900;
+        r.crossfeed = powered && st.crossfeed;
+        r.imbalance = powered && abs(r.leftfuel - r.rightfuel) > 200;
+        r.spoilers = powered && f.brakepos > 0.05;
+        r.warning = overspeed || shaker || gearhorn || (r.genoff[0] && r.genoff[1] && r.running);
+        r.caution = r.genoff[0] || r.genoff[1] || r.hydlow || r.lowoil[0] || r.lowoil[1] || r.lowfuel[0] || r.lowfuel[1] || r.imbalance || r.lowvolts;
+    }
+}

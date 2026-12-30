@@ -1,0 +1,162 @@
+// Moving parts that share one mesh: every part has a matrix in a small picture that the shaders read. The parts follow arguments
+// (stick 71 and 74, throttles 766 and 768, gear handle 83, canopy 181, keys 801 ...) along keys, as in the source of the cockpit.
+// Port of class Rig in sim/f22/f22xpit.js.
+pack mx;
+pack opengl;
+
+class Track { int arg; int n; double[] t = {}; double[] v = {}; }           // keys: times and places (3) or turns (4)
+class Bone {
+    int parent; double[] m = {}; double[] t = {}; double[] q = {}; double[] s = {}; double[] inverse = {};
+    Track[] places = {}; Track[] turns = {};
+    double[] world = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+}
+
+class Bones {
+    int picture; int many; Bone[] bones = {};
+    Map<int, double> args = new Map();
+    bool dirty = true;
+    priv float* data; priv int side;
+    priv double[] a = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}; priv double[] b = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    priv double[] q = {0, 0, 0, 1}; priv double[] r = {0, 0, 0, 1}; priv double[] p = {0, 0, 0};
+
+    // The words of a recording (tools/native/capture.js, chunk BONE).
+    Bones(u32* w, int n) {
+        unsafe {
+            float* f = (float*) w;
+            picture = (int) w[0];
+            many = (int) w[1];
+            int at = 3;
+            for (i : 1..(int) w[2]) {
+                var o = new Bone();
+                o.parent = (int) w[at];
+                at++;
+                for (k : 0..15) o.m.add(f[at + k]);
+                at += 16;
+                for (k : 0..2) o.t.add(f[at + k]);
+                at += 3;
+                for (k : 0..3) o.q.add(f[at + k]);
+                at += 4;
+                for (k : 0..2) o.s.add(f[at + k]);
+                at += 3;
+                for (k : 0..15) o.inverse.add(f[at + k]);
+                at += 16;
+                for (kind : 0..1) {
+                    int lists = (int) w[at];
+                    at++;
+                    for (l : 1..lists) {
+                        var c = new Track();
+                        c.arg = (int) w[at];
+                        c.n = (int) w[at + 1];
+                        at += 2;
+                        for (k : 0..c.n - 1) c.t.add(f[at + k]);
+                        at += c.n;
+                        int size = kind == 0 ? 3 : 4;
+                        for (k : 0..c.n * size - 1) c.v.add(f[at + k]);
+                        at += c.n * size;
+                        if (kind == 0) o.places.add(c);
+                        else o.turns.add(c);
+                    }
+                }
+                bones.add(o);
+            }
+            int set = (int) w[at];
+            for (i : 0..set - 1) args[(int) w[at + 1 + i * 2]] = f[at + 2 + i * 2];
+            // the picture is square, four points per matrix, sides a multiple of four
+            side = max(4, (int) ceil(sqrt(many * 4.0) / 4) * 4);
+            data = alloc(side * side * 4);
+        }
+    }
+    double get(int arg) { return args.getor(arg, 0.0); }
+    fun set(int arg, double v) {
+        if (abs(get(arg) - v) <= 1e-4) return;
+        args[arg] = v;
+        dirty = true;
+    }
+    // Moves an argument towards a value, quickly at first.
+    fun go(int arg, double v, double dt, double rate = 16) {
+        double now = get(arg);
+        set(arg, abs(v - now) < 2e-4 ? v : now + (v - now) * (1 - mx.exp(-dt * rate)));
+    }
+    priv (int, double) between(Track c) {
+        double v = get(c.arg);
+        int i = 1;
+        while (i < c.n - 1 && v > c.t[i]) i++;
+        double d = c.t[i] - c.t[i - 1];
+        return (i, mx.clamp((v - c.t[i - 1]) / (d == 0 ? 1.0 : d), 0, 1));
+    }
+    priv fun slerp(double[] v, int from, double u) {
+        double c = 0;
+        for (k : 0..3) c += v[from + k] * v[from + 4 + k];
+        double s = c < 0 ? -1.0 : 1.0;
+        c = abs(c);
+        double x = 1 - u;
+        double y = u;
+        if (c < 0.9995) {
+            double w = mx.acos(c);
+            double n = sin(w);
+            x = sin((1 - u) * w) / n;
+            y = sin(u * w) / n;
+        }
+        double length = 0;
+        for (k : 0..3) {
+            r[k] = v[from + k] * x + v[from + 4 + k] * y * s;
+            length += r[k] * r[k];
+        }
+        length = sqrt(length);
+        for (k : 0..3) r[k] /= length;
+    }
+    priv fun product(double[] x, double[] y, double[] out) {
+        for (c : 0..3) for (l : 0..3) out[c * 4 + l] = x[l] * y[c * 4] + x[4 + l] * y[c * 4 + 1] + x[8 + l] * y[c * 4 + 2] + x[12 + l] * y[c * 4 + 3];
+    }
+    // The parts where their arguments want them; then the picture for the shaders.
+    fun flush(u32 texture) {
+        if (!dirty) return;
+        dirty = false;
+        for (o : bones) {
+            for (k : 0..2) p[k] = o.t[k];
+            for (k : 0..3) q[k] = o.q[k];
+            for (c : o.places) {
+                var (i, u) = between(c);
+                for (k : 0..2) p[k] += c.v[i * 3 - 3 + k] + (c.v[i * 3 + k] - c.v[i * 3 - 3 + k]) * u;
+            }
+            for (c : o.turns) {
+                var (i, u) = between(c);
+                slerp(c.v, i * 4 - 4, u);
+                mx.qmul(q, r, q);
+            }
+            double x = q[0]; double y = q[1]; double z = q[2]; double w = q[3];
+            var s = o.s;
+            a[0] = (1 - 2 * (y * y + z * z)) * s[0]; a[1] = 2 * (x * y + z * w) * s[0]; a[2] = 2 * (x * z - y * w) * s[0]; a[3] = 0;
+            a[4] = 2 * (x * y - z * w) * s[1]; a[5] = (1 - 2 * (x * x + z * z)) * s[1]; a[6] = 2 * (y * z + x * w) * s[1]; a[7] = 0;
+            a[8] = 2 * (x * z + y * w) * s[2]; a[9] = 2 * (y * z - x * w) * s[2]; a[10] = (1 - 2 * (x * x + y * y)) * s[2]; a[11] = 0;
+            a[12] = p[0]; a[13] = p[1]; a[14] = p[2]; a[15] = 1;
+            product(o.m, a, b);
+            if (o.parent > 0) product(bones[o.parent - 1].world, b, o.world);
+            else for (k : 0..15) o.world[k] = b[k];
+        }
+        unsafe {
+            for (k : 0..15) data[k] = k % 5 == 0 ? 1 : 0;
+            for (i : 0..bones.length - 1) {
+                product(bones[i].world, bones[i].inverse, a);
+                // the source's axes are turned: x = z', z = -x'
+                int at = (i + 1) * 16;
+                // C * a * C'
+                for (c : 0..3) {
+                    double x = a[c * 4];
+                    double z = a[c * 4 + 2];
+                    b[c * 4] = z;
+                    b[c * 4 + 1] = a[c * 4 + 1];
+                    b[c * 4 + 2] = -x;
+                    b[c * 4 + 3] = a[c * 4 + 3];
+                }
+                for (l : 0..3) {
+                    data[at + l] = b[8 + l];
+                    data[at + 4 + l] = b[4 + l];
+                    data[at + 8 + l] = -b[l];
+                    data[at + 12 + l] = b[12 + l];
+                }
+            }
+            glTextureSubImage2D(texture, 0, 0, 0, side, side, GL_RGBA, GL_FLOAT, data);
+        }
+    }
+}

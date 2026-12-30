@@ -1,0 +1,73 @@
+// The cabin of the Cessna 172 (FlightGear's c172p): what its switches, knobs and levers do. Port of sim/aircraft/c172/c172FGCockpit.js.
+pack captain;
+pack lighter;
+pack mx;
+pack say;
+pack systems;
+
+final double[] SIDES = {1, 3, 2};                                         // positions of the fuel selector: left, both, right
+final String[] SIDENAMES = {"LEFT", "BOTH", "RIGHT"};
+final String[] FLAPS = {"UP", "10°", "20°", "FULL"};
+
+class Pit extends lighter.Lighter {
+    Pit(captain.Captain flyer) { super(flyer); }
+    fun feed() { }
+    fun ready() {
+        device = new lighter.KapUnit(this);
+        super.ready();
+    }
+    priv int side() { return max(0, SIDES.indexof(num("fuel.selector"))); }
+    priv fun tank(double d) { sys.set("fuel.selector", SIDES[(int) mx.clamp(side() + d, 0, 2)]); }
+    fun controls() {
+        toggle("electrical.alternator", "Master ALT", "Master ALT");
+        toggle("electrical.battery", "Master BAT", "Master BAT");
+        toggle("electrical.avionics", "Avionics BUS 1", "Avionics master");
+        toggle("lights.beacon", "BEACON", "BEACON");
+        toggle("lights.landing", "LAND O", "LAND");
+        toggle("lights.taxi", "TAXI O", "TAXI");
+        toggle("lights.nav", "NAV O", "NAV");
+        toggle("lights.strobe", "STROBE", "STROBE");
+        toggle("pitotHeat", "PITOT", "PITOT HEAT");
+        add("FUEL PUMP", () -> "FUEL PUMP / primer " + (on("engine.fuelPump") ? "ON (çekili)" : "OFF") + " (tıkla)", (e) -> { sys.toggle("engine.fuelPump"); });
+        add("Carb heat", () -> "Karbüratör ısıtma (CARB HEAT) " + (on("engine.carbHeat") ? "ON (çekili)" : "OFF"), (e) -> { sys.toggle("engine.carbHeat"); });
+        key("Ignition", () -> "Ignition " + lighter.MAGS[(int) num("engine.magnetos")] + " (sağ yarı = ileri, BOTH'ta basılı tut = START)");
+        lever("Throttle", () -> "Throttle {say.whole(fm.throttle * 100)}%", () -> fm.throttle, (v) -> { throttle(v); }, 0.1, 200);
+        lever("Mixture", () -> "Mixture {say.whole(st.mixture * 100)}%", () -> st.mixture, (v) -> { sys.set("engine.mixture", v); }, 0.1, 200);
+        double pulled = 0;
+        add("Flaps", () -> "Flaps " + FLAPS[notch()] + " (gerçek " + say.whole(fm.flap * 30) + "°)", (e) -> { flap(e.y > 0 ? -1 : 1); }, (s, far) -> { flap(-s); }, (dy) -> {
+            pulled += dy;
+            if (abs(pulled) <= 25) return;
+            flap(mx.sign(pulled));
+            pulled = 0;
+        }, "ns-resize");
+        add("Parking brake", () -> "Parking brake " + (fm.parking ? "SET" : "released"), (e) -> { fm.parking = !fm.parking; });
+        add("Elevator trim", () -> "Elevator trim " + say.whole(fm.trim * 100) + "% (teker / sürükle: burun yukarı ↑)", (e) -> { trim(e.y > 0 ? 0.05 : -0.05); }, (s, far) -> { trim(s * 0.03); }, (dy) -> { trim(dy / 300); }, "ns-resize");
+        add("Fuel selector", () -> "Fuel selector " + SIDENAMES[side()] + (on("fuel.shutoff") ? "" : " (shutoff KAPALI)"), (e) -> { tank(e.x > 0 ? 1 : -1); }, (s, far) -> { tank(s); }, null, "ew-resize");
+        add("Fuel shutoff", () -> "Fuel shutoff valve " + (on("fuel.shutoff") ? "ON (açık)" : "OFF (kapalı)") + " (tıkla)", (e) -> { sys.toggle("fuel.shutoff"); });
+        for (g : {"Panel lights", "Radio lights"}) add(g, () -> "Panel lights " + say.whole(st.panel * 100) + "% (tıkla/teker)", (e) -> { light(mx.round((st.panel + (e.x > 0 ? 0.25 : -0.25)) * 4) / 4); }, (s, far) -> { light(st.panel + s * 0.1); }, null, "ew-resize");
+        knob("Altimeter setting", () -> "Altimeter setting " + say.fixed(st.baro, 2) + " inHg", (s, far) -> { baro(s, far); });
+        knob("Heading indicator set", () -> "Heading indicator set (DG) " + lighter.deg3(r.heading) + "°", (s, far) -> { sys.set("dg.offset", st.gyrooffset + s * (far ? 10 : 1)); });
+        knob("Heading bug", () -> "Heading bug " + lighter.deg3(st.hdgbug) + "°", (s, far) -> { bug(s, far); });
+        knob("NAV1 OBS", () -> "NAV1 OBS " + lighter.deg3(st.nav1.obs) + "°", (s, far) -> { course(0, s, far); });
+        knob("NAV2 OBS", () -> "NAV2 OBS " + lighter.deg3(st.nav2.obs) + "°", (s, far) -> { course(1, s, far); });
+        knob("ADF card", () -> "ADF card " + lighter.deg3(st.card) + "°", (s, far) -> { sys.set("adf.card", lighter.wrap(st.card + s * (far ? 10 : 1))); });
+        for (n : {"1", "2"}) for (kind : {"com", "nav"}) {
+            String id = kind + n;
+            String U = id.toupper();
+            double small = kind == "com" ? 0.025 : 0.05;
+            add(U, () -> U + " " + freq(id, false) + " ⇄ " + freq(id, true) + " (tıkla: değiştir)", (e) -> { sys.press(id + ".swap"); });
+            knob(U + " MHz", () -> U + " standby " + freq(id, true) + " (MHz düğmesi)", (s, far) -> { sys.adjust(id + ".standby", s); });
+            knob(U + " kHz", () -> U + " standby " + freq(id, true) + " (kHz düğmesi)", (s, far) -> { sys.adjust(id + ".standby", s * small); });
+        }
+        add("ADF FRQ", () -> "ADF " + say.num(st.adf.active) + " ⇄ " + say.num(st.adf.standby) + " kHz (tıkla: değiştir)", (e) -> { sys.press("adf.swap"); });
+        knob("ADF tune", () -> "ADF standby " + say.num(st.adf.standby) + " kHz (dış: 100 · Shift: 10)", (s, far) -> { sys.adjust("adf.standby", s * (far ? 10 : 100)); });
+        knob("ADF tune 1", () -> "ADF standby " + say.num(st.adf.standby) + " kHz (iç: 1)", (s, far) -> { sys.adjust("adf.standby", s); });
+        transponder(() -> "Transponder mode " + r.xpdr + " · kod " + st.code + " (tıkla/teker: mod)", (d) -> "Transponder kodu " + st.code + " (" + d + "'ler hanesi)");
+        device.controls();
+    }
+    fun glide(double dt) {
+        ease("parking", flag(fm.parking), dt, 6);
+        ease("primer", flag(on("engine.fuelPump")), dt, 10);
+        ease("carb", flag(on("engine.carbHeat")), dt, 10);
+    }
+}

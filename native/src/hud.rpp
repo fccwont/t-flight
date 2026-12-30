@@ -1,0 +1,747 @@
+// The head-up display, port of sim/f22/hud.js: symbols of the US Air Force (MIL-STD-1787) as the F-22 has them. Every point is given
+// in degrees on the glass and seen through the camera of the picture, so the symbols lean and shrink with the glass and the ladder lies
+// on the real horizon. In the cockpit it is cut off at the outline of the glass, outside it is a field in the middle of the picture.
+pack frame;
+pack mx;
+pack numbers;
+pack opengl;
+pack paint;
+pack strokes;
+
+priv final double ONE = 0.017455064928217585;       // tangent of one degree
+priv final u32 CORE = 0xFF0000FF;                   // in the mask: red = the line, green = its edge
+priv final u32 HALO = 0xFF00FF00;
+
+class Hud {
+    double brightness = 1; double low = 14.9;       // (F-22: below that the control panel is in the way)
+    double[] glass = {};                            // corners of the glass, x y z from the eye
+    String style = ""; double scale = 1; bool fpm;  // looks of other aircraft: us, navy, ru; size of the letters; ru: flight path marker and horizon always
+    priv double pw; priv double pl; priv double pr; priv double ph;     // places: free half width, line of the left and the right scale, half height of the scales
+    double ppd;                                     // points per degree
+    priv paint.Paint g;
+    priv double blink; priv int turns; priv double wide; priv double high; priv double px; priv double py; priv double x0; priv double y0;
+    priv double[] view; priv double[] lens;
+    priv double[] eyes = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}; priv double[] outlens = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    priv double[] jet = {0, 0, 0, 0, 0, 0, 0, 0, 0}; priv double[] bar = {0, 0, 0, 0, 0, 0, 0, 0, 0};
+    priv paint.Path lines = new paint.Path(); priv paint.Path ladder = new paint.Path(); priv paint.Path thin = new paint.Path(); priv paint.Path bold = new paint.Path(); priv paint.Path dots = new paint.Path();
+    priv paint.Path edge = new paint.Path();
+    priv double[] outline = {};                     // the field: x and y as tangents
+    priv u32 mask; priv u32 target; priv int maskwide; priv int maskhigh; priv u32 program; priv u32 empty;
+    priv double[] v = {0, 0, 0}; priv double[] o = {0, 0, 0}; priv double[] r = {0, 0, 0}; priv double[] u = {0, 0, 0}; priv double[] c = {0, 0, 0, 1};
+
+    Hud(paint.Paint painter) {
+        g = painter;
+        String[] over = {
+            "#version 460 core",
+            "layout(location = 0) uniform vec4 box; layout(location = 1) uniform vec4 size; out vec2 at;",
+            "void main() { vec2 c = vec2(gl_VertexID & 1, gl_VertexID >> 1); at = c * box.zw; vec2 p = box.xy + at;",
+            "  gl_Position = vec4(p.x * size.x - 1.0, 1.0 - p.y * size.y, 0.0, 1.0); }"
+        };
+        String[] inside = {
+            "#version 460 core",
+            "in vec2 at; out vec4 o; layout(binding = 0) uniform sampler2D map; layout(location = 2) uniform vec4 core; layout(location = 3) uniform vec4 halo;",
+            "void main() { vec2 m = texelFetch(map, ivec2(at), 0).rg; float a = m.g * halo.a, b = m.r * core.a;",
+            "  o = vec4(halo.rgb * a * (1.0 - b) + core.rgb * b, 1.0 - (1.0 - a) * (1.0 - b)); }"
+        };
+        program = glCreateProgram();
+        glAttachShader(program, paint.compiled(GL_VERTEX_SHADER, over.join("\n")));
+        glAttachShader(program, paint.compiled(GL_FRAGMENT_SHADER, inside.join("\n")));
+        glLinkProgram(program);
+        unsafe {
+            glCreateVertexArrays(1, &empty);
+            glCreateFramebuffers(1, &target);
+        }
+    }
+
+    // ---- from degrees on the glass to points of the picture ----
+    priv fun clipped(double[] d, double[] f, int i) {
+        double x = view[0] * d[0] + view[4] * d[1] + view[8] * d[2];
+        double y = view[1] * d[0] + view[5] * d[1] + view[9] * d[2];
+        double z = view[2] * d[0] + view[6] * d[1] + view[10] * d[2];
+        f[i] = lens[0] * x + lens[8] * z;
+        f[i + 1] = lens[5] * y + lens[9] * z;
+        f[i + 2] = -z;
+    }
+    priv fun plane(double[] ahead, double[] right, double[] up, double[] f) {
+        clipped(ahead, f, 0);
+        clipped(right, f, 3);
+        clipped(up, f, 6);
+    }
+    priv bool at(double[] f, double right, double up) {
+        double a = right * ONE;
+        double b = up * ONE;
+        double w = f[2] + a * f[5] + b * f[8];
+        if (w < 1e-3) return false;
+        px = ((f[0] + a * f[3] + b * f[6]) / w + 1) * 0.5 * wide - x0;
+        py = (1 - (f[1] + a * f[4] + b * f[7]) / w) * 0.5 * high - y0;
+        return true;
+    }
+    priv fun poly(paint.Path p, double[] f, double[] ab) {
+        bool on = false;
+        for (i : 0..ab.length / 2 - 1) {
+            if (!at(f, ab[i * 2], ab[i * 2 + 1])) {
+                on = false;
+                cont;
+            }
+            if (on) p.line(px, py);
+            else p.move(px, py);
+            on = true;
+        }
+    }
+    // Angles of a clock.
+    priv fun arc(paint.Path p, double[] f, double a, double b, double r, double from = 0, double to = 360, int many = 0) {
+        int n = many > 0 ? many : max(6, (int) ceil(abs(to - from) / 13));
+        for (i : 0..n) {
+            double t = (from + (to - from) * i / n) * mx.DEG;
+            if (!at(f, a + sin(t) * r, b + cos(t) * r)) return;
+            if (i > 0) p.line(px, py);
+            else p.move(px, py);
+        }
+    }
+    priv fun dot(paint.Path p, double[] f, double a, double b, double r) {
+        if (!at(f, a, b)) return;
+        for (i : 0..12) {
+            double t = i * mx.PI / 6;
+            if (i > 0) p.line(px + cos(t) * r, py + sin(t) * r);
+            else p.move(px + r, py);
+        }
+    }
+    priv fun dash(paint.Path p, double[] f, double a0, double b0, double a1, double b1, double on, double off) {
+        double l = mx.hypot2(a1 - a0, b1 - b0);
+        double ux = (a1 - a0) / l;
+        double uy = (b1 - b0) / l;
+        double d = 0;
+        while (d < l - 0.02) {
+            double e = min(l, d + on);
+            poly(p, f, {a0 + ux * d, b0 + uy * d, a0 + ux * e, b0 + uy * e});
+            d += on + off;
+        }
+    }
+    priv fun text(paint.Path p, double[] f, String said, double a, double b, double h, int side = 0) {
+        String s = strokes.capitals(said);
+        double k = h / 6;
+        double w = strokes.wide(s, h);
+        double x = side == paint.LEFT ? a : side == paint.RIGHT ? a - w : a - w / 2;
+        double y = b + h / 2;
+        for (i : 0..s.length - 1) {
+            var l = strokes.glyph(s.charat(i));
+            if (l != null) {
+                for (n : 0..l.first.length - 2) {
+                    for (q : l.first[n]..l.first[n + 1] - 1) {
+                        if (!at(f, x + l.x[q] * k, y - l.y[q] * k)) return;
+                        if (q > l.first[n]) p.line(px, py);
+                        else p.move(px, py);
+                    }
+                }
+            }
+            x += strokes.ADVANCE * k;
+        }
+    }
+    // ---- other looks (sim/f22/hudstyles.js) ----
+    // Places of the scales; gives the free width between them.
+    priv double places(bool ru, double t) {
+        if (ru) {
+            pw = min(min(half(2.5), half(-2.5)), half(0)) - 0.35;
+            pl = -pw;
+            pr = pw;
+            ph = 2.7;
+            return pw;
+        }
+        ph = 3.1;
+        pw = min(min(half(ph), half(-ph)), half(0)) - 0.3;
+        double a = strokes.wide("000", t) + 0.78;
+        double b = strokes.wide("00", t) + strokes.wide("000", t * 0.8) + t * 0.2 + 0.78;
+        pl = a - pw;
+        pr = pw - b;
+        return max(1.6, min(pw - a, pw - b) - 0.3);
+    }
+    priv fun window(double x, double m, double w, double y, double h, bool navy) {
+        double e = x + m * (w + 0.72);
+        if (navy) poly(lines, jet, {x + m * 0.3, y + h, e, y + h, e, y - h, x + m * 0.3, y - h, x + m * 0.3, y + h});
+        else poly(lines, jet, {x + m * 0.08, y, x + m * 0.42, y + h, e, y + h, e, y - h, x + m * 0.42, y - h, x + m * 0.08, y});
+    }
+    // A scale that moves past its window: per = units for a degree, small and big marks.
+    priv fun moving(double x, double m, double v0, double per, int minor, int major, bool thousands, double y0, double h, double t) {
+        for (i : (int) ceil((v0 - ph * per) / minor)..(int) floor((v0 + ph * per) / minor)) {
+            int v = i * minor;
+            double y = y0 + (v - v0) / per;
+            if (v < 0 || abs(y - y0) < h + 0.08) cont;
+            bool big = v % major == 0;
+            poly(lines, jet, {x, y, x + m * (big ? 0.6 : 0.32), y});
+            if (big && abs(y - y0) > h + t * 0.45) text(lines, jet, thousands ? numbers.fixed(v / 1000.0, 1) : "{v}", x + m * 0.82, y, t * 0.78, m < 0 ? paint.RIGHT : paint.LEFT);
+        }
+    }
+    priv fun pair(String a, String b, double t, double lh, bool up) {
+        double e = min(pw, (up ? half(rowy) : min(half(rowy + t / 2), half(rowy - t / 2))) - (up ? 0.4 : 0.35));
+        if (a != "") text(lines, jet, a, -e, rowy, t * 0.9);
+        if (b != "") text(lines, jet, b, e, rowy, t * 0.9, paint.RIGHT);
+        rowy += up ? lh : -lh;
+    }
+    priv String weapon(numbers.Numbers s, bool ru) {
+        if (!s.armed || s.seen && s.gearhandle && !s.ground) return "";
+        if (ru) return s.weapon == "ir" ? "ИК" : s.weapon == "gun" ? "ВПУ" : "РЛ";
+        if (s.weapon == "bomb") return "GB";
+        if (s.weapon == "cargo") return "CDS";
+        return s.weapon == "ir" ? "SRM" : s.weapon == "gun" ? "GUN" : "MRM";
+    }
+    priv int rounds(numbers.Numbers s) { return s.weapon == "bomb" || s.weapon == "cargo" ? s.bombs : s.weapon == "ir" ? s.heatseekers : s.weapon == "gun" ? s.gun : s.radarguided; }
+    priv fun american(numbers.Numbers s, double t, double lh, double middle, double bottom, bool navy) {
+        double dy = navy ? 1.1 : middle;
+        double h = t * 0.5 + 0.24;
+        double ht = navy ? h : ph;
+        double w1 = strokes.wide("000", t);
+        double w2 = strokes.wide("00", t) + strokes.wide("000", t * 0.8) + t * 0.2;
+        if (!navy) {
+            moving(pl, -1, max(0.0, s.cas), 25, 10, 50, false, dy, h, t);
+            moving(pr, 1, max(0.0, s.altitude), 250, 100, 500, true, dy, h, t);
+        }
+        window(pl, -1, w1, dy, h, navy);
+        text(lines, jet, "{max(0, numbers.round(s.cas))}", pl - 0.57, dy, t, paint.RIGHT);
+        window(pr, 1, w2, dy, h, navy);
+        int alt = max(0, numbers.round(s.altitude / 10) * 10);
+        double e = pr + 0.57 + w2;
+        if (alt >= 1000) {
+            String rest = numbers.padded(alt % 1000, 3);
+            text(lines, jet, rest, e, dy - t * 0.12, t * 0.8, paint.RIGHT);
+            text(lines, jet, "{alt / 1000}", e - strokes.wide(rest, t * 0.8) - t * 0.2, dy, t * 1.02, paint.RIGHT);
+        } else text(lines, jet, "{alt}", e, dy, t, paint.RIGHT);
+        if (s.ap || s.at) {
+            double y = dy + ht + 0.2 + t * 0.6;
+            if (s.at) text(lines, jet, "{numbers.round(s.apspeed)}", pl - 0.3, y, t * 0.82, paint.RIGHT);
+            if (s.ap) text(lines, jet, "{numbers.round(s.apheight)}", pr + 0.3, y, t * 0.82);
+        }
+        if (navy) text(lines, jet, "{numbers.round(s.vs / 10) * 10}", e, dy + h + (s.ap ? t * 1.3 : 0) + 0.25 + t * 0.45, t * 0.8, paint.RIGHT);
+        // lines under the scales
+        rowy = dy - ht - 0.35 - t * 0.6;
+        String[] state = {};
+        if (s.gear > 0.02 && s.gear < 0.98) state.add("GEAR");
+        if (s.hook > 0.5) state.add("HOOK");
+        if (s.slow > 0.05) state.add("SB");
+        if (s.parking) state.add("BRK");
+        if (s.bar) state.add("BAR");
+        state.add("");
+        state.add("");
+        bool landing = s.gearhandle && !s.ground;
+        String far = s.goal == null ? "" : (navy ? "" : "N ") + (s.dist < 100 ? numbers.fixed(s.dist, 1) : "{numbers.round(s.dist)}");
+        String name = s.goal == null ? "" : s.goal.code;
+        String radio = s.radio < 5000 ? "R {numbers.round(max(0.0, s.radio) / 10) * 10}" : "";
+        String load = (navy ? "G " : "") + numbers.fixed(s.nz, 1) + (navy ? "" : " " + numbers.fixed(max(s.maxg, 1), 1));
+        String arms = weapon(s, false);
+        if (arms != "") arms = "{arms} {rounds(s)}";
+        if (navy) {
+            pair("α " + numbers.fixed(s.alpha, 1), radio != "" ? radio : far, t, lh, false);
+            pair("M " + numbers.fixed(s.mach, 2), radio != "" ? far : name, t, lh, false);
+            pair(load, radio != "" ? name : state[0], t, lh, false);
+            pair(s.maxg > 2 ? "  " + numbers.fixed(s.maxg, 1) : "", state[radio != "" ? 0 : 1], t, lh, false);
+        } else {
+            pair(numbers.fixed(s.mach, 2), radio != "" ? radio : far, t, lh, false);
+            pair(load, radio != "" ? far : name, t, lh, false);
+            pair(landing ? "α " + numbers.fixed(s.alpha, 1) : "", landing ? "VV {numbers.round(s.vs / 10) * 10}" : state[0], t, lh, false);
+            if (state[landing ? 0 : 1] != "") pair("", state[landing ? 0 : 1], t, lh, false);
+        }
+        rowy = max(bottom + 0.75 + t * 0.5, -11);
+        String fuel = "F " + numbers.fixed(s.fuel * numbers.POUNDS / 1000, 1);
+        pair(navy ? fuel : arms, navy ? arms : s.ab > 0.01 ? "AB{max(1, (int) ceil(s.ab * 5))}" : "{numbers.round(s.spool)}%", t, lh, false);
+    }
+    priv String whole(double v, int step) { return "{numbers.round(v / step) * step}"; }
+    // The aircraft symbol banks on fixed marks, km/h and metres.
+    priv fun russian(numbers.Numbers s, double t, double lh, double dy, double yh, double bottom) {
+        double hd = (s.heading % 360 + 360) % 360;
+        double kh = 0.3;
+        double hw = min(pw * 0.72, 4.4);
+        double e0 = min(pw, half(yh - 1.5) - 0.35);
+        poly(lines, jet, {-hw, yh, hw, yh});
+        poly(lines, jet, {-0.28, yh - 0.55, 0, yh - 0.08, 0.28, yh - 0.55});
+        for (i : (int) ceil((hd - hw / kh) / 5)..(int) floor((hd + hw / kh) / 5)) {
+            double x = (i * 5 - hd) * kh;
+            bool ten = i % 2 == 0;
+            poly(lines, jet, {x, yh, x, yh + (ten ? 0.46 : 0.26)});
+            if (ten && abs(x) < hw - 0.35) text(lines, jet, numbers.padded((i / 2 % 36 + 36) % 36, 2), x, yh + 0.6 + t * 0.55, t * 0.8, paint.CENTER);
+        }
+        if (s.goal != null) {
+            double x = mx.clamp((((s.brg - hd) % 360 + 540) % 360 - 180) * kh, -hw, hw);
+            poly(bold, jet, {x, yh, x, yh - 0.7});
+        }
+        // speed and height: big digits left and right under the scale
+        double ys = yh - 0.55 - t * 0.7;
+        double m = max(0.0, s.altitude * 0.3048);
+        double ra = max(0.0, s.radio * 0.3048);
+        text(lines, jet, whole(max(0.0, s.cas) * 1.852, 5), -e0, ys, t * 1.12);
+        text(lines, jet, whole(m, m < 1000 ? 5 : 10), e0, ys, t * 1.12, paint.RIGHT);
+        if (ra < 1500) text(lines, jet, "Р " + whole(ra, ra < 100 ? 1 : 5), e0, ys - t * 1.45, t * 0.82, paint.RIGHT);
+        if (s.at) text(lines, jet, whole(s.apspeed * 1.852, 5), -e0, ys - t * 1.45, t * 0.82);
+        // aircraft symbol
+        double k = cos(s.bank * mx.DEG);
+        double n = sin(s.bank * mx.DEG);
+        double R = min(2.5, pw * 0.38);
+        double[] pieces = {-R, 0, -0.6, 0, 0.6, 0, R, 0, 0, 0.3, 0, 1.15};
+        for (i : 0..2) {
+            double x1 = pieces[i * 4];
+            double y1 = pieces[i * 4 + 1];
+            double x2 = pieces[i * 4 + 2];
+            double y2 = pieces[i * 4 + 3];
+            poly(bold, jet, {x1 * k + y1 * n, dy - x1 * n + y1 * k, x2 * k + y2 * n, dy - x2 * n + y2 * k});
+        }
+        arc(bold, jet, 0, dy, 0.3, 0, 360, 16);
+        for (a : {0, 15, 30, 45, 60}) for (q : {-1, 1}) {
+            double x = cos(a * mx.DEG) * q;
+            double y = -sin(a * mx.DEG);
+            double i = R + 0.18;
+            double u = i + (a % 30 != 0 ? 0.26 : 0.46);
+            poly(lines, jet, {x * i, dy + y * i, x * u, dy + y * u});
+        }
+        // pitch: numbers move past a fixed mark
+        double x = min(pw - strokes.wide("-10", t * 0.78) - 0.4, R + 1.5);
+        double kp = 0.17;
+        poly(lines, jet, {x - 0.75, dy, x - 0.15, dy});
+        for (i : (int) ceil((s.pitch - ph / kp) / 5)..(int) floor((s.pitch + ph / kp) / 5)) {
+            int p = i * 5;
+            if (abs(p) > 90) cont;
+            double y = dy + (p - s.pitch) * kp;
+            poly(lines, jet, {x, y, x + (p % 10 != 0 ? 0.22 : 0.42), y});
+            if (p % 10 == 0) text(lines, jet, "{p}", x + 0.62, y, t * 0.72);
+        }
+        // lines below: mode, load, angle of attack | weapon, distance in km
+        bool landing = s.gearhandle && !s.ground;
+        String arms = weapon(s, true);
+        String state = s.gear > 0.02 && s.gear < 0.98 ? "ШАССИ" : s.slow > 0.05 ? "ТОРМОЗ" : s.parking ? "СТОЯН" : "";
+        rowy = max(bottom + 0.8 + t * 0.5, -10.5);
+        pair(landing ? "ПОС" : arms != "" && rounds(s) > 0 ? "ОПТ" : "МРШ", s.goal == null ? "" : numbers.fixed(s.dist * 1.852, 1), t, lh, true);
+        pair("α " + numbers.fixed(s.alpha, 0), arms == "" ? "" : "{arms} {rounds(s)}", t, lh, true);
+        pair("n " + numbers.fixed(s.nz, 1), state, t, lh, true);
+        if (landing) pair("", numbers.fixed(s.vs * 0.00508, 1), t, lh, true);
+    }
+    // Half the width of the field at a height, in degrees.
+    priv double half(double b) {
+        double y = b * ONE;
+        double m = 0;
+        int n = outline.length / 2;
+        for (i : 0..n - 1) {
+            int j = (i + 1) % n;
+            double y1 = outline[i * 2 + 1];
+            double y2 = outline[j * 2 + 1];
+            if (y1 < y != y2 < y) m = max(m, abs(outline[i * 2] + (outline[j * 2] - outline[i * 2]) * (y - y1) / (y2 - y1)));
+        }
+        return m / ONE;
+    }
+
+    // Draws over the picture `where` (0 = the window). inside = seen from the cockpit, with the camera of the picture.
+    fun draw(u32 where, int w, int h, frame.Cam cam, bool inside, double[] eye, double[] pos, double[] q, numbers.Numbers s, double dt) {
+        blink += dt;
+        bool second = blink >= 1;
+        blink = blink % 1;
+        if (second) turns++;
+        wide = w;
+        high = h;
+        double dpr = mx.clamp(h / 864.0, 0.8, 2.5);
+        for (i : 0..2) c[i] = -q[i];
+        c[3] = q[3];
+        if (inside) {
+            view = cam.view;
+            lens = cam.projection;
+        } else {
+            // outside: a compact display in the middle of the picture
+            view = eyes;
+            lens = outlens;
+            double k = 1 / tan(23 * mx.DEG);
+            outlens[0] = k * h / w;
+            outlens[5] = k;
+            for (i : 0..2) {
+                mx.turn(c, i == 0 ? 1.0 : 0.0, i == 1 ? 1.0 : 0.0, i == 2 ? 1.0 : 0.0, v);
+                for (n : 0..2) eyes[i * 4 + n] = v[n];
+            }
+        }
+        x0 = 0;
+        y0 = 0;
+        mx.turn(q, 0, 0, -1, o);
+        mx.turn(q, 1, 0, 0, r);
+        mx.turn(q, 0, 1, 0, u);
+        plane(o, r, u, jet);
+
+        // ---- the field: outline of the glass, or a plain rectangle ----
+        double left = 1e9;
+        double right = -1e9;
+        double up = 1e9;
+        double down = -1e9;
+        double top = -99;
+        double bottom = 99;
+        outline = {};
+        bool real = inside && glass.length > 8;
+        if (real) {
+            // the head moves a little: the eye point against the camera
+            mx.turn(c, pos[0] - cam.eye[0], pos[1] - cam.eye[1], pos[2] - cam.eye[2], v);
+            double[] l = {};
+            for (i : 0..glass.length / 3 - 1) {
+                double z = -(glass[i * 3 + 2] + v[2] + eye[2]);
+                if (z < 0.05) return;
+                l.add((glass[i * 3] + v[0] + eye[0]) / z);
+                l.add((glass[i * 3 + 1] + v[1] + eye[1]) / z);
+            }
+            double floor = -low * ONE;
+            int n = l.length / 2;
+            for (i : 0..n - 1) {
+                int j = (i + 1) % n;
+                double ay = l[i * 2 + 1];
+                double by = l[j * 2 + 1];
+                if (ay >= floor) {
+                    outline.add(l[i * 2]);
+                    outline.add(ay);
+                }
+                if (ay < floor != by < floor) {
+                    outline.add(l[i * 2] + (l[j * 2] - l[i * 2]) * (floor - ay) / (by - ay));
+                    outline.add(floor);
+                }
+            }
+        } else outline = {-13 * ONE, -12.5 * ONE, 13 * ONE, -12.5 * ONE, 13 * ONE, 8.5 * ONE, -13 * ONE, 8.5 * ONE};
+        edge.clear();
+        for (i : 0..outline.length / 2 - 1) {
+            if (!at(jet, outline[i * 2] / ONE, outline[i * 2 + 1] / ONE)) return;
+            edge.line(px, py);
+            left = min(left, px);
+            right = max(right, px);
+            up = min(up, py);
+            down = max(down, py);
+            top = max(top, outline[i * 2 + 1] / ONE);
+            bottom = min(bottom, outline[i * 2 + 1] / ONE);
+        }
+        left = max(0.0, floor(left - 2));
+        up = max(0.0, floor(up - 2));
+        right = min(wide, ceil(right + 2));
+        down = min(high, ceil(down + 2));
+        if (right - left < 12 || down - up < 12) return;
+        x0 = left;
+        y0 = up;
+        for (i : 0..edge.x.length - 1) {
+            edge.x[i] -= x0;
+            edge.y[i] -= y0;
+        }
+        at(jet, 0, 0);
+        double ox = px;
+        double oy = py;
+        at(jet, 0, 1);
+        ppd = max(4.0, mx.hypot2(px - ox, py - oy));
+
+        // ---- sizes: letters at least about 10 points high ----
+        double t = mx.clamp(9.8 * dpr / ppd, 0.56, real ? 0.95 : 0.8) * scale;
+        bool own = style == "";
+        bool ru = style == "ru";
+        bool navy = style == "navy";
+        double lh = t * 1.36;
+        double rad = max(1.7, t * 2.3);
+        double dy = own ? top > 6 ? -0.4 : -2.3 : top > 6 ? 0 : -1.4;
+        double dx = min(8.4, min(half(dy + rad * 0.8), half(dy - rad * 0.8)) - rad - 0.45);
+        double inner = dx - rad - 0.4;
+        if (!own) {
+            inner = places(ru, t);
+            dx = pw - 0.6;
+        }
+        double yh = min(top - 2.5, own ? 5 : 6);
+        double lw = max(1.25 * dpr, ppd * 0.062);
+        lines.clear();
+        ladder.clear();
+        thin.clear();
+        bold.clear();
+        dots.clear();
+
+        // ---- flight path marker ----
+        double sp = mx.hypot3(s.air[0], s.air[1], s.air[2]);
+        double fa = 0;
+        double fb = 0;
+        bool limited = false;
+        if (sp > 15 && !s.ground && s.air[2] < -1) {
+            fa = s.air[0] / -s.air[2] / ONE;
+            fb = s.air[1] / -s.air[2] / ONE;
+            double la = max(1.4, inner - 0.7);
+            double a = mx.clamp(fa, -la, la);
+            double b = mx.clamp(fb, max(bottom + 1.1, -14), yh - 0.9);
+            limited = abs(a - fa) + abs(b - fb) > 0.05;
+            fa = a;
+            fb = b;
+        }
+        if (ru && !fpm && !s.gearhandle) limited = true;        // (only for the landing, unless it is a modern display)
+        if (!limited || blink < 0.72 && !ru) {
+            double k = 0.4;
+            arc(lines, jet, fa, fb, k, 0, 360, 20);
+            poly(lines, jet, {fa - k, fb, fa - 1.25, fb});
+            poly(lines, jet, {fa + k, fb, fa + 1.25, fb});
+            poly(lines, jet, {fa, fb + k, fa, fb + 0.92});
+        }
+        // ---- waterline ----
+        if (style == "us") {
+            poly(lines, jet, {-0.75, 0, 0.75, 0});
+            poly(lines, jet, {0, -0.75, 0, 0.75});
+        } else if (!ru) poly(lines, jet, {-1.05, 0, -0.52, 0, -0.26, -0.45, 0, 0, 0.26, -0.45, 0.52, 0, 1.05, 0});
+
+        // ---- pitch ladder on the real horizon, centred on the track ----
+        double hv = mx.hypot2(s.speed[0], s.speed[2]);
+        double track = !s.ground && hv > 25 ? atan2(s.speed[0], -s.speed[2]) : s.heading * mx.DEG;
+        double fx = sin(track);
+        double fz = -cos(track);
+        double[] side = {cos(track), 0, sin(track)};
+        double lowbar = max(bottom + 0.6, (top > 6 ? -3 : -4.6) - 4);
+        double gap = 1.1;
+        double tl = t * (own ? 0.86 : 0.74);
+        double end = own ? max(2.1, min(4.2, inner - strokes.wide("10", t) - 0.3)) : max(1.75, min(4.2, inner - strokes.wide("10", tl) - 0.25));
+        for (step : -18..18) {
+            int p = step * 5;
+            if (abs(p - s.pitch) > 24 || ru && (p != 0 || !fpm)) cont;
+            double k = cos(p * mx.DEG);
+            double n = sin(p * mx.DEG);
+            o[0] = fx * k;
+            o[1] = n;
+            o[2] = fz * k;
+            if (p != 0) {
+                mx.turn(c, o[0], o[1], o[2], u);
+                double e = u[2] < 0 ? u[1] / -u[2] / ONE : 0;
+                if (u[2] > -0.2 || e > yh - 1.2 || e < lowbar) cont;        // whole bars only
+            }
+            u[0] = -fx * n;
+            u[1] = k;
+            u[2] = -fz * n;
+            plane(o, side, u, bar);
+            if (p == 0) {
+                poly(ladder, bar, {-inner - 9, 0, -gap, 0});
+                poly(ladder, bar, {gap, 0, inner + 9, 0});
+                cont;
+            }
+            if (abs(p) == 90) {
+                arc(ladder, bar, 0, 0, 0.8, 0, 360, 20);
+                if (p < 0) {
+                    poly(ladder, bar, {-0.8, 0, 0.8, 0});
+                    poly(ladder, bar, {0, -0.8, 0, 0.8});
+                }
+                cont;
+            }
+            double cant = p < 0 ? tan(p / 2.0 * mx.DEG) * (end - gap) : 0.0;
+            double tick = p > 0 ? -0.42 : 0.42;
+            for (m : 0..1) {
+                double way = m == 0 ? -1.0 : 1.0;
+                if (p > 0) poly(ladder, bar, {gap * way, 0, end * way, 0, end * way, tick});
+                else {
+                    dash(ladder, bar, gap * way, 0, end * way, -cant, (end - gap) / 3.6, (end - gap) / 7.8);
+                    poly(ladder, bar, {gap * way, 0, gap * way, tick});
+                }
+                text(ladder, bar, "{abs(p)}", (end + 0.22) * way, p > 0 ? -0.1 : -cant, tl, m == 0 ? paint.RIGHT : paint.LEFT);
+            }
+        }
+
+        if (own) {
+        // ---- dials: ten dots, pointer, digits ----
+        double size = max(1.1 * dpr, ppd * 0.085);
+        dial(-dx, dy, rad, size, max(0.0, s.cas) % 100 / 100);
+        dial(dx, dy, rad, size, max(0.0, s.altitude) % 1000 / 1000);
+        text(lines, jet, "{max(0, numbers.round(s.cas))}", -dx, dy, t, paint.CENTER);
+        int alt = max(0, numbers.round(s.altitude / 10) * 10);
+        if (alt >= 1000) {
+            String thousands = "{alt / 1000}";
+            String rest = numbers.padded(alt % 1000, 3);
+            double w1 = strokes.wide(thousands, t * 1.05);
+            double x = dx - (w1 + strokes.wide(rest, t * 0.8) + t * 0.2) / 2;
+            text(lines, jet, thousands, x, dy, t * 1.05);
+            text(lines, jet, rest, x + w1 + t * 0.2, dy - t * 0.12, t * 0.8);
+        } else text(lines, jet, "{alt}", dx, dy, t, paint.CENTER);
+        // vertical speed: an arc from nine o'clock, clockwise = climb, a quarter turn = 2000 ft/min
+        double vv = mx.clamp(s.vs / 2000, -1.5, 1.5) * 90;
+        double rv = rad + 0.42;
+        poly(lines, jet, {dx - rv - 0.32, dy, dx - rv + 0.12, dy});
+        if (abs(vv) > 2) {
+            arc(bold, jet, dx, dy, rv, 270, 270 + vv);
+            double a = (270 + vv) * mx.DEG;
+            double d = mx.sign(vv) * 9 * mx.DEG;
+            poly(bold, jet, {dx + sin(a - d) * (rv - 0.3), dy + cos(a - d) * (rv - 0.3), dx + sin(a) * rv, dy + cos(a) * rv, dx + sin(a - d) * (rv + 0.3), dy + cos(a - d) * (rv + 0.3)});
+        }
+        if (s.ap || s.at) {
+            double y = dy + rad + 0.25 + t * 0.6;
+            if (s.at) text(lines, jet, "{numbers.round(s.apspeed)}", -dx, y, t * 0.82, paint.CENTER);
+            if (s.ap) text(lines, jet, "{numbers.round(s.apheight)}", dx, y, t * 0.82, paint.CENTER);
+        }
+        } else if (ru) russian(s, t, lh, dy, yh, bottom);
+        else american(s, t, lh, dy, bottom, navy);
+
+        if (!ru) {
+        // ---- heading scale ----
+        double kh = 0.34;
+        double reach = min(inner + 0.2, 4.6);
+        double hb = yh + 0.62 + t * 0.62;
+        poly(lines, jet, {-reach, yh, reach, yh});
+        int first = (int) ceil((s.heading - reach / kh) / 5);
+        int last = (int) floor((s.heading + reach / kh) / 5);
+        for (i : first..last) {
+            double x = (i * 5 - s.heading) * kh;
+            bool ten = i % 2 == 0;
+            poly(lines, jet, {x, yh, x, yh + (ten ? 0.5 : 0.28)});
+            if (ten && abs(x) > t * 2.55 && abs(x) < reach - 0.35) text(lines, jet, numbers.padded((i / 2 % 36 + 36) % 36, 2), x, hb, t * 0.82, paint.CENTER);
+        }
+        double bw = strokes.wide("000", t) / 2 + 0.28;
+        double bh = t * 0.5 + 0.24;
+        poly(lines, jet, {-bw, hb - bh, bw, hb - bh, bw, hb + bh, -bw, hb + bh, -bw, hb - bh});
+        text(lines, jet, numbers.three(s.heading), 0, hb, t, paint.CENTER);
+        if (s.goal != null) {
+            double d = ((s.brg - s.heading) % 360 + 540) % 360 - 180;
+            double x = mx.clamp(d * kh, -reach, reach);
+            poly(bold, jet, {x - 0.32, yh - 0.55, x, yh - 0.1, x + 0.32, yh - 0.55});
+            if (x != d * kh) poly(bold, jet, {x - mx.sign(d) * 0.32, yh - 0.55, x + mx.sign(d) * 0.32, yh - 0.55});
+        }
+        }
+
+        if (own) {
+        // ---- blocks under the dials ----
+        String[] state = {};
+        if (s.gear > 0.02 && s.gear < 0.98) state.add("GEAR");
+        if (s.hook > 0.5) state.add("HOOK");
+        if (s.slow > 0.05) state.add("SB");
+        if (s.parking) state.add("BRK");
+        if (s.bar) state.add("BAR");
+        rowy = dy - rad - 0.3 - t * 0.7;
+        String far = s.goal == null ? "" : s.dist < 100 ? numbers.fixed(s.dist, 1) : "{numbers.round(s.dist)}";
+        row("M" + numbers.fixed(s.mach, 2), s.radio < 5000 ? "R{numbers.round(max(0.0, s.radio) / 10) * 10}" : "", dx, rad, t, lh);
+        row("G" + numbers.fixed(s.nz, 1), far, dx, rad, t, lh);
+        double block = max(bottom + 1.5 + lh, -11.4);
+        bool low = rowy - lh < block + lh * 0.9;                             // a low glass: no line left between the two blocks
+        String word = s.goal == null ? "" : s.goal.code;
+        if (low && state.length > 0 && (word == "" || turns % 2 == 0)) word = state[0];
+        row("α" + numbers.fixed(s.alpha * mx.clamp((s.cas - 25) / 20, 0, 1), 1), word, dx, rad, t, lh);
+        if (!low) {
+            row(s.maxg > 2 ? "X" + numbers.fixed(s.maxg, 1) : "", state.length > 0 ? state[0] : "", dx, rad, t, lh);
+            if (state.length > 1) row("", state[1], dx, rad, t, lh);
+        }
+        rowy = block;
+        row("F" + numbers.fixed(s.fuel * numbers.POUNDS / 1000, 1), weapon(s, false), dx, rad, t, lh);
+        row(s.ab > 0.01 ? "AB{max(1, (int) ceil(s.ab * 5))}" : "{numbers.round(s.spool)}%", weapon(s, false) != "" ? "{rounds(s)}" : "", dx, rad, t, lh);
+        }
+
+        bool beam = s.needles && s.gearhandle && !s.ground;
+        if ((own || navy) && !beam) {
+        // ---- bank scale ----
+        double cb = top > 6 ? -3 : -4.6;
+        double rb = 6.2;
+        double bk = mx.clamp(s.bank, -55, 55);
+        int[] marks = {-45, -30, -20, -10, 0, 10, 20, 30, 45};
+        for (a : marks) {
+            double k = (180 - a) * mx.DEG;
+            double l = a % 30 == 0 ? 0.62 : 0.36;
+            poly(lines, jet, {sin(k) * rb, cb + cos(k) * rb, sin(k) * (rb + l), cb + cos(k) * (rb + l)});
+        }
+        if (abs(s.bank) < 55 || blink < 0.6) {
+            double k = (180 + bk) * mx.DEG;
+            double e = 3 * mx.DEG;
+            double a = rb - 0.08;
+            double i = rb - 0.72;
+            poly(lines, jet, {sin(k) * a, cb + cos(k) * a, sin(k + e) * i, cb + cos(k + e) * i, sin(k - e) * i, cb + cos(k - e) * i, sin(k) * a, cb + cos(k) * a});
+        }
+        }
+        // ---- landing: bracket for the angle of attack at the marker ----
+        if (s.gearhandle && !s.ground) {
+            double b = fb + mx.clamp(s.alpha - s.onspeed, -5, 5);
+            double a = fa - 1.75;
+            poly(lines, jet, {a + 0.45, b + 2, a, b + 2, a, b - 2, a + 0.45, b - 2});
+            poly(lines, jet, {a, b, a + 0.3, b});
+            if (beam) {
+                // the needles of the landing course and of the way down, through the marker
+                double k = 2.6;
+                double x = fa + mx.clamp(s.side, -1, 1) * k;
+                double y = fb + mx.clamp(-s.slope, -1, 1) * k;
+                poly(thin, jet, {x, fb - k, x, fb + k});
+                poly(thin, jet, {fa - k, y, fa + k, y});
+            }
+            if (s.seen) {
+                // the ball between its bars
+                double c = 0.42;
+                double x = dx;
+                double y = max(bottom + 3.1, -11.6);
+                double v = mx.clamp(s.ball, -1, 1);
+                poly(lines, jet, {x - c, y - 5 * c, x + c, y - 5 * c, x + c, y + 5 * c, x - c, y + 5 * c, x - c, y - 5 * c});
+                poly(bold, jet, {x - 4 * c, y, x - 1.5 * c, y});
+                poly(bold, jet, {x + 1.5 * c, y, x + 4 * c, y});
+                if (v > -0.85 || blink < 0.5) dot(dots, jet, x, y + v * 4.2 * c, c * 0.72 * ppd);
+            }
+        }
+        if (s.info != "") text(lines, jet, s.info, 0, max(bottom + 0.6 + t, -13), t * 0.92, paint.CENTER);
+        // ---- warnings ----
+        if (s.warn.length > 0 && blink < 0.65) {
+            double y = top > 6 ? -6.2 : -4.2;
+            double least = bottom + 0.75 + t * 0.5 + lh * 1.2;
+            if (!own && y < least) text(bold, jet, s.warn[turns % s.warn.length], 0, least, t * 1.1, paint.CENTER);        // one at a time where the glass is low
+            else for (i : 0..min(2, s.warn.length) - 1) text(bold, jet, s.warn[i], 0, y - i * lh * 1.35, t * 1.3, paint.CENTER);
+        }
+        if (s.pullup && blink < 0.5) {
+            poly(bold, jet, {-5, -8, 5, 2});
+            poly(bold, jet, {-5, 2, 5, -8});
+        }
+
+        // ---- into the mask: red = lines, green = a wide faint edge (else the lines drown in a bright sky) ----
+        int mw = (int) (right - left);
+        int mh = (int) (down - up);
+        room(mw, mh);
+        double halo = (s.night ? 2.4 : 2.4) * dpr;
+        g.begin(target, maskwide, maskhigh, true);
+        g.wipe(0, 0, 0, 0);
+        glBlendEquation(GL_MAX);
+        g.save();
+        if (real) g.within(edge);
+        g.cover(dots, CORE);
+        g.draw(lines, lw + halo, HALO);
+        g.draw(bold, lw * 1.7 + halo, HALO);
+        g.draw(lines, lw, CORE);
+        g.draw(bold, lw * 1.7, CORE);
+        edge.clear();                               // the ladder stays between the dials
+        double[] corners = {-inner, yh - 0.75, inner, yh - 0.75, inner, bottom, -inner, bottom};
+        for (i : 0..3) if (at(jet, corners[i * 2], corners[i * 2 + 1])) edge.line(px, py);
+        g.within(edge);
+        g.draw(ladder, lw * 0.9 + halo, HALO);
+        g.draw(ladder, lw * 0.9, CORE);
+        g.restore();
+        g.end();
+        // ---- and over the picture ----
+        glBindFramebuffer(GL_FRAMEBUFFER, where);
+        glViewport(0, 0, w, h);
+        glDisable(GL_FRAMEBUFFER_SRGB);
+        glEnable(GL_BLEND);
+        glBlendEquation(GL_FUNC_ADD);
+        glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        glUseProgram(program);
+        glBindVertexArray(empty);
+        glBindTextureUnit(0, mask);
+        glUniform4f(0, left, up, mw, mh);
+        glUniform4f(1, 2 / wide, 2 / high, 0, 0);
+        double k = mx.clamp(brightness, 0.15, 1);
+        if (s.night) {
+            glUniform4f(2, 84 / 255.0, 232 / 255.0, 112 / 255.0, 0.88 * k);
+            glUniform4f(3, 60 / 255.0, 1, 100 / 255.0, 0.1 * k);
+        } else {
+            glUniform4f(2, 92 / 255.0, 1, 112 / 255.0, k);
+            glUniform4f(3, 0, 46 / 255.0, 14 / 255.0, 0.34 * k);
+        }
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        glDisable(GL_BLEND);
+        glBindVertexArray(0);
+    }
+    priv double rowy;
+    priv fun row(String a, String b, double dx, double rad, double t, double lh) {
+        double e = min(dx + rad * 0.92, min(half(rowy + t / 2), half(rowy - t / 2)) - 0.4);
+        if (a != "") text(lines, jet, a, -e, rowy, t * 0.92);
+        if (b != "") text(lines, jet, b, e, rowy, t * 0.92, paint.RIGHT);
+        rowy -= lh;
+    }
+    priv fun dial(double x, double dy, double rad, double size, double part) {
+        for (i : 0..9) {
+            double a = i * 36 * mx.DEG;
+            dot(dots, jet, x + sin(a) * rad, dy + cos(a) * rad, i > 0 ? size : size * 1.5);
+        }
+        double a = part * 360 * mx.DEG;
+        poly(bold, jet, {x + sin(a) * rad * 0.7, dy + cos(a) * rad * 0.7, x + sin(a) * rad * 0.95, dy + cos(a) * rad * 0.95});
+    }
+    priv fun room(int w, int h) {
+        int nw = (w + 63) / 64 * 64;
+        int nh = (h + 63) / 64 * 64;
+        if (mask != 0 && maskwide >= w && maskhigh >= h && maskwide <= nw + 256 && maskhigh <= nh + 256) return;
+        maskwide = nw;
+        maskhigh = nh;
+        unsafe {
+            if (mask != 0) glDeleteTextures(1, &mask);
+            glCreateTextures(GL_TEXTURE_2D, 1, &mask);
+            glTextureStorage2D(mask, 1, GL_RG8, nw, nh);
+        }
+        glNamedFramebufferTexture(target, GL_COLOR_ATTACHMENT0, mask, 0);
+    }
+}

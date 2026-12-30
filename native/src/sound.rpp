@@ -1,0 +1,528 @@
+// The sound of a jet, worked out while it flies: turbine whine, roar, afterburner with crackle, air, wheels, motors, tones for the
+// angle of attack; warnings are recordings. Port of sim/f22/sound.js. A thread of its own fills small pieces for the sound card.
+pack files;
+pack mx;
+pack voices;
+
+extern "winmm" u32 waveOutOpen(void** handle, u32 device, void* form, void* back, void* mine, u32 flags);
+extern "winmm" u32 waveOutPrepareHeader(void* handle, void* head, u32 size);
+extern "winmm" u32 waveOutWrite(void* handle, void* head, u32 size);
+extern "winmm" u32 waveOutReset(void* handle);
+extern "winmm" u32 waveOutClose(void* handle);
+
+priv final int RATE = 48000;
+priv final int PIECE = 512;             // about 11 ms
+priv final int PIECES = 6;
+priv final int HEAD = 48;               // bytes of a WAVEHDR
+priv final int SHOTS = 10;
+
+final int LOW = 0;
+final int HIGH = 1;
+final int BAND = 2;
+bool ended = false;                     // the program ends: nothing more is played
+
+// A filter like those of the browsers.
+class Filter {
+    int kind; double q = 1; double f = 1000; double goal = 1000; double slow = 0.08;
+    double b0; double b1; double b2; double a1; double a2; double x1; double x2; double y1; double y2;
+    Filter(int what, double at, double sharp, double lag = 0.08) {
+        kind = what;
+        f = at;
+        goal = at;
+        q = sharp;
+        slow = lag;
+        work();
+    }
+    fun work() {
+        double w = 2 * mx.PI * mx.clamp(f, 10, RATE * 0.45) / RATE;
+        double c = cos(w);
+        double a = kind == BAND ? sin(w) / (2 * q) : sin(w) / (2 * pow(10, q / 20));
+        double a0 = 1 + a;
+        if (kind == LOW) {
+            b1 = (1 - c) / a0;
+            b0 = b1 / 2;
+            b2 = b0;
+        } else if (kind == HIGH) {
+            b1 = -(1 + c) / a0;
+            b0 = -b1 / 2;
+            b2 = b0;
+        } else {
+            b0 = a / a0;
+            b1 = 0;
+            b2 = -b0;
+        }
+        a1 = -2 * c / a0;
+        a2 = (1 - a) / a0;
+    }
+    // once for every piece
+    fun follow(double dt) {
+        if (f == goal) return;
+        f += (goal - f) * (1 - mx.exp(-dt / slow));
+        if (abs(f - goal) < 0.01) f = goal;
+        work();
+    }
+    double run(double x) {
+        double y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+        x2 = x1;
+        x1 = x;
+        y2 = y1;
+        y1 = y;
+        return y;
+    }
+}
+// A loudness that moves to its goal without a click.
+class Knob {
+    double v; double goal; double slow = 0.08; double from;
+    Knob(double lag = 0.08) { slow = lag; }
+    double next(double dt) {
+        from = v;
+        v += (goal - v) * (1 - mx.exp(-dt / slow));
+        return v;
+    }
+    double at(double part) { return from + (v - from) * part; }
+}
+// One short noise: thump, click, screech.
+priv class Shot { double t = 9; double length = 1; double loud; Filter filter; }
+class Record { i16* data; int n; double step; double last = -99; }
+
+class Sound {
+    double volume = 0.7; bool muted; bool on;
+    priv void* card; priv u8* heads; priv i16* room; priv bool running; priv Thread worker;
+    priv Filter whine = new Filter(BAND, 1000, 6, 0.15); priv Filter roar = new Filter(LOW, 400, 1); priv Filter hiss = new Filter(HIGH, 2500, 1);
+    priv Filter burner = new Filter(LOW, 260, 0.7); priv Filter crackle = new Filter(BAND, 900, 0.8); priv Filter shaking = new Filter(LOW, 40, 1);
+    priv Filter air = new Filter(BAND, 300, 0.6); priv Filter wheels = new Filter(LOW, 120, 1); priv Filter motor = new Filter(LOW, 500, 1);
+    priv Filter cabin = new Filter(LOW, 8000, 1, 0.1);
+    priv Knob whineg = new Knob(); priv Knob roarg = new Knob(); priv Knob hissg = new Knob(); priv Knob burnerg = new Knob(0.12); priv Knob crackleg = new Knob(0.12);
+    priv Knob airg = new Knob(); priv Knob wheelsg = new Knob(); priv Knob motorg = new Knob(0.05); priv Knob toneg = new Knob(0.01); priv Knob master = new Knob(0.03); priv Knob pitch = new Knob(0.15); priv Knob note = new Knob(0.01);
+    priv double p1; priv double p2; priv double p3; priv double p4; priv double brown; priv double brown2; priv double brown3; priv long dice = 4711;
+    priv Shot[] shots = {}; priv int nextshot;
+    priv Map<String, Record> records = new Map(); priv Record now; priv double place; priv double urgent; priv bool hush; priv String folder = "";
+    priv double t;
+
+    // For tests: no sound card, take() gives what would have been heard (one channel, 48000 numbers a second).
+    priv bool deaf; u8[] tape = {}; priv double owed;
+    fun listen(String voices) {
+        prepare(voices);
+        deaf = true;
+        on = true;
+        unsafe { room = alloc(PIECE * 2); }
+    }
+    fun take(double seconds) {
+        owed += seconds * RATE;
+        while (owed >= PIECE) {
+            owed -= PIECE;
+            unsafe {
+                piece(room);
+                for (i : 0..PIECE - 1) {
+                    int v = room[i * 2] & 0xFFFF;
+                    tape.add((u8) (v & 255));
+                    tape.add((u8) (v >> 8));
+                }
+            }
+        }
+    }
+    priv fun prepare(String voices) {
+        folder = voices;
+        for (i : 0..SHOTS - 1) {
+            var s = new Shot();
+            s.filter = new Filter(LOW, 100, 1);
+            shots.add(s);
+        }
+        pitch.v = 380;
+        pitch.goal = 380;
+        note.v = 1000;
+        note.goal = 1000;
+    }
+    // Finds the sound card and starts the thread; the game goes on without sound when there is none.
+    fun start(String voices) {
+        if (on) return;
+        prepare(voices);
+        unsafe {
+            u8* form = alloc(20);
+            i16* w = (i16*) form;
+            u32* d = (u32*) form;
+            w[0] = 1;
+            w[1] = 2;
+            d[1] = (u32) RATE;
+            d[2] = (u32) (RATE * 4);
+            w[6] = 4;
+            w[7] = 16;
+            w[8] = 0;
+            u32 e = waveOutOpen(&card, 0xFFFFFFFF, form, null, null, 0);
+            free(form);
+            if (e != 0) {
+                println("no sound: {e}");
+                return;
+            }
+            heads = alloc(PIECES * HEAD);
+            room = alloc(PIECES * PIECE * 2);
+            for (i : 0..PIECES - 1) {
+                u8* h = heads + i * HEAD;
+                void** where = (void**) h;
+                where[0] = room + i * PIECE * 2;
+                u32* size = (u32*) h;
+                size[2] = (u32) (PIECE * 4);
+                waveOutPrepareHeader(card, h, (u32) HEAD);
+                size[6] = size[6] | 1;                  // empty: may be filled
+            }
+        }
+        on = true;
+        running = true;
+        worker = new Thread(() -> work());
+        worker.start();
+    }
+    fun stop() {
+        if (!on || deaf) return;
+        running = false;
+        worker.join();
+        unsafe {
+            waveOutReset(card);
+            waveOutClose(card);
+        }
+        on = false;
+    }
+    priv fun work() {
+        int at = 0;
+        while (running && !ended) {
+            bool free = false;
+            unsafe {
+                u32* h = (u32*) (heads + at * HEAD);
+                if ((h[6] & 1) != 0) {
+                    free = true;
+                    piece(room + at * PIECE * 2);
+                    h[6] = h[6] & 0xFFFFFFFE;
+                    waveOutWrite(card, h, (u32) HEAD);
+                    at = (at + 1) % PIECES;
+                }
+            }
+            if (!free) sleep(2);
+        }
+    }
+    priv double noise() {
+        dice = (dice * 1103515245 + 12345) % 2147483648;
+        return dice / 1073741824.0 - 1;
+    }
+    // The next step of the voice that speaks.
+    priv double spoken() {
+        if (now == null) return 0;
+        unsafe {
+            int n = (int) place;
+            if (n + 1 >= now.n || hush) {
+                now = null;
+                hush = false;
+                return 0;
+            }
+            double part = place - n;
+            double x = (now.data[n] * (1 - part) + now.data[n + 1] * part) / 32768.0 * 0.9;
+            place += now.step;
+            return x;
+        }
+    }
+    // Loud passages are bent, not cut off.
+    priv i16 bent(double x) {
+        if (x > 0.7) x = 0.7 + 0.3 * mx.tanh((x - 0.7) / 0.3);
+        else if (x < -0.7) x = -0.7 + 0.3 * mx.tanh((x + 0.7) / 0.3);
+        return (i16) (x * 32000);
+    }
+    // ---- a civil aircraft instead of the fighter ----
+    voices.Voices civil; priv double[] sidel = {}; priv double[] sider = {};
+    fun become(voices.Voices v) {
+        for (i : 0..PIECE - 1) {
+            sidel.add(0);
+            sider.add(0);
+        }
+        civil = v;
+    }
+    priv fun airliner(i16* to) {
+        double dt = PIECE * 1.0 / RATE;
+        master.goal = muted ? 0.0 : volume * 0.857;
+        master.next(dt);
+        civil.piece(sidel, sider, PIECE);
+        for (i : 0..PIECE - 1) {
+            double m = master.at(i * 1.0 / PIECE);
+            double v = spoken();
+            i16 a = bent((sidel[i] + v) * m);
+            i16 b = bent((sider[i] + v) * m);
+            unsafe {
+                to[i * 2] = a;
+                to[i * 2 + 1] = b;
+            }
+        }
+        t += dt;
+    }
+    // Fills one piece; no new objects in here, it must never wait.
+    priv fun piece(i16* to) {
+        if (civil != null) {
+            airliner(to);
+            return;
+        }
+        double dt = PIECE * 1.0 / RATE;
+        whine.follow(dt);
+        roar.follow(dt);
+        burner.follow(dt);
+        air.follow(dt);
+        cabin.follow(dt);
+        whineg.next(dt);
+        roarg.next(dt);
+        hissg.next(dt);
+        burnerg.next(dt);
+        crackleg.next(dt);
+        airg.next(dt);
+        wheelsg.next(dt);
+        motorg.next(dt);
+        toneg.next(dt);
+        master.goal = muted ? 0.0 : volume;
+        master.next(dt);
+        pitch.next(dt);
+        note.next(dt);
+        if (rise < 2.8) {
+            rising.f = 300 * pow(22 / 3.0, min(rise, 2.2) / 2.2);
+            rising.work();
+        }
+        double low = pow(2, -9 / 1200.0) / RATE;
+        double high = pow(2, 9 / 1200.0) / RATE;
+        for (i : 0..PIECE - 1) {
+            double k = i * 1.0 / PIECE;
+            double f = pitch.at(k);
+            p1 += f * low;
+            p2 += f * high;
+            if (p1 >= 1) p1 -= 1;
+            if (p2 >= 1) p2 -= 1;
+            double white = noise();
+            double white2 = noise();
+            brown = (brown + 0.02 * white) / 1.02;
+            brown2 = (brown2 + 0.02 * white2) / 1.02;
+            brown3 = (brown3 + 0.02 * noise()) / 1.02;
+            double x = whine.run((p1 + p2) * 2 - 2) * whineg.at(k);
+            x += roar.run(brown * 3.5) * roarg.at(k);
+            x += hiss.run(white2) * hissg.at(k);
+            x += burner.run(brown2 * 3.5) * burnerg.at(k);
+            x += crackle.run(white) * shaking.run(noise()) * crackleg.at(k);
+            x += air.run(white2) * airg.at(k);
+            x += wheels.run(brown3 * 3.5) * wheelsg.at(k);
+            p3 += 95.0 / RATE;
+            if (p3 >= 1) p3 -= 1;
+            x += motor.run(p3 < 0.5 ? 1.0 : -1.0) * motorg.at(k);
+            for (s : 0..SHOTS - 1) {
+                var q = shots[s];
+                if (q.t >= q.length) cont;
+                x += q.filter.run(brown * 3.5) * q.loud * mx.exp(-q.t / q.length * mx.log(q.loud / 0.0001));
+                q.t += 1.0 / RATE;
+            }
+            if (rise < 2.8) {
+                x += rising.run(white2) * (rise < 0.3 ? 0.0001 * pow(6000, rise / 0.3) : 0.6 * pow(1 / 6000.0, (rise - 0.3) / 2.5));
+                rise += 1.0 / RATE;
+            }
+            if (paid < 2.6) {
+                p9 += 240 * pow(1 / 6.0, min(paid, 2.4) / 2.4) / RATE;
+                if (p9 >= 1) p9 -= 1;
+                x += paying.run(p9 * 2 - 1) * 0.18 * pow(0.0001 / 0.18, paid / 2.6);
+                paid += 1.0 / RATE;
+            }
+            x = cabin.run(x);
+            p4 += note.at(k) / RATE;
+            if (p4 >= 1) p4 -= 1;
+            x += sin(p4 * 2 * mx.PI) * toneg.at(k);
+            // the seeker of a missile, the warning receiver, the gun, short tones
+            if (seeking > 0) {
+                p5 += (seeking == 2 ? 1250.0 : 380 + 25 * sin(t * 31)) / RATE;
+                if (p5 >= 1) p5 -= 1;
+                x += (abs(p5 * 4 - 2) - 1) * (seeking == 2 ? 0.035 : 0.014);
+            }
+            if (chased && (t * 7) % 1 < 0.5) {
+                p6 += 1050.0 / RATE;
+                if (p6 >= 1) p6 -= 1;
+                x += p6 < 0.5 ? 0.03 : -0.03;
+            }
+            if (cannon) {
+                p7 += 100.0 / RATE;
+                if (p7 >= 1) p7 -= 1;
+                x += (p7 * 2 - 1) * 0.09 + white * 0.03;
+            }
+            if (beeps > 0) {
+                beept += 1.0 / RATE;
+                p8 += beepf / RATE;
+                if (p8 >= 1) p8 -= 1;
+                if (beept < beepl) x += p8 < 0.5 ? 0.06 : -0.06;
+                if (beept > beepl * 1.6) {
+                    beept = 0;
+                    beeps--;
+                }
+            }
+            x += spoken();
+            x *= master.at(k);
+            i16 v = bent(x);
+            unsafe {
+                to[i * 2] = v;
+                to[i * 2 + 1] = v;
+            }
+        }
+        t += dt;
+    }
+
+    // ---- fighting (combat.rpp) ----
+    final int BAND = 2;
+    priv int seeking; priv bool chased; priv bool cannon; priv double p5; priv double p6; priv double p7; priv double p8;
+    priv int beeps; priv double beept; priv double beepf; priv double beepl; priv double[] booms = {};
+    // seeker: 0 off, 1 looking, 2 sees something; warned = a missile is coming; gun = it is firing. Once for every picture.
+    fun fight(int seeker, bool warned, bool gun) {
+        seeking = seeker;
+        chased = warned;
+        cannon = gun;
+        // explosions that were seen earlier arrive now
+        double[] rest = {};
+        for (i : 0..booms.length / 2 - 1) {
+            if (t < booms[i * 2]) {
+                rest.add(booms[i * 2]);
+                rest.add(booms[i * 2 + 1]);
+                cont;
+            }
+            burst(1.6, 120, booms[i * 2 + 1]);
+            burst(0.5, 700, booms[i * 2 + 1] * 0.4, BAND, 0.7);
+        }
+        booms = rest;
+    }
+    fun later(double seconds, double loud) {
+        booms.add(t + seconds);
+        booms.add(loud);
+    }
+    fun beep(double f, double length, int n = 1) {
+        beepf = f;
+        beepl = length;
+        beept = 0;
+        beeps = n;
+    }
+    // ---- single noises ----
+    fun burst(double length, double f, double loud, int kind = 0, double q = 1) {
+        if (!on || loud <= 0.0002) return;
+        var s = shots[nextshot % SHOTS];
+        nextshot++;
+        s.t = 99;
+        s.filter = new Filter(kind, f, q);
+        s.loud = loud;
+        s.length = length;
+        s.t = 0;
+    }
+    fun thump(double v = 0.5) {
+        burst(0.35, 90, v * 1.2);
+        burst(0.12, 400, v * 0.4);
+    }
+    // A carrier: the shuttle with its shot, the wire that pays out after a heavy hit.
+    priv double rise = 9; priv Filter rising = new Filter(BAND, 300, 1.2); priv double paid = 9; priv Filter paying = new Filter(LOW, 900, 1); priv double p9;
+    fun catapult() {
+        rise = 0;
+        thump(0.9);
+    }
+    fun trap() {
+        thump(1);
+        paid = 0;
+    }
+    fun click() { if (civil != null) civil.click(); else burst(0.04, 2500, 0.15, BAND, 2); }
+    fun chirp(double v) { burst(0.25, 1800, v * 0.5, BAND, 3); }
+    fun impact(double hard) {
+        burst(0.6 + hard, 140, 0.5 + hard);
+        burst(0.3, 900, 0.3 * hard, BAND, 0.6);
+    }
+    // ---- the warning voice: one at a time, urgent ones interrupt; every = shortest time between two starts ----
+    fun say(String name, double every = 3) {
+        if (!on || muted) return;
+        int rank = name == "pullup" ? 3 : name == "missile" ? 2 : 1;
+        if (now != null && urgent >= rank) return;
+        hush = false;
+        if (!records.has(name)) records[name] = load("{folder}/{name}.wav");
+        var r = records[name];
+        if (r.n == 0 || t - r.last < every) return;
+        r.last = t;
+        urgent = rank;
+        place = 0;
+        now = r;
+    }
+    // The same for the voices of an airliner; true = it speaks now.
+    bool utter(String name, double rank, double every) {
+        if (!on || muted) return false;
+        if (!records.has(name)) records[name] = load("{folder}/{name}.wav");
+        var r = records[name];
+        if (r.n == 0 || t - r.last < every) return false;
+        if (now != null && urgent >= rank) return false;
+        r.last = t;
+        urgent = rank;
+        hush = false;
+        place = 0;
+        now = r;
+        spokenlast = name;
+        return true;
+    }
+    String spokenlast = "";
+    fun silent() { if (now != null) hush = true; }
+    priv Record load(String path) {
+        var r = new Record();
+        if (!files.there(path)) return r;
+        int size = (int) files.size(path);
+        var f = new files.File(path);
+        unsafe {
+            u8* b = alloc(size + 4);
+            f.read(b, (long) size);
+            int at = 12;
+            int rate = 44100;
+            int channels = 1;
+            while (at + 8 <= size) {
+                int n = (int) ((u32*) (b + at + 4))[0];
+                if (b[at] == 102 && b[at + 1] == 109) {                 // "fmt "
+                    channels = (int) ((i16*) (b + at + 10))[0];
+                    rate = (int) ((u32*) (b + at + 12))[0];
+                } else if (b[at] == 100 && b[at + 1] == 97) {           // "data"
+                    n = min(n, size - at - 8);
+                    r.n = n / 2 / channels;
+                    r.data = alloc(r.n + 1);
+                    i16* from = (i16*) (b + at + 8);
+                    for (i : 0..r.n - 1) r.data[i] = from[i * channels];
+                    r.step = rate * 1.0 / RATE;
+                    break;
+                }
+                at += 8 + n + n % 2;
+            }
+            free(b);
+        }
+        f.close();
+        return r;
+    }
+
+    // Once for every picture. tone: 0 = none, 1 = too fast, 2 = right, 3 = too slow for the landing
+    fun update(double n2, double thrust, double ab, double ias, double gs, bool ground, bool inside, bool gear, bool brake, bool dead, int tone, bool stall) {
+        if (!on) return;
+        double n = dead ? 0.0 : n2;
+        double f = 380 + n * 38;
+        pitch.goal = f;
+        whine.goal = f * 1.2;
+        whineg.goal = mx.clamp(n / 60, 0, 1) * (inside ? 0.012 : 0.03);
+        double thr = mx.clamp(thrust, 0, 1);
+        roar.goal = 180 + thr * 900;
+        roarg.goal = dead ? 0.0 : (mx.clamp(n / 70, 0, 1) * 0.12 + thr * 0.55) * (inside ? 0.5 : 1);
+        hissg.goal = dead ? 0.0 : (0.01 + thr * 0.05) * (inside ? 0.3 : 1) * mx.clamp(n / 40, 0, 1);
+        double b = dead ? 0.0 : ab;
+        burner.goal = 160 + b * 260;
+        burnerg.goal = b * (inside ? 0.45 : 1.1);
+        crackleg.goal = b * (inside ? 0.06 : 0.2);
+        air.goal = 300 + ias * 5;
+        airg.goal = min(0.5, ias / 450 * (ias / 450) * 0.35) * (inside ? 0.6 : 1);
+        wheelsg.goal = ground && !dead ? min(0.35, gs / 60) : 0.0;
+        motorg.goal = (gear ? 0.03 : 0) + (brake ? 0.02 : 0);
+        cabin.goal = inside ? 2200.0 : 9000.0;
+        double g = 0;
+        double ms = t * 1000 % 1000;
+        if (stall) {
+            g = ms % 250 < 125 ? 0.08 : 0;
+            note.goal = 1600;
+        } else if (tone == 3) {
+            g = ms % 250 < 120 ? 0.035 : 0;
+            note.goal = 1600;
+        } else if (tone == 2) {
+            g = 0.025;
+            note.goal = 1000;
+        } else if (tone == 1) {
+            g = ms % 500 < 150 ? 0.03 : 0;
+            note.goal = 400;
+        }
+        toneg.goal = g;
+    }
+}

@@ -1,0 +1,311 @@
+// gzip files (the scenery is stored that way) unpacked straight into memory.
+pack files;
+
+priv struct Codes {
+    u16 fast[1024];         // the next ten bits -> value * 16 + length of the code, 0 = a longer code
+    int count[16];
+    u16 sorted[320];
+}
+priv final int[] LENGTHS = {3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258, 0, 0};
+priv final int[] LENGTHBITS = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0, 0, 0};
+priv final int[] WAYS = {1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577, 0, 0};
+priv final int[] WAYBITS = {0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13, 0, 0};
+priv final int[] ORDER = {16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15};
+
+priv fun build(Codes* h, u8* lengths, int n) {
+    unsafe {
+        for (i : 0..15) h.count[i] = 0;
+        for (i : 0..n - 1) h.count[lengths[i]]++;
+        h.count[0] = 0;
+        int[] next = new int[16];
+        int[] first = new int[16];
+        int code = 0;
+        int at = 0;
+        for (l : 1..15) {
+            code = (code + h.count[l - 1]) << 1;
+            next[l] = code;
+            first[l] = at;
+            at += h.count[l];
+        }
+        for (i : 0..1023) h.fast[i] = 0;
+        for (i : 0..n - 1) {
+            int l = lengths[i];
+            if (l == 0) cont;
+            h.sorted[first[l]] = (u16) i;
+            first[l]++;
+            int c = next[l];
+            next[l]++;
+            if (l > 10) cont;
+            int turned = 0;
+            for (b : 0..l - 1) if ((c >> b & 1) != 0) turned |= 1 << (l - 1 - b);
+            while (turned < 1024) {
+                h.fast[turned] = (u16) (i * 16 + l);
+                turned += 1 << l;
+            }
+        }
+    }
+}
+
+// Unpacks a file. The memory belongs to the caller (free); size = number of bytes.
+class Unpacked {
+    u8* data;
+    long size;
+    Unpacked(String path) {
+        long packed = files.size(path);
+        var file = new files.File(path);
+        unsafe {
+            u8* src = alloc(packed + 16);
+            bool whole = file.read(src, packed);
+            file.close();
+            if (!whole || packed < 20 || src[0] != 0x1F || src[1] != 0x8B) {
+                free(src);
+                throw new Exception("not a gzip file: {path}");
+            }
+            size = (long) src[packed - 4] | (long) src[packed - 3] << 8 | (long) src[packed - 2] << 16 | (long) src[packed - 1] << 24;
+            data = alloc(size + 16);
+            long at = 10;
+            int flags = src[3];
+            if ((flags & 4) != 0) at += 2 + src[at] + src[at + 1] * 256;
+            for (bit : 3..4) {
+                if ((flags >> bit & 1) == 0) cont;
+                while (src[at] != 0) at++;
+                at++;
+            }
+            if ((flags & 2) != 0) at += 2;
+            long got = inflate(src, at, packed - 8);
+            free(src);
+            if (got != size) {
+                free(data);
+                throw new Exception("damaged gzip file: {path}");
+            }
+        }
+    }
+    fun drop() {
+        unsafe {
+            if (data != null) free(data);
+            data = null;
+        }
+    }
+
+    priv long inflate(u8* src, long start, long end) {
+        unsafe {
+            Codes* lit = alloc(1);
+            Codes* way = alloc(1);
+            u8* lengths = alloc(640);
+            int* base = alloc(32);
+            int* extra = alloc(32);
+            int* wbase = alloc(32);
+            int* wextra = alloc(32);
+            for (i : 0..30) {
+                base[i] = LENGTHS[i];
+                extra[i] = LENGTHBITS[i];
+            }
+            for (i : 0..31) {
+                wbase[i] = WAYS[i];
+                wextra[i] = WAYBITS[i];
+            }
+            u8* out = data;
+            long n = 0;
+            long at = start;
+            u64 bits = 0;
+            int have = 0;
+            bool last = false;
+            bool good = true;
+            while (!last && good) {
+                while (have <= 48) {
+                    if (at < end) bits |= (u64) src[at] << have;
+                    at++;
+                    have += 8;
+                }
+                last = (bits & 1) != 0;
+                int kind = (int) (bits >> 1 & 3);
+                bits >>= 3;
+                have -= 3;
+                if (kind == 0) {
+                    // stored as it is
+                    int over = have % 8;
+                    bits >>= over;
+                    have -= over;
+                    at -= have / 8;
+                    bits = 0;
+                    have = 0;
+                    int length = src[at] + src[at + 1] * 256;
+                    at += 4;
+                    if (at + length > end || n + length > size) good = false;
+                    else for (i : 0..length - 1) out[n + i] = src[at + i];
+                    n += length;
+                    at += length;
+                    cont;
+                }
+                if (kind == 1) {
+                    for (i : 0..287) lengths[i] = (u8) (i < 144 ? 8 : i < 256 ? 9 : i < 280 ? 7 : 8);
+                    build(lit, lengths, 288);
+                    for (i : 0..29) lengths[i] = 5;
+                    build(way, lengths, 30);
+                } else {
+                    int nlit = (int) (bits & 31) + 257;
+                    int nway = (int) (bits >> 5 & 31) + 1;
+                    int nlen = (int) (bits >> 10 & 15) + 4;
+                    bits >>= 14;
+                    have -= 14;
+                    for (i : 0..18) lengths[i] = 0;
+                    for (i : 0..nlen - 1) {
+                        if (have < 3) {
+                            if (at < end) bits |= (u64) src[at] << have;
+                            at++;
+                            have += 8;
+                        }
+                        lengths[ORDER[i]] = (u8) (bits & 7);
+                        bits >>= 3;
+                        have -= 3;
+                    }
+                    build(way, lengths, 19);
+                    int i = 0;
+                    while (i < nlit + nway && good) {
+                        while (have <= 48) {
+                            if (at < end) bits |= (u64) src[at] << have;
+                            at++;
+                            have += 8;
+                        }
+                        int e = way.fast[(int) (bits & 1023)];
+                        int l = e & 15;
+                        int v = e >> 4;
+                        if (l == 0) {
+                            good = false;
+                            break;
+                        }
+                        bits >>= l;
+                        have -= l;
+                        if (v < 16) {
+                            lengths[i] = (u8) v;
+                            i++;
+                            cont;
+                        }
+                        int again = 0;
+                        int what = 0;
+                        if (v == 16) {
+                            what = i > 0 ? lengths[i - 1] : 0;
+                            again = 3 + (int) (bits & 3);
+                            bits >>= 2;
+                            have -= 2;
+                        } else if (v == 17) {
+                            again = 3 + (int) (bits & 7);
+                            bits >>= 3;
+                            have -= 3;
+                        } else {
+                            again = 11 + (int) (bits & 127);
+                            bits >>= 7;
+                            have -= 7;
+                        }
+                        if (i + again > nlit + nway) good = false;
+                        else for (k : 1..again) {
+                            lengths[i] = (u8) what;
+                            i++;
+                        }
+                    }
+                    u8* second = &lengths[nlit];
+                    build(lit, lengths, nlit);
+                    build(way, second, nway);
+                }
+                bool open = good;
+                while (open) {
+                    // at least 48 bits: enough for one length and one distance
+                    if (at + 8 <= end) {
+                        u64* p = (u64*) &src[at];
+                        bits |= p[0] << have;
+                        at += (63 - have) >> 3;
+                        have |= 56;
+                    } else {
+                        while (have <= 48) {
+                            if (at < end) bits |= (u64) src[at] << have;
+                            at++;
+                            have += 8;
+                        }
+                        if (at > end + 16) {
+                            good = false;
+                            break;
+                        }
+                    }
+                    int e = lit.fast[(int) (bits & 1023)];
+                    int l = e & 15;
+                    int v = e >> 4;
+                    if (e == 0) {
+                        var (value, length) = longer(lit, bits);
+                        v = value;
+                        l = length;
+                        if (l == 0) {
+                            good = false;
+                            break;
+                        }
+                    }
+                    bits >>= l;
+                    have -= l;
+                    if (v < 256) {
+                        if (n >= size) {
+                            good = false;
+                            break;
+                        }
+                        out[n] = (u8) v;
+                        n++;
+                        cont;
+                    }
+                    if (v == 256) break;
+                    v -= 257;
+                    int length = base[v] + ((int) (bits & 65535) & (1 << extra[v]) - 1);
+                    bits >>= extra[v];
+                    have -= extra[v];
+                    e = way.fast[(int) (bits & 1023)];
+                    l = e & 15;
+                    int w = e >> 4;
+                    if (e == 0) {
+                        var (value, size2) = longer(way, bits);
+                        w = value;
+                        l = size2;
+                        if (l == 0) {
+                            good = false;
+                            break;
+                        }
+                    }
+                    bits >>= l;
+                    have -= l;
+                    long back = wbase[w] + ((int) (bits & 65535) & (1 << wextra[w]) - 1);
+                    bits >>= wextra[w];
+                    have -= wextra[w];
+                    if (back > n || n + length > size) {
+                        good = false;
+                        break;
+                    }
+                    u8* to = &out[n];
+                    u8* from = &out[n - back];
+                    for (i : 0..length - 1) to[i] = from[i];
+                    n += length;
+                }
+            }
+            free(lit);
+            free(way);
+            free(lengths);
+            free(base);
+            free(extra);
+            free(wbase);
+            free(wextra);
+            return good ? n : -1;
+        }
+    }
+    // A code of more than ten bits, bit by bit: value and length.
+    priv (int, int) longer(Codes* h, u64 bits) {
+        unsafe {
+            int code = 0;
+            int first = 0;
+            int index = 0;
+            for (l : 1..15) {
+                code |= (int) (bits >> (l - 1) & 1);
+                int count = h.count[l];
+                if (code - count < first) return (h.sorted[index + code - first], l);
+                index += count;
+                first = (first + count) << 1;
+                code <<= 1;
+            }
+            return (0, 0);
+        }
+    }
+}

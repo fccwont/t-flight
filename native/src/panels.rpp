@@ -1,0 +1,135 @@
+// The displays of the F-22's cockpit: which page each one shows; one display after the other is painted anew, 30 a second. Port of the
+// display part of sim/f22/{cockpit,f22xpit}.js.
+pack f22pages;
+pack frame;
+pack numbers;
+pack opengl;
+pack paint;
+
+priv final double EVERY = 1.0 / 30;
+
+class Panel { frame.Screen screen; String[] pages = {}; int now; u32 target; bool chosen; }
+
+class Panels {
+    f22pages.Pages pages;
+    Panel[] panels = {}; double dim = 1;         // brightness of the displays
+    priv frame.Frame f; priv paint.Paint g; priv double wait; priv int next; priv bool all = true; priv int again = -1; priv int place = -1; priv bool dark;
+
+    Panels(frame.Frame what, frame.Thing part, paint.Paint painter) {
+        f = what;
+        g = painter;
+        pages = new f22pages.Pages(g);
+        for (s : part.screens) {
+            var p = new Panel();
+            p.screen = s;
+            String n = s.name;
+            if (n == "pmfd") p.pages = {"SIT", "ADI", "FCS"};
+            else if (n == "smfdL") p.pages = {"ATK", "ENG", "FUEL", "SIT"};
+            else if (n == "smfdR") p.pages = {"DEF", "FCS", "ENG", "ADI"};
+            else if (n == "smfdC") p.pages = {"SMS", "ENG", "FUEL", "FCS", "CHK"};
+            else if (n == "ufdL") p.pages = {"ICAW", "CNI"};
+            else if (n == "ufdR") p.pages = {"SFG", "FQI"};
+            else p.pages = {"ICP"};
+            if (s.wide < 600) {                                         // (recorded in a small size)
+                s.wide *= 2;
+                s.high *= 2;
+                f.enlarge(s.picture, s.wide, s.high);
+            }
+            unsafe { glCreateFramebuffers(1, &p.target); }
+            glNamedFramebufferTexture(p.target, GL_COLOR_ATTACHMENT0, f.textures[s.picture], 0);
+            u32 state = glCheckNamedFramebufferStatus(p.target, GL_FRAMEBUFFER);
+            if (state != GL_FRAMEBUFFER_COMPLETE) println("display {n}: cannot be painted ({state})");
+            panels.add(p);
+        }
+    }
+    int find(String name) {
+        for (i : 0..panels.length - 1) if (panels[i].screen.name == name) return i;
+        return -1;
+    }
+    // The following page, chosen by the pilot.
+    fun turn(int i) {
+        var p = panels[i];
+        p.now = (p.now + 1) % p.pages.length;
+        p.chosen = true;
+        again = i;
+    }
+    // A key beside a display: side T R B L, place 0..4.
+    fun press(String name, String side, int which) {
+        int i = find(name);
+        if (i < 0) return;
+        var p = panels[i];
+        String what = pages.press(p.pages[p.now], side, which);
+        if (what == "next") turn(i);
+        else if (what != "") again = i;
+    }
+    // A click on the glass of a display, from 0 to 1.
+    fun touch(int i, double x, double y) {
+        var p = panels[i];
+        String what = pages.touch(p.pages[p.now], x, y);
+        if (what == "" || what == "next") turn(i);
+        else again = i;
+    }
+    // A key of the control panel under the glass.
+    fun icp(String key) {
+        if (key.length == 1 && key >= "0" && key <= "9") pages.pad = (pages.pad + key).substring(max(0, pages.pad.length - 5), pages.pad.length + 1);
+        else if (key == "CLR") pages.pad = "";
+        else if (key == "UNDO") pages.pad = pages.pad.length > 0 ? pages.pad.substring(0, pages.pad.length - 1) : "";
+        else {
+            String[] modes = {"COM1", "COM2", "NAV", "STPT", "IFF", "ALT", "HUD", "OTHR", "DVR", "MRK"};
+            for (m : modes) if (m == key) {
+                pages.mode = key;
+                pages.pad = "";
+            }
+        }
+        again = find("icp");
+    }
+    priv fun paint(int i, numbers.Numbers d) {
+        var p = panels[i];
+        g.begin(p.target, p.screen.wide, p.screen.high, true);
+        if (d.power) pages.draw(p.screen.wide, p.screen.high, p.pages[p.now], d);
+        else g.wipe(0.008, 0.012, 0.012, 1);
+        if (dim < 1 && d.power) {
+            g.area = (u32) ((long) ((1 - dim) * 255) << 24);
+            g.fillbox(0, 0, p.screen.wide, p.screen.high);
+        }
+        g.end();
+        glGenerateTextureMipmap(f.textures[p.screen.picture]);
+    }
+    // Before the picture; the state of OpenGL has to be set anew afterwards (Frame.unknown).
+    fun update(double dt, numbers.Numbers d, bool seen, double bright) {
+        if (abs(bright - dim) > 0.01) {
+            dim = bright;
+            all = true;
+        }
+        // side displays: engines and controls on the ground, attack and defence in the air, until the pilot picks a page
+        int now = !d.ground && d.gear < 0.5 ? 1 : 0;
+        if (now != place) {
+            place = now;
+            for (i : 0..panels.length - 1) {
+                var p = panels[i];
+                if (p.chosen || p.screen.name != "smfdL" && p.screen.name != "smfdR") cont;
+                p.now = 1 - now;
+                all = true;
+            }
+        }
+        if (dark == d.power) {
+            dark = !d.power;
+            all = true;
+        }
+        if (!seen && !all) return;
+        if (all) {
+            for (i : 0..panels.length - 1) paint(i, d);
+            all = false;
+            return;
+        }
+        if (again >= 0) {
+            paint(again, d);
+            again = -1;
+        }
+        wait += dt;
+        if (wait < EVERY || !d.power || panels.length == 0) return;
+        wait = wait > EVERY * 3 ? 0 : wait - EVERY;
+        paint(next % panels.length, d);
+        next++;
+    }
+}

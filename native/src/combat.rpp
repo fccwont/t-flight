@@ -1,0 +1,1334 @@
+// Air combat as in an arcade game: a short range and a medium range missile, the gun, flares, opponents flown by the computer that come in
+// waves, damage, new weapons when standing on the ground, and what is written over the picture. Port of sim/f22/combat.js. All of it is
+// invented for the game: names, numbers and behaviour describe no real weapon.
+pack dust;
+pack fleet;
+pack font;
+pack frame;
+pack mx;
+pack paint;
+pack pilot;
+pack sound;
+pack state;
+
+priv final double G = 9.81;
+priv final u32 BOX = 0xDB1B1918; priv final u32 EDGE = 0x1FFFFFFF; priv final u32 BRIGHT = 0xFFE8E7E6; priv final u32 DULL = 0xFFA8A3A0;
+priv final u32 RED = 0xFF4050FF; priv final u32 PALE = 0xFFF2F2F2; priv final u32 SHADE = 0xB3000000;
+priv final int FLARES = 60;
+
+// Three numbers: a place, a speed or a direction.
+class V {
+    double x; double y; double z;
+    V(double a, double b, double c) {
+        x = a;
+        y = b;
+        z = c;
+    }
+    fun be(double a, double b, double c) {
+        x = a;
+        y = b;
+        z = c;
+    }
+    V copy() { return new V(x, y, z); }
+    fun add(V o, double k = 1) {
+        x += o.x * k;
+        y += o.y * k;
+        z += o.z * k;
+    }
+    fun times(double k) {
+        x *= k;
+        y *= k;
+        z *= k;
+    }
+    double dot(V o) { return x * o.x + y * o.y + z * o.z; }
+    double length() { return sqrt(x * x + y * y + z * z); }
+    double away(V o) { return sqrt((x - o.x) * (x - o.x) + (y - o.y) * (y - o.y) + (z - o.z) * (z - o.z)); }
+    fun unit() {
+        double l = length();
+        if (l > 1e-9) times(1 / l);
+    }
+    V minus(V o) { return new V(x - o.x, y - o.y, z - o.z); }
+    V cross(V o) { return new V(y * o.z - z * o.y, z * o.x - x * o.z, x * o.y - y * o.x); }
+}
+// Turned around an axis of length 1.
+priv V around(V v, V axis, double a) {
+    double c = cos(a);
+    double s = sin(a);
+    var r = axis.cross(v);
+    double d = axis.dot(v) * (1 - c);
+    return new V(v.x * c + r.x * s + axis.x * d, v.y * c + r.y * s + axis.y * d, v.z * c + r.z * s + axis.z * d);
+}
+
+class Weapon {
+    String id; String name; String what; int most; double burn; double thrust; double drag; double maxg; double life; double fuze; double nav; double gimbal; double range; double least; double active;
+}
+priv final double SEEK = 2.8;           // degrees around the nose in which the short range missile looks
+priv final double MUZZLE = 1050; priv final double RATE = 100; priv final double SPREAD = 0.0022; priv final double SHELL = 9;
+
+// An aircraft, a flare or a cloud of chaff: what a missile can fly to.
+class Body {
+    String name; V pos = new V(0, 0, 0); V vel = new V(0, 0, 0); V fwd = new V(0, 0, -1); V up = new V(0, 1, 0);
+    double hp = 100; bool alive = true; bool dead; bool gone; bool mine; bool flare; bool chaff; double t; double life;
+    fleet.Plane plane; double ab = 0.4; int cm = 30; int missiles; double guncool; double mscool; double cmcool; String mode = "attack";
+    double spin; double deadfor; double jink; int number; int burst; V anchor; Body hitby; String craft = "";
+    bool other; int id; double gunning;      // flown by another player: the network says where it is (room.rpp)
+}
+class Missile { Weapon w; V pos; V vel; double t; Body target; Body owner; double trail; bool dead; double last = 1e9; double ignition; bool active; double lost; fleet.Plane plane; bool ghost; }
+priv class Shell { V pos; V vel; double t; Body owner; bool tracer; double r; double g; double b; bool ghost; }
+// What the other players have to hear of this fight. Only the computer of the one who shoots decides about hits; what others shoot is a ghost here.
+class Link {
+    int downed; int lost;                               // how many this player has shot down, how often it was hit
+    fun missile(String weapon, Body target) { }
+    fun flare() { }
+    fun hit(Body b, double much, String how) { }
+}
+priv class News { String text; String kind; double t = 6; }
+class Level { String id; String name; int many; double maxg; int missiles; double aim; double fooled; double theirs; }
+
+class Combat {
+    String level = "normal"; String chosen = "ir"; int heat; int radar; int shells; int cm = FLARES; int kills; int wave; bool trigger; bool warned; bool firing;
+    int heatmost = 2; int radarmost = 6; int shellmost = 480;
+    Body lock; Body seeker; Body me = new Body(); Body[] bandits = {}; Missile[] missiles = {}; double health = 100;
+    String[] foes = {"su35", "mig29"};                  // models of the opponents
+    double[] gunat = {1.05, 0.55, -4.6};
+    fun(double, double) -> double ground;
+    fun(String, int) -> double[] station;               // where a missile leaves from; null = the bays of the F-22
+    priv pilot.Pilot p; priv fleet.Fleet fleet; priv sound.Sound sound; dust.Dust smoke; dust.Dust fire; priv dust.Lines lines;
+    priv Shell[] flying = {}; priv Body[] flares = {}; priv News[] feed = {}; priv Map<String, Weapon> weapons = new Map(); priv Map<String, Level> levels = new Map();
+    Link link;                                          // flying with other players, null = alone
+    bool quiet; bool landing; bool alarm;               // no fighters and no weapons of this file (bombers, strike.rpp); gear down: no gun sight; something else is coming at us
+    double time; double hit; double killed; priv double waiting = 40; priv double shot; priv double hurt; priv double rearm; priv int salvo; priv double salvot; bool airborne; V eye = new V(0, 0, 0);
+
+    Combat(frame.Frame f, pilot.Pilot flier, fleet.Fleet others, sound.Sound noise) {
+        p = flier;
+        fleet = others;
+        sound = noise;
+        smoke = new dust.Dust(f, 12, 9000);
+        fire = new dust.Dust(f, 13, 4000);
+        lines = new dust.Lines(f);
+        me.name = "Sen";
+        me.mine = true;
+        weapon("ir", "KM-2", "kısa menzil · ısı", {2.4, 290, 1.0e-4, 40, 22, 9, 4, 55, 7500, 300, 0});
+        weapon("rdr", "OM-7", "orta menzil · radar", {6, 210, 0.7e-4, 32, 80, 13, 3.5, 65, 36000, 900, 9000});
+        weapon("gun", "TOP", "20 mm", {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
+        hard("easy", "Kolay", 2, 5.5, 0, 0.014, 0.5, 0.12);
+        hard("normal", "Orta", 3, 7, 2, 0.008, 0.36, 0.2);
+        hard("hard", "Zor", 4, 8.5, 4, 0.005, 0.25, 0.3);
+        load();
+    }
+    priv fun weapon(String id, String name, String what, double[] v) {
+        var w = new Weapon();
+        w.id = id;
+        w.name = name;
+        w.what = what;
+        w.burn = v[0];
+        w.thrust = v[1];
+        w.drag = v[2];
+        w.maxg = v[3];
+        w.life = v[4];
+        w.fuze = v[5];
+        w.nav = v[6];
+        w.gimbal = v[7];
+        w.range = v[8];
+        w.least = v[9];
+        w.active = v[10];
+        weapons[id] = w;
+    }
+    priv fun hard(String id, String name, int n, double g, int missiles, double aim, double fooled, double theirs) {
+        var l = new Level();
+        l.id = id;
+        l.name = name;
+        l.many = n;
+        l.maxg = g;
+        l.missiles = missiles;
+        l.aim = aim;
+        l.fooled = fooled;
+        l.theirs = theirs;
+        levels[id] = l;
+    }
+    bool active() { return level != "off" || link != null; }
+    priv Level how() { return levels[level == "off" ? "normal" : level]; }
+    String levelname() { return level == "off" ? "kapalı" : levels[level].name.replace("Kolay", "kolay").replace("Orta", "orta").replace("Zor", "zor"); }
+    fun harder() { level = level == "off" ? "easy" : level == "easy" ? "normal" : level == "normal" ? "hard" : "off"; }
+    priv fun load() {
+        heat = heatmost;
+        radar = radarmost;
+        shells = shellmost;
+        cm = FLARES;
+    }
+    // A new flight; first = seconds until the first opponents come.
+    fun reset(double first) {
+        for (b : bandits) if (!b.other) fleet.leave(b.plane);
+        for (m : missiles) fleet.leave(m.plane);
+        bandits = {};
+        missiles = {};
+        flying = {};
+        flares = {};
+        feed = {};
+        smoke.clear();
+        fire.clear();
+        load();
+        health = 100;
+        me.alive = true;
+        kills = 0;
+        wave = 0;
+        waiting = first;
+        lock = null;
+        seeker = null;
+        trigger = false;
+        salvo = 0;
+    }
+    // ---- what the pilot does ----
+    String cycle() {
+        chosen = chosen == "ir" ? "rdr" : chosen == "rdr" ? "gun" : "ir";
+        seeker = null;
+        sound.click();
+        var w = weapons[chosen];
+        return "{w.name} · {w.what}";
+    }
+    // The next opponent in front, by the angle to the nose.
+    String next() {
+        Body[] l = {};
+        for (b : bandits) if (b.alive && off(b.pos) < 60 && b.pos.away(me.pos) < 45000) l.add(b);
+        if (l.length == 0) {
+            lock = null;
+            return "Radar: hedef yok";
+        }
+        l.sortby((a, b) -> off(a.pos) < off(b.pos));
+        int at = -1;
+        for (i : 0..l.length - 1) if (l[i] == lock) at = i;
+        lock = l[(at + 1) % l.length];
+        sound.beep(1400, 0.06, 2);
+        return "Radar kilidi: {lock.name}";
+    }
+    fun countermeasures() {
+        if (!me.alive) return;
+        if (cm <= 0) sound.beep(300, 0.15);
+        else salvo = min(salvo + 4, cm);
+    }
+    String fire_() {
+        if (!active()) return "Hava savaşı kapalı, menüden zorluk seç";
+        if (!me.alive || chosen == "gun") return "";
+        var w = weapons[chosen];
+        bool heats = chosen == "ir";
+        if ((heats ? heat : radar) == 0) {
+            sound.beep(300, 0.15);
+            return "{w.name} kalmadı, piste in ve dur: yeniden silahlan";
+        }
+        if (p.f.onground) return "Yerde silah kullanılamaz";
+        Body target = heats ? seeker : lock;
+        if (!heats && target == null) {
+            sound.beep(300, 0.15);
+            return "Radar kilidi yok (Shift+Tab: hedef seç)";
+        }
+        V from;
+        if (heats) heat--;
+        else radar--;
+        if (station != null) {
+            var a = station(chosen, heats ? heat : radar);
+            from = body(a[0], a[1], a[2]);
+        } else if (heats) from = body(heat == 1 ? -1.2 : 1.2, -0.6, -2.1);
+        else from = body((radar % 3 - 1) * 0.55, -1.15, -1.2);
+        shot = 2.2;
+        from.add(me.pos);
+        var speed = me.vel.copy();
+        speed.add(body(0, heats ? station != null ? -1 : -4 : -9, heats && station != null ? -12 : 0));
+        launch(w, from, speed, me.fwd, target, me);
+        sound.burst(1.4, 700, 0.45, sound.BAND, 0.5);
+        if (target == null) return "{w.name} atıldı (kilit yok)";
+        double km = target.pos.away(me.pos) / 1000;
+        return heats ? "{w.name} atıldı → {target.name}" : "{w.name} atıldı → {target.name} · {km:1} km";
+    }
+    // A direction seen from the aircraft, on the map.
+    priv V body(double x, double y, double z) {
+        double[] o = {0, 0, 0};
+        mx.turn(p.f.q, x, y, z, o);
+        return new V(o[0], o[1], o[2]);
+    }
+    priv double off(V place) {
+        var d = place.minus(me.pos);
+        d.unit();
+        return acos_(d.dot(me.fwd)) / mx.DEG;
+    }
+    priv double acos_(double c) { return mx.acos(mx.clamp(c, -1, 1)); }
+    // What the displays of a cockpit show of the fight (state.rpp).
+    priv state.Track track(Body b, double heading) {
+        var t = new state.Track();
+        double x = b.pos.x - me.pos.x;
+        double y = b.pos.y - me.pos.y;
+        double z = b.pos.z - me.pos.z;
+        double far = max(1.0, mx.hypot3(x, y, z));
+        t.name = b.name;
+        t.x = b.pos.x;
+        t.z = b.pos.z;
+        t.alt = b.pos.y * 3.28084;
+        t.hdg = atan2(b.vel.x, -b.vel.z) / mx.DEG;
+        t.kts = b.vel.length() * 1.94384;
+        t.dist = far;
+        t.brg = atan2(x, -z) / mx.DEG;
+        t.off = state.rel(t.brg - heading);
+        t.el = mx.asin(mx.clamp(y / far, -1, 1)) / mx.DEG;
+        t.vc = -((b.vel.x - me.vel.x) * x + (b.vel.y - me.vel.y) * y + (b.vel.z - me.vel.z) * z) / far * 1.94384;
+        t.lock = b == lock;
+        return t;
+    }
+    fun inform(state.State c) {
+        double heading = atan2(me.fwd.x, -me.fwd.z) / mx.DEG;
+        c.active = active();
+        c.sel = chosen;
+        c.ir = heat;
+        c.rdr = radar;
+        c.gun = shells;
+        c.cm = cm;
+        c.kills = kills;
+        c.seek = seeker != null && seeker.alive;
+        c.lock = null;
+        c.bandits = {};
+        for (b : bandits) {
+            if (!b.alive) cont;
+            var t = track(b, heading);
+            c.bandits.add(t);
+            if (b == lock) c.lock = t;
+        }
+        c.msl = {};
+        for (m : missiles) {
+            if (m.dead) cont;
+            var r = new state.Round();
+            r.x = m.pos.x;
+            r.z = m.pos.z;
+            r.hdg = atan2(m.vel.x, -m.vel.z) / mx.DEG;
+            r.dist = m.pos.away(me.pos);
+            r.mine = m.owner.mine;
+            r.coming = m.target != null && m.target.mine;
+            c.msl.add(r);
+        }
+    }
+    // The missile bay is open for a moment.
+    bool baying() { return shot > 0; }
+    bool onboard() { return airborne; }
+
+    // ---- once for every picture ----
+    fun update(double dt, double agl, double[] camera, double angle, bool flight, bool night) {
+        time += dt;
+        var f = p.f;
+        me.pos.be(f.pos[0], f.pos[1], f.pos[2]);
+        me.vel.be(f.vel[0], f.vel[1], f.vel[2]);
+        me.fwd = body(0, 0, -1);
+        me.up = body(0, 1, 0);
+        me.alive = f.crashed == "";
+        eye.be(camera[0], camera[1], camera[2]);
+        airborne = !f.onground && agl > 60;
+        firing = false;
+        if (active() && !quiet && flight && dt > 0) {
+            waves(dt);
+            sensors();
+            gun(dt);
+            dispense(dt);
+            rearming(dt);
+        }
+        // in steps of a thirtieth of a second at most: they have to get as far as their speed says, or the missiles aim past them
+        int parts = max(1, (int) ceil(dt * 30 - 1e-6));
+        for (b : bandits) for (i : 1..parts) if (!b.gone) bandit(b, dt / parts, i == parts ? dt : 0);
+        Body[] stay = {};
+        for (b : bandits) {
+            if (!b.gone) stay.add(b);
+            else if (!b.other) fleet.leave(b.plane);
+        }
+        bandits = stay;
+        fly(dt);
+        bullets(dt);
+        burning(dt);
+        if (health < 55 || !me.alive) damaged(dt);
+        tracers(dt);
+        smoke.update(dt, night ? 0.09 : 1.0, angle);
+        fire.update(dt, 1, angle);
+        shot = max(0.0, shot - dt);
+        hit = max(0.0, hit - dt);
+        killed = max(0.0, killed - dt);
+        hurt = max(0.0, hurt - dt);
+        News[] still = {};
+        for (n : feed) {
+            n.t -= dt;
+            if (n.t > 0) still.add(n);
+        }
+        feed = still;
+        // the warning receiver, the seeker, the gun
+        warned = alarm;
+        for (m : missiles) if (!m.dead && m.target == me && m.t > m.ignition) warned = true;
+        bool on = active() && flight && me.alive && dt > 0;
+        sound.fight(on && !quiet && !landing && chosen == "ir" && heat > 0 && airborne ? seeker != null ? 2 : 1 : 0, on && warned, on && firing);
+    }
+    priv fun damaged(double dt) {
+        if (p.f.pos[1] < 2 || dt <= 0) return;
+        bool burn = health < 30 || !me.alive;
+        for (i : 1..me.alive ? 1 : 3) {
+            var q = me.pos.copy();
+            q.add(me.fwd, -7 + dust.between(-1, 1));
+            double c = burn ? 0.12 : 0.6;
+            double e = burn ? 0.25 : 0.75;
+            smoke.spawn(q.x, q.y, q.z, me.vel.x * 0.1, me.vel.y * 0.1 + 1, me.vel.z * 0.1, dust.between(5, 9), 2.5, burn ? 18 : 12, burn ? 0.55 : 0.35, c, c, c, e, e, e, 0.4, 1.2);
+            if (burn) fire.spawn(q.x, q.y, q.z, me.vel.x * 0.7, me.vel.y * 0.7, me.vel.z * 0.7, dust.between(0.2, 0.45), 3, 1.5, 1, 7, 3.2, 0.8, 1.2, 0.2, 0, 2);
+        }
+    }
+
+    // ---- waves of opponents ----
+    priv fun waves(double dt) {
+        if (link != null) return;                       // (the others are the opponents)
+        int alive = 0;
+        for (b : bandits) if (b.alive) alive++;
+        if (alive > 0 || !airborne || !me.alive) return;
+        waiting -= dt;
+        if (waiting > 0) return;
+        wave++;
+        var l = how();
+        int n = min(6, l.many + (wave - 1) / 2);
+        // in front, 17 to 22 km away, at a sensible height
+        double h = atan2(me.fwd.x, -me.fwd.z);
+        double d = dust.between(17000, 22000);
+        double y = mx.clamp(me.pos.y + dust.between(-800, 1500), 2500, 9500);
+        var ahead = new V(sin(h), 0, -cos(h));
+        var side = new V(-ahead.z, 0, ahead.x);
+        var c = me.pos.copy();
+        c.add(ahead, d);
+        c.add(side, dust.between(-3000, 3000));
+        for (i : 0..n - 1) {
+            var b = new Body();
+            b.pos = c.copy();
+            b.pos.add(side, (i - (n - 1) / 2.0) * 900);
+            b.pos.add(ahead, i % 2 * 600);
+            b.pos.y = y + i % 2 * 300;
+            b.vel = me.pos.minus(b.pos);
+            b.vel.y = 0;
+            b.vel.unit();
+            b.fwd = b.vel.copy();
+            b.vel.times(250);
+            b.name = "Haydut {(wave - 1) * 6 + i + 1}";
+            b.number = i;
+            b.missiles = l.missiles;
+            b.mscool = dust.between(8, 16);
+            b.jink = dust.between(0, 100);
+            b.craft = foes[(wave + i) % foes.length];
+            b.plane = fleet.take(b.craft);
+            bandits.add(b);
+        }
+        waiting = 8;
+        news("DALGA {wave} · {n} haydut yaklaşıyor", "info");
+    }
+    fun news(String text, String kind) {
+        var n = new News();
+        n.text = text;
+        n.kind = kind;
+        feed.insert(0, n);
+        if (feed.length > 6) feed.remove(6);
+    }
+
+    // ---- radar and the seeker of the short range missile ----
+    priv double reach(Body b) {
+        // its tail is easier to see, burning engines make it easier still
+        var los = b.pos.minus(me.pos);
+        los.unit();
+        return 7500 * (0.5 + 0.35 * (mx.clamp(los.dot(b.fwd), -1, 1) + 1) / 2 + 0.15 * b.ab) * 1.1;
+    }
+    priv fun sensors() {
+        if (lock != null && (!lock.alive || off(lock.pos) > 62 || lock.pos.away(me.pos) > 48000)) {
+            lock = null;
+            sound.beep(500, 0.12);
+        }
+        if (lock == null && chosen != "ir" && me.alive) {
+            double least = 25;
+            for (b : bandits) {
+                if (!b.alive || b.pos.away(me.pos) > 40000) cont;
+                double a = off(b.pos);
+                if (a >= least) cont;
+                least = a;
+                lock = b;
+            }
+            if (lock != null) sound.beep(1400, 0.06, 2);
+        }
+        if (chosen != "ir" || heat == 0 || !me.alive) {
+            seeker = null;
+            return;
+        }
+        if (seeker != null && (!seeker.alive || off(seeker.pos) > 40 || seeker.pos.away(me.pos) > reach(seeker) * 1.15)) seeker = null;
+        if (seeker != null) return;
+        double least = 1e9;
+        for (b : bandits) {
+            if (!b.alive) cont;
+            double a = off(b.pos);
+            if (a >= (b == lock ? 30.0 : SEEK) || a >= least || b.pos.away(me.pos) >= reach(b)) cont;
+            least = a;
+            seeker = b;
+        }
+    }
+
+    // ---- shooting ----
+    priv fun launch(Weapon w, V from, V speed, V way, Body target, Body owner, bool ghost = false) {
+        var m = new Missile();
+        m.ghost = ghost;
+        if (owner.mine && link != null) link.missile(w.id, target);
+        m.w = w;
+        m.pos = from;
+        m.vel = speed;
+        m.target = target;
+        m.owner = owner;
+        m.ignition = owner.mine ? 0.28 : 0.12;
+        m.active = w.active == 0;
+        m.plane = fleet.take(w.id == "ir" ? "missile" : "missile2");
+        missiles.add(m);
+        if (target != null && target.mine) {
+            news("{owner.name} füze attı!", "warn");
+            sound.say("missile", 2);
+        }
+    }
+    priv double loose;
+    priv fun gun(double dt) {
+        firing = trigger && chosen == "gun" && shells > 0 && me.alive && !p.f.onground;
+        if (!firing) {
+            loose = 0;
+            return;
+        }
+        loose += dt * RATE;
+        var at = body(gunat[0], gunat[1], gunat[2]);
+        at.add(me.pos);
+        while (loose >= 1 && shells > 0) {
+            loose -= 1;
+            shells--;
+            bullet(at, me.fwd, SPREAD, me, shells % 3 == 0, 1, 0.75, 0.35);
+        }
+        fire.spawn(at.x, at.y, at.z, me.vel.x, me.vel.y, me.vel.z, 0.05, 1.2, 2.2, 1, 6, 4, 1.6, 3, 1.2, 0.2);
+    }
+    priv fun bullet(V at, V way, double spread, Body owner, bool tracer, double r, double g, double b) {
+        var d = new V(way.x + dust.between(-spread, spread), way.y + dust.between(-spread, spread), way.z + dust.between(-spread, spread));
+        d.unit();
+        d.times(MUZZLE);
+        d.add(owner.vel);
+        var s = new Shell();
+        s.pos = at.copy();
+        s.pos.add(d, mx.chance() / 120);
+        s.vel = d;
+        s.owner = owner;
+        s.tracer = tracer;
+        s.r = r;
+        s.g = g;
+        s.b = b;
+        flying.add(s);
+    }
+    priv fun dispense(double dt) {
+        if (salvo <= 0) return;
+        salvot -= dt;
+        if (salvot > 0) return;
+        salvot = 0.12;
+        salvo--;
+        cm--;
+        flare(me, how().fooled);
+    }
+    // A flare with chaff: missiles that follow the one who drops it may go for it.
+    priv fun flare(Body owner, double chance) {
+        double side = flares.length % 2 == 0 ? -1 : 1;
+        var right = owner.fwd.cross(owner.up);
+        right.unit();
+        var f = new Body();
+        f.name = "fişek";
+        f.flare = true;
+        f.life = dust.between(4, 5.2);
+        f.pos = owner.pos.copy();
+        f.pos.add(right, side * 1.4);
+        f.pos.add(owner.up, -0.9);
+        f.pos.add(owner.fwd, -3);
+        f.vel = owner.vel.copy();
+        f.vel.add(right, side * dust.between(12, 22));
+        f.vel.add(owner.up, -dust.between(10, 20));
+        f.vel.add(owner.fwd, -dust.between(4, 10));
+        flares.add(f);
+        for (m : missiles) {
+            if (m.dead || m.target != owner) cont;
+            double roll = sure ? 1 : mx.chance();
+            m.last = 1e9;
+            if (m.w.id == "ir" && roll < chance) m.target = f;
+            else if (m.w.id == "rdr" && roll < chance * 0.6) {
+                var c = new Body();
+                c.chaff = true;
+                c.pos = owner.pos.copy();
+                c.vel = owner.vel.copy();
+                c.vel.times(0.2);
+                m.target = c;
+            }
+        }
+        if (!owner.mine) return;
+        sound.burst(0.12, 1800, 0.12, sound.BAND, 2);
+        if (link != null) link.flare();
+    }
+    // ---- what the other players do ----
+    fun theirmissile(Body b, String weapon, Body target) {
+        if (!b.alive || !weapons.has(weapon) || weapon == "gun") return;
+        var at = b.pos.copy();
+        at.add(b.up, -1);
+        at.add(b.fwd, 1);
+        var speed = b.vel.copy();
+        speed.add(b.up, -6);
+        launch(weapons[weapon], at, speed, b.fwd.copy(), target, b, true);
+    }
+    fun theirflare(Body b) { if (b.alive) flare(b, 0.36); }
+    fun theirgun(Body b, double dt) {
+        b.gunning = min(6.0, b.gunning + dt * RATE / 3);  // (every third round can be seen)
+        var right = b.fwd.cross(b.up);
+        right.unit();
+        var at = b.pos.copy();
+        at.add(right, 1.05);
+        at.add(b.up, 0.55);
+        at.add(b.fwd, 4.6);
+        while (b.gunning >= 1) {
+            b.gunning -= 1;
+            bullet(at, b.fwd, SPREAD, b, true, 1, 0.45, 0.25);
+            flying[flying.length - 1].ghost = true;
+        }
+        fire.spawn(at.x, at.y, at.z, b.vel.x, b.vel.y, b.vel.z, 0.05, 1.2, 2.2, 1, 6, 4, 1.6, 3, 1.2, 0.2);
+    }
+    // Another player was hit: falls down here until that pilot flies again.
+    fun theirend(Body b, Body by) {
+        if (b.dead) return;
+        b.alive = false;
+        b.dead = true;
+        b.gone = false;
+        b.deadfor = 0;
+        b.spin = dust.between(1.5, 3.5) * (mx.chance() < 0.5 ? -1 : 1);
+        b.hitby = by;
+        if (lock == b) lock = null;
+        if (seeker == b) seeker = null;
+        if (by == null || !by.mine) return;
+        kills++;
+        killed = 2;
+    }
+    priv fun rearming(double dt) {
+        bool whole = heat == heatmost && radar == radarmost && shells == shellmost && cm == FLARES && health >= 100;
+        bool still = p.f.onground && mx.hypot2(p.f.vel[0], p.f.vel[2]) < 2 && me.alive;
+        if (whole || !still) {
+            rearm = 0;
+            return;
+        }
+        rearm += dt;
+        if (rearm < 4) return;
+        load();
+        health = 100;
+        rearm = 0;
+        news("Yeniden silahlandı · onarıldı", "info");
+    }
+
+    // ---- opponents ----
+    // glow = how long the fire behind its engines has to last, 0 = not now.
+    priv fun bandit(Body b, double dt, double glow) {
+        if (b.dead) {
+            wreck(b, dt);
+            return;
+        }
+        if (dt <= 0 || b.other) return;
+        var l = how();
+        double h = dt;
+        double dist = b.pos.away(me.pos);
+        Missile threat = null;
+        for (m : missiles) if (threat == null && !m.dead && m.target == b && m.pos.away(b.pos) < (m.w.id == "rdr" ? 9000.0 : 5000.0)) threat = m;
+        bool engage = active() && me.alive && airborne;
+        b.mode = threat != null ? "defend" : engage ? "attack" : "patrol";
+        V want;
+        double g = l.maxg;
+        double speed = 250;
+        if (threat != null) {
+            // across the way of the missile and down
+            var los = b.pos.minus(threat.pos);
+            los.unit();
+            want = los.cross(new V(0, 1, 0));
+            if (want.dot(b.fwd) < 0) want.times(-1);
+            want.y = -0.25;
+            speed = 320;
+            b.cmcool -= h;
+            if (b.cmcool <= 0 && b.cm > 0 && threat.pos.away(b.pos) < 3500) {
+                b.cmcool = 0.3;
+                b.cm--;
+                flare(b, l.theirs);
+            }
+        } else if (engage) {
+            // to where the player will be, weaving slowly
+            want = me.pos.copy();
+            want.add(me.vel, mx.clamp(dist / 900, 0, 2.5));
+            want = want.minus(b.pos);
+            want.unit();
+            b.jink += h;
+            if (dist > 2500) {
+                double s = sin(b.jink * 0.35 + b.number * 2) * 0.18;
+                want.x += s * want.z;
+                want.z -= s * want.x;
+                want.unit();
+            }
+            speed = dist > 4000 ? 360 + mx.clamp((dist - 4000) / 200, 0, 60) : 240 + mx.clamp(dist / 40, 0, 80);
+            for (o : bandits) {
+                double d = b.pos.away(o.pos);
+                if (o == b || !o.alive || d >= 500) cont;
+                var aside = b.pos.minus(o.pos);
+                aside.unit();
+                want.add(aside, (500 - d) / 900);
+            }
+        } else {
+            // wide circles
+            if (b.anchor == null) b.anchor = b.pos.copy();
+            var r = b.pos.minus(b.anchor);
+            r.y = 0;
+            double far = r.length();
+            want = new V(-r.z, 0, r.x);
+            want.unit();
+            r.unit();
+            want.add(r, -0.3 * mx.clamp(far / 6000, 0, 1));
+            if (want.length() < 0.01) want = b.fwd.copy();
+            speed = 220;
+            g = 3;
+        }
+        if (b.mode != "patrol") b.anchor = null;
+        want.unit();
+        double floor_ = max(0.0, ground(b.pos.x, b.pos.z));
+        double agl = b.pos.y - floor_;
+        if (agl < 900) want.y = max(want.y, (900 - agl) / 700);
+        if (b.pos.y > 12000) want.y = min(want.y, -0.2);
+        if (dist > 45000) {
+            var back = me.pos.minus(b.pos);
+            back.y = 0;
+            back.unit();
+            want.add(back, 0.8);
+        }
+        want.unit();
+        // turning, no tighter than the load allows
+        double v = b.vel.length();
+        var fwd = b.vel.copy();
+        fwd.unit();
+        double angle = acos_(fwd.dot(want));
+        double most = g * mx.clamp(v / 200, 0.4, 1) * G / max(v, 80.0) * h;
+        var lift = new V(0, G, 0);
+        if (angle > 1e-4) {
+            var axis = fwd.cross(want);
+            axis.unit();
+            var next = around(fwd, axis, min(angle, most));
+            var turn = next.minus(fwd);
+            lift.add(turn, v / h);
+            fwd = next;
+        }
+        double push = mx.clamp(speed - v, -15, 22) - G * fwd.y * 0.7 - (angle > 0.3 ? 4 : 0);
+        b.ab = mx.clamp((speed - v) / 40 + (angle > 0.3 ? 0.5 : 0), 0, 1);
+        b.fwd = fwd;
+        b.vel = fwd.copy();
+        b.vel.times(mx.clamp(v + push * h, 130, 440));
+        b.pos.add(b.vel, h);
+        // the wings follow the turn
+        lift.add(fwd, -lift.dot(fwd));
+        if (lift.length() > 1e-3) {
+            lift.unit();
+            double k = 1 - mx.exp(-h * 5);
+            b.up.times(1 - k);
+            b.up.add(lift, k);
+            b.up.add(fwd, -b.up.dot(fwd));
+            b.up.unit();
+        }
+        show(b);
+        // fire behind its engines
+        if (glow > 0 && b.pos.away(eye) > 1800 && b.pos.away(eye) < 12000) {      // (from near the flame itself is seen: flame.rpp)
+            double s = 1 + b.ab * 1.2;
+            for (side : {-1, 1}) {
+                var right = b.fwd.cross(b.up);
+                fire.spawn(b.pos.x - b.fwd.x * 9.5 + right.x * side * 1.1, b.pos.y - b.fwd.y * 9.5 + right.y * side * 1.1, b.pos.z - b.fwd.z * 9.5 + right.z * side * 1.1, b.vel.x, b.vel.y, b.vel.z, glow * 1.5, s, s, 0.25 + b.ab * 0.75, 3, 1.4, 0.5, 3, 1.4, 0.5);
+            }
+        }
+        if (agl < 15) {
+            kill(b, null, "yere çakıldı");
+            b.pos.y = floor_ + 2;
+            explosion(b.pos, 1.4, floor_ < 1);
+            b.gone = true;
+            return;
+        }
+        if (!engage || threat != null) return;
+        var to = me.pos.minus(b.pos);
+        to.unit();
+        double aim = acos_(fwd.dot(to)) / mx.DEG;
+        b.guncool -= h;
+        b.mscool -= h;
+        if (dist < 950 && aim < 4 && b.guncool <= 0) {
+            b.guncool = 0.012;
+            b.burst++;
+            if (b.burst > 60) {
+                b.burst = 0;
+                b.guncool = dust.between(1.2, 2.5);
+            }
+            var d = me.pos.copy();
+            d.add(me.vel, dist / MUZZLE);
+            d = d.minus(b.pos);
+            d.unit();
+            var at = b.pos.copy();
+            at.add(fwd, 6);
+            bullet(at, d, l.aim, b, b.burst % 3 == 0, 1, 0.45, 0.3);
+        }
+        // missiles never from the front: the player sees them coming
+        if (b.missiles > 0 && b.mscool <= 0 && dist > 1200 && dist < 4500 && aim < 18 && to.dot(me.fwd) > -0.3) {
+            b.missiles--;
+            b.mscool = dust.between(14, 24);
+            var at = b.pos.copy();
+            at.add(b.up, -1.2);
+            launch(weapons["ir"], at, b.vel.copy(), fwd, me, b);
+        }
+    }
+    priv fun show(Body b) {
+        var right = b.fwd.cross(b.up);
+        right.unit();
+        var up = right.cross(b.fwd);
+        fleet.pose(b.plane, b.pos.x, b.pos.y, b.pos.z, right.x, right.y, right.z, up.x, up.y, up.z, -b.fwd.x, -b.fwd.y, -b.fwd.z, b.pos.away(eye) < 300);
+    }
+    // Falls burning and turning until it reaches the ground.
+    priv fun wreck(Body b, double dt) {
+        if (dt <= 0) return;
+        b.deadfor += dt;
+        b.vel.y -= G * dt;
+        b.vel.times(1 - dt * 0.12);
+        b.pos.add(b.vel, dt);
+        b.fwd = b.vel.copy();
+        b.fwd.unit();
+        b.up = around(b.up, b.fwd, b.spin * dt);
+        b.up.add(b.fwd, -b.up.dot(b.fwd));
+        b.up.unit();
+        show(b);
+        for (i : 1..2) {
+            fire.spawn(b.pos.x + dust.between(-2, 2), b.pos.y + dust.between(-1, 1), b.pos.z + dust.between(-2, 2), b.vel.x * 0.6, b.vel.y * 0.6, b.vel.z * 0.6, dust.between(0.25, 0.6), 4, 2, 1, 7, 3, 0.7, 1.5, 0.25, 0, 1.5);
+            smoke.spawn(b.pos.x, b.pos.y, b.pos.z, b.vel.x * 0.05, b.vel.y * 0.05 + 2, b.vel.z * 0.05, dust.between(8, 13), 4, 26, 0.7, 0.06, 0.06, 0.06, 0.2, 0.2, 0.2, 0.5, 1);
+        }
+        double floor_ = max(0.0, ground(b.pos.x, b.pos.z));
+        if (b.pos.y >= floor_ + 3 && b.deadfor <= 25) return;
+        b.pos.y = max(b.pos.y, floor_ + 2);
+        explosion(b.pos, 1.5, floor_ < 1);
+        b.gone = true;
+    }
+    fun damage(Body b, double much, Body by, String how) {
+        if (!b.alive) return;
+        String who = by == null ? "Düşman" : by.name;
+        if (b.mine) {
+            much *= quiet ? 0.6 : 0.75;     // a near miss is survived; bombers and transports cannot turn away
+            health -= much;
+            hurt = 0.6;
+            sound.impact(min(1.0, much / 60));
+            if (health <= 0) {
+                health = 0;
+                p.f.crashed = "{who} tarafından vuruldun ({how})";
+                news("{who} seni düşürdü", "warn");
+            } else if (much > 20) news("Hasar aldın · gövde %{(int) health}", "warn");
+            return;
+        }
+        if (b.other) {                                  // that player's computer takes the damage
+            if (by == null || !by.mine || link == null) return;
+            hit = 0.25;
+            b.hp = max(1.0, b.hp - much * 0.75);
+            link.hit(b, much, how);
+            return;
+        }
+        b.hp -= much;
+        b.hitby = by;
+        if (by != null && by.mine) hit = 0.25;
+        if (b.hp <= 0) kill(b, by, how);
+    }
+    priv fun kill(Body b, Body by, String how) {
+        if (chatty) println("{b.name} is down ({how})");
+        if (!b.alive) return;
+        b.alive = false;
+        b.dead = true;
+        b.spin = dust.between(1.5, 3.5) * (mx.chance() < 0.5 ? -1 : 1);
+        b.vel.y -= 15;
+        Body who = by != null ? by : b.hitby;
+        if (lock == b) lock = null;
+        if (seeker == b) seeker = null;
+        if (who != null && who.mine) {
+            kills++;
+            killed = 2;
+            news("{b.name} imha edildi · {how}", "kill");
+        } else news("{b.name} {how}", "info");
+    }
+
+    // ---- missiles ----
+    priv fun fly(double dt) {
+        if (missiles.length == 0) return;
+        int parts = max(1, (int) ceil(dt * 120));
+        double h = dt / parts;
+        if (dt > 0) for (m : missiles) {
+            // another player is where it will be at the end of this picture: taken back, then moved along with the missile
+            Body t = m.target != null && m.target.other ? m.target : null;
+            V end = t != null ? t.pos.copy() : null;
+            if (t != null) t.pos.add(t.vel, -dt);
+            for (i : 1..parts) if (!m.dead) {
+                if (t != null) t.pos.add(t.vel, h);
+                step(m, h);
+            }
+            if (t != null) t.pos = end;
+        }
+        Missile[] still = {};
+        for (m : missiles) {
+            if (m.dead) {
+                fleet.leave(m.plane);
+                cont;
+            }
+            still.add(m);
+            var fwd = m.vel.copy();
+            fwd.unit();
+            var right = fwd.cross(new V(0, 1, 0));
+            right.unit();
+            var up = right.cross(fwd);
+            fleet.pose(m.plane, m.pos.x, m.pos.y, m.pos.z, right.x, right.y, right.z, up.x, up.y, up.z, -fwd.x, -fwd.y, -fwd.z);
+        }
+        missiles = still;
+    }
+    priv fun step(Missile m, double h) {
+        var w = m.w;
+        var from = m.pos.copy();
+        m.t += h;
+        double v = m.vel.length();
+        var f = m.vel.copy();
+        f.unit();
+        double rho = 1.225 * mx.exp(-max(0.0, m.pos.y) / 8500);
+        bool motor = m.t > m.ignition && m.t < m.ignition + w.burn;
+        var a = new V(0, -G, 0);
+        var t = m.target;
+        if (t != null && !t.alive && !t.dead && !t.chaff) m.target = null;
+        if (m.target != null && m.t > m.ignition + 0.15) {
+            var r = m.target.pos.minus(m.pos);
+            double R = r.length();
+            if (acos_(r.dot(f) / R) / mx.DEG > w.gimbal) m.target = null;
+            else if (w.active > 0 && !m.active) {
+                // needs the radar of the one who shot it until it sees for itself
+                if (R < w.active) m.active = true;
+                else if (m.owner.mine && lock != m.target && !m.target.chaff) m.target = null;
+            }
+            if (m.target != null) {
+                var vr = m.target.vel.minus(m.vel);
+                var om = r.cross(vr);
+                om.times(1 / (R * R));
+                double closing = -r.dot(vr) / R;
+                var los = r.copy();
+                los.times(1 / R);
+                var c = om.cross(los);
+                c.times(w.nav * max(closing, 150.0));
+                c.y += G;
+                if (w.active > 0 && R > 14000 && m.t < w.burn + 6) c.y += G * 2.2 * mx.clamp((R - 14000) / 14000, 0, 1);
+                c.add(f, -c.dot(f));
+                double most = w.maxg * G * mx.clamp(0.5 * rho * v * v / 120000, 0.12, 1);
+                double l = c.length();
+                if (l > most) c.times(most / l);
+                a.add(c);
+                if (R < w.fuze || R > m.last && m.last < w.fuze * 2.5) {
+                    double near = min(R, m.last);
+                    m.pos = m.target.pos.copy();
+                    m.pos.add(los, -near);
+                    burst(m, false);
+                    return;
+                }
+                m.last = R;
+                if (chatty && floor(m.t * 2) != floor((m.t - h) * 2)) println("  {m.t:1} s: {R:0} m to {m.target.name}, {v:0} m/s, height {m.pos.y:0} against {m.target.pos.y:0}, angle {acos_(los.dot(f)) / mx.DEG:1}, asks for {l / G:1} g of {most / G:1}, closing {closing:0}, target {m.target.vel.length():0} m/s {m.target.mode}");
+            }
+        }
+        if (motor) a.add(f, w.thrust);
+        a.add(f, -w.drag * rho * v * v);
+        m.vel.add(a, h);
+        m.pos.add(m.vel, h);
+        // the trail: puffs at even distances
+        double way = m.pos.away(from);
+        double each = motor ? 3.5 : 14;
+        m.trail += way;
+        while (m.t > m.ignition && m.trail > each && m.t < m.ignition + w.burn + 1.5) {
+            m.trail -= each;
+            double k = motor ? 1 : 0.3;
+            double part = mx.clamp(1 - m.trail / max(way, 0.001), 0, 1);
+            smoke.spawn(from.x + (m.pos.x - from.x) * part - f.x * 1.6, from.y + (m.pos.y - from.y) * part - f.y * 1.6, from.z + (m.pos.z - from.z) * part - f.z * 1.6, dust.between(-1, 1), dust.between(-0.5, 1.5), dust.between(-1, 1), dust.between(8, 12) * (motor ? 1 : 0.5), 2.2, 14 * k + 3, 0.55 * k + 0.1, 0.97, 0.97, 0.97, 0.86, 0.86, 0.87, 0.3, 0.6);
+        }
+        if (motor) fire.spawn(m.pos.x - f.x * 1.6, m.pos.y - f.y * 1.6, m.pos.z - f.z * 1.6, m.vel.x * 0.85, m.vel.y * 0.85, m.vel.z * 0.85, 0.05, 1.6, 0.6, 1, 8, 5, 2.4, 3, 1, 0.2);
+        double floor_ = max(0.0, ground(m.pos.x, m.pos.z));
+        if (m.pos.y < floor_) {
+            m.pos.y = floor_ + 1;
+            burst(m, true);
+            return;
+        }
+        if (m.target == null && m.t > m.ignition + 0.5) m.lost += h;
+        if (m.t > w.life || m.lost > 4 || !motor && m.t > m.ignition + w.burn && v < 160) burst(m, false);
+    }
+    bool sure; bool chatty;                             // for tests: nothing leads a missile astray; tells how each one ended
+    priv fun burst(Missile m, bool low) {
+        m.dead = true;
+        if (chatty) println("{m.w.name} of {m.owner.name} ends after {m.t:1} s, {low ? "on the ground" : m.target == null ? "without a target" : m.target.chaff ? "at chaff" : m.target.flare ? "at a flare" : "{m.target.pos.away(m.pos):1} m from {m.target.name}"}");
+        explosion(m.pos, low ? 0.9 : 0.6, low && m.pos.y < 2);
+        if (m.ghost) return;
+        double lethal = m.w.fuze * 1.9;
+        Body[] near = {me};
+        for (b : bandits) near.add(b);
+        for (b : near) {
+            double d = b.pos.away(m.pos);
+            if (b == m.owner || !b.alive || d > lethal) cont;
+            damage(b, d < m.w.fuze * 0.55 ? 120.0 : 120 * (1 - (d - m.w.fuze * 0.55) / (lethal - m.w.fuze * 0.55)) + 15, m.owner, m.w.name);
+        }
+    }
+
+    // ---- shells and flares ----
+    priv fun bullets(double dt) {
+        if (dt <= 0) return;
+        Shell[] still = {};
+        for (u : flying) {
+            u.t += dt;
+            var from = u.pos.copy();
+            u.vel.y -= G * dt;
+            u.vel.times(1 - 0.25 * dt);
+            u.pos.add(u.vel, dt);
+            bool done = u.t > 2.2;
+            Body[] targets = {me};
+            if (u.ghost) targets = {};
+            else if (u.owner.mine) targets = bandits;
+            for (b : targets) {
+                if (done || !b.alive) cont;
+                // the way of the shell as the target sees it, against a ball around it
+                double ax = from.x - b.pos.x + b.vel.x * dt;
+                double ay = from.y - b.pos.y + b.vel.y * dt;
+                double az = from.z - b.pos.z + b.vel.z * dt;
+                double bx = u.pos.x - b.pos.x - ax;
+                double by = u.pos.y - b.pos.y - ay;
+                double bz = u.pos.z - b.pos.z - az;
+                double l = bx * bx + by * by + bz * bz;
+                double t = l > 0 ? mx.clamp(-(ax * bx + ay * by + az * bz) / l, 0, 1) : 0.0;
+                if (mx.hypot3(ax + bx * t, ay + by * t, az + bz * t) >= 6.5) cont;
+                done = true;
+                damage(b, SHELL, u.owner, "top");
+                double x = from.x + (u.pos.x - from.x) * t;
+                double y = from.y + (u.pos.y - from.y) * t;
+                double z = from.z + (u.pos.z - from.z) * t;
+                for (i : 1..5) fire.spawn(x, y, z, b.vel.x + dust.between(-25, 25), b.vel.y + dust.between(-25, 25), b.vel.z + dust.between(-25, 25), dust.between(0.1, 0.3), 0.7, 0.2, 1, 8, 6, 3, 3, 1, 0.2, 2);
+                smoke.spawn(x, y, z, b.vel.x * 0.3, b.vel.y * 0.3, b.vel.z * 0.3, 1.5, 1, 5, 0.5, 0.3, 0.3, 0.3, 0.5, 0.5, 0.5, 1.5);
+            }
+            if (!done) {
+                double floor_ = max(0.0, ground(u.pos.x, u.pos.z));
+                if (u.pos.y < floor_) {
+                    done = true;
+                    bool sea = floor_ < 1;
+                    if (u.pos.away(me.pos) < 4000) smoke.spawn(u.pos.x, floor_ + 1, u.pos.z, 0, 6, 0, 1.2, 1, 5, 0.6, sea ? 0.95 : 0.45, sea ? 0.97 : 0.4, sea ? 1 : 0.35, sea ? 0.95 : 0.45, sea ? 0.97 : 0.4, sea ? 1 : 0.35);
+                }
+            }
+            if (!done) still.add(u);
+        }
+        flying = still;
+    }
+    priv fun tracers(double dt) {
+        lines.begin();
+        for (u : flying) {
+            if (!u.tracer) cont;
+            if (u.t > 0.03 && dt > 0) fire.spawn(u.pos.x, u.pos.y, u.pos.z, 0, 0, 0, dt * 1.5, 1.4, 1.4, 1, u.r * 6, u.g * 6, u.b * 6, u.r * 6, u.g * 6, u.b * 6);
+            lines.add(u.pos.x, u.pos.y, u.pos.z, u.pos.x - u.vel.x * 0.022, u.pos.y - u.vel.y * 0.022, u.pos.z - u.vel.z * 0.022, u.r, u.g, u.b, mx.clamp(1 - u.t / 2.2, 0.2, 1));
+        }
+        lines.end();
+    }
+    priv fun burning(double dt) {
+        if (dt <= 0) return;
+        Body[] still = {};
+        for (f : flares) {
+            f.t += dt;
+            f.vel.times(1 - dt * 1.4);
+            f.vel.y -= G * 0.35 * dt;
+            f.pos.add(f.vel, dt);
+            if (f.t > f.life) {
+                f.alive = false;
+                cont;
+            }
+            still.add(f);
+            double k = 1 - f.t / f.life;
+            fire.spawn(f.pos.x, f.pos.y, f.pos.z, 0, 0, 0, 0.06, 3.2 * k + 0.8, 2 * k, 1, 12, 9, 5, 8, 4, 1.5);
+            if (mx.chance() < 0.7) smoke.spawn(f.pos.x, f.pos.y, f.pos.z, dust.between(-0.5, 0.5), 0.6, dust.between(-0.5, 0.5), dust.between(2.5, 4), 0.8, 4.5, 0.4, 0.92, 0.92, 0.92, 0.8, 0.8, 0.8, 0.5);
+        }
+        flares = still;
+    }
+    // size 1 = a large missile; on water it throws up spray.
+    fun explosion(V at, double size, bool water, bool dirt = false) {
+        for (i : 1..(int) (26 * size)) {
+            var v = new V(dust.between(-1, 1), dust.between(-1, 1), dust.between(-1, 1));
+            v.unit();
+            v.times(dust.between(5, 30) * size);
+            fire.spawn(at.x, at.y, at.z, v.x, v.y, v.z, dust.between(0.5, 1.2), dust.between(5, 9) * size, dust.between(14, 24) * size, 1, 9, 5, 1.6, 1.6, 0.3, 0.05, 2.5, 3);
+        }
+        for (i : 1..(int) (22 * size)) {
+            var v = new V(dust.between(-1, 1), dust.between(-0.6, 1), dust.between(-1, 1));
+            v.unit();
+            v.times(dust.between(3, 14) * size);
+            bool soil = dirt && i % 2 == 0;
+            double c = water ? 0.93 : soil ? 0.32 : 0.075;
+            double e = water ? 0.88 : soil ? 0.5 : 0.21;
+            smoke.spawn(at.x + v.x * 0.3, at.y + v.y * 0.3, at.z + v.z * 0.3, v.x, v.y + (water ? 6 : 0), v.z, dust.between(7, 13), dust.between(6, 10) * size, dust.between(22, 36) * size, 0.76, c, soil ? 0.26 : c, soil ? 0.19 : c, e, soil ? 0.45 : e, soil ? 0.38 : e, 0.6, water ? -2 : 1.5);
+        }
+        for (i : 1..(int) (30 * size)) {
+            var v = new V(dust.between(-1, 1), dust.between(-0.3, 1), dust.between(-1, 1));
+            v.unit();
+            v.times(dust.between(40, 110));
+            fire.spawn(at.x, at.y, at.z, v.x, v.y, v.z, dust.between(0.6, 1.6), 0.9, 0.3, 1, 10, 6, 2.5, 2, 0.5, 0.1, 0.8, -G);
+        }
+        double d = at.away(eye);
+        if (d < 12000) sound.later(min(4.0, d / 340), mx.clamp(1.1 - d / 9000, 0.05, 1) * size);
+    }
+
+    // ---- written over the picture ----
+    font.Font tiny; font.Font small; font.Font mid; font.Font strong; font.Font large; priv int high;
+    double px; double py; bool behind; double cx; double cy;          // what where() found
+    fun fonts(int h) {
+        if (high == h) return;
+        high = h;
+        double k = mx.clamp(h / 900.0, 0.75, 3);
+        if (tiny != null) for (f : {tiny, small, mid, strong, large}) f.forget();
+        tiny = new font.Font("Segoe UI", (int) (11 * k + 0.5), 500);
+        small = new font.Font("Segoe UI", (int) (12 * k + 0.5), 600);
+        mid = new font.Font("Segoe UI", (int) (13 * k + 0.5), 600);
+        strong = new font.Font("Segoe UI", (int) (15 * k + 0.5), 700);
+        large = new font.Font("Segoe UI", (int) (24 * k + 0.5), 700);
+    }
+    fun where(V v, frame.Cam c, int w, int h) {
+        double x = c.view[0] * v.x + c.view[4] * v.y + c.view[8] * v.z + c.view[12];
+        double y = c.view[1] * v.x + c.view[5] * v.y + c.view[9] * v.z + c.view[13];
+        double z = c.view[2] * v.x + c.view[6] * v.y + c.view[10] * v.z + c.view[14];
+        behind = z > -1;
+        cx = x;
+        cy = y;
+        double q = behind ? 1.0 : -z;
+        px = (c.projection[0] * x / q + 1) / 2 * w;
+        py = (1 - c.projection[5] * y / q) / 2 * h;
+    }
+    fun say(paint.Paint g, font.Font f, String t, double x, double y, u32 colour, int side) {
+        g.write(f, t, x + 1, y + 1, SHADE, side);
+        g.write(f, t, x, y, colour, side);
+    }
+    fun line(paint.Paint g, double[] p, u32 colour, double width) {
+        for (n : 0..1) {
+            g.start();
+            for (i : 0..p.length / 4 - 1) {
+                g.move(p[i * 4], p[i * 4 + 1]);
+                g.line(p[i * 4 + 2], p[i * 4 + 3]);
+            }
+            g.pen = n == 0 ? SHADE : colour;
+            g.width = width + (n == 0 ? 2 : 0);
+            g.stroke();
+        }
+    }
+    fun circle(paint.Paint g, double x, double y, double r, u32 colour, double width) {
+        for (n : 0..1) {
+            g.start();
+            g.arc(x, y, r, 0, 2 * mx.PI);
+            g.pen = n == 0 ? SHADE : colour;
+            g.width = width + (n == 0 ? 2 : 0);
+            g.stroke();
+        }
+    }
+    fun arrow(paint.Paint g, double x, double y, double a, double s, u32 colour) {
+        g.save();
+        g.shift(x, y);
+        g.turn(a);
+        g.start();
+        g.move(11 * s, 0);
+        g.line(-6 * s, -7 * s);
+        g.line(-3 * s, 0);
+        g.line(-6 * s, 7 * s);
+        g.close();
+        g.area = colour;
+        g.fill();
+        g.restore();
+    }
+    // foot = how much of the lower edge is taken by the strip with the flight data.
+    fun overlay(paint.Paint g, u32 target, int w, int h, frame.Cam c, double angle, double foot) {
+        if (!active() && !quiet) return;
+        fonts(h);
+        double k = mx.clamp(h / 900.0, 0.75, 3);
+        g.begin(target, w, h, false);
+        double[] taken = {};
+        for (b : bandits) {
+            if (!b.alive) cont;
+            double d = b.pos.away(me.pos);
+            double km = d / 1000;
+            where(b.pos, c, w, h);
+            if (!behind && px > 0 && px < w && py > 0 && py < h) {
+                double r = mx.clamp(10 / max(1.0, d) * (h / 2.0) / tan(angle * mx.DEG / 2) + 6 * k, 12 * k, 60 * k);
+                double q = r * 0.55;
+                line(g, {px - r, py - q, px - r, py - r, px - r, py - r, px - q, py - r, px + r, py - q, px + r, py - r, px + r, py - r, px + q, py - r, px - r, py + q, px - r, py + r, px - r, py + r, px - q, py + r, px + r, py + q, px + r, py + r, px + r, py + r, px + q, py + r}, RED, 1.6 * k);
+                if (b == lock) {
+                    double e = r + 7 * k;
+                    line(g, {px, py - e, px + e, py, px + e, py, px, py + e, px, py + e, px - e, py, px - e, py, px, py - e}, RED, 1.6 * k);
+                }
+                double ly = free(taken, px, py + r + 14 * k, 60 * k, 14 * k);
+                say(g, small, "{km:1} km", px, ly, RED, paint.CENTER);
+                if (d < 9000 || b == lock) {
+                    String left = b.hp < 100 ? " · %{(int) max(0.0, b.hp)}" : "";
+                    say(g, tiny, "{b.name}{left}", px, py - r - 5 * k, RED, paint.CENTER);
+                }
+            } else {
+                double a = atan2(-cy, cx);
+                if (behind && mx.hypot2(cx, cy) < 0.001) a = mx.PI / 2;
+                double r = min(w, h) * 0.42;
+                arrow(g, w / 2.0 + cos(a) * r, h / 2.0 + sin(a) * r, a, k, RED);
+                double lx = w / 2.0 + cos(a) * (r - 18 * k);
+                double ly = free(taken, lx, h / 2.0 + sin(a) * (r - 18 * k) + 4 * k, 30 * k, 13 * k);
+                say(g, tiny, "{km:1}", lx, ly, RED, paint.CENTER);
+            }
+        }
+        for (m : missiles) {
+            where(m.pos, c, w, h);
+            if (behind || m.pos.away(me.pos) > 12000) cont;
+            g.start();
+            g.arc(px, py, 2.5 * k, 0, 2 * mx.PI);
+            g.area = m.owner.mine ? 0xD9FFFFFF : RED;
+            g.fill();
+        }
+        var nose = me.pos.copy();
+        nose.add(me.fwd, 3000);
+        if (me.alive) {
+            if (!quiet && !landing && chosen == "ir" && heat > 0) {
+                where(seeker != null ? seeker.pos : nose, c, w, h);
+                if (!behind) circle(g, px, py, max(10 * k, SEEK * mx.DEG * (h / 2.0) / tan(angle * mx.DEG / 2)), seeker != null ? RED : PALE, (seeker != null ? 2 : 1.4) * k);
+            }
+            if (!quiet && !landing && chosen == "gun") lead(g, c, w, h, k);
+            where(nose, c, w, h);
+            if (!behind && !quiet && !landing) line(g, {px - 9 * k, py, px - 3 * k, py, px + 3 * k, py, px + 9 * k, py, px, py - 9 * k, px, py - 3 * k, px, py + 3 * k, px, py + 9 * k}, 0xB3F2F2F2, 1.2 * k);
+            double x = w / 2.0;
+            double y = h / 2.0;
+            if (hit > 0) line(g, {x - 8 * k, y - 8 * k, x - 16 * k, y - 16 * k, x + 8 * k, y - 8 * k, x + 16 * k, y - 16 * k, x + 8 * k, y + 8 * k, x + 16 * k, y + 16 * k, x - 8 * k, y + 8 * k, x - 16 * k, y + 16 * k}, PALE, 2 * k);
+            if (killed > 0) say(g, large, "İMHA EDİLDİ", x, h * 0.3, PALE, paint.CENTER);
+            if (warned && time * 3 % 1 < 0.6) say(g, large, "FÜZE UYARISI", x, h * 0.22, RED, paint.CENTER);
+            if (warned) for (m : missiles) {
+                if (m.dead || m.target != me) cont;
+                where(m.pos, c, w, h);
+                double a = atan2(-cy, cx);
+                double r = min(w, h) * 0.16;
+                arrow(g, x + cos(a) * r, y + sin(a) * r, a, 1.4 * k, RED);
+            }
+            if (hurt > 0) {
+                g.area = (u32) (int) (hurt * 0.35 * 255) * 16777216 + 160;
+                g.fillbox(0, 0, w, h);
+            }
+        }
+        if (!quiet) panel(g, w, h, k, foot);
+        g.end();
+    }
+    // A place for a label where no other one stands.
+    double free(double[] taken, double x, double y, double wide, double high_) {
+        double at = y;
+        int i = 0;
+        while (i < taken.length / 2) {
+            if (abs(taken[i * 2] - x) < wide && abs(taken[i * 2 + 1] - at) < high_) {
+                at += high_;
+                i = 0;
+            } else i++;
+        }
+        taken.add(x);
+        taken.add(at);
+        return at;
+    }
+    // Where the nose has to point for the shells to meet the target.
+    priv fun lead(paint.Paint g, frame.Cam c, int w, int h, double k) {
+        Body t = lock;
+        if (t == null) {
+            double least = 2500;
+            for (b : bandits) {
+                double d = b.pos.away(me.pos);
+                if (!b.alive || d >= least || off(b.pos) >= 30) cont;
+                least = d;
+                t = b;
+            }
+        }
+        if (t == null || !t.alive) return;
+        double d = t.pos.away(me.pos);
+        if (d >= 2500) return;
+        double s = d / MUZZLE;
+        V aim = null;
+        for (i : 1..4) {
+            aim = t.pos.copy();
+            aim.add(t.vel, s);
+            aim = aim.minus(me.pos);
+            aim.add(me.vel, -s);
+            aim.y += 0.5 * G * s * s;
+            s = aim.length() / MUZZLE;
+        }
+        aim.unit();
+        var at = me.pos.copy();
+        at.add(aim, 3000);
+        where(at, c, w, h);
+        if (behind) return;
+        u32 colour = d < 1000 ? RED : PALE;
+        circle(g, px, py, 7 * k, colour, 1.6 * k);
+        circle(g, px, py, 1.5 * k, colour, 1.6 * k);
+    }
+    priv fun panel(paint.Paint g, int w, int h, double k, double foot) {
+        int alive = 0;
+        for (b : bandits) if (b.alive) alive++;
+        String[] rows = {};
+        for (id : {"ir", "rdr", "gun"}) {
+            rows.add(weapons[id].name);
+            rows.add(weapons[id].what);
+            rows.add("{id == "ir" ? heat : id == "rdr" ? radar : shells}");
+        }
+        rows.add("Fişek");
+        rows.add("6 tuşu");
+        rows.add("{cm}");
+        String st = "";
+        bool strongly = false;
+        if (!landing && chosen == "ir" && heat > 0) {
+            strongly = seeker != null;
+            if (strongly) {
+                double km = seeker.pos.away(me.pos) / 1000;
+                st = "Isı kilidi · {seeker.name} · {km:1} km";
+            } else st = "Hedefi daireye al";
+        } else if (chosen == "rdr") {
+            strongly = lock != null;
+            if (strongly) {
+                double d = lock.pos.away(me.pos);
+                double km = d / 1000;
+                st = "Radar kilidi · {lock.name} · {km:1} km · {d < 900 ? "çok yakın" : d > 36000 ? "menzil dışı" : "menzilde"}";
+            } else st = "Hedef yok · Shift+Tab ile seç";
+        } else if (lock != null) {
+            double km = lock.pos.away(me.pos) / 1000;
+            st = "{lock.name} · {km:2} km";
+        }
+        if (rearm > 0) st = "Yeniden silahlanıyor · {(int) ceil(4 - rearm)}";
+        board(g, w, h, k, foot, link != null ? "Düşürme {link.downed} · Düşme {link.lost}" : "Rakip {alive} · Dalga {wave} · İmha {kills}", rows, chosen == "ir" ? 0 : chosen == "rdr" ? 1 : 2, st, strongly);
+    }
+    // Weapons and damage as a box in the look of the flight strip; above it a line about the target, at the top the news. rows = name, what
+    // it is, how many of it for every line; on = the chosen line.
+    fun board(paint.Paint g, int w, int h, double k, double foot, String title, String[] rows, int on, String st, bool strongly) {
+        double wide = 224 * k;
+        double tall = (54 + rows.length / 3 * 23) * k;
+        double x = floor(w - 12 * k - wide);
+        double y = floor(h - 12 * k - tall - (w < 1430 * k ? foot : 0));      // (beside the strip when there is room)
+        g.panel(x, y, wide, tall, 3 * k, BOX, EDGE);
+        double right = x + wide - 12 * k;
+        g.write(tiny, title, x + 12 * k, y + 17 * k, DULL);
+        double ry = y + 25 * k;
+        for (i : 0..rows.length / 3 - 1) {
+            if (i == on) {
+                g.area = 0xFF3C3734;
+                g.fillbox(x + 1, ry, wide - 2, 23 * k);
+                g.area = 0xFFD18F3D;
+                g.fillbox(x + 1, ry, 3 * k, 23 * k);
+            }
+            String n = rows[i * 3 + 2];
+            g.write(mid, rows[i * 3], x + 12 * k, ry + 16 * k, i == on ? BRIGHT : DULL);
+            g.write(small, rows[i * 3 + 1], x + 78 * k, ry + 16 * k, DULL);
+            g.write(i == on ? strong : mid, n, right, ry + 16 * k, n == "0" ? RED : i == on ? BRIGHT : DULL, paint.RIGHT);
+            ry += 23 * k;
+        }
+        double part = mx.clamp(health, 0, 100) / 100;
+        g.write(small, "Gövde", x + 12 * k, ry + 17 * k, DULL);
+        g.area = 0xFF44403E;
+        g.fillbox(x + 78 * k, ry + 10 * k, 90 * k, 5 * k);
+        g.area = part > 0.5 ? 0xFFE8E7E6 : part > 0.25 ? 0xFF40B0FF : RED;
+        g.fillbox(x + 78 * k, ry + 10 * k, 90 * k * part, 5 * k);
+        g.write(small, "%{(int) (part * 100 + 0.5)}", right, ry + 17 * k, part > 0.5 ? BRIGHT : RED, paint.RIGHT);
+        if (st != "") boxed(g, small, st, w - 12 * k, y - 28 * k, k, strongly ? 0xFF6E7DFF : BRIGHT);
+        double fy = 44 * k;
+        for (n : feed) {
+            g.alpha = mx.clamp(n.t, 0, 1);
+            boxed(g, n.kind == "kill" ? mid : small, n.text, w - 12 * k, fy, k, (u32) (n.kind == "warn" ? 0xFF6E7DFF : 0xFFFFFFFF));
+            fy += 27 * k;
+        }
+        g.alpha = 1;
+    }
+    // A line of text in a box of its own; right = its right edge.
+    priv fun boxed(paint.Paint g, font.Font f, String t, double right, double y, double k, u32 colour) {
+        double wide = f.wide(t) + 20 * k;
+        g.panel(floor(right - wide), floor(y), wide, 23 * k, 3 * k, BOX, EDGE);
+        g.write(f, t, right - 10 * k, floor(y) + 16 * k, colour, paint.RIGHT);
+    }
+}

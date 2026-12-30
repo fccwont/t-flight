@@ -1,0 +1,865 @@
+// The display pages of the F-22, port of sim/f22/f22pages.js: black screens, thin lines, block letters. x and y are in percent of the
+// display, sizes in percent of its shorter side. The numbers come from the flight (numbers.rpp).
+pack mx;
+pack numbers;
+pack paint;
+pack strokes;
+
+final u32 WHITE = 0xFFF2F2EE;
+final u32 GREEN = 0xFF52F533;
+final u32 BLUE = 0xFFFF554A;
+final u32 CYAN = 0xFFEAD22F;
+final u32 RED = 0xFF2634FF;
+final u32 MAGENTA = 0xFFD83AFF;
+final u32 YELLOW = 0xFF3AE0FF;
+final u32 DARKGREEN = 0xFF349A16;
+final u32 BLACK = 0xFF000000;
+priv final double FULL = 8200;          // kg of fuel
+priv final double BINGO = 1500;         // lb
+priv final double PPH = 7936.6;         // kg/s in pounds per hour
+priv final double[] RANGES = {10, 20, 40, 80, 160};
+priv final double[] ALONG = {21, 36, 50, 64.5, 79};         // where the keys sit on the frame
+priv final double[] DOWN = {27, 42, 56.5, 71, 85.5};
+// F-22 from above, right half, nose up, half span 0.72
+priv final double[] HALF = {0, -1, 0.035, -0.9, 0.075, -0.76, 0.11, -0.62, 0.15, -0.5, 0.21, -0.41, 0.21, -0.1, 0.72, 0.38, 0.72, 0.53, 0.26, 0.69, 0.22, 0.71, 0.5, 0.86, 0.5, 0.94, 0.2, 0.99, 0.15, 0.98, 0.12, 1.04, 0, 1.04};
+priv final double[] STAB = {0.22, 0.71, 0.5, 0.86, 0.5, 0.94, 0.2, 0.99};
+priv final double[] AILERON = {0.5, 0.545, 0.7, 0.48, 0.7, 0.536, 0.5, 0.602};
+priv final double[] FLAP = {0.27, 0.6, 0.49, 0.528, 0.49, 0.605, 0.27, 0.677};
+
+class Key { String side; int place; String label; String act; bool boxed; }
+class Tank { double[] p; double share; int order; bool two; }
+
+class Pages {
+    bool map = true; bool less;
+    int[] range = {3, 2, 2};            // SIT, ATK, DEF
+    String mode = "STPT"; String pad = "";      // the control panel under the glass
+    priv paint.Paint g; priv double wide; priv double high; priv double u; priv double kx; priv double ky;
+    priv numbers.Numbers d;
+    priv double ox; priv double oy; priv double oheading; priv double oradius; priv double orange;      // the plan view that is being drawn
+    priv Map<String, Key[]> keys = new Map();
+    priv Tank[] tanks = {};
+
+    Pages(paint.Paint painter) {
+        g = painter;
+        key("SIT", "B", 2, "SIT", "next", true);
+        key("SIT", "L", 0, "RNG▲", "range+");
+        key("SIT", "L", 1, "RNG▼", "range-");
+        key("SIT", "L", 2, "MAP", "map");
+        key("SIT", "B", 0, "DCLT", "dclt");
+        key("ATK", "B", 2, "ATK", "next", true);
+        key("ATK", "B", 4, "RNG▲", "range+");
+        key("ATK", "B", 3, "RNG▼", "range-");
+        key("DEF", "B", 2, "DEF", "next", true);
+        key("DEF", "L", 0, "RNG▲", "range+");
+        key("DEF", "L", 1, "RNG▼", "range-");
+        key("SMS", "T", 0, "MENU", "next");
+        String[] plain = {"ENG", "FUEL", "FCS", "ADI", "CHK"};
+        for (n : plain) key(n, "B", 2, n, "next", true);
+        tank({0.25, 0, 0.56, 0.3, 0.56, 0.5, 0.27, 0.58}, 0.3, 0, true);
+        tank({-0.09, -0.5, 0.09, -0.5, 0.14, -0.24, -0.14, -0.24}, 0.2, 1, false);
+        tank({-0.12, 0.28, 0.12, 0.28, 0.12, 0.66, -0.12, 0.66}, 0.25, 2, false);
+        tank({-0.15, -0.19, 0.15, -0.19, 0.14, 0.24, -0.14, 0.24}, 0.25, 3, false);
+    }
+    priv fun key(String page, String side, int place, String label, String act, bool boxed = false) {
+        var k = new Key();
+        k.side = side;
+        k.place = place;
+        k.label = label;
+        k.act = act;
+        k.boxed = boxed;
+        if (!keys.has(page)) {
+            Key[] none = {};
+            keys[page] = none;
+        }
+        keys[page].add(k);
+    }
+    priv fun tank(double[] p, double share, int order, bool two) {
+        var t = new Tank();
+        t.p = p;
+        t.share = share;
+        t.order = order;
+        t.two = two;
+        tanks.add(t);
+    }
+    // ---- keys ----
+    priv int which(String page) { return page == "ATK" ? 1 : page == "DEF" ? 2 : 0; }
+    // What a key beside the display does: "next" = the following page.
+    String press(String page, String side, int place) {
+        if (keys.has(page)) for (k : keys[page]) if (k.side == side && k.place == place) return act(page, k.act);
+        return "";
+    }
+    // A click on the glass itself: the label nearest to it.
+    String touch(String page, double x, double y) {
+        if (keys.has(page)) {
+            for (k : keys[page]) {
+                double kx = k.side == "L" ? 6.0 : k.side == "R" ? 94.0 : ALONG[k.place];
+                double ky = k.side == "T" ? 5.0 : k.side == "B" ? 95.0 : DOWN[k.place];
+                if (abs(x * 100 - kx) < 8 && abs(y * 100 - ky) < 6) return act(page, k.act);
+            }
+        }
+        return "";
+    }
+    priv String act(String page, String what) {
+        int i = which(page);
+        if (what == "range+") range[i] = min(range[i] + 1, 4);
+        else if (what == "range-") range[i] = max(range[i] - 1, 0);
+        else if (what == "map") map = !map;
+        else if (what == "dclt") less = !less;
+        return what;
+    }
+
+    // ---- drawing tools ----
+    // The page on a display of this size; the painter already draws there.
+    fun draw(int w, int h, String page, numbers.Numbers numbers) {
+        d = numbers;
+        wide = w;
+        high = h;
+        u = min(w, h) / 100.0;
+        kx = w / 100.0;
+        ky = h / 100.0;
+        g.wipe(0, 0, 0, 1);
+        g.round = true;
+        if (page == "SIT") situation();
+        else if (page == "ATK") attack();
+        else if (page == "DEF") defence();
+        else if (page == "SMS") stores();
+        else if (page == "ENG") engine();
+        else if (page == "FUEL") fuel();
+        else if (page == "FCS") controls();
+        else if (page == "ADI") attitude();
+        else if (page == "CHK") checklist();
+        else if (page == "ICAW") cautions();
+        else if (page == "CNI") radios();
+        else if (page == "SFG") standby();
+        else if (page == "FQI") quantity();
+        else if (page == "ICP") panel();
+        if (keys.has(page)) labels(page);
+    }
+    priv fun pen(u32 colour, double thick = 0.3) {
+        g.pen = colour;
+        g.width = max(1.05, thick * u);
+        g.start();
+    }
+    priv fun path(double[] p) {
+        for (i : 0..p.length / 2 - 1) {
+            if (i == 0) g.move(p[0] * kx, p[1] * ky);
+            else g.line(p[i * 2] * kx, p[i * 2 + 1] * ky);
+        }
+    }
+    priv fun line(u32 colour, double thick, double[] p) {
+        pen(colour, thick);
+        path(p);
+        g.stroke();
+    }
+    // Angles of a clock.
+    priv fun arc(double x, double y, double r, double from = 0, double to = 360) {
+        double s = (from - 90) * mx.DEG;
+        g.move(x * kx + cos(s) * r * u, y * ky + sin(s) * r * u);
+        if (to - from >= 360) for (i : 1..64) g.line(x * kx + cos(s + i * mx.PI / 32) * r * u, y * ky + sin(s + i * mx.PI / 32) * r * u);
+        else g.arc(x * kx, y * ky, r * u, s, (to - 90) * mx.DEG, to < from);
+    }
+    priv fun circle(u32 colour, double thick, double x, double y, double r, double from = 0, double to = 360) {
+        pen(colour, thick);
+        arc(x, y, r, from, to);
+        g.stroke();
+    }
+    priv fun letters(String s, double x, double y, double h, int side = 0) { g.letters(s, x * kx, y * ky, h * u, side); }
+    priv fun text(String s, double x, double y, double h, u32 colour, int side = 0, double thick = 0) {
+        pen(colour, thick > 0 ? thick : max(0.24, h * 0.095));
+        letters(s, x, y, h, side);
+        g.stroke();
+    }
+    priv double width(String s, double h) { return strokes.wide(s, h) * u / kx; }
+    priv fun framed(String s, double x, double y, double h, u32 colour, int side, u32 frame, double pad = 0.9) {
+        double w = width(s, h);
+        double x0 = side == paint.LEFT ? x : side == paint.RIGHT ? x - w : x - w / 2;
+        double px = pad * u / kx;
+        double py = (h / 2 + pad) * u / ky;
+        line(frame, 0.26, {x0 - px, y - py, x0 + w + px, y - py, x0 + w + px, y + py, x0 - px, y + py, x0 - px, y - py});
+        text(s, x0, y, h, colour);
+    }
+    // An outline around a point, size in percent, turned clockwise; both = with its mirror image on the left.
+    priv fun shape(double[] p, double x, double y, double size, double turned = 0, bool closed = true, bool both = false) {
+        double a = turned * mx.DEG;
+        double ca = cos(a) * size * u;
+        double sa = sin(a) * size * u;
+        double px = x * kx;
+        double py = y * ky;
+        int n = p.length / 2;
+        for (i : 0..n - 1) {
+            double qx = px + p[i * 2] * ca - p[i * 2 + 1] * sa;
+            double qy = py + p[i * 2] * sa + p[i * 2 + 1] * ca;
+            if (i == 0) g.move(qx, qy);
+            else g.line(qx, qy);
+        }
+        if (both) {
+            for (k : 1..n) {
+                int i = n - k;
+                g.line(px - p[i * 2] * ca - p[i * 2 + 1] * sa, py - p[i * 2] * sa + p[i * 2 + 1] * ca);
+            }
+        }
+        if (closed) g.close();
+    }
+    priv fun plan(double x, double y, double size, double turned = 0) { shape(HALF, x, y, size, turned, true, true); }
+    priv fun bar(u32 colour, double x, double y, double w, double h) {
+        g.area = colour;
+        g.fillbox(x * kx, y * ky, w * kx, h * ky);
+    }
+    priv fun labels(String page) {
+        for (k : keys[page]) {
+            double x = k.side == "L" ? 2.0 : k.side == "R" ? 98.0 : ALONG[k.place];
+            double y = k.side == "T" ? 3.6 : k.side == "B" ? 96.2 : DOWN[k.place];
+            int side = k.side == "L" ? paint.LEFT : k.side == "R" ? paint.RIGHT : paint.CENTER;
+            bool on = k.label == "MAP" && map || k.label == "DCLT" && less;
+            if (k.boxed) framed(k.label, x, y, 2.9, WHITE, side, WHITE, 0.75);
+            else text(k.label, x, y, 2.7, on ? WHITE : GREEN, side);
+        }
+    }
+
+    // ---- symbols ----
+    priv fun own(double x, double y, double size) {
+        g.area = BLACK;
+        pen(WHITE, 0.34);
+        plan(x, y, size);
+        g.fill();
+        g.stroke();
+    }
+    priv fun cross(double x, double y, double s = 1.7, u32 colour = WHITE) {
+        pen(colour, 0.34);
+        path({x - s, y, x - s * 0.35, y});
+        path({x + s * 0.35, y, x + s, y});
+        path({x, y - s, x, y - s * 0.35});
+        path({x, y + s * 0.35, x, y + s});
+        g.stroke();
+    }
+    // Range ring with ticks and headings (tens of degrees), half-range ring.
+    priv fun rose(double x, double y, double r, double heading, double from = 0, double to = 360) {
+        bool part = to - from < 360;
+        pen(BLUE, 0.34);
+        arc(x, y, r, from, to);
+        arc(x, y, r / 2, from, to);
+        for (i : 0..35) {
+            double q = turn(i * 10 - heading);
+            double s = q > 180 ? q - 360 : q;
+            if (part && (s < from || s > to)) cont;
+            double l = i % 3 == 0 ? 1.8 : 0.9;
+            double sn = sin(q * mx.DEG);
+            double cs = -cos(q * mx.DEG);
+            path({x + sn * r, y + cs * r, x + sn * (r - l), y + cs * (r - l)});
+        }
+        g.stroke();
+        pen(BLUE, 0.28);
+        String[] winds = {"N", "E", "S", "W"};
+        for (i : 0..11) {
+            double q = turn(i * 30 - heading);
+            double s = q > 180 ? q - 360 : q;
+            if (part && (s < from + 2 || s > to - 2)) cont;
+            letters(i % 3 == 0 ? winds[i / 3] : numbers.padded(i * 3, 2), x + sin(q * mx.DEG) * (r - 4), y - cos(q * mx.DEG) * (r - 4), 2.5, paint.CENTER);
+        }
+        g.stroke();
+    }
+    priv double turn(double a) { return ((a % 360) + 360) % 360; }
+    priv fun heading(double h, double x, double y, double to) {
+        line(BLUE, 0.32, {x, y + 2.7, x, to});
+        framed(numbers.three(h), x, y, 3.5, WHITE, paint.CENTER, BLUE, 1);
+    }
+    // A plan view: place on the ground -> place on the display.
+    priv fun look(double x, double y, double r, double range) {
+        ox = x;
+        oy = y;
+        oradius = r;
+        orange = range;
+        oheading = d.heading;
+    }
+    priv (double, double) spot(double px, double pz) {
+        double h = oheading * mx.DEG;
+        double k = oradius / (orange * numbers.NM);
+        double dx = px - d.x;
+        double dz = pz - d.z;
+        return (ox + (dx * cos(h) + dz * sin(h)) * k, oy + (-dx * sin(h) + dz * cos(h)) * k * kx / ky);
+    }
+    priv bool near(double x, double y, double more = 0) { return mx.hypot2(x - ox, y - oy) < oradius + more; }
+    priv fun tactical(bool defence) {
+        if (!defence && d.goal != null) {
+            var (x, y) = spot(d.goal.x, d.goal.z);
+            double dx = x - ox;
+            double dy = y - oy;
+            double l = max(1e-6, mx.hypot2(dx, dy));
+            double k = min(1, oradius / l);
+            line(MAGENTA, 0.34, {ox, oy, ox + dx * k, oy + dy * k});
+            if (near(x, y)) circle(MAGENTA, 0.4, x, y, 1.5);
+        }
+        if (less) return;
+        double[] used = {};
+        for (a : d.fields) {
+            if (abs(a.x - d.x) > orange * numbers.NM * 1.1 || abs(a.z - d.z) > orange * numbers.NM * 1.1) cont;
+            var (x, y) = spot(a.x, a.z);
+            if (!near(x, y, -1)) cont;
+            var r = a.runways[0];
+            pen(CYAN, 0.3);
+            shape({0, -1, 0, 1}, x, y, max(1.5, r.length / 2 / numbers.NM * oradius / orange), r.heading - oheading, false);
+            arc(x, y, 1.15);
+            bool free = true;
+            for (i : 0..used.length / 2 - 1) if (abs(used[i * 2] - x) < 10 && abs(used[i * 2 + 1] - y) < 3.4) free = false;
+            if (free) {
+                used.add(x);
+                used.add(y);
+                letters(a.code, x + 2, y + 1.4, 2.1);
+            }
+            g.stroke();
+        }
+    }
+
+    // ---- situation ----
+    priv fun situation() {
+        double rng = RANGES[range[0]];
+        double x = 50;
+        double y = 74;
+        double r = 60;
+        look(x, y, r, rng);
+        rose(x, y, r, d.heading);
+        heading(d.heading, x, 6, y - r);
+        text("{(int) rng}", x + r * 0.6 + 2, y - r * 0.8 - 1.4, 3.6, WHITE);
+        text("{(int) (rng / 2)}", x + r * 0.31 + 0.6, y - r * 0.4 - 1, 2.4, BLUE);
+        // radar field: wide close in, narrow far out
+        pen(WHITE, 0.36);
+        for (i : 0..1) {
+            double s = i == 0 ? -1.0 : 1.0;
+            double a = 34 * mx.DEG;
+            double b = 22 * mx.DEG;
+            path({x, y, x + s * sin(a) * r * 0.3, y - cos(a) * r * 0.3, x + s * sin(b) * r * 0.38, y - cos(b) * r * 0.38, x + s * sin(b) * r, y - cos(b) * r});
+        }
+        arc(x, y, r, -22, 22);
+        g.stroke();
+        tactical(false);
+        own(x, y, 3.1);
+        double cy = y - r * 0.27;
+        cross(x, cy);
+        double h = rng * 0.27 * 6076 * tan(5 * mx.DEG);
+        text("{numbers.round(max(0.0, d.altitude + h) / 1000)}", x - 3, cy - 1.7, 2.4, WHITE, paint.RIGHT);
+        text("{numbers.round(max(0.0, d.altitude - h) / 1000)}", x - 3, cy + 1.7, 2.4, WHITE, paint.RIGHT);
+        if (d.goal != null) text("{numbers.three(d.brg)}/{numbers.fixed(d.dist, d.dist < 10 ? 1 : 0)} {d.goal.code}", 3, 10.5, 3, MAGENTA);
+        text("GS", 3, 88, 2.4, GREEN);
+        text("{numbers.round(d.gs)}", 8.4, 88, 3.1, WHITE);
+        text("WND", 97, 88, 2.4, GREEN, paint.RIGHT);
+        text(d.wind(), 97, 92.6, 2.8, WHITE, paint.RIGHT);
+        text(numbers.clocktext(d.clock), 97, 6, 2.9, GREEN, paint.RIGHT);
+    }
+
+    // ---- attack ----
+    priv double height(double feet) { return 76 - 40 * mx.clamp(feet / 50000, 0, 1); }
+    priv fun attack() {
+        double rng = RANGES[range[1]];
+        double x = 50;
+        double y = 86;
+        double r = 70;
+        look(x, y, r, rng);
+        rose(x, y, r, d.heading, -52, 52);
+        heading(d.heading, x, 7, y - r);
+        text("{(int) rng} A", 80, 27, 3.7, WHITE);
+        text("{(int) (rng / 2)}", x + 22, 55, 2.5, BLUE);
+        circle(GREEN, 0.5, x, 51, 26);
+        cross(x, y - 17);
+        tactical(true);
+        own(x, y, 2.6);
+        // height scale, ten thousands of feet
+        pen(GREEN, 0.34);
+        for (i : 0..5) {
+            path({7.6, height(i * 10000), 9.8, height(i * 10000)});
+            if (i > 0) letters("{i}", 3.6, height(i * 10000), 3);
+        }
+        g.stroke();
+        line(WHITE, 0.6, {7.4, height(d.altitude), 13.4, height(d.altitude)});
+        // what is left, the chosen weapon in a box
+        String[] names = {"ir", "rdr", "gun"};
+        String[] left = {"M{d.heatseekers}S", "M{d.radarguided}R", "G{d.gun}"};
+        for (i : 0..2) {
+            if (d.armed && names[i] == d.weapon) framed(left[i], 97, 5.5 + i * 5.4, 3.3, WHITE, paint.RIGHT, WHITE, 0.7);
+            else text(left[i], 97, 5.5 + i * 5.4, 3.3, GREEN, paint.RIGHT);
+        }
+        text(d.armed ? "NO TGT" : "SAFE", 3, 90, 2.9, GREEN);
+    }
+
+    // ---- defence ----
+    priv fun defence() {
+        double rng = RANGES[range[2]];
+        double x = 50;
+        double y = 49;
+        double r = 41;
+        look(x, y, r, rng);
+        rose(x, y, r, d.heading);
+        text("{(int) rng}A", x + 31, 15, 3.6, WHITE);
+        text("{(int) (rng / 2)}", x + 15.5, 33, 2.4, BLUE);
+        tactical(true);
+        own(x, y, 2.8);
+        u32 c = d.flares > 10 ? WHITE : YELLOW;
+        text("M", 74.5, 86, 2.9, WHITE);
+        text("CHAFF", 78, 86, 2.9, WHITE);
+        text("{(d.flares + 1) / 2}", 97.5, 86, 2.9, c, paint.RIGHT);
+        text("M", 74.5, 90.2, 2.9, WHITE);
+        text("FLARE", 78, 90.2, 2.9, WHITE);
+        text("{d.flares / 2}", 97.5, 90.2, 2.9, c, paint.RIGHT);
+        text("1", 74.5, 94.4, 2.9, WHITE);
+        text("PROG", 78, 94.4, 2.9, WHITE);
+        text("2", 97.5, 94.4, 2.9, WHITE, paint.RIGHT);
+        text("TRK 0", 3, 90, 2.9, GREEN);
+    }
+
+    // ---- stores: the wing seen from behind, with the bays ----
+    priv fun gauge(double x, String label, double v, String shown) {
+        pen(GREEN, 0.36);
+        arc(x, 14, 4.6, 5, 280);
+        double a = 280 - 275 * mx.clamp(v, 0, 1);
+        shape({0, 0.1, 0, -0.92}, x, 14, 4.6, a, false);
+        shape({-0.2, -0.62, 0, -0.95, 0.2, -0.62}, x, 14, 4.6, a, false);
+        letters(shown, x - 2, 9.4, 3, paint.RIGHT);
+        letters(label, x - 6.6, 16.4, 2.8, paint.RIGHT);
+        g.stroke();
+    }
+    priv fun round(double x, double y, bool on, double s, String label, bool chosen) {
+        pen(on ? chosen ? WHITE : GREEN : DARKGREEN, 0.34);
+        arc(x, y, s);
+        if (on && chosen) {
+            g.area = WHITE;
+            g.fill();
+        }
+        path({x, y - s, x, y - s - 1.5});
+        g.stroke();
+        if (on) text(label, x, y, s * 1.05, chosen ? BLACK : GREEN, paint.CENTER, 0.3);
+    }
+    priv fun window(double x, double y, double w, double h, u32 colour) { line(colour, 0.3, {x, y, x + w, y, x + w, y + h, x, y + h, x, y}); }
+    priv fun stores() {
+        String sel = d.armed ? d.weapon : "";
+        double bay = mx.clamp(d.bay, 0, 1);
+        gauge(35, "ET", d.spool / 100, "{numbers.round(d.spool)}");
+        gauge(66, "THRUST", d.thrust / 312000, "{numbers.round(d.thrust / 3120)}");
+        text("OFP", 84, 4.6, 2.7, GREEN, paint.CENTER);
+        line(GREEN, 0.28, {73, 7.4, 97, 7.4, 97, 18.8, 73, 18.8, 73, 7.4});
+        text(d.running ? "PRI NAV-HI" : "PRI NAV-SBY", 74.4, 10, 2.2, GREEN);
+        text("SEC NAV-HI", 74.4, 13.1, 2.2, GREEN);
+        text(d.warn.length > 0 ? "WARN" : "NO FAULT", 74.4, 16.2, 2.2, d.warn.length > 0 ? RED : GREEN);
+        String name = sel == "rdr" ? "OM-7" : sel == "gun" ? "20MM" : "KM-2";
+        int n = sel == "rdr" ? d.radarguided : sel == "gun" ? d.gun : d.heatseekers;
+        line(WHITE, 0.34, {24, 25, 76, 25, 76, 33.4, 24, 33.4, 24, 25});
+        String state = !d.armed ? "SAFE" : n == 0 ? "EMPTY" : sel == "gun" ? "READY" : "SEARCH";
+        text("{name}--{state}", 50, 29.2, 3.5, d.armed && n > 0 ? GREEN : YELLOW, paint.CENTER);
+        // wing and body
+        pen(GREEN, 0.42);
+        for (i : 0..1) {
+            double s = i == 0 ? 1.0 : -1.0;
+            path({50, 38, 50 + s * 13, 38.6, 50 + s * 17, 41, 50 + s * 45, 43.6, 50 + s * 45, 44.4, 50 + s * 22, 45.4, 50 + s * 19, 48, 50 + s * 21, 58, 50 + s * 16.5, 61.5});
+        }
+        g.stroke();
+        framed("GUN-{d.gun}", 50, 44.2, 3, sel == "gun" ? WHITE : GREEN, paint.CENTER, sel == "gun" ? WHITE : GREEN);
+        text("COOL", 4, 38.6, 2.8, GREEN);
+        // side bays: one round each, main bay: six
+        for (i : 0..1) {
+            double s = i == 0 ? -1.0 : 1.0;
+            pen(bay > 0.03 && sel == "ir" ? YELLOW : GREEN, 0.36);
+            double cx = 50 + s * 25.5;
+            double cy = 53.4;
+            shape({-3.2, -4.4, 3.2, -4.4, 3.2, 4.4, -3.2, 4.4}, cx, cy, 1, s * -24);
+            g.stroke();
+            round(cx, cy + 0.4, d.heatseekers >= i + 1, 2, "M", sel == "ir" && d.heatseekers == i + 1);
+        }
+        pen(bay > 0.03 && sel == "rdr" ? YELLOW : GREEN, 0.36);
+        path({33.5, 61.5, 66.5, 61.5, 66.5, 71, 33.5, 71, 33.5, 61.5});
+        path({50, 61.5, 50, 71});
+        g.stroke();
+        for (i : 0..5) round(36.4 + i * 5 + (i > 2 ? 2.2 : 0), 67.2, i < d.radarguided, 1.95, "C", sel == "rdr" && i == d.radarguided - 1);
+        // countermeasures, doors, arming
+        window(24, 78, 11, 10, WHITE);
+        text("50", 25.4, 80.8, 2.7, WHITE);
+        text("{(d.flares + 1) / 2}", 34, 85.2, 3, WHITE, paint.RIGHT);
+        text("CHAFF", 29.5, 91, 2.5, WHITE, paint.CENTER);
+        window(64, 78, 11, 10, WHITE);
+        text("50", 65.4, 80.8, 2.7, WHITE);
+        text("{d.flares / 2}", 74, 85.2, 3, WHITE, paint.RIGHT);
+        text("FLARE", 69.5, 91, 2.5, WHITE, paint.CENTER);
+        text("PROG 1", 49.5, 76, 2.5, YELLOW, paint.CENTER);
+        window(44.5, 78.4, 10, 9.4, YELLOW);
+        if (d.flares == 0) line(YELLOW, 0.3, {44.5, 78.4, 54.5, 87.8});
+        line(YELLOW, 0.3, {46.4, 83, 49.5, 86, 52.6, 80.2});
+        framed("AUTO", 5, 79.6, 2.6, WHITE, paint.LEFT, WHITE);
+        text("UNCAGE", 4, 83.4, 2.3, WHITE);
+        u32 door = bay > 0.03 ? YELLOW : WHITE;
+        framed("DOOR", 5, 89.6, 2.6, door, paint.LEFT, door);
+        text(bay > 0.97 ? "OPEN" : bay > 0.03 ? "MOVE" : "AUTO", 4, 93.4, 2.3, door);
+        text("EXCM", 97, 80, 2.6, GREEN, paint.RIGHT);
+        text("PROG", 97, 83.4, 2.6, GREEN, paint.RIGHT);
+        framed(d.armed ? "ARM" : "SAFE", 96, 90.6, 2.8, d.armed ? WHITE : YELLOW, paint.RIGHT, d.armed ? WHITE : YELLOW);
+        text(d.kills > 0 ? "KILL {d.kills}" : "TRAIN", 97, 96.4, 2.6, GREEN, paint.RIGHT);
+    }
+
+    // ---- engines ----
+    priv double needle(double v, double low, double high) { return 225 + 270 * mx.clamp((v - low) / (high - low), 0, 1) - 360; }
+    priv fun dial(double x, double y, double r, double v, double low, double high, double red, String label, String shown, u32 colour) {
+        pen(GREEN, 0.36);
+        arc(x, y, r, -135, needle(red, low, high));
+        for (i : 0..6) {
+            double a = (-135 + 45 * i) * mx.DEG;
+            path({x + sin(a) * r, y - cos(a) * r, x + sin(a) * r * 0.86, y - cos(a) * r * 0.86});
+        }
+        g.stroke();
+        circle(RED, 0.6, x, y, r, needle(red, low, high), 135);
+        pen(WHITE, 0.5);
+        shape({0, 0, 0, -0.94}, x, y, r, needle(v, low, high), false);
+        shape({-0.12, -0.66, 0, -0.95, 0.12, -0.66}, x, y, r, needle(v, low, high), false);
+        g.stroke();
+        text(shown, x, y + r * 0.62, 3.8, colour, paint.CENTER);
+        text(label, x, y + r * 1.02, 2.4, GREEN, paint.CENTER);
+    }
+    priv fun engine() {
+        int steps = d.ab > 0.01 ? max(1, (int) ceil(mx.clamp(d.ab, 0, 1) * 5)) : 0;
+        for (i : 0..1) {
+            double x = i == 0 ? 27 : 73;
+            double n = i < d.engines ? d.n2[i] : d.spool;
+            bool on = i < d.engines && d.on[i];
+            text(i > 0 ? "RIGHT" : "LEFT", x, 9.6, 3, on ? WHITE : YELLOW, paint.CENTER);
+            dial(x, 25, 12, n, 0, 110, 103, "N2 PCT", "{numbers.round(n)}", n > 103 ? RED : WHITE);
+            dial(x, 53, 12, d.heat, 200, 1100, 960, "EGT C", "{numbers.round(d.heat)}", d.heat > 960 ? RED : d.heat > 900 ? YELLOW : WHITE);
+            String[] names = {"FF", "OIL", "THR"};
+            double[] values = {d.flow * PPH / 2, d.oil, d.thrust / 2000};
+            for (k : 0..2) {
+                text(names[k], x - 13, 74 + k * 4.9, 2.6, GREEN);
+                text("{numbers.round(values[k])}", x + 11, 74 + k * 4.9, 3.2, k == 1 && values[k] < 15 && on ? YELLOW : WHITE, paint.RIGHT);
+            }
+            text("NOZ", x - 13, 88.7, 2.6, GREEN);
+            line(GREEN, 0.3, {x - 4, 87.4, x + 11, 87.4, x + 11, 90, x - 4, 90, x - 4, 87.4});
+            bar(GREEN, x - 4, 87.4, 15 * mx.clamp(d.nozzle, 0, 1), 2.6);
+        }
+        text("AB", 50, 40, 2.8, GREEN, paint.CENTER);
+        for (i : 0..4) {
+            double y = 62 - i * 4;
+            if (i < steps) bar(YELLOW, 47, y - 1.3, 6, 2.6);
+            line(i < steps ? YELLOW : DARKGREEN, 0.28, {47, y - 1.3, 53, y - 1.3, 53, y + 1.3, 47, y + 1.3, 47, y - 1.3});
+        }
+        text("THROTTLE", 50, 72, 2.3, GREEN, paint.CENTER);
+        text("{numbers.round(d.throttle * 100)}", 50, 76.4, 3.4, steps > 0 ? YELLOW : WHITE, paint.CENTER);
+        if (d.apu > 0) text("APU", 50, 82, 2.8, WHITE, paint.CENTER);
+        if (!d.running) framed("ENG OFF", 50, 24, 3, YELLOW, paint.CENTER, YELLOW);
+    }
+
+    // ---- fuel ----
+    priv fun fuel() {
+        double kilos = mx.clamp(d.fuel, 0, FULL);
+        double pounds = kilos * numbers.POUNDS;
+        double flow = d.flow * PPH;
+        bool low = pounds < BINGO;
+        double x = 42;
+        double y = 51;
+        double size = 32;
+        double rest = kilos / FULL;
+        double[] full = {0, 0, 0, 0};
+        for (k : 0..3) {
+            int o = 3 - k;
+            for (t : tanks) {
+                if (t.order != o) cont;
+                full[o] = mx.clamp(rest / t.share, 0, 1);
+                rest = max(0.0, rest - t.share);
+            }
+        }
+        pen(GREEN, 0.34);
+        plan(x, y, size);
+        g.stroke();
+        for (t : tanks) {
+            for (side : 0..(t.two ? 1 : 0)) {
+                double v = full[t.order];
+                double[] p = {};
+                double top = 9;
+                double under = -9;
+                double cx = 0;
+                double cy = 0;
+                int n = t.p.length / 2;
+                for (i : 0..n - 1) {
+                    p.add(side == 0 ? t.p[i * 2] : -t.p[i * 2]);
+                    p.add(t.p[i * 2 + 1]);
+                    top = min(top, p[i * 2 + 1]);
+                    under = max(under, p[i * 2 + 1]);
+                    cx += p[i * 2] / n;
+                    cy += p[i * 2 + 1] / n;
+                }
+                g.save();
+                g.start();
+                shape(p, x, y, size);
+                g.clip();
+                g.area = v < 0.15 ? paint.ink(255, 224, 58, 0.35) : paint.ink(51, 245, 82, 0.24);
+                g.fillbox(0, y * ky + (under - (under - top) * v) * size * u, wide, (under - top) * v * size * u + 1);
+                g.restore();
+                pen(GREEN, 0.3);
+                shape(p, x, y, size);
+                g.stroke();
+                text("{numbers.round(v * t.share / (t.two ? 2 : 1) * FULL * numbers.POUNDS / 100)}", x + cx * size, y + cy * size, 2.5, WHITE, paint.CENTER);
+            }
+        }
+        text("TOTAL", 97, 24, 2.6, GREEN, paint.RIGHT);
+        text("{numbers.round(pounds / 10) * 10}", 97, 29.6, 5, low ? RED : WHITE, paint.RIGHT);
+        text("BINGO", 97, 40, 2.6, GREEN, paint.RIGHT);
+        text("{(int) BINGO}", 97, 44.4, 3.4, YELLOW, paint.RIGHT);
+        text("FF PPH", 97, 54, 2.6, GREEN, paint.RIGHT);
+        text("{numbers.round(flow / 10) * 10}", 97, 58.4, 3.4, WHITE, paint.RIGHT);
+        text("ENDUR", 97, 68, 2.6, GREEN, paint.RIGHT);
+        int minutes = flow > 1 ? (int) (pounds / flow * 60) : 0;
+        text(flow > 1 ? "{minutes / 60}:{numbers.padded(minutes % 60, 2)}" : "-:--", 97, 72.4, 3.4, minutes > 0 && minutes < 10 ? YELLOW : WHITE, paint.RIGHT);
+        text("X100 LB", 4, 94, 2.4, GREEN);
+        if (low) framed("BINGO", 42, 90, 4, RED, paint.CENTER, RED);
+    }
+
+    // ---- flight controls ----
+    priv String angle(double v, String plus, String minus) { return "{numbers.round(abs(v))}" + (abs(v) < 0.5 ? "" : v > 0 ? plus : minus); }
+    priv fun controls() {
+        double el = mx.clamp(d.elevator, -1, 1);
+        double ai = mx.clamp(d.aileron, -1, 1);
+        double ru = mx.clamp(d.rudder, -1, 1);
+        double fl = mx.clamp(d.flap, 0, 1);
+        double sb = mx.clamp(d.slow, 0, 1);
+        double x = 50;
+        double y = 42;
+        double size = 29;
+        double[] v = {-el * 25 + ai * 8, -el * 25 - ai * 8, fl * 25 + ai * 15 + sb * 15, fl * 25 - ai * 15 + sb * 15, ai * 25 - sb * 25, -ai * 25 - sb * 25};
+        for (n : 0..2) {
+            double[] form = n == 0 ? STAB : n == 1 ? FLAP : AILERON;
+            for (i : 0..1) {
+                double[] p = {};
+                for (k : 0..form.length - 1) p.add(k % 2 == 0 && i == 0 ? -form[k] : form[k]);
+                pen(GREEN, 0.28);
+                shape(p, x, y, size);
+                g.area = paint.ink(51, 245, 82, 0.12 + 0.6 * min(1, abs(v[n * 2 + i]) / 25));
+                g.fill();
+                g.stroke();
+            }
+        }
+        pen(WHITE, 0.34);
+        plan(x, y, size);
+        g.stroke();
+        String[] names = {"AIL", "FLP", "STB"};
+        for (n : 0..2) {
+            double yy = 31 + n * 16;
+            for (i : 0..1) {
+                double a = v[(2 - n) * 2 + i];
+                double xx = i == 0 ? 12 : 88;
+                double way = i == 0 ? 1.0 : -1.0;
+                double py = yy + mx.clamp(a / 30, -1, 1) * 5;
+                pen(GREEN, 0.3);
+                path({xx, yy - 5, xx, yy + 5});
+                for (k : -1..1) path({xx - 1, yy + k * 5, xx + 1, yy + k * 5});
+                g.stroke();
+                line(WHITE, 0.6, {xx + 4 * way, py - 1.2, xx + 1.4 * way, py, xx + 4 * way, py + 1.2});
+                int side = i == 0 ? paint.RIGHT : paint.LEFT;
+                text(names[n], i == 0 ? 9 : 91, yy - 2.4, 2.3, GREEN, side);
+                text(angle(a, "D", "U"), i == 0 ? 9 : 91, yy + 2, 2.8, WHITE, side);
+            }
+        }
+        text("RUD", x, 76, 2.4, GREEN, paint.CENTER);
+        text(angle(ru * 30 - sb * 25, "R", "L"), x - 6, 76, 2.8, WHITE, paint.RIGHT);
+        text(angle(ru * 30 + sb * 25, "R", "L"), x + 6, 76, 2.8, WHITE);
+        String[] names2 = {"G", "MAX", "AOA", "TVC"};
+        String[] values = {numbers.fixed(d.nz, 1), numbers.fixed(d.maxg, 1), numbers.fixed(d.alpha, 1), (d.tvc >= 0 ? "+" : "") + numbers.fixed(d.tvc, 0)};
+        u32[] colours = {d.nz > 9 || d.nz < -3 ? RED : WHITE, WHITE, d.alpha > 26 ? YELLOW : WHITE, WHITE};
+        for (i : 0..3) {
+            text(names2[i], 14 + i * 24, 86, 2.5, GREEN, paint.CENTER);
+            text(values[i], 14 + i * 24, 91, 3.8, colours[i], paint.CENTER);
+        }
+        if (d.limiting) framed("LIMIT", x, 9, 3, YELLOW, paint.CENTER, YELLOW);
+    }
+
+    // ---- attitude ----
+    // A window with sky and ground; perdegree = percent of the height.
+    priv fun horizon(double x0, double y0, double w, double h, double perdegree, double size) {
+        double k = perdegree * ky;
+        double far = 4000;
+        g.save();
+        g.start();
+        g.box(x0 * kx, y0 * ky, w * kx, h * ky);
+        g.clip();
+        g.shift((x0 + w / 2) * kx, (y0 + h / 2) * ky);
+        g.turn(-d.bank * mx.DEG);
+        g.shift(0, d.pitch * k);
+        g.area = paint.ink(0x1b, 0x5f, 0xae);
+        g.fillbox(-far, -far, 2 * far, far);
+        g.area = paint.ink(0x5b, 0x3a, 0x1c);
+        g.fillbox(-far, 0, 2 * far, far);
+        g.pen = WHITE;
+        g.width = max(1.1, 0.34 * u);
+        g.start();
+        g.move(-far, 0);
+        g.line(far, 0);
+        for (i : -18..18) {
+            int p = i * 5;
+            if (p == 0 || abs(p - d.pitch) > 35) cont;
+            double l = (i % 2 == 0 ? 9 : 4) * u;
+            g.move(-l, -p * k);
+            g.line(l, -p * k);
+            if (i % 2 == 0) {
+                g.letters("{abs(p)}", l + u, -p * k, size * u);
+                g.letters("{abs(p)}", -l - u, -p * k, size * u, paint.RIGHT);
+            }
+        }
+        g.stroke();
+        g.restore();
+        double r = h * 0.42 * ky / u;
+        double x = x0 + w / 2;
+        double y = y0 + h / 2;
+        pen(WHITE, 0.34);
+        int[] marks = {-60, -45, -30, -20, -10, 0, 10, 20, 30, 45, 60};
+        for (a : marks) shape({0, -r, 0, -r - (a % 30 == 0 ? 2.4 : 1.3)}, x, y, 1, a, false);
+        g.stroke();
+        g.area = WHITE;
+        g.start();
+        shape({0, -r + 0.2, 1.3, -r + 2.6, -1.3, -r + 2.6}, x, y, 1, -d.bank);
+        g.fill();
+        for (i : 0..1) {
+            u32 c = i == 0 ? BLACK : YELLOW;
+            double t = i == 0 ? 1.5 : 0.8;
+            line(c, t, {x - 13, y, x - 5, y, x - 5, y + 2.2});
+            line(c, t, {x + 13, y, x + 5, y, x + 5, y + 2.2});
+        }
+        circle(YELLOW, 0.8, x, y, 0.5);
+    }
+    priv fun attitude() {
+        horizon(20, 14, 60, 62, 1.05, 2.6);
+        text("CAS", 9, 38, 2.4, GREEN, paint.CENTER);
+        framed("{numbers.round(d.cas)}", 9.5, 45, 3.8, WHITE, paint.CENTER, WHITE);
+        text("M" + numbers.fixed(d.mach, 2), 9.5, 53, 2.9, WHITE, paint.CENTER);
+        text("ALT", 90, 38, 2.4, GREEN, paint.CENTER);
+        framed("{numbers.round(d.altitude / 10) * 10}", 98.3, 45, 3.6, WHITE, paint.RIGHT, WHITE);
+        text("{numbers.round(d.vs / 10) * 10}", 98.3, 53, 2.9, WHITE, paint.RIGHT);
+        pen(WHITE, 0.34);
+        path({20, 88, 80, 88});
+        for (i : (int) ceil((d.heading - 28) / 5)..(int) floor((d.heading + 28) / 5)) {
+            double x = 50 + (i * 5 - d.heading) * 1.05;
+            path({x, 88, x, i % 2 == 0 ? 85.6 : 86.7});
+            if (i % 2 == 0 && abs(x - 50) > 7) letters(numbers.padded((i / 2 % 36 + 36) % 36, 2), x, 82.6, 2.7, paint.CENTER);
+        }
+        g.stroke();
+        framed(numbers.three(d.heading), 50, 82.6, 3.4, WHITE, paint.CENTER, WHITE);
+        text("G " + numbers.fixed(d.nz, 1), 4, 92, 2.9, WHITE);
+        text("α " + numbers.fixed(d.alpha, 1), 96, 92, 2.9, WHITE, paint.RIGHT);
+    }
+
+    // ---- checklist ----
+    priv fun item(double y, String what, String wanted, bool done) {
+        line(done ? GREEN : DARKGREEN, 0.32, {9, y - 1.4, 11.8, y - 1.4, 11.8, y + 1.4, 9, y + 1.4, 9, y - 1.4});
+        if (done) line(GREEN, 0.5, {9.4, y, 10.3, y + 1, 12.4, y - 2.2});
+        text(what, 15, y, 2.9, done ? GREEN : WHITE);
+        text(wanted, 92, y, 2.9, done ? GREEN : WHITE, paint.RIGHT);
+    }
+    priv fun checklist() {
+        double y = 12;
+        text("BEFORE TAKEOFF", 8, y, 3, WHITE);
+        line(DARKGREEN, 0.3, {8, y + 3, 92, y + 3});
+        y += 7;
+        item(y, "CANOPY", "CLOSED", d.canopy < 0.02);
+        item(y + 5.6, "ENGINES", "RUN", d.running);
+        item(y + 11.2, "PARK BRK", "OFF", !d.parking);
+        item(y + 16.8, "FUEL", "ABOVE BINGO", d.fuel * numbers.POUNDS > BINGO);
+        item(y + 22.4, "THROTTLE", "MIL", d.throttle >= 0.77);
+        y += 33;
+        text("LANDING", 8, y, 3, WHITE);
+        line(DARKGREEN, 0.3, {8, y + 3, 92, y + 3});
+        y += 7;
+        item(y, "GEAR", "3 GREEN", d.gear > 0.99);
+        item(y + 5.6, "SPD BRK", "IN", d.slow < 0.05);
+        item(y + 11.2, "AOA", "13 +-2", d.gear > 0.99 && abs(d.alpha - 13) <= 2);
+    }
+
+    // ---- the two small displays at the top (4:3, sizes in percent of the height) ----
+    priv fun cautions() {
+        String[] said = {};
+        u32[] colours = {};
+        for (round : 0..1) {
+            for (w : d.warn) {
+                bool bad = w == "PULL UP" || w == "FIRE" || w == "ENGINE" || w == "OVERSPEED";
+                if (bad != (round == 0)) cont;
+                said.add(w);
+                colours.add(bad ? RED : YELLOW);
+            }
+        }
+        String[] more = {};
+        if (d.canopy > 0.02) more.add("CANOPY OPEN");
+        if (d.parking) more.add("PARK BRAKE");
+        if (d.gear > 0.99) more.add("GEAR DOWN");
+        if (d.hook > 0.9) more.add("HOOK DOWN");
+        if (d.bay > 0.05) more.add("BAY OPEN");
+        if (d.slow > 0.1) more.add("SPEEDBRAKE");
+        if (d.starting) more.add("APU RUN");
+        for (m : more) {
+            said.add(m);
+            colours.add(GREEN);
+        }
+        double h = 7.4;
+        bool off = (int) (d.time * 2.5) % 2 == 1;
+        if (said.length == 0) text("NO ICAW", 4, 21, h, GREEN);
+        for (i : 0..min(8, said.length) - 1) if (colours[i] != RED || !off) text(said[i], 4, 21 + i * 10.4, h, colours[i]);
+        String[] right = {d.apu > 0 || d.starting ? "APU ON" : "APU OFF", "1 251.300", "2 127.800", d.ap ? "A/P {numbers.round(d.apheight)}" : "A/P OFF", d.at ? "A/T {numbers.round(d.apspeed)}" : "A/T OFF", "TCN 44X", "4-M 4521", numbers.clocktext(d.clock).substring(0, 5) + "L"};
+        for (i : 0..7) text(right[i], 97, 21 + i * 10.4, h * 0.92, i == 3 && d.ap || i == 4 && d.at ? WHITE : GREEN, paint.RIGHT);
+    }
+    priv fun radios() {
+        String[] names = {"COM1", "COM2", "TACAN", "DEST", "ICLS", "IFF", "WIND"};
+        String[] values = {"251.300", "127.800", "44X", d.goal == null ? "---/--" : "{numbers.three(d.brg)}/{numbers.fixed(d.dist, 1)}", "CH07", "M4 4521", d.wind()};
+        for (i : 0..6) {
+            text(names[i], 4, 11 + i * 12.6, 7.4, GREEN);
+            text(values[i], 97, 11 + i * 12.6, 7.4, i == 3 ? MAGENTA : i == 4 ? GREEN : WHITE, paint.RIGHT);
+        }
+    }
+    priv fun standby() {
+        double pounds = d.fuel * numbers.POUNDS;
+        horizon(27, 3, 46, 74, 1.25, 4.6);
+        text("KT", 13, 12, 5, GREEN, paint.CENTER);
+        text("{numbers.round(d.cas)}", 13, 24, 9, WHITE, paint.CENTER);
+        text("M" + numbers.fixed(d.mach, 2), 13, 38, 6, WHITE, paint.CENTER);
+        text("G " + numbers.fixed(d.nz, 1), 13, 50, 6, WHITE, paint.CENTER);
+        text("FT", 87, 12, 5, GREEN, paint.CENTER);
+        text("{numbers.round(d.altitude / 10) * 10}", 98, 24, 6.8, WHITE, paint.RIGHT);
+        text("VS", 87, 38, 5, GREEN, paint.CENTER);
+        text("{numbers.round(d.vs / 50) * 50}", 87, 49, 6.4, WHITE, paint.CENTER);
+        text(numbers.three(d.heading), 50, 88, 9, WHITE, paint.CENTER);
+        text("HDG", 34, 88, 4.6, GREEN, paint.CENTER);
+        text("FUEL", 4, 83, 4.6, GREEN);
+        text(numbers.fixed(pounds / 1000, 1), 4, 92.5, 7, pounds < BINGO ? RED : WHITE);
+        text("L", 72, 84, 5, GREEN);
+        text("R", 72, 94, 5, GREEN);
+        for (i : 0..1) text("{numbers.round(i < d.engines ? d.n2[i] : d.spool)}%", 97, 84 + i * 10, 6, WHITE, paint.RIGHT);
+    }
+    priv fun quantity() {
+        double pounds = d.fuel * numbers.POUNDS;
+        double part = mx.clamp(d.fuel / FULL, 0, 1);
+        u32 c = pounds < BINGO ? RED : GREEN;
+        text("FUEL QUANTITY", 50, 12, 6, GREEN, paint.CENTER);
+        text("{numbers.round(pounds / 10) * 10}", 50, 34, 16, pounds < BINGO ? RED : WHITE, paint.CENTER);
+        text("LB", 86, 38, 6, GREEN, paint.CENTER);
+        line(GREEN, 0.7, {10, 56, 90, 56, 90, 68, 10, 68, 10, 56});
+        bar(c, 10.6, 57, 78.8 * part, 10);
+        double x = 10 + 80 * BINGO / (FULL * numbers.POUNDS);
+        line(YELLOW, 0.9, {x, 53, x, 71});
+        text("BINGO {(int) BINGO}", 10, 80, 6, YELLOW);
+        text("FF {numbers.round(d.flow * PPH / 10) * 10}", 90, 80, 6, WHITE, paint.RIGHT);
+    }
+
+    // ---- control panel: six windows, one row of the picture each ----
+    priv fun panel() {
+        g.wipe(0x0a / 255.0, 0x24 / 255.0, 0x10 / 255.0, 1);
+        String[] rows = {"", "", "", "", "", ""};
+        bool goal = d.goal != null;
+        if (mode == "COM1") rows = {"COM1 251.300", "GUARD 243.0", "SQL ON", "PWR HI", "KY CLEAR"};
+        else if (mode == "COM2") rows = {"COM2 127.800", "GUARD 121.5", "SQL ON", "PWR HI", "KY CLEAR"};
+        else if (mode == "NAV") rows = {"TCN 44X T/R", "BRG " + (goal ? numbers.three(d.brg) : "---"), "DME " + numbers.fixed(d.dist, 1), "ICLS 07", "NAV GPS/INS"};
+        else if (mode == "IFF") rows = {"M1 21", "M2 4312", "M3 4521", "M4 AUTO", "M5 ON"};
+        else if (mode == "ALT") rows = {"BARO {numbers.round(d.altitude / 10) * 10}", "A/P " + (d.ap ? "{numbers.round(d.apheight)}" : "OFF"), "LOW 500", "QNH 29.92", "VS {numbers.round(d.vs / 10) * 10}"};
+        else if (mode == "HUD") rows = {"HUD NORMAL", "BRT AUTO", "LADDER 5", "DIALS ON", "DCLT OFF"};
+        else if (mode == "OTHR") rows = {"TIME " + numbers.clocktext(d.clock), "BINGO {(int) BINGO}", "GW {numbers.fixed(d.weight * numbers.POUNDS / 1000, 1)}K", "MAX G {numbers.fixed(d.maxg, 1)}", "OFP 2022"};
+        else if (mode == "DVR") rows = {"REC STBY", "HUD ON", "PMFD ON", "TIME 1:58", "EVENT 0"};
+        else if (mode == "MRK") rows = {"MARK 1", "X " + numbers.fixed(d.x / 1000, 1), "Z " + numbers.fixed(d.z / 1000, 1), "ALT {numbers.round(d.altitude / 100) * 100}", numbers.clocktext(d.clock)};
+        else rows = {goal ? d.goal.code : "NO STPT", "BRG " + (goal ? numbers.three(d.brg) : "---"), "RNG " + (goal ? numbers.fixed(d.dist, 1) : "--.-"), "TTG " + (goal && d.gs > 50 ? numbers.clocktext(d.dist / d.gs).substring(3, 8) : "--:--"), "WND " + d.wind()};
+        rows.insert(1, pad != "" ? pad + "_" : mode);
+        g.pen = paint.ink(0x7d, 0xff, 0x8c);
+        g.width = max(1.4, high / 6 * 0.055);
+        g.start();
+        for (i : 0..5) {
+            double h = high / 6 * 0.5;
+            double w = strokes.wide(rows[i], h);
+            g.letters(rows[i], wide * 0.035, high / 6 * (i + 0.52), h, paint.LEFT, min(1, wide * 0.93 / max(1.0, w)));
+        }
+        g.stroke();
+    }
+}

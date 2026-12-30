@@ -1,0 +1,169 @@
+// The names that the flight decks from FlightGear use for everything that moves, lights up or can be switched: "engines/engine[1]/n1".
+// A deck says for whole groups of names where they come from (add; patterns, [n] = a number in brackets or none); what nobody knows is
+// a switch of its own that simply keeps its value. Port of sim/aircraft/concorde/fgProps.js.
+pack match;
+pack mx;
+pack say;
+pack systems;
+
+class Options {
+    double ease; bool live; bool noop; bool free;
+    Options(double ease = 0, bool live = false, bool noop = false, bool free = false) {
+        this.ease = ease;
+        this.live = live;
+        this.noop = noop;
+        this.free = free;
+    }
+}
+// Who gives and who takes a value. These functions stand apart from the names, not in them: for every class that can lead to a function value the
+// compiler walks through all functions of this kind there are, and here they are thousands. There is one tree of names at a time.
+priv class Way { fun(String[]) -> double get; fun(String[], double) set; }
+priv Way[] ways = {};
+fun fresh() { ways = {}; }
+class Source {
+    String pattern; String head; bool plain; int way; bool sets; Options options;
+    // What stands in the groups when the pattern is made for this name, else null.
+    String[] fits(String name) {
+        if (plain) {
+            if (name != pattern) return null;
+            return {name};
+        }
+        if (head != "" && !name.startswith(head)) return null;
+        return match.find("^" + pattern + "$", name);
+    }
+}
+// One name: its source, or the value of a switch.
+class Prop { String name; Source source; String[] m; double own; bool kept; double now; int stamp = -1; }
+
+String norm(String path) {
+    String p = path.trim();
+    while (p.startswith("/")) p = p.substring(1);
+    return p.replace("[0]", "");
+}
+// Words are numbers too: every word has its own.
+priv String[] words = {};
+priv Map<String, int> numbers = new Map();
+double word(String s) {
+    if (s == null) return 0;
+    if (!numbers.has(s)) {
+        numbers[s] = words.length;
+        words.add(s);
+    }
+    return 1000000 + numbers[s];
+}
+bool isword(double v) { return v >= 1000000 && v < 1000000 + words.length; }
+String wordof(double v) { return isword(v) ? words[(int) v - 1000000] : ""; }
+// "true", "0.5" or a word.
+double worth(String s) {
+    if (s == null || s == "") return 0;
+    if (s == "true") return 1;
+    if (s == "false") return 0;
+    if (match.test("^\\s*[-+]?[0-9.]+(e[-+]?\\d+)?\\s*$", s)) return say.value(s);
+    return word(s);
+}
+bool truthy(double v) { return !isword(v) && mx.some(v); }
+
+class Props {
+    systems.Readings r; int stamp;
+    priv Source[] first = {}; priv Source[] last = {}; priv Map<String, Prop> known = new Map(); priv Map<String, Prop> written = new Map();
+
+    priv Source source(String pattern, fun(String[]) -> double get, fun(String[], double) set, Options options) {
+        var s = new Source();
+        s.pattern = pattern.replace("[n]", "(?:\\[(\\d+)\\])?");
+        s.way = ways.length;
+        s.sets = set != null;
+        var w = new Way();
+        w.get = get;
+        w.set = set;
+        ways.add(w);
+        s.options = options;
+        s.plain = !match.test("[\\[\\](){}|*+?\\\\.^$]", s.pattern);
+        int n = 0;
+        while (n < s.pattern.length && !match.test("[\\[\\](){}|*+?\\\\.^$]", s.pattern.charat(n))) n += 1;
+        // (what stands before a * or ? may be missing)
+        s.head = s.pattern.contains("|") && !s.pattern.contains("(") ? "" : s.pattern.substring(0, n);
+        return s;
+    }
+    fun add(String pattern, fun(String[]) -> double get, fun(String[], double) set = null, Options options = null) {
+        first.add(source(pattern, get, set, options));
+        known.clear();
+        written.clear();
+    }
+    // What a deck does not say itself.
+    fun basic(String pattern, fun(String[]) -> double get) { last.add(source(pattern, get, null, null)); }
+
+    Prop of(String path) {
+        if (written.has(path)) return written[path];
+        String name = norm(path);
+        if (!known.has(name)) {
+            var p = new Prop();
+            p.name = name;
+            p.own = name.endswith("serviceable") ? 1 : 0;
+            for (l : {first, last}) {
+                for (s : l) {
+                    p.m = s.fits(name);
+                    if (p.m == null) cont;
+                    p.source = s;
+                    break;
+                }
+                if (p.source != null) break;
+            }
+            known[name] = p;
+        }
+        written[path] = known[name];
+        return known[name];
+    }
+    double read(Prop p) {
+        if (p.kept || p.source == null) return p.own;
+        if (p.stamp != stamp) {
+            p.stamp = stamp;
+            p.now = ways[p.source.way].get(p.m);
+        }
+        return p.now;
+    }
+    double get(String path) { return read(of(path)); }
+    // Is there somebody who takes a new value?
+    bool taken(String path) {
+        var p = of(path);
+        return p.source != null && p.source.sets;
+    }
+    bool noop(String path) {
+        var p = of(path);
+        return p.source != null && p.source.options != null && p.source.options.noop;
+    }
+    bool free(String path) {
+        var p = of(path);
+        return p.source != null && p.source.options != null && p.source.options.free;
+    }
+    fun set(String path, double v) {
+        var p = of(path);
+        stamp += 1;
+        if (p.source != null && first.indexof(p.source) >= 0) {
+            if (p.source.sets) ways[p.source.way].set(p.m, v);
+            return;
+        }
+        p.own = v;
+        p.kept = true;
+    }
+    // Forgets what was set by hand.
+    fun forget() {
+        for (k : known) {
+            known[k].kept = false;
+            known[k].own = k.endswith("serviceable") ? 1 : 0;
+        }
+        stamp += 1;
+    }
+    fun live(String path) { }                            // (everything follows its value here)
+    // What the label of a switch says about it.
+    String said(String cmd, String path) {
+        if (!say.has(path)) return "";
+        double v = get(path);
+        if (cmd == "property-toggle" || cmd == "property-assign") return isword(v) ? wordof(v) : truthy(v) ? "ON" : "OFF";
+        if (cmd != "property-adjust") return "";
+        return v == floor(v) ? say.whole(v) : say.fixed(v, 2);
+    }
+    fun update(systems.Readings readings) {
+        r = readings;
+        stamp += 1;
+    }
+}

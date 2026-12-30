@@ -1,0 +1,228 @@
+// Shadows: a small, sharp box around the aircraft in every picture, and two big boxes for the world (some hundred metres and a few
+// kilometres), which share one picture and are only redrawn when they have moved. Port of the shadow parts of sim/world/World.js and
+// of sim/world/cascades.js.
+pack frame;
+pack mx;
+
+final double RANGE = 29900;
+final double NEAR = 100;
+final double BACK = 15000;
+
+class Box {
+    double size; double step; double ahead; double every; double texel; double drawn = -1e9; bool dirty = true; bool on;
+    double[] at = {1e9, 0, 0}; double[] next = {0, 0, 0};
+    double[] m = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+}
+
+class Shade {
+    frame.Frame f;
+    double[] sun;                               // towards the sun
+    priv int near = -1; priv int far = -1;      // cameras of the recording
+    priv frame.Pass farpass; priv frame.Pass nearpart; priv int nearnow; priv int tile;     // points along a side of a world box
+    priv int nearside;                          // points along the side of the near box
+    priv frame.Live matrices; priv frame.Live bias; priv frame.Live lift; priv double rest = 0.04; priv frame.Live scale; priv frame.Live offset;
+    priv double[] right = {1, 0, 0}; priv double[] up = {0, 1, 0};
+    priv Box[] boxes = {}; priv double time;
+    priv bool high;
+
+    Shade(frame.Frame what, double[] light) {
+        f = what;
+        sun = light;
+        // sizes of the two world boxes, from what was recorded
+        double wide = 2600;
+        double middle = 520;
+        var was = f.recorded("directionalShadowMatrix", 32);
+        var part = f.recorded("uShMidS", 1);
+        if (was.length == 32 && part.length == 1) {
+            wide = floor(0.5 / mx.hypot3(was[16], was[20], was[24]) + 0.5);
+            middle = floor(wide / part[0] + 0.5);
+        }
+        // the two passes with a box camera that is not the main one: first the near box, then the world
+        for (p : f.passes) {
+            if (p.cam < 0 || f.cams[p.cam].projection[15] != 1 || f.cams[p.cam].far < 100) cont;
+            if (near < 0) {
+                near = p.cam;
+                nearpart = p;
+            }
+            else if (far < 0) {
+                far = p.cam;
+                farpass = p;
+            }
+        }
+        var size = f.recorded("directionalLightShadows[0].shadowMapSize", 2);
+        nearside = size.length > 0 ? (int) size[0] : 4096;
+        nearnow = nearside;
+        var t = f.recorded("uShTile", 4);
+        tile = t.length > 0 ? (int) floor(1 / t[1] + 0.5) : 3072;
+        matrices = f.live("directionalShadowMatrix", 34, 2);
+        bias = f.live("directionalLightShadows[0].shadowBias", 1);
+        var l = f.recorded("directionalLightShadows[0].shadowNormalBias", 1);
+        if (l.length > 0) rest = l[0];
+        lift = f.live("directionalLightShadows[0].shadowNormalBias", 1);
+        scale = f.live("uShMidS", 3);
+        offset = f.live("uShMidO", 3);
+        turned();
+        for (i : 0..1) {
+            var b = new Box();
+            b.size = i == 0 ? middle : wide;
+            b.step = b.size * (i == 0 ? 0.2 : 0.15);
+            b.ahead = b.size * (i == 0 ? 0.4 : 0.55);
+            b.every = i == 0 ? 0.8 : 4;
+            b.texel = 2 * b.size / tile;
+            boxes.add(b);
+        }
+    }
+    // The light comes from another direction now.
+    fun turned() {
+        double n = max(1e-6, mx.hypot2(sun[2], sun[0]));
+        right[0] = sun[2] / n;
+        right[1] = 0;
+        right[2] = -sun[0] / n;
+        up[0] = sun[1] * right[2] - sun[2] * right[1];
+        up[1] = sun[2] * right[0] - sun[0] * right[2];
+        up[2] = sun[0] * right[1] - sun[1] * right[0];
+        for (b : boxes) {
+            b.at = {1e9, 0, 0};
+            b.dirty = true;
+            b.on = false;
+        }
+    }
+    priv double along(double[] a, double x, double y, double z) { return a[0] * x + a[1] * y + a[2] * z; }
+    priv double snap(double v, double s) { return floor(v / s + 0.5) * s; }
+    // A camera that looks from the sun at the box around `at`.
+    priv fun camera(frame.Cam c, double[] at, double back, double size, double n, double r) {
+        var v = c.view;
+        for (i : 0..2) {
+            v[i * 4] = right[i];
+            v[i * 4 + 1] = up[i];
+            v[i * 4 + 2] = sun[i];
+        }
+        v[12] = -along(right, at[0], at[1], at[2]);
+        v[13] = -along(up, at[0], at[1], at[2]);
+        v[14] = -(along(sun, at[0], at[1], at[2]) + back);
+        var p = c.projection;
+        for (i : 0..15) p[i] = 0;
+        p[0] = 1 / size;
+        p[5] = 1 / size;
+        p[10] = 1 / (r - n);                // depth runs backwards: 1 near, 0 far
+        p[14] = r / (r - n);
+        p[15] = 1;
+        c.near = n;
+        c.far = r;
+        f.place(c);
+    }
+    // From a place in the world to a place in the shadow picture.
+    priv fun matrix(frame.Cam c, double lift, double[] out) {
+        var v = c.view;
+        var p = c.projection;
+        for (k : 0..3) {
+            double w = k == 3 ? 1.0 : 0.0;
+            out[k * 4] = p[0] * v[k * 4] * 0.5 + 0.5 * w;
+            out[k * 4 + 1] = p[5] * v[k * 4 + 1] * 0.5 + 0.5 * w;
+            out[k * 4 + 2] = p[10] * v[k * 4 + 2] + (p[14] + lift) * w;
+            out[k * 4 + 3] = w;
+        }
+    }
+    // focus = the aircraft or, inside, the pilot's eye; size = half the side of the near box; ground = height of the ground there.
+    // much = how dark they are; nothing is drawn when they cannot be seen (at night).
+    fun update(double dt, double[] focus, double size, double ground, frame.Cam c, double much = 1) {
+        time += dt;
+        if (near >= 0) nearpart.hidden = much <= 0;
+        if (much <= 0) {
+            if (far >= 0) farpass.hidden = true;
+            return;
+        }
+        double flat = sqrt(max(0.0, 1 - sun[1] * sun[1]));
+        double cot = flat / max(sun[1], 0.05);
+        if (near >= 0) {
+            bool pit = size < 30;
+            high = focus[1] - ground > (high ? 180 : 220);
+            // the small box of the cockpit needs half the points
+            int side = pit ? nearside / 2 : nearside;
+            if (side != nearnow) {
+                f.window(nearpart, nearnow, side);
+                nearnow = side;
+            }
+            double texel = 2 * size / side;
+            double a = snap(along(right, focus[0], focus[1], focus[2]), texel);
+            double b = snap(along(up, focus[0], focus[1], focus[2]), texel);
+            double d = along(sun, focus[0], focus[1], focus[2]);
+            double[] at = {0, 0, 0};
+            for (i : 0..2) at[i] = right[i] * a + up[i] * b + sun[i] * d;
+            double n = 3000 - (high ? (pit ? 70.0 : 110.0) : pit ? 500.0 : 900.0);
+            double r = 3000 + (pit ? 70.0 : 900.0);
+            camera(f.cams[near], at, 3000, size, n, r);
+            double[] m = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+            matrix(f.cams[near], 0, m);
+            double part = side * 1.0 / nearside;
+            for (k : 0..3) {
+                m[k * 4] *= part;
+                m[k * 4 + 1] *= part;
+            }
+            unsafe {
+                for (i : 0..15) matrices.data[i] = m[i];
+                bias.data[0] = -min(2.0, (size > 30 ? 0.04 : 0.006) + texel * 0.95 * cot) / (r - n);
+                lift.data[0] = pit ? max(0.004, texel * 2) : rest;           // (walls of the cabin along the light would get stripes)
+            }
+            bias.stamp++;
+            lift.stamp++;
+            matrices.stamp++;
+        }
+        if (far < 0) return;
+        double h = mx.hypot2(c.view[2], c.view[10]);
+        double k = h == 0 ? 0.0 : min(1.0, h * 1.4) / h;
+        int pick = -1;
+        double most = 0;
+        for (i : 0..1) {
+            var b = boxes[i];
+            double x = c.eye[0] - c.view[2] * k * b.ahead;
+            double y = min(c.eye[1], 3000.0);
+            double z = c.eye[2] - c.view[10] * k * b.ahead;
+            double s = floor(b.step / b.texel + 0.5) * b.texel;
+            double u = snap(along(right, x, y, z), s);
+            double v = snap(along(up, x, y, z), s);
+            double d = snap(along(sun, x, y, z), 200);
+            for (j : 0..2) b.next[j] = right[j] * u + up[j] * v + sun[j] * d;
+            double off = 0;
+            for (j : 0..2) off += (b.next[j] - b.at[j]) * (b.next[j] - b.at[j]);
+            if (off > 1) b.dirty = true;
+            double late = b.dirty ? 1e6 - i : time - b.drawn - b.every;
+            if (late > 0 && (pick < 0 || late > most)) {
+                most = late;
+                pick = i;
+            }
+        }
+        farpass.hidden = pick < 0;
+        if (pick < 0) return;
+        var b = boxes[pick];
+        for (j : 0..2) b.at[j] = b.next[j];
+        b.drawn = time;
+        b.dirty = false;
+        b.on = true;
+        camera(f.cams[far], b.at, BACK, b.size, NEAR, NEAR + RANGE);
+        matrix(f.cams[far], min(12.0, (pick == 1 ? 0.7 : 0.12) + b.texel * 0.95 * cot) / RANGE, b.m);
+        f.shift(farpass, tile, pick * tile);
+        var m = boxes[0].m;
+        var w = boxes[1].m;
+        unsafe {
+            if (pick == 1) for (i : 0..15) matrices.data[16 + i] = w[i];
+            if (boxes[0].on && boxes[1].on) {
+                // the middle box as a scale and an offset of the big one (both along the same axes)
+                for (i : 0..2) {
+                    double mm = 0;
+                    double ww = 0;
+                    for (j : 0..2) {
+                        mm += m[j * 4 + i] * m[j * 4 + i];
+                        ww += w[j * 4 + i] * w[j * 4 + i];
+                    }
+                    double s = sqrt(mm / ww);
+                    scale.data[i] = s;
+                    offset.data[i] = m[12 + i] - w[12 + i] * s;
+                }
+                scale.stamp++;
+                offset.stamp++;
+            }
+        }
+        matrices.stamp++;
+    }
+}

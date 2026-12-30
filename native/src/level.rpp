@@ -1,0 +1,61 @@
+// What throttle keeps every military aircraft level at its starts in the air (for the table in jets.rpp), without pictures.
+pack flight;
+pack jets;
+pack mx;
+pack pilot;
+pack spec;
+
+priv fun trial(jets.Type type, spec.Spec s, String how) {
+    var p = new pilot.Pilot(s, s.id);
+    double low = how == "strike" || how == "over" ? 300.0 : 0.0;
+    p.f.ground = (x, z, g) -> {
+        g.height = low;
+        g.water = false;
+        g.grass = true;
+        g.kind = flight.NONE;
+    };
+    p.f.rough = (x, z, g) -> 0;
+    p.windspeed = 6;
+    p.windfrom = 40;
+    double h = 50 + type.height;
+    double pace = type.pace;
+    double fuel = s.fuelref * 0.7;
+    if (how == "strike") {
+        h = type.photos ? 23775 : type.hauls ? low + 457 : max(3658.0, low + 1500);
+        pace = type.photos ? 3.0 * flight.speedofsound(h) : type.hauls ? 92.6 * (1 + h * 4.8e-5) : 205.0;
+        fuel = s.fuelref * 0.75;
+    } else if (how == "tanker") {
+        h = 4572;
+        pace = 142;
+        fuel = min(45000.0, s.maxfuel);
+    }
+    p.begin(0, h, 0, 90, pace, false, fuel);
+    p.gear = 0;
+    p.f.throttle = 0.5;
+    p.advance(1 / 60.0, true);
+    p.ap.slowest = 100;
+    p.ap.fastest = 700;
+    p.ap.engage(p.dials);
+    p.ap.hold(p.dials);
+    double before = p.dials.ias;
+    double t = 0;
+    double sum = 0;
+    int n = 0;
+    while (t < 150) {
+        p.advance(1 / 60.0, true);
+        t += 1 / 60.0;
+        if (t < 120) cont;
+        sum += p.f.throttle;
+        n++;
+    }
+    println("{type.id} {how}: {h:0} m, {before:0} kt: throttle {sum / n:3}, then {p.dials.ias:0} kt, height {p.f.pos[1]:0}, alpha {p.c.alpha:1} {p.f.crashed}");
+}
+
+fun main() {
+    for (type : jets.all()) {
+        var s = spec.load(readfile("native/data/aircraft/{type.id}.json"));
+        trial(type, s, "air");
+        if (type.bomber || type.hauls || type.photos) trial(type, s, "strike");
+        if (type.id == "a400") trial(type, s, "tanker");
+    }
+}

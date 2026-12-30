@@ -1,0 +1,458 @@
+// What moves in the sky and on the sea from picture to picture: clouds that collect their light over several pictures, waves, foam,
+// the dome around the camera, the wind. Port of the per-frame parts of sim/world/{World,clouds,sea,sky,water}.js.
+pack air;
+pack cover;
+pack frame;
+pack mx;
+pack opengl;
+pack rain;
+pack weather;
+
+final double G = 9.81;
+final double TAU = 6.283185307179586;
+
+// Two pictures that take turns: one is read, the other one is drawn.
+class Pair {
+    int[] now = {}; int[] old = {};         // numbers of the pictures in the frame
+    int target; u32 other;                  // the target that draws into `now`; the same one for `old`
+}
+
+class Sky {
+    frame.Frame f;
+    double time; double wind = 22; double windfrom = 178;       // seconds; knots, degrees
+    double[] sun = {0, 1, 0};                                   // towards what shines on the ground: the sun or, after dusk, the moon
+    weather.Weather today = new weather.Weather(); fun(double, double) -> double ground;    // height of the land
+    double overwater = 0;
+    priv double t0; priv double cx; priv double cz;
+    priv double[] a = {}; priv double[] b = {};                 // cloud layer; wind offset, rain, overcast
+    priv frame.Live clock; priv frame.Live drift; priv frame.Live fog; priv double fogfull; priv double fogtop;
+    // clouds
+    priv frame.Live inverse; priv frame.Live place; priv frame.Live eye; priv frame.Live pixel; priv frame.Live jitter; priv frame.Live number;
+    priv frame.Live before; priv frame.Live moved; priv frame.Live keep; priv frame.Live projection;
+    priv Pair clouds; priv int count; priv int still; priv double[] last = {0, 0, 0}; priv double lastx; priv double lastz; priv double cloudhigh;
+    priv cover.Cover lid;                                        // what the cockpit hides
+    // sea
+    priv frame.Step[] fields = {}; priv double[][] phases = {}; priv double[][] speeds = {}; priv double wavetime; priv Pair foam; priv frame.Live fade;
+    priv frame.Live lampsize;                           // points across a lamp of one metre one metre away
+    priv int dome; priv int stars; priv int[] starry = {}; priv int ocean;
+    air.Daylight light;                                         // colours of the sky and the haze for the height of the eye
+    priv frame.Live[] swell = {}; priv frame.Live breaking; priv frame.Pass[] cloudy = {}; priv int composite; priv bool cloudless; priv String blown = "";
+    priv frame.Live floor1; priv double level; priv double levelgoal; priv int ticks; priv rain.Rain drops; priv double lifted;
+
+    Sky(frame.Frame what) {
+        f = what;
+        clock = f.live("uTime", 1);
+        var t = f.recorded("uTime", 1);
+        t0 = t.length > 0 ? t[0] : 0.0;
+        time = t0;
+        wavetime = t0;
+        a = f.recorded("uCloudA", 4);
+        b = f.recorded("uCloudB", 4);
+        drift = f.live("uCloudB", 4);
+        var s = f.recorded("uSunDir", 3);
+        if (s.length == 3) sun = s;
+        var density = f.recorded("uFogDensity", 1);
+        var top = f.recorded("uHazeH", 1);
+        fogfull = density.length > 0 ? density[0] : 0.0;
+        fogtop = top.length > 0 ? top[0] : 1100.0;
+        fog = f.live("fogDensity", 1);
+        dome = f.find("skyDome");
+        int world = f.find("world");
+        stars = f.find("", world);
+        for (i : 0..f.nodes.length - 1) {
+            if (f.nodes[i].parent != world) cont;
+            if (f.nodes[i].kind == "Points" && i > dome && stars < dome) stars = i;
+        }
+        int water = f.find("water");
+        for (i : 0..f.nodes.length - 1) {
+            if (water >= 0 && f.nodes[i].parent == water) {
+                ocean = i;
+                break;
+            }
+        }
+        // clouds
+        var ray = f.drawwith("uFrame");
+        var mix = f.drawwith("uMove");
+        if (ray != null && mix != null && f.picture(mix, "uHist") > 0 && f.picture(mix, "uHistT") > 0) {     // (0 and less: a shader of theirs is missing)
+            inverse = f.live("uInvProj", 34);
+            place = f.live("uInvView", 34);
+            eye = f.live("uCam", 3);
+            pixel = f.live("uPx", 1, 1, "uFrame");
+            jitter = f.live("uJit", 4);
+            number = f.live("uFrame", 1);
+            before = f.live("uPrev", 34);
+            moved = f.live("uMove", 3);
+            keep = f.live("uKeep", 1);
+            projection = f.live("uProj", 34);
+            clouds = pair(mix, {"uHist", "uHistT"});
+            lid = new cover.Cover(f, ray, mix);
+            for (x : clouds.old) f.loose.add(x);
+            var size = f.recorded("uCurRes", 2);
+            cloudhigh = size[1];
+            var j = f.recorded("uJit", 4);
+            unsafe {
+                jitter.data[2] = j[2];
+                jitter.data[3] = j[3];
+            }
+        }
+        // sea
+        for (st : f.steps) {
+            if (!(st.op >= 6 && st.op <= 10)) cont;
+            unsafe {
+                float* w = f.edit(st, "uW");
+                float* inv = f.edit(st, "uInv");
+                if (w == null || inv == null) cont;
+                double l = 1 / (double) inv[0];
+                double[] phase = {};
+                double[] speed = {};
+                int n = 0;
+                for (name : f.programs[st.program].names) if (name.startswith("uW[")) n++;
+                for (i : 0..n - 1) {
+                    double k = mx.hypot2(w[i * 4], w[i * 4 + 1]) / l;
+                    speed.add(sqrt(G * k * (1 + (k / 370) * (k / 370))));
+                    phase.add(w[i * 4 + 3]);
+                }
+                fields.add(st);
+                phases.add(phase);
+                speeds.add(speed);
+            }
+        }
+        var decay = f.drawwith("uLod");
+        if (decay != null) {
+            foam = pair(decay, {"uPrev"});
+            fade = f.live("uT", 3, 1, "uLod");
+            var was = f.recorded("uT", 3, "uLod");
+            unsafe { fade.data[2] = was[2]; }
+        }
+        light = new air.Daylight(f);
+        if (light.good()) sun = light.way;
+        lampsize = f.live("uScale", 1, 1, "uLightBoost");
+        for (i : 0..f.steps.length - 1) if (stars >= 0 && f.steps[i].node == stars) starry.add(i);
+        for (n : {"uWaveK", "uSeaV", "uSeaF", "uSeaD"}) {
+            int many = n == "uSeaD" ? 2 : 4;
+            var l = f.live(n, many);
+            var was = f.recorded(n, many);
+            unsafe { for (i : 0..was.length - 1) l.data[i] = was[i]; }
+            swell.add(l);
+        }
+        breaking = f.live("uB", 4, 1, "uLod");
+        var crest = f.recorded("uB", 4, "uLod");
+        unsafe { for (i : 0..crest.length - 1) breaking.data[i] = crest[i]; }
+        floor1 = f.live("uHazeBase", 1);
+        composite = f.find("cloudComposite");
+        for (q : f.passes) for (i : q.from..q.to) if ((ray != null && f.steps[i] == ray || mix != null && f.steps[i] == mix) && cloudy.indexof(q) < 0) cloudy.add(q);
+        drops = new rain.Rain(f);
+    }
+    // Another hour or other weather for this flight. at = where the camera is.
+    fun change(weather.Weather w, double[] at) {
+        today = w;
+        light.set(w);
+        b[2] = w.rain();
+        b[3] = light.closed;
+        fogfull = 3.912 / max(200, w.visible) * 0.6 * w.crisp();
+        fogtop = w.clouds <= weather.FEW ? 1100.0 : 1500.0;
+        wind = w.wind;
+        windfrom = w.windfrom;
+        cloudless = w.cover() <= 0.01;
+        for (q : cloudy) q.hidden = cloudless;
+        if (composite >= 0) {
+            f.nodes[composite].visible = !cloudless;
+            f.nodes[composite].moved = true;
+        }
+        waves();
+        still = 0;
+        ticks = 0;
+        level = -1;
+        over(at, 0);
+    }
+    // Haze and clouds stand on the land, not on the sea: over a high plain they begin higher.
+    priv fun over(double[] at, double dt) {
+        if (ground != null && ticks % 15 == 0) {
+            double sum = 0;
+            for (o : {{0.0, 0}, {6000.0, 0}, {-6000.0, 0}, {0.0, 6000}, {0.0, -6000}}) sum += max(0, ground(at[0] + o[0], at[2] + o[1]));
+            levelgoal = max(0, sum / 5 - 150);
+        }
+        ticks++;
+        level = level < 0 ? levelgoal : level + (levelgoal - level) * min(1, dt * 0.3);
+        unsafe { floor1.data[0] = level; }
+        floor1.stamp++;
+        if (abs(level - lifted) < 0.5) return;
+        lifted = level;
+        light.lift(level);
+    }
+    // The sea for this wind: wave trains in three sizes (the tiles of the picture are 577, 61 and 7 m wide) after a wind-sea spectrum, and a
+    // weak swell from another direction. Port of WaveField._pick in sim/world/sea.js.
+    priv fun waves() {
+        double from = windfrom * mx.DEG;
+        double dx = -sin(from);
+        double dz = cos(from);
+        double u = mx.clamp(wind * 0.514, 0.6, 24);
+        String key = "{u * 2:0}|{windfrom / 6:0}";
+        if (key == blown) return;
+        blown = key;
+        double[] tile = {577.0, 61, 7.1};
+        double[] turn = {0.0, 0.6, -0.9};
+        double way = atan2(dz, dx);
+        double total = 0.003 + 0.00512 * u;
+        double lp = max(1.5, TAU * u * u / (0.77 * G));
+        double dens = total / mx.log(max(lp, 2) / 0.005);
+        double[] slopes = {0, 0, 0};
+        double hv = 0;
+        double dh = 0;
+        double ds = 0;
+        double c1 = cos(turn[1]);
+        double s1 = sin(turn[1]);
+        for (q : 0..fields.length - 1) unsafe {
+            int j = q;
+            float* w = f.edit(fields[q], "uW");
+            float* inv = f.edit(fields[q], "uInv");
+            int l = 0;
+            for (i : 0..2) if (abs(1 / (double) inv[0] - tile[i]) < 1) l = i;
+            int n = phases[q].length;
+            double size = tile[l];
+            double lo = size / 64;
+            double hi = l > 0 ? tile[l - 1] / 64 : size / 2;
+            long seed = 911 + l * 77;
+            fun() -> double dice = () -> {
+                seed = (seed * 1664525 + 1013904223) % 4294967296;
+                return seed / 4294967296.0;
+            };
+            double c = cos(turn[l]);
+            double s = sin(turn[l]);
+            int done = 0;
+            fun(double, double, double) add = (len, ang, slope2) -> {
+                double k0 = TAU / len;
+                double kx = cos(ang) * k0;
+                double kz = sin(ang) * k0;
+                // whole numbers of waves in a tile, so that it repeats without a seam
+                double nx = mx.round((c * kx + s * kz) * size / TAU);
+                double nz = mx.round((-s * kx + c * kz) * size / TAU);
+                if (nx == 0 && nz == 0) nx = 1;
+                double k = mx.hypot2(nx, nz) * TAU / size;
+                double a = sqrt(2 * slope2) / k;
+                double high = a * 2.3367 * sqrt(0.851);
+                unsafe {
+                    w[done * 4] = nx * TAU;
+                    w[done * 4 + 1] = nz * TAU;
+                    w[done * 4 + 2] = high;
+                }
+                speeds[j][done] = sqrt(G * k * (1 + (k / 370) * (k / 370)));
+                phases[j][done] = dice() * TAU;
+                slopes[l] += slope2;
+                hv += a * a / 2;
+                if (l == 1) {
+                    double g = ((c1 * dx + s1 * dz) * nx * TAU + (c1 * dz - s1 * dx) * nz * TAU) / size;
+                    double at = high * soft(nx * TAU) * soft(nz * TAU);
+                    dh += at * at * 0.0916;
+                    ds += at * g * at * g * 0.1076;
+                }
+                done++;
+            };
+            if (l == 0) for (z : {{108.0, 0.75, 0.13}, {84.0, 0.62, 0.10}, {63.0, 0.9, 0.07}}) add(z[0], way + z[1], pow(z[2] * TAU / z[0], 2) / 2);
+            int rest = n - done;
+            double share = dens * mx.log(hi / lo) / rest;
+            for (i : 0..rest - 1) {
+                double len = hi * pow(lo / hi, (i + dice()) / rest);
+                double x = len / lp;
+                double spread = min(1.05, 0.38 + 0.16 * max(0, -mx.log(max(x, 1e-4))));
+                double g = (dice() + dice() + dice() - 1.5) * 1.15;
+                add(len, way + g * spread * 1.4, max(share * mx.exp(-1.25 * x * x), 1e-12));
+            }
+        }
+        double foamy = min(0.06, 6e-6 * pow(u, 3.41));
+        double x = 0.65 * mx.log(max(foamy, 1e-4)) + 4.56;
+        dh = sqrt(max(dh, 1e-12));
+        ds = sqrt(max(ds, 1e-12));
+        unsafe {
+            swell[0].data[3] = 1 / max(sqrt(hv), 0.02);
+            for (i : 0..2) swell[1].data[i] = slopes[i];
+            swell[1].data[3] = dens * mx.log(tile[2] / 64 / 0.005);
+            swell[2].data[0] = foamy < 1e-4 ? 0.0 : foamy;
+            swell[2].data[2] = u;
+            swell[3].data[0] = dx;
+            swell[3].data[1] = dz;
+            breaking.data[0] = (c1 * dx + s1 * dz) / ds;
+            breaking.data[1] = (c1 * dz - s1 * dx) / ds;
+            breaking.data[2] = 1 / dh;
+            breaking.data[3] = 2.292 - 0.332 * x - 0.0274 * x * x;
+        }
+        for (l : swell) l.stamp++;
+        breaking.stamp++;
+        t0 = 0;
+    }
+    priv double soft(double k) { return k == 0 ? 1.0 : sin(k / 128) / (k / 128); }
+    // The draw reads the pictures with these names; it draws into those of its target.
+    priv Pair pair(frame.Step s, String[] names) {
+        var p = new Pair();
+        for (n : names) p.old.add(f.picture(s, n));
+        for (q : f.passes) {
+            bool mine = false;
+            for (i : q.from..q.to) if (f.steps[i] == s) mine = true;
+            if (mine) p.target = q.target;
+        }
+        unsafe {
+            u32 t = f.targets[p.target];
+            for (i : 0..names.length - 1) {
+                int name = 0;
+                glGetNamedFramebufferAttachmentParameteriv(t, (u32) (0x8CE0 + i), GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME, &name);
+                for (k : 0..f.textures.length - 1) if (k > 0 && f.textures[k] == (u32) name) p.now.add(k);
+            }
+            u32 g = 0;
+            glCreateFramebuffers(1, &g);
+            u32[] buffers = {};
+            for (i : 0..names.length - 1) {
+                glNamedFramebufferTexture(g, (u32) (0x8CE0 + i), f.textures[p.old[i]], 0);
+                buffers.add((u32) (0x8CE0 + i));
+            }
+            glNamedFramebufferDrawBuffers(g, names.length, &buffers[0]);
+            p.other = g;
+        }
+        return p;
+    }
+    priv fun turns(Pair p) {
+        for (i : 0..p.now.length - 1) f.swap(p.now[i], p.old[i]);
+        u32 t = f.targets[p.target];
+        f.targets[p.target] = p.other;
+        p.other = t;
+    }
+    priv double halton(int i, int base) {
+        double q = 0;
+        double k = 1;
+        while (i > 0) {
+            k /= base;
+            q += k * (i % base);
+            i /= base;
+        }
+        return q;
+    }
+    // Forget the pictures before (after a jump).
+    fun jump() { still = 0; }
+    // After frame.resize: the clouds have new pictures.
+    fun resized() {
+        if (clouds == null) return;
+        var size = f.recorded("uCurRes", 2);
+        cloudhigh = size[1];
+        unsafe {
+            jitter.data[2] = 1 / size[0];
+            jitter.data[3] = 1 / size[1];
+            for (i : 0..clouds.old.length - 1) glNamedFramebufferTexture(clouds.other, (u32) (0x8CE0 + i), f.textures[clouds.old[i]], 0);
+        }
+        still = 0;
+    }
+
+    // Everything for this picture. c = the camera of the game (after frame.see).
+    fun update(double dt, frame.Cam c, double fov, bool inside = false) {
+        time += dt;
+        over(c.eye, dt);
+        double from = windfrom * mx.DEG;
+        double blow = wind * 0.514 * 1.6 + 2;
+        b[0] -= sin(from) * blow * dt;
+        b[1] += cos(from) * blow * dt;
+        unsafe {
+            clock.data[0] = time;
+            clock.stamp++;
+            for (i : 0..3) drift.data[i] = b[i];
+            drift.stamp++;
+            fog.data[0] = fogfull * (mx.exp(-max(c.eye[1], 0.0) / fogtop) * 0.92 + 0.08) * 0.8;
+            fog.stamp++;
+        }
+        unsafe { lampsize.data[0] = f.nowhigh / (2 * tan(fov * mx.DEG / 2)); }
+        lampsize.stamp++;
+        if (stars >= 0) for (n : starry) f.steps[n].hidden = light.night < 0.01;         // (by day they are on the list of what need not be drawn)
+        light.update(c.eye[1]);
+        light.adapt(dt, -(c.view[2] * light.sun[0] + c.view[6] * light.sun[1] + c.view[10] * light.sun[2]), inside);
+        drops.update(dt, c, today.rain(), windfrom, wind, light);
+        double[] level = {0, 0, 0, 1};
+        if (dome >= 0) f.put(dome, c.eye, level);
+        if (stars >= 0) f.put(stars, c.eye, level);
+        if (ocean > 0) f.put(ocean, {floor(c.eye[0] / 2000 + 0.5) * 2000, f.nodes[ocean].own[13], floor(c.eye[2] / 2000 + 0.5) * 2000}, level);
+        if (clouds != null && !cloudless) cloud(c, fov);
+        sea(dt);
+    }
+    priv fun cloud(frame.Cam c, double fov) {
+        var p = c.projection;
+        var v = c.view;
+        count = (count + 1) % 1024;
+        turns(clouds);
+        unsafe {
+            for (i : 0..15) {
+                inverse.data[i] = 0;
+                projection.data[i] = p[i];
+            }
+            inverse.data[0] = 1 / p[0];
+            inverse.data[5] = 1 / p[5];
+            inverse.data[11] = 1 / p[14];
+            inverse.data[14] = -1;
+            inverse.data[15] = p[10] / p[14];
+            for (i : 0..2) {
+                for (k : 0..2) place.data[i * 4 + k] = v[k * 4 + i];
+                place.data[i * 4 + 3] = 0;
+                place.data[12 + i] = c.eye[i];
+                eye.data[i] = c.eye[i];
+            }
+            place.data[15] = 1;
+            pixel.data[0] = 2 * tan(fov * mx.DEG / 2) / cloudhigh;
+            jitter.data[0] = halton(count % 16 + 1, 2) - 0.5;
+            jitter.data[1] = halton(count % 16 + 1, 3) - 0.5;
+            number.data[0] = count % 64;
+            // what the pictures before are worth: nothing after a jump
+            double mxx = c.eye[0] - last[0];
+            double my = c.eye[1] - last[1];
+            double mz = c.eye[2] - last[2];
+            if (mx.hypot3(mxx, my, mz) > 900 || mx.hypot2(b[0] - lastx, b[1] - lastz) > 200) still = 0;
+            moved.data[0] = mxx + b[0] - lastx;
+            moved.data[1] = my;
+            moved.data[2] = mz + b[1] - lastz;
+            for (i : 0..2) last[i] = c.eye[i];
+            lastx = b[0];
+            lastz = b[1];
+            keep.data[0] = still > 0 ? min(0.94, still / (still + 1.0)) : 0.0;
+            still++;
+            for (l : {inverse, projection, place, eye, pixel, jitter, number, moved, keep, before}) l.stamp++;
+        }
+    }
+    // For a check: what is drawn of the stars.
+    String told() {
+        String s = "stars: node {stars}";
+        if (stars < 0) return s;
+        s += ", seen {f.nodes[stars].visible} {f.nodes[stars].shown}";
+        for (t : f.steps) if (t.node == stars) s += ", draw with program {t.program} call {t.op} hidden {t.hidden} order {t.order} points {t.n}";
+        return s;
+    }
+    // Before the picture: attitude and place of the aircraft, and whether the eye sits in it.
+    fun hide(frame.Cam c, double[] q, double[] at, bool inside) {
+        if (lid != null) lid.update(c, q, at, inside && !cloudless);
+    }
+    // After the picture: its view is what the next one starts from.
+    fun done(frame.Cam c) {
+        if (clouds == null) return;
+        var p = c.projection;
+        var v = c.view;
+        unsafe {
+            for (k : 0..3) for (r : 0..3) {
+                double s = 0;
+                for (i : 0..3) s += p[i * 4 + r] * (k == 3 ? (i == 3 ? 1.0 : 0.0) : v[k * 4 + i]);
+                before.data[k * 4 + r] = s;
+            }
+        }
+    }
+    priv fun sea(double dt) {
+        wavetime += dt;
+        double gone = wavetime - t0;
+        unsafe {
+            for (i : 0..fields.length - 1) {
+                float* w = f.edit(fields[i], "uW");
+                var phase = phases[i];
+                var speed = speeds[i];
+                for (k : 0..phase.length - 1) w[k * 4 + 3] = (phase[k] - speed[k] * gone) % TAU;
+            }
+            if (foam != null) {
+                turns(foam);
+                double d = min(dt, 0.25);
+                fade.data[0] = mx.exp(-d / 2.2);
+                fade.data[1] = 1 - mx.exp(-d * 2);
+                fade.stamp++;
+            }
+        }
+    }
+}

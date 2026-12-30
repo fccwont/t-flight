@@ -1,0 +1,270 @@
+// The positions of all switches, levers and knobs of a civil aircraft. Cockpits, checklists and the keyboard name them by
+// path ("engine.throttle", "nav1.active"); the systems read the fields. What only one type has goes into `more`.
+pack mx;
+pack navaid;
+
+final int OFF = 0;
+final int STANDBY = 1;
+final int ON = 2;
+final int ALT = 3;
+String[] MODES = {"OFF", "SBY", "ON", "ALT"};
+
+class Radio {
+    double active; double standby; double obs;
+    fun be(Radio o) {
+        active = o.active;
+        standby = o.standby;
+        obs = o.obs;
+    }
+}
+
+class Switches {
+    bool battery; bool gen1; bool gen2; bool avionics;
+    bool[] fuel = {false, false}; bool[] ign = {false, false};              // engine 1 and 2: fuel lever, continuous ignition
+    double throttle; double reverse; double mixture = 1; bool reheat;
+    bool split; double[] levers = {0, 0};                                   // split: the two sides have their own thrust lever
+    bool crossfeed; double left; double right; double leftlbs; double rightlbs; double totallbs;
+    bool auxpump; bool geardown = true;
+    bool beacon; bool landing; bool taxi; bool nav; bool strobe; double panel;
+    bool pitotheat;
+    Radio com1 = new Radio(); Radio com2 = new Radio(); Radio nav1 = new Radio(); Radio nav2 = new Radio(); Radio adf = new Radio();
+    double card;                                                            // ring of the ADF
+    String code = "1200"; int mode = STANDBY;
+    double hdgbug; double altgoal = 5000; double vsgoal;
+    double baro = 29.92; double gyrooffset; bool clockruns;
+    Map<String, double> more = new Map(); String[] flags = {};              // flags: those of `more` that are only on or off
+
+    Switches() {
+        com1.active = 121.9;
+        com1.standby = 118.7;
+        com2.active = 122.8;
+        com2.standby = 121.5;
+        nav1.active = 110.3;
+        nav1.standby = 113.9;
+        nav2.active = 113.9;
+        nav2.standby = 110.3;
+        adf.active = 350;
+        adf.standby = 400;
+    }
+    // Everything as at the beginning. It stays the same object: cabins hold on to it from one flight to the next.
+    fun afresh() {
+        var o = new Switches();
+        battery = o.battery;
+        gen1 = o.gen1;
+        gen2 = o.gen2;
+        avionics = o.avionics;
+        fuel = o.fuel;
+        ign = o.ign;
+        throttle = o.throttle;
+        reverse = o.reverse;
+        mixture = o.mixture;
+        reheat = o.reheat;
+        split = o.split;
+        levers = o.levers;
+        crossfeed = o.crossfeed;
+        left = o.left;
+        right = o.right;
+        leftlbs = o.leftlbs;
+        rightlbs = o.rightlbs;
+        totallbs = o.totallbs;
+        auxpump = o.auxpump;
+        geardown = o.geardown;
+        beacon = o.beacon;
+        landing = o.landing;
+        taxi = o.taxi;
+        nav = o.nav;
+        strobe = o.strobe;
+        panel = o.panel;
+        pitotheat = o.pitotheat;
+        com1.be(o.com1);
+        com2.be(o.com2);
+        nav1.be(o.nav1);
+        nav2.be(o.nav2);
+        adf.be(o.adf);
+        card = o.card;
+        code = o.code;
+        mode = o.mode;
+        hdgbug = o.hdgbug;
+        altgoal = o.altgoal;
+        vsgoal = o.vsgoal;
+        baro = o.baro;
+        gyrooffset = o.gyrooffset;
+        clockruns = o.clockruns;
+        more.clear();
+        flags = {};
+    }
+    // A switch of this type of aircraft only.
+    fun flag(String path, bool on) {
+        if (!flags.has(path)) flags.add(path);
+        more[path] = on ? 1.0 : 0.0;
+    }
+    fun number(String path, double v) { more[path] = v; }
+
+    Radio radio(String name) {
+        switch (name) {
+            case "com1": return com1;
+            case "com2": return com2;
+            case "nav1": return nav1;
+            case "nav2": return nav2;
+            case "adf": return adf;
+            def: return null;
+        }
+    }
+    // 1 = on or off, 2 = a number, 0 = there is no such thing.
+    int kind(String path) {
+        switch (path) {
+            case "electrical.battery": return 1;
+            case "electrical.gen1": return 1;
+            case "electrical.gen2": return 1;
+            case "electrical.avionics": return 1;
+            case "engine1.fuel": return 1;
+            case "engine2.fuel": return 1;
+            case "engine1.ign": return 1;
+            case "engine2.ign": return 1;
+            case "engine.reheat": return 1;
+            case "fuel.crossfeed": return 1;
+            case "hydraulics.auxPump": return 1;
+            case "gear.handle": return 1;
+            case "lights.beacon": return 1;
+            case "lights.landing": return 1;
+            case "lights.taxi": return 1;
+            case "lights.nav": return 1;
+            case "lights.strobe": return 1;
+            case "pitotHeat": return 1;
+            case "clock.running": return 1;
+        }
+        if (flags.has(path)) return 1;
+        if (more.has(path)) return 2;
+        switch (path) {
+            case "engine.throttle": return 2;
+            case "engine.reverse": return 2;
+            case "engine.mixture": return 2;
+            case "fuel.left": return 2;
+            case "fuel.right": return 2;
+            case "fuel.leftLbs": return 2;
+            case "fuel.rightLbs": return 2;
+            case "fuel.totalLbs": return 2;
+            case "lights.panel": return 2;
+            case "adf.card": return 2;
+            case "xpdr.code": return 2;
+            case "xpdr.mode": return 2;
+            case "ap.hdgBug": return 2;
+            case "ap.altTarget": return 2;
+            case "ap.vsTarget": return 2;
+            case "altimeter.baro": return 2;
+            case "dg.offset": return 2;
+        }
+        int dot = path.indexof(".");
+        return dot > 0 && radio(path.substring(0, dot)) != null ? 2 : 0;
+    }
+    double get(String path) {
+        if (more.has(path)) return more[path];
+        switch (path) {
+            case "electrical.battery": return battery ? 1.0 : 0.0;
+            case "electrical.gen1": return gen1 ? 1.0 : 0.0;
+            case "electrical.gen2": return gen2 ? 1.0 : 0.0;
+            case "electrical.avionics": return avionics ? 1.0 : 0.0;
+            case "engine1.fuel": return fuel[0] ? 1.0 : 0.0;
+            case "engine2.fuel": return fuel[1] ? 1.0 : 0.0;
+            case "engine1.ign": return ign[0] ? 1.0 : 0.0;
+            case "engine2.ign": return ign[1] ? 1.0 : 0.0;
+            case "engine.throttle": return throttle;
+            case "engine.reverse": return reverse;
+            case "engine.mixture": return mixture;
+            case "engine.reheat": return reheat ? 1.0 : 0.0;
+            case "fuel.crossfeed": return crossfeed ? 1.0 : 0.0;
+            case "fuel.left": return left;
+            case "fuel.right": return right;
+            case "fuel.leftLbs": return leftlbs;
+            case "fuel.rightLbs": return rightlbs;
+            case "fuel.totalLbs": return totallbs;
+            case "hydraulics.auxPump": return auxpump ? 1.0 : 0.0;
+            case "gear.handle": return geardown ? 1.0 : 0.0;
+            case "lights.beacon": return beacon ? 1.0 : 0.0;
+            case "lights.landing": return landing ? 1.0 : 0.0;
+            case "lights.taxi": return taxi ? 1.0 : 0.0;
+            case "lights.nav": return nav ? 1.0 : 0.0;
+            case "lights.strobe": return strobe ? 1.0 : 0.0;
+            case "lights.panel": return panel;
+            case "pitotHeat": return pitotheat ? 1.0 : 0.0;
+            case "adf.card": return card;
+            case "xpdr.code": return code.todouble();
+            case "xpdr.mode": return mode;
+            case "ap.hdgBug": return hdgbug;
+            case "ap.altTarget": return altgoal;
+            case "ap.vsTarget": return vsgoal;
+            case "altimeter.baro": return baro;
+            case "dg.offset": return gyrooffset;
+            case "clock.running": return clockruns ? 1.0 : 0.0;
+        }
+        int dot = path.indexof(".");
+        if (dot <= 0) return 0;
+        var r = radio(path.substring(0, dot));
+        if (r == null) return 0;
+        String field = path.substring(dot + 1, path.length);
+        return field == "active" ? r.active : field == "standby" ? r.standby : r.obs;
+    }
+    // Writes the bare value; rounding and limits are done by the systems.
+    bool put(String path, double v) {
+        if (more.has(path)) {
+            more[path] = v;
+            return true;
+        }
+        bool on = v != 0;
+        switch (path) {
+            case "electrical.battery": battery = on;
+            case "electrical.gen1": gen1 = on;
+            case "electrical.gen2": gen2 = on;
+            case "electrical.avionics": avionics = on;
+            case "engine1.fuel": fuel[0] = on;
+            case "engine2.fuel": fuel[1] = on;
+            case "engine1.ign": ign[0] = on;
+            case "engine2.ign": ign[1] = on;
+            case "engine.throttle": throttle = v;
+            case "engine.reverse": reverse = v;
+            case "engine.mixture": mixture = v;
+            case "engine.reheat": reheat = on;
+            case "fuel.crossfeed": crossfeed = on;
+            case "hydraulics.auxPump": auxpump = on;
+            case "gear.handle": geardown = on;
+            case "lights.beacon": beacon = on;
+            case "lights.landing": landing = on;
+            case "lights.taxi": taxi = on;
+            case "lights.nav": nav = on;
+            case "lights.strobe": strobe = on;
+            case "lights.panel": panel = v;
+            case "pitotHeat": pitotheat = on;
+            case "adf.card": card = v;
+            case "xpdr.code": code = octal(v);
+            case "xpdr.mode": mode = (int) mx.clamp(v, 0, 3);
+            case "ap.hdgBug": hdgbug = v;
+            case "ap.altTarget": altgoal = v;
+            case "ap.vsTarget": vsgoal = v;
+            case "altimeter.baro": baro = v;
+            case "dg.offset": gyrooffset = v;
+            case "clock.running": clockruns = on;
+            def: {
+                int dot = path.indexof(".");
+                if (dot <= 0) return false;
+                var r = radio(path.substring(0, dot));
+                if (r == null) return false;
+                String field = path.substring(dot + 1, path.length);
+                if (field == "active") r.active = v;
+                else if (field == "standby") r.standby = v;
+                else r.obs = v;
+            }
+        }
+        return true;
+    }
+}
+// Four digits of the transponder, each 0 to 7.
+String octal(double v) {
+    int n = (int) mx.clamp(v, 0, 7777);
+    String out = "";
+    for (k : 0..3) {
+        out = "{min(7, n % 10)}{out}";
+        n = n / 10;
+    }
+    return out;
+}
+int band(String path) { return path.startswith("com") ? navaid.COMBAND : path.startswith("nav") ? navaid.NAVBAND : path.startswith("adf") ? navaid.ADFBAND : -1; }

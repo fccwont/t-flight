@@ -1,0 +1,154 @@
+// What the player has set to taste, and the window for it ("Ayarlar"). Kept in native/data/cache/settings.txt, one "name=value" per line.
+pack mx;
+pack paint;
+pack web;
+pack windows;
+
+double volume = 0.7;                            // 0..1
+double fov = 72;                                // angle of view in the cockpit, up to down in degrees
+double look = 1;                                // how far the head turns with the mouse
+double yoke = 1;                                // the same for the stick held with the mouse
+double light = 1;                               // brightness of the picture
+double head = 1;                                // how much the head moves with the aircraft, 0 = not at all
+double points = 0;                              // points of the picture for every point of the window, 0 = as many as the computer can do
+double traffic = 1;                             // other aircraft in the sky: 0 none, 0.5 few, 1
+bool rudder = true;                             // on the ground the pedals hold the line by themselves
+bool strip = true;                              // the flight data at the lower edge of the outside views
+bool frames = true;                             // how many pictures a second
+bool discord = true;                            // the player's Discord shows what is flown
+bool quiet = false;                                   // tests: nothing is read or written
+priv String file = "";
+
+fun read(String path) {
+    file = path;
+    if (quiet || !fileexists(file)) return;
+    for (l : readfile(file).split("\n")) {
+        var w = l.trim().split("=");
+        if (w.length != 2) cont;
+        double v = 0;
+        try { v = w[1].todouble(); } catch (Exception e) { cont; }
+        switch (w[0]) {
+            case "volume": volume = mx.clamp(v, 0, 1);
+            case "fov": fov = mx.clamp(v, 45, 100);
+            case "look": look = mx.clamp(v, 0.3, 2);
+            case "yoke": yoke = mx.clamp(v, 0.4, 2);
+            case "light": light = mx.clamp(v, 0.6, 1.6);
+            case "head": head = mx.clamp(v, 0, 1.5);
+            case "points": points = mx.clamp(v, 0, 1);
+            case "traffic": traffic = mx.clamp(v, 0, 1);
+            case "rudder": rudder = v > 0;
+            case "strip": strip = v > 0;
+            case "frames": frames = v > 0;
+            case "discord": discord = v > 0;
+        }
+    }
+}
+fun keep() {
+    if (quiet || file == "") return;
+    writefile(file, "volume={volume}\nfov={fov}\nlook={look}\nyoke={yoke}\nlight={light}\nhead={head}\npoints={points}\ntraffic={traffic}\nrudder={rudder ? 1 : 0}\nstrip={strip ? 1 : 0}\nframes={frames ? 1 : 0}\ndiscord={discord ? 1 : 0}\n");
+}
+
+class Wishes extends windows.Window {
+    bool civil; String about1 = ""; priv bool changed; priv String held = "";
+    fun() turned;                                                                        // another angle of view was chosen
+    Wishes(bool liner) {
+        id = "wishes";
+        title = "Ayarlar";
+        civil = liner;
+        edge = web.CENTER;
+        x = 0;
+        y = 90;
+        w = 460;
+        h = 420;
+    }
+    priv double group(windows.Pane p, String name, double y1) {
+        p.text(name, 16, y1 + 14, windows.WHITE, 13, 700);
+        p.area(16, y1 + 22, w - 32, 1, windows.LINE2);
+        return y1 + 30;
+    }
+    // A number that is pulled to its place. Gives the new value.
+    priv double slid(windows.Pane p, String name, double y1, double v, double lo, double hi, double step, String shown) {
+        double x1 = 190;
+        double room = w - 190 - 78;
+        p.text(name, 16, y1 + 17, windows.TXT2, 13);
+        bool o = p.over(x1 - 8, y1 + 2, room + 16, 22);
+        if (o && p.click) held = name;
+        if (!p.down && held == name) held = "";
+        if (held == name) {
+            double to = mx.clamp(lo + mx.round((p.px - x1) / room * (hi - lo) / step) * step, lo, hi);
+            if (to != v) changed = true;
+            v = to;
+        }
+        if (o && p.wheel != 0 && held == "") {
+            v = mx.clamp(v + step * p.wheel, lo, hi);
+            changed = true;
+        }
+        double share = (v - lo) / (hi - lo);
+        p.panel(x1, y1 + 11, room, 4, windows.BG0, windows.LINE2, 2);
+        p.panel(x1, y1 + 11, max(4.0, room * share), 4, windows.ACC, 0, 2);
+        p.panel(x1 + room * share - 7, y1 + 6, 14, 14, held == name || o ? windows.WHITE : windows.TXT2, 0, 7);
+        p.text(shown, w - 16, y1 + 17, windows.TXT, 13, 600, paint.RIGHT);
+        return v;
+    }
+    // One of a few words. Gives the number of the chosen one.
+    priv int one(windows.Pane p, String name, double y1, String[] words, int now) {
+        double x1 = 182;
+        double each = (w - 182 - 16) / words.length;
+        p.text(name, 16, y1 + 17, windows.TXT2, 13);
+        for (i : 0..words.length - 1) if (p.button(words[i], x1 + i * each, y1, each - 4, 25, i == now ? windows.ON : windows.PLAIN, 12) && i != now) {
+            now = i;
+            changed = true;
+        }
+        return now;
+    }
+    fun draw(windows.Pane p) {
+        double y1 = 10;
+        String[] yes = {"Kapalı", "Açık"};
+        y1 = group(p, "Görüntü", y1);
+        final double[] SIZES = {0, 1, 0.85, 0.7, 0.5};
+        int size1 = 0;
+        for (i : 0..4) if (abs(SIZES[i] - points) < 0.01) size1 = i;
+        points = SIZES[one(p, "Çözünürlük", y1, {"Oto", "%100", "%85", "%70", "%50"}, size1)];
+        y1 += 32;
+        light = slid(p, "Parlaklık", y1, light, 0.6, 1.6, 0.05, "%{(int) mx.round(light * 100)}");
+        y1 += 30;
+        frames = one(p, "Kare sayacı", y1, yes, frames ? 1 : 0) == 1;
+        y1 += 32;
+        strip = one(p, "Uçuş verileri (I)", y1, yes, strip ? 1 : 0) == 1;
+        y1 += 32;
+        if (civil) {
+            traffic = one(p, "Havadaki uçaklar", y1, {"Yok", "Az", "Normal"}, (int) mx.round(traffic * 2)) / 2.0;
+            y1 += 32;
+        }
+        y1 = group(p, "Bakış ve kumanda", y1 + 8);
+        double was = fov;
+        fov = slid(p, "Kokpit görüş açısı", y1, fov, 45, 100, 1, "{(int) mx.round(fov)}°");
+        if (fov != was && turned != null) turned();
+        y1 += 30;
+        look = slid(p, "Bakış hassasiyeti", y1, look, 0.3, 2, 0.1, "{look:1}×");
+        y1 += 30;
+        yoke = slid(p, "Fareyle uçuş hassasiyeti", y1, yoke, 0.4, 2, 0.1, "{yoke:1}×");
+        y1 += 30;
+        head = slid(p, "Kafa hareketi", y1, head, 0, 1.5, 0.25, head == 0 ? "Kapalı" : "%{(int) mx.round(head * 100)}");
+        y1 += 32;
+        if (civil) {
+            rudder = one(p, "Yerde otomatik dümen", y1, yes, rudder ? 1 : 0) == 1;
+            y1 += 32;
+        }
+        y1 = group(p, "Ses", y1 + 8);
+        volume = slid(p, "Genel ses", y1, volume, 0, 1, 0.05, "%{(int) mx.round(volume * 100)}");
+        y1 += 34;
+        y1 = group(p, "Diğer", y1 + 8);
+        discord = one(p, "Discord'da göster", y1, yes, discord ? 1 : 0) == 1;
+        y1 += 32;
+        if (about1 != "") {
+            p.text(about1, 16, y1 + 12, windows.MUTE, 11);
+            y1 += 20;
+        }
+        h = y1 + 8;
+        if (changed && held == "") {
+            changed = false;
+            keep();
+        }
+    }
+}

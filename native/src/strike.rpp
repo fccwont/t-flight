@@ -1,0 +1,860 @@
+// Bombing with the B-2 and the F-117, photographs with the SR-71: training ranges on empty land, three groups of targets each (shelters,
+// fuel tanks, a radar, buildings, ammunition, guns) that burn when they are hit; the guns shoot back, missiles go up to the SR-71. Port of
+// sim/f22/{bases,earthSites,recon}.js and of the bombs in sim/f22/combat.js. All of it is invented for the game.
+pack chooser;
+pack combat;
+pack dust;
+pack earth;
+pack fleet;
+pack flight;
+pack frame;
+pack mx;
+pack numbers;
+pack paint;
+pack pilot;
+pack sound;
+pack state;
+
+priv final double G = 9.81; priv final double DEGREE = 111194.9;            // metres of a degree
+priv final double DRAG = 8e-5; priv final double RADIUS = 48; priv final double POWER = 170; priv final double EACH = 0.22;       // the bomb
+priv final double GUNS = 7500; priv final double GUNTOP = 8500;             // how far and how high the guns reach
+priv final double SAMS = 45000; priv final double SAMTOP = 24000; priv final double SAMSPEED = 1150; priv final double SAMBURN = 22; priv final double SAMNEAR = 90;
+priv final u32 RED = 0xFF4050FF; priv final u32 PALE = 0xFFF2F2F2; priv final u32 GREEN = 0xFF7AFF5D; priv final u32 CYAN = 0xFFFFE87F; priv final u32 GREY = 0x8CF0F0F0;
+// The ranges: latitude and longitude of the three groups each; chosen by tools/earth/mil_ranges.mjs, flat land without houses.
+priv final double[] RANGES = {
+    38.00328, 33.03539, 37.87468, 32.99089, 38.20203, 32.66458,
+    39.42257, 30.77871, 39.63301, 31.08298, 39.50441, 30.91563,
+    38.39718, 35.25432, 38.33873, 35.29931, 38.43225, 35.17935,
+    38.55311, 37.56746, 38.34267, 37.47791, 38.64664, 37.53761,
+    39.69399, 32.56442, 39.85767, 32.35051, 39.85767, 32.16716};
+priv final double[] TURNS = {0.31, 0.72, 0.12};
+// What stands in a group and where: metres to the right and back, angle.
+priv final String[] PLAN = {"shelter", "shelter", "shelter", "tank", "tank", "tank", "radar", "hq", "hq2", "depot", "depot", "aa", "aa"};
+priv final double[] PLACES = {-95, -62, 0, -53, -62, 0, -11, -62, 0, 95, 35, 0, 115, 35, 0, 105, 55, 0, -110, 62, 0, -20, 55, 0, 30, 70, 0.08, 45, -5, 0, 70, -18, 0, -140, -5, 0, 140, -80, 0};
+
+priv class Kind { String name; double hp; double r; double flat; double burn; }
+class Target {
+    String kind; String name; double hp; double most; double r; double flat; double burning; combat.V pos; bool alive = true; Base base;
+    double x; double y; double z; double yaw; fleet.Plane body; fleet.Plane turret; fleet.Plane barrels; double aim; double raise = 0.6;
+    double burn; double flame; double cool; double lean; double boom;
+}
+class Base {
+    String name; String code; double lat; double lon; double x; double y = 900; double z; double yaw; bool placed; bool alive = true; Target[] targets = {}; fleet.Plane floor;
+    bool taken; double seen; double cool; double away = 1e9; double lift; int got;       // got = pallets that came down on it (cargo.rpp)
+}
+class Bomb { combat.V pos; combat.V vel; combat.V fwd; combat.V up; fleet.Plane plane; double t; }
+priv class Burst { double t; combat.V pos; }
+priv class Sam { Base base; combat.V pos; combat.V vel; double t; double lost; bool dead; fleet.Plane plane; }
+
+priv int nearest(double lat, double lon) {
+    int best = 0;
+    double least = 1e9;
+    for (i : 0..RANGES.length / 6 - 1) {
+        double d = mx.hypot2(RANGES[i * 6] - lat, (RANGES[i * 6 + 1] - lon) * cos(lat * mx.DEG));
+        if (d >= least) cont;
+        least = d;
+        best = i;
+    }
+    return best;
+}
+// The start of a flight to the range nearest to this place: 30 km before the first group, for photographs 160 km.
+chooser.Start way(double lat, double lon, bool photos, double run = 0) {
+    int n = nearest(lat, lon);
+    double a = RANGES[n * 6];
+    double b = RANGES[n * 6 + 1];
+    double wide = cos(a * mx.DEG);
+    double north = lat - a;
+    double east = (lon - b) * wide;
+    double l = mx.hypot2(north, east) * DEGREE;
+    double far = run > 0 ? run : photos ? 160000 : 30000;
+    if (l < 1000) {
+        north = 0;
+        east = 1;
+        l = 1;
+    } else {
+        north *= DEGREE / l;
+        east *= DEGREE / l;
+    }
+    var s = new chooser.Start();
+    s.code = "";
+    s.name = "Eğitim sahası";
+    s.lat = a + north * far / DEGREE;
+    s.lon = b + east * far / DEGREE / wide;
+    s.heading = (atan2(-east, -north) / mx.DEG + 360) % 360;
+    s.title = s.name;
+    s.how = "strike";
+    return s;
+}
+class Strike {
+    double run; bool sure;                                                  // for tests: metres to the targets at the start; bombs leave by themselves
+    int bombs; int most; bool photos; bool cameras; int taken; int score; bool trigger;
+    double[] bay = {3.75, -1.9, -2.2, 0.9, 6};                              // where the bombs hang: to the side, up, back; the next row, rows
+    Base[] bases = {}; numbers.Airport aim; combat.V impact; double falls;  // aim = the nearest group that is left, for the displays; where a bomb would fall now and when
+    fun(double, double) -> double ground;                                   // height, less than -50 where the map is not loaded yet
+    frame.Frame f; pilot.Pilot p; fleet.Fleet fleet; combat.Combat fight; sound.Sound sound;
+    priv Map<String, Kind> kinds = new Map(); priv Bomb[] falling = {}; priv Burst[] bursts = {}; priv Sam[] sams = {};
+    Bomb last;                                                              // the last one that left
+    double each = EACH; double openness = 0.85; String rearmed = "Yeniden silahlandı · onarıldı";          // seconds between two of a series; how far the bay has to be open
+    double wait; double rearm; priv bool complete; priv double looked; priv numbers.Airport[] aims = {}; priv combat.Body guns = new combat.Body(); priv combat.Body battery = new combat.Body();
+
+    Strike(frame.Frame scene, pilot.Pilot flier, fleet.Fleet others, combat.Combat air, sound.Sound noise, int load, bool pictures) {
+        f = scene;
+        p = flier;
+        fleet = others;
+        fight = air;
+        sound = noise;
+        most = load;
+        bombs = load;
+        photos = pictures;
+        kind("shelter", "Uçak sığınağı", 220, 18, 0.5, 60);
+        kind("tank", "Yakıt tankı", 70, 9, 0.35, 90);
+        kind("radar", "Radar", 90, 8, 0.45, 60);
+        kind("hq", "Komuta binası", 160, 16, 0.4, 60);
+        kind("hq2", "Komuta binası", 160, 16, 0.4, 60);
+        kind("depot", "Cephane deposu", 60, 9, 0.3, 50);
+        kind("aa", "Uçaksavar", 60, 7, 0.6, 60);
+        guns.name = "Uçaksavar";
+        battery.name = "SAM";
+    }
+    fun kind(String id, String name, double hp, double r, double flat, double burn) {
+        var k = new Kind();
+        k.name = name;
+        k.hp = hp;
+        k.r = r;
+        k.flat = flat;
+        k.burn = burn;
+        kinds[id] = k;
+    }
+    // Everything it draws with, read before the flight.
+    fun ready() {
+        for (id : {"tg_shelter", "tg_tank", "tg_radar", "tg_hq", "tg_hq2", "tg_depot", "tg_aa", "tg_turret", "tg_barrels", "tg_apron"}) fleet.ready(id);
+        if (most > 0) fleet.ready("bomb");
+    }
+
+    // ---- where the targets are ----
+    String named(int k) {
+        String letters = "ABC";
+        return "Eğitim hedefi {letters.charat(k)}";
+    }
+    String coded(int k) {
+        String letters = "ABC";
+        return "TGT {letters.charat(k)}";
+    }
+    // The range nearest to a place; geo = the map as it lies now.
+    fun move(earth.Geo geo, double lat, double lon) {
+        clear();
+        bases = {};
+        aims = {};
+        int best = nearest(lat, lon);
+        for (k : 0..2) {
+            var b = new Base();
+            b.code = coded(k);
+            b.name = named(k);
+            b.lat = RANGES[best * 6 + k * 2];
+            b.lon = RANGES[best * 6 + k * 2 + 1];
+            var (x, z) = geo.toxz(b.lat, b.lon);
+            b.x = x;
+            b.z = z;
+            b.yaw = TURNS[k] * 2 * mx.PI;
+            b.cool = dust.between(4, 10);
+            bases.add(b);
+            var a = new numbers.Airport();
+            a.code = b.code;
+            a.name = b.name;
+            a.kind = "target";
+            a.lat = b.lat;
+            a.lon = b.lon;
+            a.x = x;
+            a.z = z;
+            aims.add(a);
+        }
+        aim = aims[0];
+    }
+    chooser.Start approach(double lat, double lon) { return way(lat, lon, photos, run); }
+    // The highest ground between here and the first group.
+    double highest(double x, double z) {
+        double m = 0;
+        if (bases.length == 0) return m;
+        for (i : 0..60) m = max(m, ground(x + (bases[0].x - x) * i / 60, z + (bases[0].z - z) * i / 60));
+        return m;
+    }
+    priv fun drop_(fleet.Plane q) { if (q != null) fleet.leave(q); }
+    fun clear() {
+        for (b : bases) {
+            drop_(b.floor);
+            for (t : b.targets) {
+                drop_(t.body);
+                drop_(t.turret);
+                drop_(t.barrels);
+            }
+            b.targets = {};
+            b.placed = false;
+        }
+        for (b : falling) drop_(b.plane);
+        for (m : sams) drop_(m.plane);
+        falling = {};
+        bursts = {};
+        sams = {};
+        impact = null;
+    }
+    // A group of targets on its ground.
+    fun build(Base b, int number) {
+        settle(b, number, "tg_apron");
+        fleet.tint(b.floor, 4.5, 5.0, 7.2);                                // (the picture is brown earth; grey concrete)
+        for (i : 0..PLAN.length - 1) place(b, PLAN[i], "tg_{PLAN[i]}", PLACES[i * 3], PLACES[i * 3 + 1], PLACES[i * 3 + 2]);
+        show(b, 0);
+    }
+    // What lies on the ground there, bent to its shape.
+    fun settle(Base b, int number, String model) {
+        b.placed = true;
+        b.y = max(0.0, ground(b.x, b.z));
+        double c = cos(b.yaw);
+        double s = sin(b.yaw);
+        double[] o = {b.x, b.y, b.z};
+        fleet.mould(model, "{model}{number}", (x, z) -> max(0.0, ground(o[0] + x * c + z * s, o[2] - x * s + z * c)) - o[1]);
+        b.floor = fleet.take("{model}{number}");
+    }
+    // One piece of a group: so many metres to its right and back, turned by so much.
+    Target place(Base b, String kind, String model, double lx, double lz, double turned) {
+        double c = cos(b.yaw);
+        double s = sin(b.yaw);
+        var k = kinds[kind];
+        var t = new Target();
+        t.kind = kind;
+        t.name = k.name;
+        t.hp = k.hp;
+        t.most = k.hp;
+        t.r = k.r;
+        t.burning = k.burn;
+        t.flat = k.flat;
+        t.base = b;
+        t.x = b.x + lx * c + lz * s;
+        t.z = b.z - lx * s + lz * c;
+        t.y = max(0.0, ground(t.x, t.z));
+        t.yaw = b.yaw + turned;
+        t.aim = t.yaw;
+        t.pos = new combat.V(t.x, t.y + (kind == "radar" ? 6 : 3), t.z);
+        t.cool = dust.between(0, 2);
+        t.body = fleet.take(model);
+        if (kind == "aa") {
+            t.turret = fleet.take("tg_turret");
+            t.barrels = fleet.take("tg_barrels");
+        }
+        b.targets.add(t);
+        return t;
+    }
+    // Puts the pieces of a group where they are; far away they are left out. From far the ground of the map is coarse: everything is lifted.
+    fun show(Base b, double away) {
+        bool seen = away < 26000;
+        double c = cos(b.yaw);
+        double s = sin(b.yaw);
+        b.lift = away * 0.0003;
+        fleet.pose(b.floor, b.x, b.y + b.lift, b.z, c, 0, -s, 0, 1, 0, s, 0, c, false);
+        if (!seen) fleet.hide(b.floor);
+        for (t : b.targets) {
+            if (!seen || t.kind == "depot" && away > 9000) {
+                for (q : {t.body, t.turret, t.barrels}) if (q != null) fleet.hide(q);
+                cont;
+            }
+            bool near = t.pos.away(fight.eye) < 1200;
+            double wide = t.alive ? 1 : 1.05;
+            double high = t.alive ? 1 : t.flat;
+            c = cos(t.yaw);
+            s = sin(t.yaw);
+            double cl = cos(t.lean);
+            double sl = sin(t.lean);
+            fleet.pose(t.body, t.x, t.y + b.lift, t.z, cl * c * wide, sl * wide, -cl * s * wide, -sl * c * high, cl * high, sl * s * high, s * wide, 0, c * wide, near);
+            if (t.turret != null) turn(t, near);
+        }
+    }
+    priv fun turn(Target t, bool near) {
+        double high = t.alive ? 1 : t.flat;
+        double c = cos(t.aim);
+        double s = sin(t.aim);
+        double ce = cos(t.raise);
+        double se = sin(t.raise);
+        fleet.pose(t.turret, t.x, t.y + t.base.lift + 0.8 * high, t.z, c, 0, -s, 0, high, 0, s, 0, c, near);
+        fleet.pose(t.barrels, t.x, t.y + t.base.lift + 2.2 * high, t.z, c, 0, -s, se * s, ce, se * c, ce * s, -se, ce * c, near);
+    }
+    int left() {
+        int n = 0;
+        for (b : bases) {
+            if (!b.placed) n += b.alive ? PLAN.length : 0;
+            else for (t : b.targets) if (t.alive) n++;
+        }
+        return n;
+    }
+    // A new flight: everything stands again.
+    fun reset() {
+        clear();
+        for (b : bases) {
+            b.alive = true;
+            b.taken = false;
+            b.seen = 0;
+            b.cool = dust.between(4, 10);
+        }
+        bombs = most;
+        cameras = false;
+        taken = 0;
+        score = 0;
+        trigger = false;
+        complete = false;
+        rearm = 0;
+        looked = 0;
+        fight.alarm = false;
+        fight.kills = 0;
+        if (aims.length > 0) aim = aims[0];
+    }
+
+    // ---- what the pilot does ----
+    String fire() {
+        if (photos) {
+            cameras = !cameras;
+            sound.click();
+            return cameras ? "Keşif kameraları AÇIK, hedefleri kamera şeridine al" : "Keşif kameraları KAPALI";
+        }
+        if (bombs == 0) {
+            sound.beep(300, 0.15);
+            return "Bomba kalmadı, piste in ve dur: yeniden silahlan";
+        }
+        if (p.f.onground) return "Yerde bomba bırakılamaz";
+        if (p.bay < 0.85) {
+            sound.beep(300, 0.15);
+            return "Önce M ile bomba yuvalarını aç";
+        }
+        release();
+        wait = each;
+        return "GB-500 bırakıldı · kalan {bombs}";
+    }
+    combat.V turned(double x, double y, double z) {
+        double[] o = {0, 0, 0};
+        mx.turn(p.f.q, x, y, z, o);
+        return new combat.V(o[0], o[1], o[2]);
+    }
+    // One bomb leaves, from the two bays in turn.
+    fun release() {
+        int n = bombs;
+        bombs--;
+        int row = n / 2 % 6 % (int) bay[4];
+        var b = new Bomb();
+        b.pos = turned((n % 2 == 1 ? 1 : -1) * bay[0], bay[1], bay[2] + row * bay[3]);
+        b.pos.add(fight.me.pos);
+        b.vel = turned(dust.between(-0.3, 0.3), -3, dust.between(-0.3, 0.3));
+        b.vel.add(fight.me.vel);
+        b.fwd = fight.me.fwd.copy();
+        b.up = fight.me.up.copy();
+        b.plane = fleet.take("bomb");
+        falling.add(b);
+        last = b;
+        sound.burst(0.15, 420, 0.25, sound.BAND, 1.5);
+    }
+    priv fun fall(combat.V at, combat.V v, double h) {
+        double k = DRAG * flight.airdensity(at.y) * v.length();
+        v.x -= v.x * k * h;
+        v.y -= (v.y * k + G) * h;
+        v.z -= v.z * k * h;
+        at.add(v, h);
+    }
+    // Where a bomb would fall now: the same way it flies.
+    fun foresee() {
+        impact = null;
+        if (bombs == 0 || p.f.onground || !fight.me.alive) return;
+        var at = turned(0, -1.9, 0);
+        at.add(fight.me.pos);
+        var v = fight.me.vel.copy();
+        double t = 0;
+        while (t < 80) {
+            fall(at, v, 0.05);
+            t += 0.05;
+            if (at.y > 5200) cont;                                          // (no ground is as high as that here)
+            double low = max(0.0, ground(at.x, at.z));
+            if (at.y > low) cont;
+            at.y = low;
+            impact = at;
+            falls = t;
+            return;
+        }
+    }
+
+    // ---- once for every picture ----
+    fun update(double dt, bool flight) {
+        var me = fight.me;
+        double least = 1e9;
+        looked -= dt;
+        bool fresh = looked <= 0;
+        if (fresh) looked = 0.4;
+        numbers.Airport goal = null;
+        for (i : 0..bases.length - 1) {
+            var b = bases[i];
+            b.away = mx.hypot2(b.x - me.pos.x, b.z - me.pos.z);
+            if (b.alive && !b.taken && b.away < least) {
+                least = b.away;
+                goal = aims[i];
+            }
+            double d = b.placed ? new combat.V(b.x, b.y, b.z).away(fight.eye) : mx.hypot2(b.x - fight.eye.x, b.z - fight.eye.z);
+            if (!b.placed && d < 42000 && ground(b.x, b.z) > -50) {
+                build(b, i);
+                fresh = true;
+            }
+            if (b.placed && fresh) show(b, d);
+        }
+        aim = goal;
+        foresee();
+        if (dt <= 0) return;
+        if (flight && trigger && !photos && bombs > 0 && !p.f.onground && p.bay >= openness) {
+            wait -= dt;
+            if (wait <= 0) {
+                wait = each;
+                release();
+            }
+        }
+        if (sure && flight && !photos && bombs > 0 && p.bay >= openness && good()) {
+            wait -= dt;
+            if (wait <= 0) {
+                wait = each;
+                release();
+            }
+        }
+        falls_(dt);
+        burning(dt);
+        shooting(dt, flight);
+        if (photos) {
+            photograph(dt, flight);
+            batteries(dt, flight);
+        }
+        arming(dt);
+        more(dt);
+        fight.alarm = sams.length > 0;
+    }
+    fun more(double dt) { }
+    fun falls_(double dt) {
+        if (falling.length == 0) return;
+        Bomb[] still = {};
+        int parts = max(1, (int) ceil(dt * 60 - 1e-6));
+        double h = dt / parts;
+        for (b : falling) {
+            bool down = false;
+            for (i : 1..parts) {
+                fall(b.pos, b.vel, h);
+                b.t += h;
+                double low = max(0.0, ground(b.pos.x, b.pos.z));
+                if (b.pos.y > low) cont;
+                b.pos.y = low;
+                down = true;
+                break;
+            }
+            if (down) {
+                fleet.leave(b.plane);
+                hits(b);
+                cont;
+            }
+            // its nose turns to where it flies
+            double k = min(1.0, dt * 1.5);
+            var way = b.vel.copy();
+            way.unit();
+            b.fwd.times(1 - k);
+            b.fwd.add(way, k);
+            b.fwd.unit();
+            var right = b.fwd.cross(b.up);
+            right.unit();
+            b.up = right.cross(b.fwd);
+            fleet.pose(b.plane, b.pos.x, b.pos.y, b.pos.z, right.x, right.y, right.z, b.up.x, b.up.y, b.up.z, -b.fwd.x, -b.fwd.y, -b.fwd.z, false);
+            still.add(b);
+        }
+        falling = still;
+    }
+    priv fun hits(Bomb b) {
+        bool water = b.pos.y < 0.3;
+        var at = b.pos.copy();
+        at.y += 1;
+        fight.explosion(at, 1.7, water, !water);
+        bool near = false;
+        bool hit = false;
+        for (a : bases) for (t : a.targets) {
+            if (!t.alive) cont;
+            double d = max(0.0, t.pos.away(b.pos) - t.r);
+            if (d > RADIUS) cont;
+            near = true;
+            t.hp -= POWER * pow(1 - d / RADIUS, 1.2) + 5;
+            if (t.hp > 0) cont;
+            hit = true;
+            destroy(t);
+        }
+        if (hit) fight.killed = max(fight.killed, 1.5);
+        else if (near) fight.hit = 0.3;
+        if (fight.chatty) println("bomb down after {b.t:1} s at {b.pos.x:0} {b.pos.z:0}, {hit ? "hit" : near ? "near" : "nothing"}, {left()} targets left");
+        if (left() == 0 && !complete) {
+            complete = true;
+            fight.news("GÖREV TAMAMLANDI: tüm eğitim hedefleri vuruldu", "kill");
+        }
+    }
+    priv fun destroy(Target t) {
+        t.alive = false;
+        t.burn = t.burning;
+        t.boom = dust.between(0.2, 0.7);
+        t.lean = dust.between(-0.06, 0.06);
+        for (q : {t.body, t.turret, t.barrels}) if (q != null) fleet.tint(q, 0.075, 0.07, 0.065);
+        looked = 0;
+        fight.kills++;
+        fight.news("{t.name} imha edildi · {t.base.name}", "kill");
+        for (x : t.base.targets) if (x.alive) return;
+        t.base.alive = false;
+        fight.killed = 2.5;
+        fight.news("{t.base.name} İMHA EDİLDİ", "kill");
+    }
+    priv fun burning(double dt) {
+        for (b : bases) for (t : b.targets) {
+            if (t.boom > 0) {
+                t.boom -= dt;
+                if (t.boom <= 0) fight.explosion(new combat.V(t.pos.x, t.pos.y + 2, t.pos.z), t.kind == "tank" || t.kind == "depot" ? 1.6 : 0.9, false, true);
+            }
+            if (t.burn <= 0) cont;
+            t.burn -= dt;
+            t.flame -= dt;
+            if (t.flame > 0) cont;
+            t.flame = 0.07;
+            double k = mx.clamp(t.burn / 40, 0.2, 1);
+            double s = t.r * 0.5;
+            fight.fire.spawn(t.pos.x + dust.between(-s, s), t.pos.y - 1, t.pos.z + dust.between(-s, s), dust.between(-1, 1), dust.between(3, 7), dust.between(-1, 1), dust.between(0.5, 1.1), 3 * k + 1.5, 6 * k, 1, 7, 3, 0.7, 1.4, 0.25, 0, 0.5, 2);
+            if (mx.chance() < 0.7) fight.smoke.spawn(t.pos.x + dust.between(-s, s), t.pos.y + 2, t.pos.z + dust.between(-s, s), dust.between(-1, 1) + 3, dust.between(5, 9), dust.between(-1, 1), dust.between(12, 20), 5, 30 * k + 10, 0.6 * k + 0.15, 0.07, 0.07, 0.07, 0.3, 0.3, 0.3, 0.15, 0.6);
+        }
+    }
+    // The guns follow the aircraft and shoot shells that burst near it.
+    priv fun shooting(double dt, bool flight) {
+        var me = fight.me;
+        bool on = fight.active() && flight && me.alive && fight.airborne;
+        double wild = fight.level == "easy" ? 1.7 : fight.level == "hard" ? 0.9 : 1.2;
+        for (b : bases) {
+            if (!b.placed || b.away > 13000) cont;
+            for (t : b.targets) {
+                if (t.kind != "aa" || !t.alive) cont;
+                double d = t.pos.away(me.pos);
+                if (d < 12000) {
+                    t.aim = atan2(t.pos.x - me.pos.x, t.pos.z - me.pos.z);
+                    t.raise = mx.clamp(atan2(me.pos.y - t.y, mx.hypot2(me.pos.x - t.x, me.pos.z - t.z)), 0.1, 1.4);
+                    if (t.pos.away(fight.eye) < 4000) turn(t, t.pos.away(fight.eye) < 1200);
+                }
+                if (!on || d > GUNS || me.pos.y - t.pos.y > GUNTOP) cont;
+                t.cool -= dt;
+                if (t.cool > 0) cont;
+                t.cool = dust.between(0.45, 1.1);
+                double way = d / 800;
+                double off = (35 + d * 0.012) * wild;
+                var s = new Burst();
+                s.t = way;
+                s.pos = me.pos.copy();
+                s.pos.add(me.vel, way);
+                s.pos.add(new combat.V(dust.between(-1, 1), dust.between(-1, 1), dust.between(-1, 1)), off);
+                bursts.add(s);
+                fight.fire.spawn(t.pos.x, t.pos.y + 2, t.pos.z, 0, 4, 0, 0.06, 2.5, 3.5, 1, 8, 5, 2, 3, 1, 0.2);
+            }
+        }
+        Burst[] still = {};
+        for (s : bursts) {
+            s.t -= dt;
+            if (s.t > 0) {
+                still.add(s);
+                cont;
+            }
+            var q = s.pos;
+            for (i : 1..7) fight.smoke.spawn(q.x + dust.between(-3, 3), q.y + dust.between(-3, 3), q.z + dust.between(-3, 3), dust.between(-3, 3), dust.between(-2, 3), dust.between(-3, 3), dust.between(6, 10), 5, 16, 0.75, 0.05, 0.05, 0.05, 0.22, 0.22, 0.22, 0.8, 0.3);
+            fight.fire.spawn(q.x, q.y, q.z, 0, 0, 0, 0.12, 6, 10, 1, 10, 6, 2, 3, 1, 0.2);
+            double d = q.away(me.pos);
+            if (d < 32 && me.alive) fight.damage(me, 26 * (1 - d / 32), guns, "uçaksavar");
+            if (d < 3000) sound.burst(0.5, 160, mx.clamp(0.5 - d / 6000, 0.05, 0.5));
+        }
+        bursts = still;
+    }
+    // New bombs and a repaired aircraft after some seconds of standing on the ground.
+    priv fun arming(double dt) {
+        bool still = p.f.onground && mx.hypot2(p.f.vel[0], p.f.vel[2]) < 2 && fight.me.alive;
+        if (!still || bombs == most && fight.health >= 100) {
+            rearm = 0;
+            return;
+        }
+        rearm += dt;
+        if (rearm < 4) return;
+        rearm = 0;
+        bombs = most;
+        fight.health = 100;
+        fight.news(photos ? "Onarıldı" : rearmed, "info");
+    }
+
+    // ---- the SR-71 ----
+    // Half of the strip on the ground that the cameras see: wider the higher it flies, nothing usable below 3,000 m.
+    double swath(double h) { return h < 3000 ? 0.0 : mx.clamp(h * tan(40 * mx.DEG), 2000, 22000); }
+    priv fun photograph(double dt, bool flight) {
+        if (!flight || !cameras || !fight.me.alive) return;
+        for (b : bases) {
+            if (b.taken) cont;
+            double h = fight.me.pos.y - b.y;
+            if (b.away >= swath(h)) {
+                b.seen = max(0.0, b.seen - dt);
+                cont;
+            }
+            b.seen += dt;
+            if (b.seen <= 1.5) cont;
+            b.taken = true;
+            taken++;
+            double mach = fight.me.vel.length() / 300;
+            int more = numbers.round(mx.clamp((h * 3.28084 - 40000) / 40000, 0, 1) * 300 + mx.clamp((mach - 1.5) / 1.7, 0, 1) * 300);
+            score += 1000 + more;
+            fight.news("FOTOĞRAF ALINDI: {b.name} · {numbers.round(h * 3.28084 / 1000)}.000 ft · +{1000 + more}", "info");
+            sound.beep(1200, 0.08, 2);
+            if (taken == bases.length) fight.news("GÖREV TAMAM: tüm hedefler fotoğraflandı. Üsse dön ve in.", "info");
+        }
+    }
+    priv fun batteries(double dt, bool flight) {
+        var me = fight.me;
+        if (fight.active() && flight && me.alive && fight.airborne) for (b : bases) {
+            b.cool -= dt;
+            if (b.cool > 0 || !b.placed || b.away > SAMS || me.pos.y > SAMTOP + 4000 || p.gear > 0.5) cont;       // (wheels down: on its way to a runway they let it land)
+            bool busy = false;
+            for (m : sams) if (m.base == b) busy = true;
+            if (busy) cont;
+            b.cool = 28 * dust.between(0.8, 1.2);
+            var m = new Sam();
+            m.base = b;
+            m.pos = new combat.V(b.x + dust.between(-150, 150), b.y + 4, b.z + dust.between(-150, 150));
+            m.vel = new combat.V(0, 60, 0);
+            m.plane = fleet.take("missile2");
+            sams.add(m);
+            fight.news("SAM ATILDI, {b.name}! {me.pos.y * 3.28084 < 75000 ? "Tırman ve hızlan" : "İrtifan güvende"}", "warn");
+            sound.say("missile", 2);
+            sound.beep(900, 0.12, 3);
+        }
+        Sam[] still = {};
+        for (m : sams) {
+            chase(m, dt);
+            if (m.dead) fleet.leave(m.plane);
+            else still.add(m);
+        }
+        sams = still;
+    }
+    priv fun chase(Sam m, double dt) {
+        var me = fight.me;
+        m.t += dt;
+        double v = m.vel.length();
+        bool motor = m.t < SAMBURN;
+        var los = me.pos.minus(m.pos);
+        double d = los.length();
+        // it aims ahead of the target, turns only so fast and does not climb above its ceiling
+        var want = me.pos.copy();
+        want.add(me.vel, d / max(400.0, v) * 0.9);
+        want = want.minus(m.pos);
+        want.unit();
+        if (m.pos.y > SAMTOP) {
+            want.y = min(want.y, -0.05);
+            want.unit();
+        }
+        double fast = motor ? min(SAMSPEED, v + 700 * dt) : v * (1 - 0.12 * dt);
+        double can = 22 * G * dt / max(v, 1.0);
+        var way = m.vel.copy();
+        way.unit();
+        double angle = mx.acos(mx.clamp(way.dot(want), -1, 1));
+        if (angle > can) {
+            way.times(1 - can / angle);
+            way.add(want, can / angle);
+            way.unit();
+        } else way = want;
+        m.vel = way.copy();
+        m.vel.times(fast);
+        if (!motor) m.vel.y -= G * dt;
+        m.pos.add(m.vel, dt);
+        los.unit();
+        double closing = -los.dot(m.vel.minus(me.vel));
+        m.lost = closing > -50 ? m.lost + dt : 0;
+        bool high = m.pos.y > SAMTOP && me.pos.y > SAMTOP + 300;
+        if (high || m.lost > 4 || m.t > 60 || m.pos.y < ground(m.pos.x, m.pos.z)) {
+            m.dead = true;
+            puff(m.pos, false);
+            if (high) fight.news("SAM irtifaya ulaşamadı, kendini imha etti", "info");
+            else if (m.lost > 4) fight.news("SAM atlatıldı", "info");
+            return;
+        }
+        if (d < SAMNEAR) {
+            m.dead = true;
+            puff(m.pos, true);
+            fight.damage(me, 45 * (1 - d / SAMNEAR) + 30, battery, "füze");
+            return;
+        }
+        if (motor) fight.fire.spawn(m.pos.x, m.pos.y, m.pos.z, 0, 0, 0, 0.08, 3.5, 5, 1, 9, 6, 3, 3, 1, 0.2);
+        fight.smoke.spawn(m.pos.x, m.pos.y, m.pos.z, dust.between(-1, 1), dust.between(-1, 1), dust.between(-1, 1), motor ? dust.between(14, 22) : 6.0, 4, motor ? 14 : 8, 0.55, 0.85, 0.85, 0.85, 0.95, 0.95, 0.95, 0.2, 0.15);
+        var side = way.cross(new combat.V(0, 1, 0));
+        if (side.length() < 0.01) side = new combat.V(1, 0, 0);
+        side.unit();
+        var up = side.cross(way);
+        fleet.pose(m.plane, m.pos.x, m.pos.y, m.pos.z, side.x, side.y, side.z, up.x, up.y, up.z, -way.x, -way.y, -way.z, false, 2.6);
+    }
+    priv fun puff(combat.V q, bool near) {
+        for (i : 1..10) fight.smoke.spawn(q.x + dust.between(-8, 8), q.y + dust.between(-8, 8), q.z + dust.between(-8, 8), dust.between(-4, 4), dust.between(-3, 3), dust.between(-4, 4), dust.between(8, 14), 8, 28, 0.7, 0.06, 0.06, 0.06, 0.25, 0.25, 0.25, 0.8, 0.3);
+        fight.fire.spawn(q.x, q.y, q.z, 0, 0, 0, 0.2, 14, 22, 1, 10, 6, 2, 3, 1, 0.2);
+        if (near) sound.burst(0.7, 140, 0.5);
+    }
+
+    // ---- what the displays of the cockpit show ----
+    fun inform(state.State c) {
+        c.active = true;
+        c.sel = "bomb";
+        c.kills = fight.kills;
+        c.bombs = bombs;
+        c.bombmax = most;
+        c.camera = photos ? cameras ? 1 : 0 : -1;
+        c.impact = {};
+        if (impact != null) c.impact = {impact.x, impact.y, impact.z};
+        c.sites = {};
+        c.guns = {};
+        for (b : bases) {
+            var s = new state.Site();
+            s.name = b.name;
+            s.x = b.x;
+            s.z = b.z;
+            s.alive = b.alive && !b.taken;
+            c.sites.add(s);
+            for (t : b.targets) if (t.kind == "aa") {
+                var q = new state.Site();
+                q.x = t.x;
+                q.z = t.z;
+                q.range = GUNS;
+                q.alive = t.alive;
+                c.guns.add(q);
+            }
+            if (!photos) cont;
+            var m = new state.Site();
+            m.x = b.x;
+            m.z = b.z;
+            m.range = SAMS;
+            c.guns.add(m);
+        }
+    }
+
+    // ---- written over the picture ----
+    fun overlay(paint.Paint g, u32 target, int w, int h, frame.Cam c, double foot) {
+        double k = mx.clamp(h / 900.0, 0.75, 3);
+        g.begin(target, w, h, false);
+        double[] taken_ = {};
+        for (b : bases) mark(g, b, c, w, h, k, taken_);
+        if (impact != null && fight.me.alive) ring(g, c, w, h, k);
+        for (m : sams) {
+            fight.where(m.pos, c, w, h);
+            if (fight.behind) cont;
+            double x = fight.px;
+            double y = fight.py;
+            fight.line(g, {x, y - 9 * k, x + 8 * k, y + 6 * k, x + 8 * k, y + 6 * k, x - 8 * k, y + 6 * k, x - 8 * k, y + 6 * k, x, y - 9 * k}, RED, 1.8 * k);
+            double km = m.pos.away(fight.me.pos) / 1000;
+            fight.say(g, fight.tiny, "SAM {km:1} km", x, y + 19 * k, RED, paint.CENTER);
+        }
+        if (photos && fight.me.alive) {
+            double wide = swath(fight.me.pos.y) / 1000;
+            if (cameras || wide > 0) fight.say(g, fight.mid, cameras ? "KAMERA AÇIK · şerit ±{wide:0} km" : "KAMERA KAPALI (J: aç)", w / 2.0, h * 0.13, cameras ? GREEN : 0xB3F0F0F0, paint.CENTER);
+            if (sams.length > 0) fight.say(g, fight.mid, "SAM UYARISI · {sams.length} füze", w / 2.0, h * 0.13 + 18 * k, RED, paint.CENTER);
+        }
+        box(g, w, h, k, foot);
+        g.end();
+    }
+    // One group: a box far away, the single targets when it is near, an arrow at the edge when it is out of sight.
+    fun mark(paint.Paint g, Base b, frame.Cam c, int w, int h, double k, double[] labels) {
+        int alive = 0;
+        for (t : b.targets) if (t.alive) alive++;
+        if (!b.placed) alive = b.alive ? PLAN.length : 0;
+        if (alive == 0 && !photos) return;
+        var at = new combat.V(b.x, b.y + 15, b.z);
+        double d = at.away(fight.me.pos);
+        double km = d / 1000;
+        if (km > (photos ? 400 : 150)) return;                      // (a flight that has nothing to do with the range)
+        bool inside = photos && !b.taken && b.away < swath(fight.me.pos.y - b.y);
+        u32 colour = !photos ? RED : b.taken ? GREY : inside ? GREEN : CYAN;
+        fight.where(at, c, w, h);
+        double x = fight.px;
+        double y = fight.py;
+        if (fight.behind || x < 0 || x > w || y < 0 || y > h) {
+            if (b.taken) return;
+            double a = atan2(-fight.cy, fight.cx);
+            if (fight.behind && mx.hypot2(fight.cx, fight.cy) < 0.001) a = mx.PI / 2;
+            double r = min(w, h) * 0.42;
+            fight.arrow(g, w / 2.0 + cos(a) * r, h / 2.0 + sin(a) * r, a, k, colour);
+            double lx = w / 2.0 + cos(a) * (r - (24 + 46 * abs(cos(a))) * k);
+            double ly = fight.free(labels, lx, h / 2.0 + sin(a) * (r - 24 * k) + 4 * k, 110 * k, 13 * k);
+            fight.say(g, fight.tiny, "{b.name} {km:0} km", lx, ly, colour, paint.CENTER);
+            return;
+        }
+        if (photos) {
+            double r = 10 * k;
+            fight.line(g, {x - r, y - r, x + r, y - r, x + r, y - r, x + r, y + r, x + r, y + r, x - r, y + r, x - r, y + r, x - r, y - r}, colour, 1.6 * k);
+            if (b.taken) fight.line(g, {x - r, y, x - 2 * k, y + r - 2 * k, x - 2 * k, y + r - 2 * k, x + r, y - r}, colour, 1.6 * k);
+            String what = b.taken ? "FOTOĞRAFLANDI" : inside ? cameras ? "ÇEKİLİYOR" : "KAMERA KAPALI!" : "{km:1} km";
+            fight.say(g, fight.small, "{b.name} · {what}", x, fight.free(labels, x, y + 26 * k, 170 * k, 14 * k), colour, paint.CENTER);
+            return;
+        }
+        if (d > 6000) {
+            double r = 12 * k;
+            fight.line(g, {x - r, y - r, x + r, y - r, x + r, y - r, x + r, y + r, x + r, y + r, x - r, y + r, x - r, y + r, x - r, y - r, x - 4 * k, y, x + 4 * k, y, x, y - 4 * k, x, y + 4 * k}, colour, 1.6 * k);
+            fight.say(g, fight.small, "{b.name} · {km:1} km · {alive}/{PLAN.length} hedef", x, fight.free(labels, x, y + 27 * k, 190 * k, 14 * k), colour, paint.CENTER);
+            return;
+        }
+        double[] named = {};
+        for (t : b.targets) {
+            if (!t.alive) cont;
+            fight.where(t.pos, c, w, h);
+            if (fight.behind) cont;
+            x = fight.px;
+            y = fight.py;
+            double r = 5 * k;
+            fight.line(g, {x, y - r, x + r, y, x + r, y, x, y + r, x, y + r, x - r, y, x - r, y, x, y - r}, colour, 1.6 * k);
+            if (d >= 2500) cont;
+            bool free = true;                                                // names only from near, never on top of each other
+            for (i : 0..named.length / 2 - 1) if (abs(named[i * 2] - x) < 70 * k && abs(named[i * 2 + 1] - y) < 13 * k) free = false;
+            if (!free) cont;
+            named.add(x);
+            named.add(y);
+            fight.say(g, fight.tiny, t.name, x, y - r - 4 * k, colour, paint.CENTER);
+        }
+    }
+    // Is somebody hit when a bomb leaves now?
+    bool good() {
+        if (impact == null) return false;
+        for (b : bases) for (t : b.targets) if (t.alive && t.pos.away(impact) < t.r + RADIUS * 0.45) return true;
+        return false;
+    }
+    fun ring(paint.Paint g, frame.Cam c, int w, int h, double k) {
+        fight.where(impact, c, w, h);
+        if (fight.behind) return;
+        bool on = good();
+        u32 colour = on ? RED : PALE;
+        double x = fight.px;
+        double y = fight.py;
+        double r = 11 * k;
+        fight.circle(g, x, y, r, colour, 2 * k);
+        fight.line(g, {x - r * 1.8, y, x - r * 0.5, y, x + r * 0.5, y, x + r * 1.8, y, x, y + r * 0.5, x, y + r * 1.8}, colour, 2 * k);
+        fight.say(g, fight.tiny, "{falls:0} s{on ? " · HEDEF" : ""}", x + r * 2.1, y + 4 * k, colour, paint.LEFT);
+    }
+    fun box(paint.Paint g, int w, int h, double k, double foot) {
+        Base near = null;
+        for (b : bases) if (b.alive && !b.taken && (near == null || b.away < near.away)) near = b;
+        double km = near == null ? 0.0 : near.away / 1000;
+        String to = near == null ? "" : "{near.name} · {km:1} km";
+        String st = to;
+        bool strong = false;
+        String[] rows = {};
+        String title = "";
+        if (photos) {
+            double wide = swath(fight.me.pos.y) / 1000;
+            rows = {"Kamera", "J tuşu", cameras ? "AÇIK" : "KAPALI", "Şerit", "iki yana", wide > 0 ? "{wide:0} km" : "alçak", "Fotoğraf", "", "{taken}/{bases.length}"};
+            title = "Puan {score}{taken == bases.length ? " · GÖREV TAMAM" : ""}";
+            strong = near != null && near.away < swath(fight.me.pos.y - near.y);
+        } else {
+            int gone = 0;
+            for (b : bases) if (!b.alive) gone++;
+            bool open = p.bay >= 0.85;
+            rows = {"GB-500", "J · serbest düşüş", "{bombs}", "Yuvalar", "M tuşu", open ? "AÇIK" : p.bay > 0.02 ? "HAREKET" : "KAPALI"};
+            title = "İmha {fight.kills} · Kalan hedef {left()} · Saha {gone}/{bases.length}";
+            if (bombs == 0) st = "Bomba kalmadı · piste in ve dur";
+            else if (!p.f.onground) {
+                strong = open && good();
+                st = strong ? "HEDEF ÜZERİNDE · J ile bırak" : (open ? "J bırak, basılı tut: seri" : "Yuvalar kapalı · M ile aç") + (to == "" ? "" : " · " + to);
+            }
+        }
+        if (rearm > 0) st = "{photos ? "Onarılıyor" : "Yeniden silahlanıyor"} · {(int) ceil(4 - rearm)}";
+        fight.board(g, w, h, k, foot, title, rows, 0, st, strong);
+    }
+}

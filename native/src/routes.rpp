@@ -1,0 +1,188 @@
+// Ways on the ground for vehicles: smooth curves through points and reversing ones (sim/world/earth/services.js, sim/aircraft/jet/pushback.js).
+// Everything is seen from above: x to the east, z to the south.
+pack mx;
+
+// A place or a direction.
+class Flat {
+    double x; double z;
+    Flat(double a, double b) {
+        x = a;
+        z = b;
+    }
+    Flat go(Flat way, double far) { return new Flat(x + way.x * far, z + way.z * far); }
+    Flat from(Flat o) { return new Flat(x - o.x, z - o.z); }
+    Flat back() { return new Flat(-x, -z); }
+    Flat right() { return new Flat(-z, x); }                          // a quarter turn to the right of this direction
+    Flat unit() {
+        double l = mx.hypot2(x, z);
+        return l < 1e-9 ? new Flat(0, -1) : new Flat(x / l, z / l);
+    }
+    Flat mix(Flat o, double k) { return new Flat(x + (o.x - x) * k, z + (o.z - z) * k); }
+    Flat copy() { return new Flat(x, z); }
+    double dot(Flat o) { return x * o.x + z * o.z; }
+    double far(Flat o) { return mx.hypot2(x - o.x, z - o.z); }
+    double long1() { return mx.hypot2(x, z); }
+    double yaw() { return atan2(-x, -z); }                            // of something whose front is -z
+}
+
+// One stretch: points about half a metre apart, and how far each one is from the start.
+class Stretch {
+    Flat[] points = {}; double[] run = {}; double length; bool reverse; double fastest;
+    int last() { return points.length - 1; }
+    // Which way it goes there; the front of a vehicle that reverses points the other way.
+    Flat front(int i) {
+        int k = max(0, min(i, last() - 1));
+        var d = points[k + 1].from(points[k]);
+        if (d.long1() < 1e-6) return new Flat(0, -1);
+        d = d.unit();
+        return reverse ? d.back() : d;
+    }
+    Flat leaves() {                                                   // direction of travel at its end
+        int n = points.length;
+        return points[n - 1].from(points[max(0, n - 3)]).unit();
+    }
+}
+
+priv double knot(Flat a, Flat b) { return pow((a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z), 0.25); }
+priv double cubic(double x0, double x1, double x2, double x3, double d0, double d1, double d2, double t) {
+    double a = ((x1 - x0) / d0 - (x2 - x0) / (d0 + d1) + (x2 - x1) / d1) * d1;
+    double b = ((x2 - x1) / d1 - (x3 - x1) / (d1 + d2) + (x3 - x2) / d2) * d1;
+    return x1 + a * t + (-3 * x1 + 3 * x2 - 2 * a - b) * t * t + (2 * x1 - 2 * x2 + a + b) * t * t * t;
+}
+// Centripetal Catmull-Rom: no loops at points that lie close together.
+priv Flat curved(Flat[] p, double t) {
+    int l = p.length;
+    double q = (l - 1) * t;
+    int i = (int) floor(q);
+    double w = q - i;
+    if (i >= l - 1) {
+        i = l - 2;
+        w = 1;
+    }
+    Flat a = i > 0 ? p[i - 1] : new Flat(2 * p[0].x - p[1].x, 2 * p[0].z - p[1].z);
+    Flat b = p[i];
+    Flat c = p[i + 1];
+    Flat d = i + 2 < l ? p[i + 2] : new Flat(2 * p[l - 1].x - p[l - 2].x, 2 * p[l - 1].z - p[l - 2].z);
+    double d0 = knot(a, b);
+    double d1 = knot(b, c);
+    double d2 = knot(c, d);
+    if (d1 < 1e-4) d1 = 1;
+    if (d0 < 1e-4) d0 = d1;
+    if (d2 < 1e-4) d2 = d1;
+    return new Flat(cubic(a.x, b.x, c.x, d.x, d0, d1, d2, w), cubic(a.z, b.z, c.z, d.z, d0, d1, d2, w));
+}
+priv Flat bezier(Flat[] p, double t) {
+    double u = 1 - t;
+    double a = u * u * u;
+    double b = 3 * u * u * t;
+    double c = 3 * u * t * t;
+    double d = t * t * t;
+    return new Flat(a * p[0].x + b * p[1].x + c * p[2].x + d * p[3].x, a * p[0].z + b * p[1].z + c * p[2].z + d * p[3].z);
+}
+priv Stretch stretch(Flat[] p, bool bent, bool reverse, double fastest) {
+    var s = new Stretch();
+    s.reverse = reverse;
+    s.fastest = fastest;
+    double chord = 0;
+    for (i : 1..p.length - 1) chord += p[i].far(p[i - 1]);
+    int m = max(12, (int) ceil(chord * 0.8));
+    Flat[] raw = {};
+    double[] run = {0.0};
+    for (i : 0..m) {
+        double t = i / (double) m;
+        raw.add(bent ? bezier(p, t) : curved(p, t));
+        if (i > 0) run.add(run[i - 1] + raw[i].far(raw[i - 1]));
+    }
+    s.length = max(run[m], 1e-3);
+    int n = max(6, (int) ceil(s.length / 0.5));
+    int k = 0;
+    for (i : 0..n) {
+        double d = s.length * i / n;
+        while (k < m - 1 && run[k + 1] < d) k += 1;
+        s.points.add(raw[k].mix(raw[k + 1], min(1, (d - run[k]) / max(1e-6, run[k + 1] - run[k]))));
+        s.run.add(d);
+    }
+    return s;
+}
+// Forwards through all these points.
+Stretch through(Flat[] points, double fastest = 6) { return stretch(points, false, false, fastest); }
+// Backwards from a (front towards da) to b (front towards db).
+Stretch backwards(Flat a, Flat da, Flat b, Flat db, double k1, double k2, double fastest = 1.6) {
+    return stretch({a, a.go(da, -k1), b.go(db, k2), b}, true, true, fastest);
+}
+
+// Somebody on such a way: at = where, front = which way it looks, v = speed along the way (backwards < 0).
+class Drive {
+    Stretch[] all = {}; int i; double s; double v; double pause; Flat at; Flat front; bool over;
+    Drive(Stretch[] ways, double wait = 0.6) {
+        all = ways;
+        pause = wait;
+        at = ways[0].points[0];
+        front = ways[0].front(0);
+    }
+    // most = no faster than this (0 = stop here).
+    fun step(double dt, double most = 1e9) {
+        if (over) return;
+        if (pause > 0) {
+            pause -= dt;
+            v = 0;
+            return;
+        }
+        var g = all[i];
+        double want = min(min(g.fastest, sqrt(1.8 * max(0, g.length - s)) + 0.2), most);
+        double now = abs(v);
+        now += max(-(most < 1e8 ? 4 : 2.5) * dt, min(1.3 * dt, want - now));
+        s = min(g.length, s + now * dt);
+        v = g.reverse ? -now : now;
+        double k = s / g.length * g.last();
+        int n = min(g.last() - 1, (int) floor(k));
+        at = g.points[n].mix(g.points[n + 1], k - n);
+        front = g.front(n);
+        if (s >= g.length - 1e-3) {
+            i += 1;
+            s = 0;
+            v = 0;
+            pause = 0.7;
+            if (i >= all.length) over = true;
+        }
+    }
+    // Seconds that are left.
+    double left() {
+        double t = 0;
+        if (over) return 0;
+        for (k : i..all.length - 1) t += (all[k].length - (k == i ? s : 0)) / (all[k].fastest * 0.8) + 1;
+        return t;
+    }
+}
+
+// Boxes seen from above, turned any way: middle, its own axes, half sizes, height.
+class Box {
+    double x; double z; double ax; double az; double bx; double bz; double hx; double hz; double h; double clear; int sort; bool stays;     // clear = free height below it (0 = none)
+    bool near(Box o) {
+        double d = hx + hz + o.hx + o.hz;
+        return abs(x - o.x) < d && abs(z - o.z) < d;
+    }
+    priv bool apart(Box o, double ux, double uz) {
+        double pa = hx * abs(ax * ux + az * uz) + hz * abs(bx * ux + bz * uz);
+        double pb = o.hx * abs(o.ax * ux + o.az * uz) + o.hz * abs(o.bx * ux + o.bz * uz);
+        return abs((o.x - x) * ux + (o.z - z) * uz) > pa + pb;
+    }
+    bool hits(Box o) {
+        if (!near(o)) return false;
+        return !(apart(o, ax, az) || apart(o, bx, bz) || apart(o, o.ax, o.az) || apart(o, o.bx, o.bz));
+    }
+}
+// Lying along a direction, long = half its length that way.
+Box along(double x, double z, Flat way, double half, double long1, double height = 99) {
+    var b = new Box();
+    b.x = x;
+    b.z = z;
+    b.ax = way.z;
+    b.az = -way.x;
+    b.bx = way.x;
+    b.bz = way.z;
+    b.hx = half;
+    b.hz = long1;
+    b.h = height;
+    return b;
+}

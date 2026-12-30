@@ -41,3 +41,16 @@ node_modules/
 !/assets/mmo/textures/leather_black_*.jpg
 !/assets/mmo/textures/steel_dark_*.jpg
 !/assets/mmo/textures/wool_*.jpg
+
+# native game: the large data comes with the packages of the release (native/README.md), the programs are built
+/native/data/*
+!/native/data/aircraft/
+!/native/data/fonts/
+!/native/data/*.txt
+!/native/data/gse.jpg
+/native/test/build/
+/native/src/*.exe
+/native/src/*-web/
+/native/src/next.rpp
+/native/src/tryit*.rpp
+/native/build/

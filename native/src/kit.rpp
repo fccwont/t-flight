@@ -1,0 +1,266 @@
+// Objects of the game's own that look like recorded ones: shader, pictures and the way pixels are written come from a recorded draw,
+// the points are new. What is given back is used again for the next object.
+pack frame;
+pack opengl;
+
+class Draw {
+    int number; int node; int main = -1; int near = -1; int far = -1;       // its place in the kind; its node and steps in the frame
+    int call;                                                               // the words of its call
+    u32 vao; u32 buffer; bool shared;                                       // shared: the buffer belongs to somebody else
+    int most;                                                               // how many there are to draw
+}
+
+// How the call is made: numbers of the recording.
+final int POINTS = 6; final int INDEXED = 7; final int MANY = 8; final int MANYINDEXED = 9;
+
+// Points of light (sim/world/lights.js) are 14 numbers each: place, colour, size in metres, strength, sort (0 steady, 5 blinking), its
+// moment, seen by day, direction. The pattern comes from the lights of the recorded airport; null = there are none.
+final int LIGHT = 56;
+Kind lights(frame.Frame f) {
+    for (i : 0..f.steps.length - 1) {
+        var s = f.steps[i];
+        if (s.op != POINTS || s.program <= 0 || glGetAttribLocation(f.programs[s.program].id, "aPrm") < 0) cont;
+        var k = new Kind(f, f.pattern(s), POINTS);
+        k.shape = GL_POINTS;
+        return k;
+    }
+    return null;
+}
+
+class Kind {
+    frame.Frame f; frame.Step like; frame.Program p; int list;
+    int how; u32 shape = GL_TRIANGLES;
+    priv frame.Step likenear; priv frame.Step likefar; priv int listnear; priv int listfar;
+    priv Draw[] all = {}; priv int[] idle = {};
+
+    Kind(frame.Frame scene, frame.Step what, int call, frame.Step small = null, frame.Step big = null) {
+        f = scene;
+        like = what;
+        how = call;
+        likenear = small;
+        likefar = big;
+        p = f.programs[like.program];
+        list = f.like(like);
+        f.hold(like);
+        if (likenear != null) {
+            listnear = f.like(likenear);
+            f.hold(likenear);
+        }
+        if (likefar != null) {
+            listfar = f.like(likefar);
+            f.hold(likefar);
+        }
+    }
+    int place(String name) { return glGetAttribLocation(p.id, name); }
+    // A new object, still hidden and without points.
+    Draw take() {
+        Draw d;
+        if (idle.length > 0) {
+            d = all[idle[idle.length - 1]];
+            idle.remove(idle.length - 1);
+        } else {
+            d = new Draw();
+            d.number = all.length;
+            d.node = f.spot();
+            d.call = f.order({shape, 0, 0, 0, 0});
+            d.main = f.copy(like, list, d.node, how, d.call);
+            f.extra.add(d.main);
+            if (likenear != null) {
+                d.near = f.copy(likenear, listnear, d.node, how, d.call);
+                f.extranear.add(d.near);
+            }
+            if (likefar != null) {
+                d.far = f.copy(likefar, listfar, d.node, how, d.call);
+                f.extrafar.add(d.far);
+            }
+            all.add(d);
+        }
+        unsafe {
+            u32 v = 0;
+            glCreateVertexArrays(1, &v);
+            d.vao = v;
+        }
+        f.vaos[f.steps[d.main].vao] = d.vao;
+        if (d.near >= 0) f.vaos[f.steps[d.near].vao] = d.vao;
+        if (d.far >= 0) f.vaos[f.steps[d.far].vao] = d.vao;
+        d.shared = false;
+        d.buffer = 0;
+        return d;
+    }
+    fun leave(Draw d) {
+        if (d == null) return;
+        f.nodes[d.node].visible = false;
+        unsafe {
+            if (d.buffer != 0 && !d.shared) glDeleteBuffers(1, &d.buffer);
+            glDeleteVertexArrays(1, &d.vao);
+        }
+        d.buffer = 0;
+        d.vao = 0;
+        idle.add(d.number);
+    }
+    // ---- its points ----
+    // Points and what belongs to them, in one buffer (every buffer takes at least 64 KB).
+    fun fill(Draw d, void* data, long bytes) {
+        unsafe {
+            glCreateBuffers(1, &d.buffer);
+            glNamedBufferStorage(d.buffer, bytes, data, 0);
+        }
+    }
+    fun borrow(Draw d, u32 buffer) {
+        d.buffer = buffer;
+        d.shared = true;
+    }
+    // A stream of data begins at `offset` of a buffer; every = 1: the next one for every object, not for every point; stride 0: the same
+    // for all points.
+    // (Described in the old way on purpose: with glVertexArrayAttribFormat the driver of Intel goes through all the points again for
+    // every single draw. That cost 35 ms in every picture.)
+    priv u32[] buffers = {0, 0, 0, 0}; priv long[] starts = {0, 0, 0, 0}; priv int[] strides = {0, 0, 0, 0}; priv int[] rates = {0, 0, 0, 0};
+    fun stream(Draw d, int slot, long offset, int stride, int every = 0, u32 buffer = 0) {
+        buffers[slot] = buffer == 0 ? d.buffer : buffer;
+        starts[slot] = offset;
+        strides[slot] = stride;
+        rates[slot] = stride == 0 ? 1 : every;
+    }
+    // (Three bytes or halves are no format of the graphics chip either: it gets four when the shader takes only three; the fourth is
+    // whatever comes next.)
+    fun field(Draw d, int slot, int at, int n, u32 type, bool part, int offset) {
+        if (at < 0) return;
+        if (n == 3 && type != GL_FLOAT && f.takes(p.id, at) == GL_FLOAT_VEC3) n = 4;
+        glBindVertexArray(d.vao);
+        glBindBuffer(GL_ARRAY_BUFFER, buffers[slot]);
+        glEnableVertexAttribArray((u32) at);
+        unsafe { glVertexAttribPointer((u32) at, n, type, part, strides[slot] == 0 ? 16 : strides[slot], (void*) (u64) (starts[slot] + offset)); }
+        glVertexAttribDivisor((u32) at, (u32) rates[slot]);
+        glBindVertexArray(0);
+    }
+    // Its points are lights; the first one is at this byte of its buffer.
+    fun glow(Draw d, long from, int count) {
+        stream(d, 0, from, LIGHT);
+        field(d, 0, place("position"), 3, GL_FLOAT, false, 0);
+        field(d, 0, place("color"), 3, GL_FLOAT, false, 12);
+        field(d, 0, place("aSize"), 1, GL_FLOAT, false, 24);
+        field(d, 0, place("aPrm"), 4, GL_FLOAT, false, 28);
+        field(d, 0, place("aDir"), 3, GL_FLOAT, false, 44);
+        call(d, 0, count);
+    }
+    // The same from a list of numbers, 14 for each light; seen from its place none is farther away than r.
+    Draw lit(double[] list, double x, double y, double z, double r) {
+        var d = take();
+        unsafe {
+            float* v = alloc(list.length);
+            for (i : 0..list.length - 1) v[i] = list[i];
+            fill(d, v, (long) list.length * 4);
+            free(v);
+        }
+        glow(d, 0, list.length / 14);
+        put(d, x, y, z, 1, 0, 0, 0, r);
+        return d;
+    }
+    fun indexed(Draw d, u32 buffer = 0) { glVertexArrayElementBuffer(d.vao, buffer == 0 ? d.buffer : buffer); }
+    // The call: points or indices from `first` (indices: bytes from the start of the buffer), times = how many objects.
+    fun call(Draw d, int first, int count, int times = 1) {
+        unsafe {
+            u32* w = f.words(d.call);
+            w[0] = shape;
+            if (how == POINTS || how == MANY) {
+                w[1] = (u32) first;
+                w[2] = (u32) count;
+                w[3] = (u32) times;
+            } else {
+                w[1] = (u32) count;
+                w[2] = GL_UNSIGNED_INT;
+                w[3] = (u32) first;
+                w[4] = (u32) times;
+            }
+        }
+        d.most = times;
+    }
+    // Fewer of the many.
+    fun times(Draw d, int n) { unsafe { f.words(d.call)[how == MANY ? 3 : 4] = (u32) n; } }
+    // Where it stands: place, stretched along x; the ball around it, seen from its place.
+    fun put(Draw d, double x, double y, double z, double wide, double cx, double cy, double cz, double r) {
+        var o = f.nodes[d.node];
+        o.own[0] = wide;
+        o.own[12] = x;
+        o.own[13] = y;
+        o.own[14] = z;
+        o.x = cx;
+        o.y = cy;
+        o.z = cz;
+        o.r = r;
+        o.moved = true;
+    }
+    // Turned around the upright axis as well.
+    fun turn(Draw d, double angle) {
+        var m = f.nodes[d.node].own;
+        double c = cos(angle);
+        double s = sin(angle);
+        m[0] = c;
+        m[2] = -s;
+        m[8] = s;
+        m[10] = c;
+        f.nodes[d.node].moved = true;
+    }
+    fun show(Draw d, bool on) { if (d != null) f.nodes[d.node].visible = on; }
+    // In which of the two shadow pictures it is drawn.
+    fun shadows(Draw d, bool small, bool big) {
+        if (d.near >= 0) f.steps[d.near].hidden = !small;
+        if (d.far >= 0) f.steps[d.far].hidden = !big;
+    }
+}
+
+// Points of light that somebody puts anew for every picture (the lamps of other aircraft).
+class Glows {
+    priv Kind kind; priv Draw draw; priv u32 buffer; priv float* o; priv int most; priv double x0; priv double z0; int n;
+    Glows(frame.Frame f, int room) {
+        most = room;
+        kind = lights(f);
+        if (kind == null) return;
+        unsafe {
+            o = alloc(most * 14);
+            glCreateBuffers(1, &buffer);
+            glNamedBufferStorage(buffer, (long) most * LIGHT, null, GL_DYNAMIC_STORAGE_BIT);
+        }
+        draw = kind.take();
+        kind.borrow(draw, buffer);
+        kind.glow(draw, 0, 0);
+        kind.show(draw, false);
+    }
+    // Near this place (small numbers for the graphics chip).
+    fun begin(double x, double z) {
+        n = 0;
+        x0 = floor(x);
+        z0 = floor(z);
+    }
+    // size in metres, k = how strong; seen by day as well
+    fun add(double x, double y, double z, double r, double g, double b, double size, double k) {
+        if (kind == null || n >= most || k <= 0) return;
+        unsafe {
+            float* q = &o[n * 14];
+            q[0] = x - x0;
+            q[1] = y;
+            q[2] = z - z0;
+            q[3] = r;
+            q[4] = g;
+            q[5] = b;
+            q[6] = size;
+            q[7] = k;
+            q[8] = 0;
+            q[9] = 0;
+            q[10] = 1;
+            q[11] = 0;
+            q[12] = 1;
+            q[13] = 0;
+        }
+        n++;
+    }
+    fun end() {
+        if (kind == null) return;
+        if (n > 0) {
+            unsafe { glNamedBufferSubData(buffer, 0, (long) n * LIGHT, o); }
+            kind.call(draw, 0, n);
+            kind.put(draw, x0, 0, z0, 1, 0, 0, 0, 1e7);
+        }
+        kind.show(draw, n > 0);
+    }
+}

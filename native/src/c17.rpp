@@ -1,0 +1,330 @@
+// The flight deck of the C-17A: the model of the Delta Simulations C-17 (CC BY-NC 4.0) with its displays (c17pages.rpp), levers, lamps,
+// needles and lights. Port of sim/f22/c17xcockpit.js.
+pack c17pages;
+pack canvas;
+pack deck;
+pack engine;
+pack mx;
+pack numbers;
+pack state;
+
+priv final String[] ORDER = {"PFD", "ND", "MAP", "ENG", "OIL", "CFG", "FPLN"};
+priv final String[] LIGHTS = {"PILOT", "CoPILOT", "AFCS", "PEDESTAL", "OH", "PILOT_Side", "CoPILOT_Side"};
+
+class Pit extends deck.Deck {
+    c17pages.Pages pages; Map<String, String> shown = new Map();        // which page every display has
+    priv Map<String, double> eased = new Map(); priv int[] marks = {}; priv String[] seen = {}; priv double test = -9; priv double fire = -9; priv double left = -99; priv double off1 = -99; priv double off2 = -99; priv bool ap1; priv bool at1; priv double key = -1;
+
+    fun ready() {
+        pages = new c17pages.Pages(x, c, p);
+        hudstyle = "";
+        shown["mfd1"] = "PFD";
+        shown["mfd2"] = "ND";
+        shown["mfd3"] = "ENG";
+        shown["mfd4"] = "PFD";
+        for (i : 1..legends.length - 1) if (legends[i] != "" && !legends[i].startswith("KORRY") && !legends[i].startswith("Korry") && !legends[i].startswith("Z_")) marks.add(i);
+        double[] a = {0.2, 0.9, 0.9, 0.2};
+        double[] b = {0.1, 0, 0.1, 0.3};
+        for (i : 0..3) {
+            pose("INHG_BAR_1_{4 - i}", a[i]);
+            pose("INMG_BAR_1_{4 - i}", b[i]);
+        }
+        pose("Stby_Att_Adjust_P", 0.44);
+        pose("Stby_Att_Adjust_cP", 0.44);
+        pose("trimtab_rudder", 0.5);
+        pose("trimtab_aileron", 0.5);
+    }
+    fun prepare(deck.Job j) {
+        if (j.name.startswith("mfd")) {
+            j.w = c17pages.WIDE;
+            j.h = c17pages.HIGH;
+        } else if (j.name.startswith("mcd")) {
+            j.w = c17pages.WIDE;
+            j.h = c17pages.LOW;
+            j.every = 1.5;
+        } else if (j.name == "hud2") {
+            j.w = 1000;
+            j.h = 1290;
+            j.every = 0.09;
+            j.clear = true;
+        } else j.every = j.part == "afcs" ? 0.15 : j.part == "eng" ? 0.35 : j.part == "wap" ? 0.5 : j.part == "ovhd" ? 1.2 : j.part == "radio" ? 6.0 : 1.5;
+    }
+    fun more(double dt) { pages.read(dt); }
+    fun page(deck.Job j) {
+        if (j.name.startswith("mfd")) {
+            String n = shown[j.name];
+            pages.draw(n);
+            j.every = n == "PFD" ? 0.06 : n == "ND" ? 0.12 : n == "MAP" ? 0.2 : n == "ENG" ? 0.14 : n == "FPLN" ? 0.8 : 0.4;
+        } else if (j.name.startswith("mcd")) {
+            int[] which = {0, 1, 3, 2};
+            pages.computer(which[j.name.charat(3).toint()], geo);
+        } else if (j.name == "hud2") pages.glass();
+        else pages.info(j.part, j.x0, j.y0, c.get("scr.info") > 0);
+    }
+
+    // ---- switches with a job of their own ----
+    bool special(deck.Grip g, int dir, bool far) {
+        String n = g.name;
+        if (n.startswith("PushButton_PFD_")) {
+            var w = n.split("_");
+            String id = "mfd" + w[2];
+            String now1 = shown[id];
+            switch (w[3]) {
+                case "1": shown[id] = "PFD";
+                case "2": shown[id] = now1 == "ND" ? "MAP" : "ND";
+                case "3": shown[id] = now1 == "MAP" ? "ND" : "MAP";
+                case "4": shown[id] = now1 == "ENG" ? "OIL" : "ENG";
+                def: shown[id] = now1 == "CFG" ? "FPLN" : "CFG";
+            }
+            for (i : g.up.presses) press(i);
+            soon(id);
+            return true;
+        }
+        if (n.startswith("Knob_PFD_BRT_")) {
+            String id = "scr.mfd" + n.charat(13);
+            double v = mx.clamp(c.get(id) + dir * 0.5, 0, 1);
+            put(id, v);
+            to(n, 1 - v, 4);
+            return true;
+        }
+        if (n.startswith("Knob_DU_PWR_")) {
+            String id = "scr.mcd" + (n.endswith("UPR_P") ? 0 : n.endswith("LWR_P") ? 1 : n.endswith("UPR_CP") ? 2 : 3);
+            double v = mx.clamp(c.get(id) + dir * 0.25, 0, 1);
+            put(id, v);
+            to(n, v, 4);
+            return true;
+        }
+        if (n == "Knob_HDG_MAX_BANK") {
+            int[] next = {25, 30, 15};
+            int i = p.ap.bank < 20 ? 0 : p.ap.bank < 28 ? 1 : 2;
+            p.say(p.ap.panel("bank", next[i], p.dials), 2);
+            to(n, i == 2 ? 0.0 : (i + 1) / 2.0, 4);
+            return true;
+        }
+        if (n.startswith("PushButton_Master_") || n.contains("Aural_Silence") || n == "Cylinder.167") {
+            for (i : g.up.presses) press(i);
+            seen = {};
+            for (w : pages.warnings) seen.add(w);
+            for (w : pages.cautions) seen.add(w);
+            return true;
+        }
+        if (n == "BUTTON_WAP_ANNUN_TEST") test = now + 3;
+        else if (n.startswith("BUTTON_FIRE_TEST_")) fire = now + 3;
+        else if (n == "Button_Jump_Rel") left = now;
+        return false;
+    }
+    // A click on the glass: a key drawn on the page, else the next page.
+    fun touch(String name, double u, double v) {
+        if (!pages.hit(shown[name], u, v)) shown[name] = ORDER[(ORDER.indexof(shown[name]) + 1) % ORDER.length];
+        soon(name);
+    }
+
+    // ---- every picture ----
+    priv double step;
+    priv double ease(String name, double v, double rate = 14) {
+        if (!eased.has(name)) eased[name] = v;
+        eased[name] = eased[name] + (v - eased[name]) * (1 - mx.exp(-step * rate));
+        return eased[name];
+    }
+    priv double part(double v) { return v - floor(v); }
+    // A drum of the altimeter: the lower one takes it along over its last tenth.
+    priv double roll(double v, double k) {
+        double x = v / k;
+        double low = k > 1 ? part(x) * 10 : 0.0;
+        return (floor(x) % 10 + (k == 1 ? part(x) : low > 9 ? low - 9 : 0.0)) / 10;
+    }
+    fun poses(double dt) {
+        step = dt;
+        bool on = c.power;
+        // hands and feet
+        pose("HANDLING_YOKE_Lever_StickForeAft", 0.5 + 0.5 * c.pull);
+        pose("HANDLING_YOKE_Lever_StickLR", 0.5 + 0.5 * c.lean);
+        pose("LOWER_rudder_pedals", 0.5 + 0.5 * c.feet);
+        double toes = 0.5 + 0.5 * ease("b", mx.clamp(c.brake, 0, 1));
+        pose("Toe_brake_L", toes);
+        pose("Toe_brake_R", toes);
+        double tiller = 0.5 + 0.5 * ease("t", mx.clamp(p.f.steer * 1.6, -1, 1));
+        pose("P_TILLER", tiller);
+        pose("CP_TILLER", tiller);
+        // levers: the forward stop is full thrust, 0.71 idle, behind it reverse
+        for (i : 0..3) pose("lever_throttle{i}", ease("th{i}", c.reverse > 0.02 ? 0.71 + 0.22 * c.reverse : 0.71 * (1 - mx.clamp(c.throttle + p.e.e[i].split, 0, 1)), 18));
+        pose("lever_flap", ease("fl", mx.clamp(p.notch >= 0 ? p.notch : p.f.flaps, 0, 1), 9));
+        pose("lever_speed_brake", ease("sb", mx.clamp(p.slow, 0, 1), 10));
+        pose("lever_parking_brake", ease("pb", c.parking ? 1.0 : 0.0));
+        pose("lever_trimtab_elevator_trimotor", 0.5 + 0.5 * ease("tr", mx.clamp(p.trim * 2, -1, 1)));
+        pose("landing_gear_lever", ease("g", c.gearhandle, 9));
+        pose("Switch_Cargo_Door_Pos", ease("cd", p.baygoal, 10));
+        pose("Switch_AP", ease("ap", c.ap ? 1.0 : 0.0));
+        pose("Switch_AT", ease("at", c.at ? 1.0 : 0.0));
+        pose("BUTTON_BATTERY", ease("ba", c.battery ? 1.0 : 0.0));
+        pose("SWITCH_STARTER_APU", ease("au", c.apu == engine.OFF ? 0.0 : c.apu == engine.READY ? 0.5 : 1.0));
+        double lamp = ease("ll", c.landlight ? 1.0 : 0.0);
+        for (n : {"Switch_Wing_L_LDG_LGT", "Switch_Wing_R_LDG_LGT", "Switch_Fuse_L_LDG_LGT", "Switch_Fuse_R_LDG_LGT", "Switch_LDG_L_EXTEND", "Switch_LDG_C_EXTEND", "Switch_LDG_R_EXTEND"}) pose(n, lamp);
+        double nav = ease("nl", c.lights ? 1.0 : 0.0);
+        pose("Knob_Nav_light", nav);
+        pose("Knob_Nav_AntiColl", nav);
+        double glass = ease("hud", sw("hud") ? 1.0 : 0.0, 5);
+        pose("HUD_TOGGLE", glass < 0.002 ? 0.0 : glass);
+        hudon = glass <= 0.02;
+        // standby instruments
+        double alt = max(0.0, c.alt);
+        pose("Gauge_Indc_Airspeed", mx.clamp(c.ias, 0, 1000) / 1000);
+        pose("ALTIMETER_1_100", alt % 1000 / 1000);
+        pose("Knob_Alt_10000", part(roll(alt, 10000)));
+        pose("Knob_Alt_1000", part(roll(alt, 1000)));
+        pose("Knob_Alt_100", part(roll(alt, 100)));
+        pose("Knob_Alt_10", part(roll(floor(alt / 10 + 0.5) * 10, 10)));
+        pose("Knob_Alt_1", 0);
+        double up = ease("gy", on ? 1.0 : 0.0, 0.7);
+        pose("attitude_indicator_bank", part(0.5 - (c.roll * up + (1 - up) * 24) / 360 + 1));
+        pose("attitude_indicator_pitch", part(0.5 + (c.pitch * up - (1 - up) * 14) / 360 + 1));
+        pose("Attitide_Indicator_Flag", up);
+        pose("RMI_INTERIOR", part(c.hdg / 360));
+        double way = 0;
+        if (c.plan.length > 0) way = part((atan2(c.plan[0].x - c.x, -(c.plan[0].z - c.z)) / mx.DEG - c.hdg) / 360 + 2);
+        pose("RMI_VOR_NEEDLE", way);
+        pose("RMI_ADF_NEEDLE", way);
+        pose("Flaps_Gauge_L", mx.clamp(c.flap, 0, 1));
+        pose("Flaps_Gauge_R", mx.clamp(c.flap, 0, 1));
+        pose("trimtab_Stab", mx.clamp(0.4 + p.trim * 0.6, 0, 1));
+        pose("Needle_Speed_Brakes", mx.clamp(c.sb, 0, 1));
+        pose("Needle_Brake_Pressure", ease("bp", pages.anyup() ? 0.72 : on ? 0.35 : 0.1, 1));
+    }
+
+    // ---- lamps ----
+    priv bool testing;
+    priv fun lamp1(String name, bool v) { lampon(name, c.power && (v || testing) ? 1.0 : 0.0); }
+    priv bool fresh(String[] list) {
+        for (w : list) if (!seen.has(w)) return true;
+        return false;
+    }
+    fun signals() {
+        testing = now < test;
+        bool blink = now % 0.8 < 0.48;
+        var w = pages.warnings;
+        var a = pages.cautions;
+        for (i : 0..seen.length - 1) {
+            int k = seen.length - 1 - i;
+            if (!w.has(seen[k]) && !a.has(seen[k])) seen.remove(k);
+        }
+        bool any = pages.anyup();
+        bool apu = c.apu == engine.READY;
+        bool out = false;
+        for (i : 0..3) if (c.engstates[i] == engine.OFF) out = true;
+        lamp1("KORRY_MASTER_WARNING", fresh(w) && blink);
+        lamp1("KORRY_MASTER_CAUTION", fresh(a) && blink);
+        lamp1("KORRY_WARNING_GROUND_PROX", w.has("PULL UP"));
+        lamp1("KORRY_WARNING_THRUST_LOSS", !c.wow && out);
+        lamp1("KORRY_LOW_FUEL", a.has("FUEL LOW"));
+        lamp1("KORRY_Auto_Drop", now - left < 4);
+        if (ap1 && !c.ap) off1 = now;
+        if (at1 && !c.at) off2 = now;
+        ap1 = c.ap;
+        at1 = c.at;
+        lamp1("KORRY_AP", now - off1 < 5 && blink);
+        lamp1("KORRY_ATS", now - off2 < 5 && blink);
+        for (k : {"L", "C", "R"}) {
+            lamp1("KORRY_GEAR_{k}_LOCKED", c.gear >= 0.99);
+            lamp1("KORRY_GEAR_{k}_UNSAFE", c.gear > 0.01 && c.gear < 0.99);
+        }
+        double wanted = p.notch >= 0 ? p.notch : p.f.flaps;
+        lamp1("KORRY_SLAT_EXTEND", c.flap > 0.02 && abs(wanted - c.flap) < 0.03);
+        lamp1("KORRY_SLAT_DISAG", abs(wanted - c.flap) >= 0.03);
+        int gens = 0;
+        bool testfire = now < fire;
+        for (i : 1..4) {
+            bool run = c.engstates[i - 1] == engine.RUN;
+            String b = "BUTTON_ENG{i}_";
+            bool g = run && sw(b + "GEN");
+            if (g) gens++;
+            lamp1("KORRY_GEN{i}_ON", g);
+            lamp1("KORRY_GEN{i}_OFF", !g);
+            bool force = any || apu;
+            for (k : {"FWD", "AFT"}) {
+                bool q = sw(b + k + "_PUMP") && force;
+                lamp1("KORRY_{k}_PUMP_ENG{i}", q);
+                lamp1("KORRY_{k}_PUMP_LOW_ENG{i}", !q);
+            }
+            lamp1("KORRY_XFEED_VALVE_ENG{i}", sw(b + "XFD_VALVE"));
+            lamp1("KORRY_FILL_VALVE_ENG{i}", sw(b + "FILL_VALVE"));
+            lamp1("KORRY_FILL_VALVE_OPEN_ENG{i}", sw(b + "FILL_VALVE"));
+            lamp1("KORRY_XFER_PUMP_ENG{i}", sw(b + "XFER_PUMP") && force);
+            lamp1("KORRY_XFEED_PUMP_LOW_ENG{i}", sw(b + "XFER_PUMP") && !force);
+            bool ice = sw("BUTTON_ANTI_ICE_ENG{i}");
+            lamp1("KORRY_ENG{i}_ANTI_ICE_ON", ice);
+            lamp1("KORRY_ENG{i}_ANTI_ICE_DISAG", ice && !run);
+            lamp1("KORRY_ENVIR_ENG{i}_DISAG", !run && sw(b + "BLEED_AIR"));
+            lamp1("KORRY_FIRE_LOOP_ENG{i}", testfire || i == 1 && c.warn.has("FIRE"));
+        }
+        lamp1("KORRY_EXTPWR_AVAIL", c.wow && c.parking);
+        lamp1("KORRY_EXTPWR_IN_USE", c.wow && c.parking && sw("BUTTON_EXT_PWR") && gens == 0);
+        lamp1("KORRY_APU_AVAIL", apu);
+        lamp1("KORRY_APU_IN_USE", apu && sw("BUTTON_APU_GEN") && gens == 0);
+        lamp1("KORRY_APU_FIRE", testfire);
+        lamp1("KORRY_FIRE_LOOP_APU", testfire);
+        lamp1("KORRY_WING_ANTI_ICE_ON", sw("BUTTON_ANTI_ICE_WING"));
+        lamp1("KORRY_P_PITOT_OFF", !sw("BUTTON_PITOT_HT_PT"));
+        lamp1("KORRY_CP_PITOT_OFF", !sw("BUTTON_PITOT_HT_COPT"));
+        lamp1("KORRY_WS_DEFOG_OFF", !sw("BUTTON_WS_DEFOG"));
+        lamp1("KORRY_SEPERATION_VALVE_ENGX", sw("BUTTON_FUEL_SEPERATION"));
+        lamp1("KORRY_FuelMGT_MAN_MODE", sw("BUTTON_Fuel_MGT_MODE"));
+        lamp1("KORRY_FuelMGT_SCHD", !sw("BUTTON_Fuel_MGT_MODE"));
+        lamp1("KORRY_AFT_PUMP_ENG2.001", sw("BUTTON_ENG2_AFT_PUMP.001"));
+        lamp1("KORRY_UARRSIL_VALVE_ENGX", sw("BUTTON_UARRSI_L_VALVE"));
+        lamp1("KORRY_UARRSIR_VALVE_ENGX", sw("BUTTON_UARRSI_R_VALVE"));
+        lamp1("KORRY_ELEC_BATT_BUS_OFF", !c.battery);
+        lamp1("KORRY_ELEC_Normal", gens > 0 || apu);
+        lamp1("KORRY_HYD_DEFAULT", any);
+        lamp1("KORRY_Pedestal_Ramp_AD", c.bay > 0.97);
+        lamp1("KORRY_Pedestal_Dispense_Arm", sw("Button_ARM_CMWS"));
+        lamp1("KORRY_Pedestal_ADS_ARM", sw("Switch_Airdrop_MODE"));
+        lamp1("KORRY_Pedestal_Inop_On", any);
+        lamp1("KORRY_Pedestal_GreenLt", now - left < 4);
+        lamp1("KORRY_Pedestal_AmberLt", sw("Button_Ready_Drogue"));
+        lamp1("KORRY_Pedestal_RedLt", sw("BUTTON_RED_LT") || sw("BUTTON_RED_LT.001"));
+        // the rest of the captions are dark, all of them light up in the test
+        for (n : {"KORRY_WARNING_WACS_FAIL", "KORRY_Glaresheild_FireBottleLvl", "KORRY_Front_Panel_Inop", "KORRY_Slat_Disabled", "KORRY_ENVIR_APU_DISAG", "KORRY_SEPERATION_VALVE_DISAG_ENGX", "KORRY_FuelMGT_SCHED_L", "KORRY_FuelMGT_SCHED_R", "KORRY_erpump_inoP", "KORRY_ELEC_INOP", "KORRY_SMOKE_SYS", "KORRY_BAILOUT_SYS_OFF", "Korry_UARRSI_POS", "KORRY_AR_DISC", "KORRY_AR_INOP", "KORRY_AR_LATCHED", "KORRY_AR_READY", "KORRY_Pedestal_Inop", "KORRY_Pedestal_ParaDoor_L", "KORRY_Pedestal_ParaDoor_R", "KORRY_UARRSIL_VALVE_DISAG_ENGX", "KORRY_UARRSIR_VALVE_DISAG_ENGX", "KORRY_DU_LWR_CP_MSG", "KORRY_DU_LWR_P_MSG", "KORRY_DU_UPR_CP_MSG", "KORRY_DU_UPR_P_MSG"}) lamp1(n, false);
+        for (i : 1..4) {
+            lamp1("KORRY_XFEED_VALVE_DISAG_ENG{i}", false);
+        }
+    }
+
+    // ---- light: lettering from behind, lamps, floods, displays ----
+    fun brightness() {
+        double dk = night;
+        double on = c.power ? 1 : 0;
+        double sum = dk * 7 + on * 3;
+        for (i : 0..LIGHTS.length - 1) sum += c.get("kn." + LIGHTS[i]) * (i + 2.31);
+        String[] floods = {"main", "ped", "oh", "dome", "map"};
+        for (i : 0..4) sum += c.get("fl." + floods[i]) * (i + 11.7);
+        for (i : 0..jobs.length - 1) sum += c.get("scr." + jobs[i].name) * (i + 21.3);
+        sum += c.get("scr.info") * 47.9;
+        if (abs(sum - key) < 1e-6) return;
+        key = sum;
+        double bright = 2.1 - 1.35 * dk;
+        double back = on * (0.05 + 0.95 * dk) * 0.95;
+        double mean = back * c.get("kn.OH");
+        for (a : stuff) {
+            bool letter = a.name == "LETTER";
+            if (!a.picture && !letter) cont;
+            double base = letter ? mean : a.name == "GAUGE" ? mean * 0.45 : a.name == "LIGHTS" ? on * c.get("fl.dome") * (0.3 + 1.2 * dk) : 0.0;
+            level(a, a.lamps ? bright : base);
+        }
+        lampof(0, mean / bright);
+        for (n : LIGHTS) lampon("Z_" + n, back * c.get("kn." + n) / bright);
+        for (i : marks) lampof(i, mean / bright);
+        for (l : lamps) {
+            double g = l.name == "main" ? 0.075 : l.name == "ped" ? 0.5 : l.name == "oh" ? 0.42 : l.name == "dome" ? 1.1 : 0.8;
+            l.v = on * c.get("fl." + l.name) * g * (l.name == "dome" || l.name == "map" ? 0.25 + 0.75 * dk : dk);
+        }
+        for (a : jobs) {
+            if (a.name == "hud2") {
+                shows(a, 1 - 0.55 * dk);
+                cont;
+            }
+            double own = c.get(a.part != "" ? "scr.info" : "scr." + a.name);
+            double v = own * (1 - 0.42 * dk);
+            shows(a, a.part == "" ? v : own > 0 ? max(0.25, v) : 0.0);
+        }
+    }
+}

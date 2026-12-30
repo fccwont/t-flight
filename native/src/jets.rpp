@@ -1,0 +1,261 @@
+// The aircraft of this game: what the pages, the fight and the cameras have to know about each of them, and who moves the parts of the military ones
+// and their offices (the civil ones: civil.rpp). Port of sim/f22/roster.js and of the tables in sim/f22/{main,combat}.js, sim/main.js, sim/ui/menus.js.
+pack a400;
+pack b2;
+pack c17;
+pack f117;
+pack f14;
+pack f15;
+pack haul;
+pack jet;
+pack mig29;
+pack office;
+pack sr71;
+pack su35;
+
+class Type {
+    String id; String name; String label; String[] about = {};         // about = task, crew, engines, top speed, take-off mass
+    double shortest = 1500; double rotate = 150;                        // metres of runway; knots
+    String mission = "Savaş";                                           // what the start in the air is called where there is something to do
+    String[] foes = {"mig29", "su35"};                                  // models of the opponents
+    int heat = 2; int radar = 6; int shells = 480; double[] gun = {1.05, 0.55, -4.6}; bool bays;       // weapons; bays = they leave from bays
+    bool bomber; int bombs; bool photos; double[] bay = {3.75, -1.9, -2.2, 0.9, 6}; double fastest = 2.05; double slowest = 140;           // bombs instead of missiles; Mach number and knots that the warnings begin at
+    bool hauls; double ramp = 2.6; double[] edge = {0, -2, 14}; double[] holds = {150, 480};             // transports: seconds the ramp needs, where a pallet leaves it; the autopilot's speeds
+    String extra = ""; String extrahow = "";                                                                // one more start: its button, its word
+    bool ships;                                                                                             // it can use a carrier
+    double height = 1500; double pace = 230; double approach = 82;                                          // starts in the air: metres above the airport, m/s; ready to land
+    double lever = 0.35; double task = 0.5;                                                                 // the throttle that keeps it level there and at the start of its mission (level.rpp)
+    double behind = 26; double above = 5.5; double away = 32; double nearest = 12; double pass = 26; double look = -0.13;      // cameras
+    bool civil; String group = "war"; double tower = 60; bool grass;                                        // group = on which part of the page it stands; grass = it may use grass runways
+}
+priv Type[] made = {};
+priv Type add(String id, String name, String label, String[] about) {
+    var t = new Type();
+    t.id = id;
+    t.name = name;
+    t.label = label;
+    t.about = about;
+    made.add(t);
+    return t;
+}
+// about = engines, take-off mass, cruise, runway
+priv Type civil(String id, String name, String label, String group, String[] about, double shortest, double rotate) {
+    var t = add(id, name, label, about);
+    t.civil = true;
+    t.group = group;
+    t.mission = "";
+    t.shortest = shortest;
+    t.rotate = rotate;
+    t.foes = {};
+    return t;
+}
+priv fun seen(Type t, double behind, double above, double away, double nearest, double tower, double pass) {
+    t.behind = behind;
+    t.above = above;
+    t.away = away;
+    t.nearest = nearest;
+    t.tower = tower;
+    t.pass = pass;
+}
+Type[] all() {
+    if (made.length > 0) return made;
+    var t = add("f22", "F-22A Raptor", "F-22", {"Hava üstünlüğü", "1 pilot", "2× F119", "Mach 2,0", "38 t"});
+    t.lever = 0.21;
+    t.foes = {"su35", "mig29"};
+    t.bays = true;
+    t.extra = "Yakıt ikmali";
+    t.extrahow = "aar";
+    t.ships = true;
+    t.look = -0.165;
+    t = add("f15", "F-15C Eagle", "F-15C", {"Avcı uçağı", "1 pilot", "2× F100-PW-220", "Mach 2,5", "31 t"});
+    t.lever = 0.355;
+    t.fastest = 2.53;
+    t.heat = 4;
+    t.radar = 4;
+    t.gun = {1.62, 0.4, -2.95};
+    t = add("f14", "F-14B Tomcat", "F-14B", {"Uçak gemisi avcısı", "2 kişi", "2× F110-GE-400", "Mach 2,3", "33,7 t"});
+    t.lever = 0.337;
+    t.ships = true;
+    t.fastest = 2.37;
+    t.rotate = 135;
+    t.gun = {-0.62, -0.18, -9.0};
+    t.behind = 28;
+    t.away = 34;
+    t = add("mig29", "MiG-29", "MiG-29", {"Cephe avcısı", "1 pilot", "2× RD-33", "Mach 2,25", "18 t"});
+    t.lever = 0.342;
+    t.fastest = 2.28;
+    t.foes = {"f15", "f22"};
+    t.shortest = 1300;
+    t.rotate = 120;
+    t.heat = 4;
+    t.radar = 2;
+    t.shells = 150;
+    t.gun = {-0.68, 0.25, -5.65};
+    t.behind = 24;
+    t.away = 30;
+    t = add("su35", "Su-35S", "Su-35S", {"Avcı uçağı, itki vektörlü", "1 pilot", "2× AL-41F1S", "Mach 2,25", "34,5 t"});
+    t.lever = 0.297;
+    t.fastest = 2.28;
+    t.foes = {"f22", "f15"};
+    t.rotate = 125;
+    t.heat = 4;
+    t.radar = 6;
+    t.gun = {1.05, 0.8, -5.8};
+    t.behind = 28;
+    t.away = 35;
+    t = add("b2", "B-2A Spirit", "B-2", {"Bombardıman", "2 pilot", "4× F118-GE-100", "Mach 0,95", "171 t"});
+    t.lever = 0.678;
+    t.task = 0.607;
+    t.bomber = true;
+    t.mission = "Bombardıman";
+    t.bombs = 24;
+    t.slowest = 170;
+    t.shortest = 2400;
+    t.rotate = 140;
+    t.behind = 62;
+    t.above = 13;
+    t.away = 70;
+    t.nearest = 25;
+    t.pass = 60;
+    t = add("f117", "F-117A Nighthawk", "F-117", {"Gizli taarruz", "1 pilot", "2× F404-GE-F1D2", "Mach 0,92", "24 t"});
+    t.lever = 0.913;
+    t.task = 0.81;
+    t.bomber = true;
+    t.mission = "Bombardıman";
+    t.bombs = 2;
+    t.bay = {0.45, -0.85, -0.9, 0, 1};
+    t.slowest = 150;
+    t.shortest = 2300;
+    t.rotate = 150;
+    t.behind = 30;
+    t.above = 6.5;
+    t.away = 36;
+    t.nearest = 14;
+    t.pass = 28;
+    t = add("sr71", "SR-71A Blackbird", "SR-71", {"Keşif", "2 kişi", "2× J58", "Mach 3,2", "78 t"});
+    t.lever = 0.409;
+    t.task = 0.82;
+    t.bomber = true;
+    t.mission = "Keşif";
+    t.photos = true;
+    t.fastest = 3.4;
+    t.slowest = 170;
+    t.shortest = 2700;
+    t.rotate = 210;
+    t.behind = 46;
+    t.above = 8.5;
+    t.away = 52;
+    t.nearest = 19;
+    t.pass = 42;
+    t = add("c17", "C-17A Globemaster III", "C-17", {"Ağır nakliye", "3 kişi", "4× F117-PW-100", "Mach 0,77", "265 t"});
+    t.lever = 0.533;
+    t.task = 0.462;
+    t.hauls = true;
+    t.mission = "Yük atma";
+    t.edge = {0, -3.078, 16.53};
+    t.ramp = 7;
+    t.holds = {110, 350};
+    t.height = 2400;
+    t.pace = 130;
+    t.approach = 68;
+    t.fastest = 0.84;
+    t.slowest = 110;
+    t.rotate = 120;
+    t.behind = 88;
+    t.above = 18;
+    t.away = 95;
+    t.nearest = 34;
+    t.pass = 78;
+    t = add("a400", "A400M Atlas", "A400M", {"Nakliye", "3 kişi", "4× TP400-D6 turboprop", "Mach 0,72", "141 t"});
+    t.lever = 0.693;
+    t.task = 0.587;
+    t.extra = "Tanker";
+    t.extrahow = "tanker";
+    t.hauls = true;
+    t.mission = "Yük atma";
+    t.edge = {0, -1.3, 15.4};
+    t.ramp = 6;
+    t.holds = {105, 300};
+    t.height = 2400;
+    t.pace = 130;
+    t.approach = 66;
+    t.shortest = 1300;
+    t.fastest = 0.84;
+    t.slowest = 105;
+    t.rotate = 110;
+    t.behind = 72;
+    t.above = 15;
+    t.away = 78;
+    t.nearest = 28;
+    t.pass = 65;
+    t = civil("a320", "Airbus A320-200", "A320", "liner", {"2× CFM56-5B", "78 t", "Mach 0,78", "1800 m asfalt"}, 1800, 143);
+    seen(t, 64, 12, 72, 24, 55, 75);
+    t = civil("b737", "Boeing 737-800", "B737", "liner", {"2× CFM56-7B", "79 t", "Mach 0,79", "1800 m asfalt"}, 1800, 145);
+    seen(t, 64, 12, 72, 24, 55, 75);
+    t = civil("b744", "Boeing 747-400", "B747", "liner", {"4× CF6-80C2", "396,9 t", "Mach 0,85", "2400 m asfalt"}, 2400, 160);
+    seen(t, 105, 18, 115, 40, 92, 125);
+    t = civil("b779", "Boeing 777-9", "B777-9", "liner", {"2× GE9X", "351,5 t", "Mach 0,85", "2400 m asfalt"}, 2400, 155);
+    seen(t, 110, 18, 120, 42, 95, 130);
+    t = civil("a380", "Airbus A380-800", "A380", "liner", {"4× Trent 970", "575 t", "Mach 0,85", "2400 m asfalt"}, 2400, 150);
+    seen(t, 122, 22, 132, 48, 105, 140);
+    t = civil("concorde", "Concorde", "Concorde", "liner", {"4× Olympus 593", "185 t", "Mach 2,02, FL600", "2400 m asfalt"}, 2400, 195);
+    seen(t, 88, 13, 95, 30, 75, 100);
+    t = civil("b77f", "Boeing 777F", "B777F", "liner", {"2× GE90-110B1", "347,8 t", "Mach 0,84", "2400 m asfalt"}, 2400, 160);
+    seen(t, 110, 18, 120, 42, 95, 130);
+    t = civil("an225", "Antonov An-225 Mriya", "An-225", "liner", {"6× D-18T", "640 t", "Mach 0,75", "2400 m asfalt"}, 2400, 140);
+    seen(t, 125, 24, 140, 48, 110, 150);
+    t = civil("c172", "Cessna 172SP", "C172", "small", {"Lycoming IO-360, 180 hp", "1.157 kg", "124 kt", "Her pist"}, 250, 55);
+    seen(t, 17, 4.2, 20, 7, 16, 22);
+    t.grass = true;
+    t = civil("pa18", "Piper Super Cub", "PA-18", "small", {"Lycoming O-320, 150 hp", "794 kg", "100 kt", "250 m, çim olur"}, 250, 38);
+    seen(t, 15, 3.4, 17, 6, 15, 21);
+    t.grass = true;
+    t = civil("sr22", "Cirrus SR22", "SR22", "small", {"IO-550-N, 310 hp", "1.542 kg", "183 kt, 8.000 ft", "500 m asfalt"}, 500, 70);
+    seen(t, 15, 3.4, 17, 6, 15, 21);
+    t = civil("c402", "Cessna 402C", "C402", "small", {"2× TSIO-520-VB, 325 hp", "3.107 kg", "195 kt", "700 m asfalt"}, 700, 85);
+    seen(t, 21, 4.6, 24, 8, 20, 27);
+    t = civil("b58", "Beechcraft Baron 58", "B58", "small", {"2× IO-550-C, 300 hp", "2.495 kg", "200 kt", "600 m asfalt"}, 600, 85);
+    seen(t, 21, 4.6, 24, 8, 20, 27);
+    t = civil("b350", "Beechcraft King Air 350", "B350", "small", {"2× PT6A-60A, 1.050 shp", "6.804 kg", "312 kt, FL240", "900 m asfalt"}, 900, 107);
+    seen(t, 27, 5.8, 31, 10, 25, 33);
+    t = civil("sf50", "Cirrus Vision Jet", "SF50", "small", {"Williams FJ33-5A, 8,2 kN", "2.722 kg", "300 kt, FL310", "1000 m asfalt"}, 1000, 90);
+    seen(t, 18, 4, 21, 7, 18, 24);
+    t = civil("lj35", "Learjet 35A", "LJ35", "small", {"2× Garrett TFE731", "8,3 t", "450 kt, FL410", "1500 m asfalt"}, 1500, 120);
+    seen(t, 26, 5.6, 30, 10, 24, 32);
+    t = civil("g120tp", "Grob G 120TP", "G120TP", "small", {"M250-B17F, 450 shp", "1.440 kg (akrobasi)", "226 kt, FL100", "600 m asfalt"}, 600, 75);
+    seen(t, 16, 3.6, 19, 6, 16, 22);
+    t = civil("ea300", "Extra 300L", "EA300", "small", {"Lycoming AEIO-540, 300 hp", "950 kg", "185 kt", "500 m, çim olur"}, 400, 60);
+    seen(t, 15, 3.4, 17, 6, 15, 21);
+    t.grass = true;
+    t = civil("cap10", "CAP 10C", "CAP10", "small", {"Lycoming AEIO-360, 180 hp", "830 kg", "146 kt", "450 m, çim olur"}, 450, 59);
+    seen(t, 15, 3.4, 17, 6, 15, 21);
+    t.grass = true;
+    t = civil("g115", "Grob G 115E Tutor", "G115", "small", {"Lycoming AEIO-360, 180 hp", "990 kg", "124 kt", "450 m"}, 450, 58);
+    seen(t, 15, 3.4, 17, 6, 15, 21);
+    return made;
+}
+Type of(String id) {
+    for (t : all()) if (t.id == id) return t;
+    return all()[0];
+}
+// The moving parts outside and the cockpit; null = the recording moves them itself.
+jet.Jet body(String id) {
+    if (id == "f15") return new f15.Body();
+    if (id == "f14") return new f14.Body();
+    if (id == "mig29") return new mig29.Body();
+    if (id == "su35") return new su35.Body();
+    if (id == "c17" || id == "a400") return new haul.Haul();
+    return null;
+}
+office.Office pit(String id) {
+    if (id == "b2") return new b2.Pit();
+    if (id == "f117") return new f117.Pit();
+    if (id == "f15") return new f15.Pit();
+    if (id == "f14") return new f14.Pit();
+    if (id == "mig29") return new mig29.Pit();
+    if (id == "su35") return new su35.Pit();
+    if (id == "sr71") return new sr71.Pit();
+    if (id == "c17") return new c17.Pit();
+    if (id == "a400") return new a400.Pit();
+    return null;
+}

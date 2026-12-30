@@ -1,0 +1,373 @@
+// Supplies by parachute from the ramp of the C-17 and the A400M: three drop zones on empty land, each with a cross of orange panels, rings
+// of markers, tents and green smoke, and guns some way off that shoot at the aircraft. A pallet falls, its parachute opens and it drifts
+// down; the nearer to the middle, the more points. Two good ones close a zone. Port of sim/f22/airdrop.js and of the pallets in
+// sim/f22/combat.js. All of it is invented for the game.
+pack chooser;
+pack combat;
+pack dust;
+pack fleet;
+pack flight;
+pack frame;
+pack mx;
+pack numbers;
+pack paint;
+pack pilot;
+pack sound;
+pack state;
+pack strike;
+
+final int LOAD = 6; final int NEED = 2; final double GOOD = 150;            // pallets on board; good ones a zone wants; metres from its middle that count
+priv final double G = 9.81; priv final double WEIGHT = 2000;                // a pallet, kilograms
+priv final double CLOSED = 1.6; priv final double OPENS = 1.8; priv final double SINKS = 7.5;           // the parachute: seconds until it opens, that it takes; m/s under it
+priv final u32 GREEN = 0xFF7AFF5D; priv final u32 PALE = 0xFFF2F2F2; priv final u32 GREY = 0x8CF0F0F0; priv final u32 RED = 0xFF4050FF;
+
+class Pallet { combat.V pos; combat.V vel; double yaw; double t; double open; double lean; bool down; double since; fleet.Plane box; fleet.Plane chute; }
+
+class Drop extends strike.Strike {
+    double[] edge = {0, -1.3, 15.4};                                        // where a pallet leaves the ramp, body axes
+    int hits; int drops;
+    priv Pallet[] pallets = {}; priv double smoke;
+
+    Drop(frame.Frame scene, pilot.Pilot flier, fleet.Fleet others, combat.Combat air, sound.Sound noise) {
+        super(scene, flier, others, air, noise, LOAD, false);
+        kind("tent", "Çadır", 50, 6, 0.3, 20);
+        each = 1.4;
+        openness = 0.97;
+        rearmed = "Paletler yüklendi · onarıldı";
+    }
+    fun ready() { for (id : {"pallet", "cargochute", "dz_cross", "dz_tent", "tg_aa", "tg_turret", "tg_barrels"}) fleet.ready(id); }
+    String named(int k) {
+        String letters = "ABC";
+        return "DZ {letters.charat(k)}";
+    }
+    String coded(int k) { return named(k).replace(" ", ""); }
+    chooser.Start approach(double lat, double lon) { return strike.way(lat, lon, false, run > 0 ? run : 14000.0); }
+
+    // A zone on its ground: the panels follow it.
+    fun build(strike.Base b, int number) {
+        settle(b, number, "dz_cross");
+        for (i : 0..3) place(b, "tent", "dz_tent", -200 + i * 11, 40, i % 2 == 0 ? 0.04 : -0.05);
+        // three guns 1.3 to 1.9 km away, on land
+        double c = cos(b.yaw);
+        double s = sin(b.yaw);
+        int n = 0;
+        int k = 0;
+        while (k < 12 && n < 3) {
+            double a = k / 12.0 * 2 * mx.PI + number;
+            double r = 1300 + k % 3 * 300;
+            double x = cos(a) * r;
+            double z = sin(a) * r;
+            k++;
+            if (ground(b.x + x * c + z * s, b.z - x * s + z * c) < 2) cont;
+            place(b, "aa", "tg_aa", x, z, 0);
+            n++;
+            k += 3;
+        }
+        show(b, 0);
+    }
+    fun clear() {
+        super.clear();
+        for (q : pallets) leave(q);
+        pallets = {};
+    }
+    fun reset() {
+        super.reset();
+        for (b : bases) b.got = 0;
+        hits = 0;
+        drops = 0;
+        weigh();
+    }
+    priv fun leave(Pallet q) {
+        fleet.leave(q.box);
+        fleet.leave(q.chute);
+    }
+    priv fun weigh() {
+        p.e.payload = (bombs - LOAD) * WEIGHT;
+        board = bombs;
+    }
+    int board = LOAD;                                                       // pallets that stand in the hold
+
+    // ---- the pallet ----
+    // One step of its fall: little drag at first, then the parachute, which moves with the air. Gives how far it is open.
+    priv double fall(combat.V at, combat.V v, double t, double h) {
+        double open = mx.clamp((t - CLOSED) / OPENS, 0, 1);
+        double x = v.x - p.f.wind[0];
+        double z = v.z - p.f.wind[2];
+        double fast = mx.hypot3(x, v.y, z);
+        double k = 0.0044 * fast + open * open * (G / (SINKS * SINKS)) * fast;
+        v.x -= x * k * h;
+        v.y -= (v.y * k + G) * h;
+        v.z -= z * k * h;
+        at.add(v, h);
+        return open;
+    }
+    priv combat.V start() {
+        var at = turned(edge[0], edge[1], edge[2]);
+        at.add(fight.me.pos);
+        return at;
+    }
+    // Its own extraction parachute has pulled it backwards out of the hold.
+    priv combat.V thrown() {
+        var v = turned(0, -1.5, 4);
+        v.add(fight.me.vel);
+        return v;
+    }
+    priv double nearer; priv bool leaving;
+    fun foresee() {
+        impact = null;
+        if (bombs == 0 || p.f.onground || !fight.airborne || !fight.me.alive) return;
+        var at = start();
+        var v = thrown();
+        double t = 0;
+        while (t < 120) {
+            fall(at, v, t, 0.05);
+            t += 0.05;
+            if (at.y > 5200) cont;                                          // (no ground is as high as that here)
+            double low = max(0.0, ground(at.x, at.z));
+            if (at.y > low) cont;
+            at.y = low;
+            impact = at;
+            falls = t;
+            var b = under();
+            double d = b == null ? 0.0 : mx.hypot2(b.x - at.x, b.z - at.z);
+            leaving = d >= nearer;
+            nearer = d;
+            return;
+        }
+    }
+    String fire() {
+        if (bombs == 0) {
+            sound.beep(300, 0.15);
+            return "Palet kalmadı, piste in ve dur: yeniden yüklenir";
+        }
+        if (p.f.onground) return "Yerde palet atılamaz";
+        if (p.bay < openness) {
+            sound.beep(300, 0.15);
+            return p.bay > 0.02 && p.baygoal > 0.5 ? "Rampa açılıyor, bekle" : "Önce M ile kargo rampasını aç";
+        }
+        release();
+        wait = each;
+        return "Palet atıldı · kalan {bombs}";
+    }
+    fun release() {
+        bombs--;
+        drops++;
+        var q = new Pallet();
+        q.pos = start();
+        q.vel = thrown();
+        q.yaw = atan2(-fight.me.fwd.x, -fight.me.fwd.z);
+        q.box = fleet.take("pallet");
+        q.chute = fleet.take("cargochute");
+        fleet.hide(q.chute);
+        pallets.add(q);
+        weigh();
+        sound.burst(0.4, 220, 0.3);
+        if (last == null) last = new strike.Bomb();
+        last.pos = q.pos;
+        last.fwd = fight.me.fwd.copy();
+    }
+    fun falls_(double dt) {
+        Pallet[] still = {};
+        int parts = max(1, (int) ceil(dt * 60 - 1e-6));
+        double h = dt / parts;
+        for (q : pallets) {
+            if (q.down) q.since += dt;
+            else for (i : 1..parts) {
+                q.open = fall(q.pos, q.vel, q.t, h);
+                q.t += h;
+                double low = max(0.0, ground(q.pos.x, q.pos.z));
+                if (q.pos.y > low) cont;
+                q.pos.y = low;
+                q.down = true;
+                if (landed(q, low < 0.3)) q.since = 1e9;
+                break;
+            }
+            if (q.since > 90) {
+                leave(q);
+                cont;
+            }
+            q.lean = q.down ? 0.0 : q.open > 0 ? q.lean * mx.exp(-dt * 2) : min(0.5, q.t * 0.35);
+            pose(q);
+            still.add(q);
+        }
+        pallets = still;
+    }
+    // The pallet hangs and swings under the canopy; after the landing that one comes down beside it.
+    priv fun pose(Pallet q) {
+        double ax = q.down ? 0.0 : sin(q.t * 1.7) * 0.06 * q.open;
+        double az = q.down ? 0.0 : sin(q.t * 1.3 + 1) * 0.05 * q.open;
+        double a = cos(ax);
+        double b = sin(ax);
+        double c = cos(q.yaw);
+        double d = sin(q.yaw);
+        double e = cos(az);
+        double s = sin(az);
+        var right = new combat.V(c * e, a * s + b * e * d, b * s - a * e * d);
+        var up = new combat.V(-c * s, a * e - b * s * d, b * e + a * s * d);
+        var back = new combat.V(d, -b * c, a * c);
+        double away = q.pos.away(fight.eye);
+        bool near = away < 900;
+        double cl = cos(q.lean);
+        double sl = sin(q.lean);
+        if (away > 15000) fleet.hide(q.box);
+        else fleet.pose(q.box, q.pos.x, q.pos.y, q.pos.z, right.x, right.y, right.z, up.x * cl + back.x * sl, up.y * cl + back.y * sl, up.z * cl + back.z * sl, back.x * cl - up.x * sl, back.y * cl - up.y * sl, back.z * cl - up.z * sl, near);
+        double k = mx.clamp(q.since / 2.5, 0, 1);
+        if (q.open <= 0 || away > 15000 || k >= 1 && q.since > 40) {
+            fleet.hide(q.chute);
+            return;
+        }
+        double wide = q.down ? 1.0 : 0.15 + 0.85 * q.open;
+        double high = q.down ? max(0.05, 1 - k) : wide * (0.6 + 0.4 * q.open);
+        double ct = cos(k * 1.2);
+        double st = sin(k * 1.2);
+        fleet.pose(q.chute, q.pos.x, q.pos.y, q.pos.z, (right.x * ct + up.x * st) * wide, (right.y * ct + up.y * st) * wide, (right.z * ct + up.z * st) * wide,
+                   (up.x * ct - right.x * st) * high, (up.y * ct - right.y * st) * high, (up.z * ct - right.z * st) * high, back.x * wide, back.y * wide, back.z * wide, near);
+    }
+    // It is down: true = it is gone.
+    priv bool landed(Pallet q, bool water) {
+        if (water) {
+            fight.news("Palet denize düştü", "warn");
+            fight.explosion(q.pos.copy(), 0.5, true);
+            return true;
+        }
+        strike.Base near = null;
+        double d = 1e9;
+        for (b : bases) {
+            double l = mx.hypot2(b.x - q.pos.x, b.z - q.pos.z);
+            if (l >= d) cont;
+            d = l;
+            near = b;
+        }
+        int points = d < 60 ? 100 : d < GOOD ? 60 : d < 400 ? 20 : 0;
+        String what = d < 60 ? "TAM İSABET" : d < GOOD ? "İSABETLİ" : d < 400 ? "Bölgeye yakın" : "Iskaladı";
+        score += points;
+        String far = near != null && d < 5000 ? " · {near.name} {numbers.round(d)} m" : "";
+        String more = points > 0 ? " · +{points}" : "";
+        fight.news("Palet indi · {what}{far}{more}", points >= 60 ? "kill" : "info");
+        if (fight.chatty) println("pallet down after {q.t:1} s, {d:0} m from {near == null ? "-" : near.name}, {points} points");
+        if (points < 60) return false;
+        hits++;
+        fight.killed = max(fight.killed, 1.6);
+        if (near.taken) return false;
+        near.got++;
+        if (near.got < NEED) return false;
+        near.taken = true;
+        fight.news("{near.name} İKMAL TAMAM", "kill");
+        if (done() == bases.length) {
+            fight.news("GÖREV TAMAMLANDI: tüm ikmal bölgeleri beslendi", "kill");
+            fight.killed = 3;
+        }
+        return false;
+    }
+    int done() {
+        int n = 0;
+        for (b : bases) if (b.taken) n++;
+        return n;
+    }
+    fun more(double dt) {
+        if (board != bombs) weigh();
+        // green smoke on the zones that still wait
+        smoke -= dt;
+        if (smoke > 0) return;
+        smoke = 0.12;
+        for (b : bases) {
+            if (!b.placed || b.taken || b.away > 25000) cont;
+            fight.smoke.spawn(b.x + dust.between(-1, 1), b.y + 1 + b.lift, b.z + dust.between(-1, 1), dust.between(-0.5, 0.5) + 2.5, dust.between(2, 4), dust.between(-0.5, 0.5) + 1, dust.between(14, 22), 3, 26, 0.6, 0.32, 0.62, 0.3, 0.62, 0.74, 0.6, 0.1, 0.25);
+        }
+    }
+    fun inform(state.State c) {
+        super.inform(c);
+        c.sel = "cargo";
+        c.bombmax = LOAD;
+        c.mission = bases.length == 0 ? "" : done() == bases.length ? "DROP COMPLETE" : "DZ {done()}/{bases.length}";
+    }
+
+    // ---- written over the picture ----
+    // A zone: its ring on the ground from near, a diamond from far, an arrow at the edge when it is out of sight.
+    fun mark(paint.Paint g, strike.Base b, frame.Cam c, int w, int h, double k, double[] labels) {
+        double d = new combat.V(b.x, b.y + 10, b.z).away(fight.me.pos);
+        double km = d / 1000;
+        if (km > 150) return;                                       // (a flight that has nothing to do with the drop zones)
+        u32 colour = b.taken ? GREY : GREEN;
+        if (d < 9000) {
+            double[] l = {};
+            double px = 0;
+            double py = 0;
+            bool whole = true;
+            for (i : 0..32) {
+                double a = i / 32.0 * 2 * mx.PI;
+                fight.where(new combat.V(b.x + cos(a) * GOOD, b.y + b.lift + 1, b.z + sin(a) * GOOD), c, w, h);
+                if (fight.behind) whole = false;
+                if (i > 0) for (v : {px, py, fight.px, fight.py}) l.add(v);
+                px = fight.px;
+                py = fight.py;
+            }
+            if (whole) fight.line(g, l, colour, 1.6 * k);
+        }
+        fight.where(new combat.V(b.x, b.y + b.lift + 10, b.z), c, w, h);
+        double x = fight.px;
+        double y = fight.py;
+        if (fight.behind || x < 0 || x > w || y < 0 || y > h) {
+            if (b.taken) return;
+            double a = atan2(-fight.cy, fight.cx);
+            if (fight.behind && mx.hypot2(fight.cx, fight.cy) < 0.001) a = mx.PI / 2;
+            double r = min(w, h) * 0.42;
+            fight.arrow(g, w / 2.0 + cos(a) * r, h / 2.0 + sin(a) * r, a, k, colour);
+            double lx = w / 2.0 + cos(a) * (r - (24 + 46 * abs(cos(a))) * k);
+            double ly = fight.free(labels, lx, h / 2.0 + sin(a) * (r - 24 * k) + 4 * k, 110 * k, 13 * k);
+            fight.say(g, fight.tiny, "{b.name} {km:0} km", lx, ly, colour, paint.CENTER);
+            return;
+        }
+        if (d >= 9000) {
+            double r = 9 * k;
+            fight.line(g, {x, y - r, x + r, y, x + r, y, x, y + r, x, y + r, x - r, y, x - r, y, x, y - r}, colour, 1.6 * k);
+        }
+        String how = b.taken ? "TAMAM" : "{b.got}/{NEED}";
+        fight.say(g, fight.small, "{b.name} {how} · {km:1} km", x, fight.free(labels, x, y + 24 * k, 170 * k, 14 * k), colour, paint.CENTER);
+    }
+    priv strike.Base under() {
+        strike.Base near = null;
+        if (impact == null) return null;
+        for (b : bases) if (near == null || mx.hypot2(b.x - impact.x, b.z - impact.z) < mx.hypot2(near.x - impact.x, near.z - impact.z)) near = b;
+        return near;
+    }
+    bool good() {
+        var b = under();
+        if (b == null || b.taken) return false;
+        double d = mx.hypot2(b.x - impact.x, b.z - impact.z);
+        return sure ? d < 40 || leaving && d < 400 : d < GOOD;              // (for tests: where it is nearest)
+    }
+    // Where a pallet would land that leaves now.
+    fun ring(paint.Paint g, frame.Cam c, int w, int h, double k) {
+        fight.where(impact, c, w, h);
+        if (fight.behind) return;
+        var b = under();
+        double d = b == null ? 1e9 : mx.hypot2(b.x - impact.x, b.z - impact.z);
+        bool on = d < GOOD && !b.taken;
+        u32 colour = on ? GREEN : PALE;
+        double x = fight.px;
+        double y = fight.py;
+        double r = 11 * k;
+        fight.circle(g, x, y, r, colour, 2 * k);
+        fight.line(g, {x - r * 1.8, y, x - r * 0.5, y, x + r * 0.5, y, x + r * 1.8, y, x, y + r * 0.5, x, y + r * 1.8}, colour, 2 * k);
+        String more = on ? " · BIRAK" : d < 3000 ? " · {numbers.round(d)} m" : "";
+        fight.say(g, fight.tiny, "{falls:0} s{more}", x + r * 2.1, y + 4 * k, colour, paint.LEFT);
+    }
+    fun box(paint.Paint g, int w, int h, double k, double foot) {
+        strike.Base near = null;
+        for (b : bases) if (!b.taken && (near == null || b.away < near.away)) near = b;
+        double km = near == null ? 0.0 : near.away / 1000;
+        String to = near == null ? "" : " · {near.name} {km:1} km";
+        bool open = p.bay >= openness;
+        String[] rows = {"Palet", "J · paraşütle", "{bombs}", "Rampa", "M tuşu", open ? "AÇIK" : p.bay > 0.02 ? "HAREKET" : "KAPALI"};
+        String st = "";
+        bool strong = false;
+        if (rearm > 0) st = "Paletler yükleniyor · {(int) ceil(4 - rearm)}";
+        else if (bombs == 0) st = "Palet kalmadı · piste in ve dur";
+        else if (!p.f.onground) {
+            strong = open && good();
+            st = strong ? "BÖLGE ÜZERİNDE · J ile bırak" : (open ? "J palet at, basılı tut: seri" : p.bay > 0.02 && p.baygoal > 0.5 ? "Rampa açılıyor" : "Rampa kapalı · M ile aç") + to;
+        }
+        fight.board(g, w, h, k, foot, "Puan {score} · İsabet {hits}/{drops} · Bölge {done()}/{bases.length}", rows, 0, st, strong);
+    }
+}

@@ -1,0 +1,12 @@
+pack vulk;
+fun main() {
+    vulk.window("T-Flight Vulkan", 640, 360);
+    int n = 0;
+    while (vulk.open() && n < 60) {
+        vulk.BindFramebuffer(0x8D40, 0);
+        vulk.ClearColor(0.2, 0.4, 0.8, 1);
+        vulk.Clear(0x4000);
+        n++;
+    }
+    println("frames {n}, passes {vulk.passes}");
+}

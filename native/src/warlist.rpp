@@ -1,0 +1,160 @@
+// The check lists of the military aircraft: a start with everything off, step by step. Port of sim/f22/startup.js (the places of the
+// switches of the four fighters come from sim/f22/roster.js).
+pack captain;
+pack checks;
+pack engine;
+pack pilot;
+pack windows;
+
+class Places { String park = "V tuşu veya PARK BRAKE kolu"; String battery = ""; String starter = ""; String[] engines = {}; String canopy = ""; String lights = "L tuşu veya EXT LIGHTS şalteri"; }
+
+class Warlist extends checks.Checks {
+    priv pilot.Pilot flyer; priv engine.Engines power; priv String[] codes = {}; priv bool[] ticked = {};
+
+    Warlist(pilot.Pilot p) {
+        super(null);
+        flyer = p;
+        power = p.e;
+        id = p.s.id;
+        var h = where(id);
+        bool fighter = {"f22", "f15", "f14", "mig29", "su35"}.indexof(id) >= 0;
+        String s = power.starter;
+        list("Motor öncesi");
+        one("park", "Park freni", "ÇEKİLİ", h.park);
+        if (fighter) one("any", "Kanopi", "AÇIK veya KAPALI", "");
+        one("battery", "Akü (BATT)", "AÇIK", h.battery);
+        one("starter", s, "START → hazır", h.starter);
+        list("Motor marşı");
+        for (i : power.order) one("engine{i}", power.n == 2 ? (i == 0 ? "Sol motor" : "Sağ motor") : "Motor {i + 1}", "START → rölanti", h.engines[i] + ". N2 %22'de ateşleme, %70'te rölanti");
+        one("generator", "Jeneratörler", "ON LINE", "Motorlar rölantiye gelince kendiliğinden devreye girer");
+        one("off", s, "KAPALI", "{s} şalterini kapat");
+        list("Taksi öncesi");
+        if (h.canopy != "") one("canopy", "Kanopi", "KAPALI, KİLİTLİ", h.canopy);
+        if (id == "a400" || id == "c17") one("ramp", "Kargo rampası", "KAPALI", "M tuşu");
+        one("lights", "Dış ışıklar", "AÇIK", h.lights);
+        one("screens", "Ekranlar / HUD", "KONTROL", "");
+        one("free", "Park freni", "BIRAKILDI", "V tuşu");
+        list("Kalkış öncesi");
+        one("gear", "İniş takımı", "AŞAĞI, 3 yeşil", "");
+        one("trim", "Trim", "KALKIŞ", "T / Y tuşları");
+        one("landing", "İniş farı", "AÇIK", "Shift+L");
+        one("throttle", "Gaz", fighter ? "MIL / AB" : "TAM GÜÇ", "");
+    }
+    priv fun one(String code, String what, String goal, String hint) {
+        codes.add(code);
+        ticked.add(false);
+        item(what, goal, hint, "");
+    }
+    // An item stays ticked once it was right.
+    bool done(int n) {
+        if (!ticked[n]) ticked[n] = now(codes[n]);
+        return ticked[n];
+    }
+    String todo(int n) { return ""; }
+    priv bool now(String code) {
+        var f1 = flyer.f;
+        if (code.startswith("engine")) return power.e[code.charat(6).toint()].state == engine.RUN;
+        switch (code) {
+            case "park": return f1.parking;
+            case "any": return true;
+            case "battery": return power.battery;
+            case "starter": return power.apu == engine.READY || power.allrunning();
+            case "generator": return power.allrunning() && power.generator();
+            case "off": return power.allrunning() && power.apu == engine.OFF;
+            case "canopy": return flyer.canopygoal == 0;
+            case "ramp": return flyer.baygoal == 0;
+            case "lights": return flyer.lights && power.powered();
+            case "screens": return power.powered() && power.allrunning();
+            case "free": return !f1.parking;
+            case "gear": return flyer.gear > 0 && f1.gearpos > 0.99;
+            case "trim": return abs(flyer.trim) < 0.25;
+            case "landing": return flyer.landinglight;
+            case "throttle": return has("airborne") || f1.throttle > 0.75;
+        }
+        return false;
+    }
+    fun fresh() {
+        super.fresh();
+        for (i : 0..ticked.length - 1) ticked[i] = false;
+    }
+    fun track(double dt) { if (!flyer.f.onground) note("airborne"); }
+    priv Places where(String kind) {
+        var h = new Places();
+        switch (kind) {
+            case "f22": {
+                h.battery = "Sağ ön panel: BATT şalteri, üstündeki yeşil BATT lambası yanar";
+                h.starter = "Sol ön ELECTRIC paneli: en sağdaki APU şalteri (~8 sn)";
+                h.engines = {"Sol ön ELECTRIC paneli: birinci GEN şalteri", "Sol ön ELECTRIC paneli: ikinci GEN şalteri"};
+                h.canopy = "O tuşu veya sağ konsol CANOPY şalteri";
+            }
+            case "b2": {
+                h.battery = "Orta konsol ENGINES paneli: sol üstteki BATT şalteri";
+                h.starter = "Orta konsol ENGINES paneli: sağ üstteki {power.starter} şalteri (~8 sn)";
+                for (i : 1..4) h.engines.add("Orta konsol, açık gri ENGINES paneli: START {i} şalteri");
+            }
+            case "a400": {
+                h.park = "V tuşu veya orta konsoldaki PARK BRK kolu";
+                h.battery = "Tavan paneli, ELEC bölümü: BAT 1, BAT 2 ya da BAT ESS düğmesi";
+                h.starter = "Tavan paneli, ön sırada APU bölümü: MASTER SW düğmesi (~8 sn)";
+                for (i : 1..4) h.engines.add("Orta konsol, gaz kollarının altı: ENG MASTER {i}");
+                h.lights = "L tuşu veya tavan panelinin ön sırasındaki EXT LT düğmeleri";
+            }
+            case "c17": {
+                h.park = "V tuşu veya orta konsoldaki PARK BRAKE kolu";
+                h.battery = "Tavan paneli, ELECTRICAL bölümünün önü: BATT düğmesi";
+                h.starter = "Tavan paneli, arka sol: APU START şalteri (~8 sn)";
+                for (i : 1..4) h.engines.add("Tavan paneli, ön kenar: ENG START {i} şalteri");
+                h.lights = "L tuşu veya tavan panelinin ön kenarındaki EXT LT şalterleri";
+            }
+            case "sr71": {
+                h.park = "V tuşu";
+                h.battery = "Sağ yan panel: BAT şalteri";
+                h.starter = "Sağ konsol, INTER paneli: CALL düğmesi, yer ekibinin marş arabası (~8 sn)";
+                h.engines = {"Sol gaz koluna tıkla", "Sağ gaz koluna tıkla"};
+                h.lights = "L tuşu veya sol konsol EXTERIOR LIGHTS: ANTI COLLISION şalteri";
+            }
+            case "f117": {
+                h.park = "V tuşu";
+                h.battery = "Sağ konsolun önü, ELEC paneli: BATTERY şalteri";
+                h.starter = "Sol konsolun önü: JFS START şalteri (~8 sn)";
+                h.engines = {"Sol konsolun önü, JFS START şalterinin yanı: L ENG şalteri, RUN", "Sol konsolun önü, JFS START şalterinin yanı: R ENG şalteri, RUN"};
+                h.canopy = "O tuşu veya sağ yan duvar: CANOPY şalteri";
+                h.lights = "L tuşu veya sol yan duvar: NAV LTS şalteri";
+            }
+            case "f15": {
+                h.park = "V tuşu";
+                h.battery = "Sağ konsolun önü, ENGINE paneli: EMERG GEN şalteri";
+                h.starter = "Aynı panel: JFS STARTER şalteri (~8 sn)";
+                h.engines = {"ENGINE paneli, sol kenar: L ENG MASTER şalteri", "ENGINE paneli, sağ kenar: R ENG MASTER şalteri"};
+                h.canopy = "O tuşu";
+                h.lights = "L tuşu veya sol konsol LIGHTS paneli: ANTI-COLLISION";
+            }
+            case "f14": {
+                h.park = "V tuşu veya sol yan panel: sarı-siyah BRAKE kolu";
+                h.battery = "Sağ konsol, MASTER GEN paneli: EMERG şalteri (kapağın altında)";
+                h.starter = "Sağ konsol, AIR SOURCE düğmeleri: OFF (~8 sn)";
+                h.engines = {"Sol konsol, ENGINE paneli: ENG CRANK şalteri, sola", "Sol konsol, ENGINE paneli: ENG CRANK şalteri, sağa"};
+                h.canopy = "O tuşu";
+                h.lights = "L tuşu veya sağ konsol, MASTER LIGHT paneli: ANTI COLLISION";
+            }
+            case "mig29": {
+                h.park = "V tuşu veya çubuktaki fren kolu";
+                h.battery = "Sağ yan duvarın arkası: АККУМ БОРТ–АЭРОДРОМ şalteri";
+                h.starter = "Sağ konsol: ЗАПУСК НА ЗЕМЛЕ düğmesi (~8 sn, sonra motorlar sırayla)";
+                h.engines = {"Kendiliğinden, sağ motordan sonra (seçici ДВУХ)", "Türbin hazır olunca kendiliğinden (seçici ДВУХ)"};
+                h.canopy = "O tuşu veya sol önde: ФОНАРЬ kolu";
+                h.lights = "L tuşu veya sağ ön duvar: АНО şalteri";
+            }
+            case "su35": {
+                h.park = "V tuşu veya diz ekranı: КСС → СТ ТОРМОЗ";
+                h.battery = "Sağ konsol, koltuğun yanı: sol veya sağ akü şalteri";
+                h.starter = "Akü şalterlerinin solu: VSU şalteri, veya diz ekranı ДВИГ → ВСУ (~8 sn)";
+                h.engines = {"VSU şalterinin önü: sol motor düğmesi, veya diz ekranı ДВИГ → ЛЕВЫЙ", "VSU şalterinin önü: sağ motor düğmesi, veya diz ekranı ДВИГ → ПРАВЫЙ"};
+                h.canopy = "O tuşu veya diz ekranı: КСС → ФОНАРЬ";
+                h.lights = "L tuşu veya ön panelin solu: АНО şalteri";
+            }
+        }
+        while (h.engines.length < power.n) h.engines.add("ENGINE START paneli");
+        return h;
+    }
+}

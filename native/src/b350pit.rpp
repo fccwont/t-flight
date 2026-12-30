@@ -1,0 +1,1127 @@
+// The cabin of the King Air 350 (FlightGear's KingAir-350) with its electronic displays, radio digits and colour map. Port of
+// sim/aircraft/b350/b350Cockpit.js, b350Props.js, b350Screens.js and b350Mfd.js.
+pack captain;
+pack cockpit;
+pack kap;
+pack lighter;
+pack mx;
+pack navaid;
+pack opengl;
+pack say;
+pack small;
+pack switches;
+pack systems;
+pack web;
+
+final double REV = 0.33;                                                  // how far a power lever goes below idle for full reverse
+final String[] LAMPS = {"LFP_lo", "RFP_lo", "LOP_lo", "ROP_lo", "CALT_hi", "CDIFF_hi", "CBN_door", "LAC_bus", "RAC_bus"};
+final String[] CAUTIONS = {"adv_lgen", "adv_rgen", "adv_lfuel", "adv_rfuel", "adv_lcol", "adv_rcol", "adv_licefail", "adv_ricefail", "adv_lpitot", "adv_rpitot", "adv_stallheat", "adv_lnoaux", "adv_rnoaux"};
+final String[] TX = {"COMM 1", "COMM 2", "ANONS (PA)"};
+final String[] CLIMATE = {"OFF", "AUTO", "ELLE ISIT", "ELLE SOĞUT", "VANTİLATÖR"};
+final String[] FLAPS = {"UP", "APPROACH 14°", "DOWN 35°"};
+final String[] CHARTS = {"ND", "MAP (kuzey yukarı)", "RDR"};
+final double[] RANGES = {5, 10, 20, 40, 80, 160};
+final u32 GREEN = 0xFF4FE03F;
+final u32 WHITE = 0xFFEEF1EE;
+final u32 CYAN = 0xFFE8CF35;
+final u32 MAGENTA = 0xFFD86AEF;
+final u32 YELLOW = 0xFF2EDCFF;
+final u32 ORANGE = 0xFF2C8BFF;
+final u32 BLACK = 0xFF050403;
+final double WIDE = 560;                                                  // one tube
+final double HIGH = 476;
+final double CX = 280;                                                    // middle of the attitude picture, points per degree
+final double CY = 240;
+final double PPD = 9.4;
+final double RX = 280;                                                    // the rose
+final double RY = 252;
+final double RR = 168;
+
+double flaptravel(double v) { return v <= 0.4 ? v / 0.4 * 0.5 : 0.5 + (v - 0.4) / 0.6 * 0.5; }
+// Where a lever stands on the quadrant, in parts of its travel in the model: measured so that it points at its placard.
+double stands(double[][] way, double v) {
+    double q = mx.clamp(v, way[0][0], way[way.length - 1][0]);
+    int i = 1;
+    while (i < way.length - 1 && v > way[i][0]) i += 1;
+    var a = way[i - 1];
+    var b = way[i];
+    return a[1] + (b[1] - a[1]) * (q - a[0]) / (b[0] - a[0]);
+}
+String deg3(double v) {
+    int d = (int) mx.round(((v % 360) + 360) % 360) % 360;
+    return say.padded("{d == 0 ? 360 : d}", 3, "0");
+}
+String deg0(double v) { return say.padded("{(int) mx.round(((v % 360) + 360) % 360) % 360}", 3, "0"); }
+double turned(double a) { return ((a + 180) % 360 + 360) % 360 - 180; }
+// The name of a control in the values: without its ending, everything but letters and figures an underscore.
+String key1(String s) {
+    String a = s;
+    for (e : {".off", ".sw", ".dimmer", ".dimme"}) if (a.endswith(e)) a = a.substring(0, a.length - e.length);
+    return a.replace(".", "_").replace("-", "_");
+}
+
+class Pit extends lighter.Lighter {
+    small.King plane; Map<String, fun() -> double> wanted = new Map(); Map<String, fun() -> double> knobbed = new Map(); Map<String, double> held0 = new Map(); Map<String, double> knobs = new Map(); Map<String, double> pressed = new Map();
+    Map<String, bool> own1 = new Map(); Map<String, double> volume = new Map(); double[] send = {0, 0}; bool aux; bool tie; double testing; String testkey = ""; double governor; bool governed; double gpsdim = 1; double climate = 1;
+    int[] needles = {0, 0, 0, 0}; double dh = 200; bool alertoff; double pulled; double warn; double caution; Map<String, bool> seen = new Map(); bool watched; Map<String, fun() -> bool> lights = new Map(); Map<String, fun() -> bool> modes = new Map();
+    int chart; int range = 2; bool[] chartkeys = {true, false, true}; double drawn = 9; String digits = ""; double digitage; int count1; bool livenow;
+
+    Pit(captain.Captain flyer) {
+        super(flyer);
+        strict = true;
+        finest = 1120;
+        plane = (small.King) sys;
+        legends();
+    }
+
+    // ---- lamps and gauges ----
+    priv fun lamp1(String name, fun() -> bool on) { lights[name] = on; }
+    priv fun coded(String name, String code) { lights[name] = () -> plane.lamp(code); }
+    priv bool boots(double from, double to) { return sys.powered && on("ice.surface") && plane.boot >= from && plane.boot < to; }
+    priv bool alone() { return sys.powered && !r.genonline[0] && !r.genonline[1] && !on("electrical.ext") && !tie; }
+    priv fun legends() {
+        fun() -> bool P1 = () -> sys.powered;
+        lamp1("LFP_lo", () -> sys.powered && plane.both[0].ng < 45 && !on("engine1.pump"));
+        lamp1("RFP_lo", () -> sys.powered && plane.both[1].ng < 45 && !on("engine2.pump"));
+        lamp1("LOP_lo", () -> sys.powered && r.oilpress[0] < 60);
+        lamp1("ROP_lo", () -> sys.powered && r.oilpress[1] < 60);
+        lamp1("CALT_hi", () -> sys.powered && r.cabinfeet > 12500);
+        lamp1("CDIFF_hi", () -> sys.powered && r.cabindiff > 6.9);
+        coded("CBN_door", "12");
+        lamp1("LAC_bus", () -> sys.powered && r.volts < 20);
+        lamp1("RAC_bus", () -> sys.powered && r.volts < 20);
+        lamp1("Mstr_Warning", () -> warn > 0 && seconds % 0.7 < 0.42);
+        lamp1("Mstr_Ctn", () -> caution > 0 && seconds % 0.7 < 0.42);
+        for (n : {"Nosegear_lamp", "LHgear_lamp", "RHgear_lamp"}) lamp1(n, () -> sys.powered && fm.gearpos > 0.98);
+        lamp1("alertoff", () -> !sys.avionics);
+        lamp1("alert", () -> {
+            double d = abs(st.altgoal - r.altitude);
+            return sys.avionics && !fm.wow && d > 250 && d < 1000 && !alertoff;
+        });
+        String[] codes = {"lgen", "01", "rgen", "05", "batt", "23", "propgnd", "03", "licefail", "02", "ricefail", "04", "lenv", "52", "renv", "54", "ext", "14", "lauto", "31", "rauto", "35", "lign", "51", "rign", "55", "xfer", "33", "lice", "41", "rice", "45", "lbk", "42", "rbk", "42"};
+        for (i : 0..codes.length / 2 - 1) coded("adv_" + codes[i * 2], codes[i * 2 + 1]);
+        lamp1("adv_lfuel", () -> r.lowfuel[0]);
+        lamp1("adv_rfuel", () -> r.lowfuel[1]);
+        lamp1("adv_stallheat", () -> sys.powered && !on("ice.stall"));
+        lamp1("adv_lcol", () -> sys.powered && r.leftfuel < 60);
+        lamp1("adv_rcol", () -> sys.powered && r.rightfuel < 60);
+        lamp1("adv_ltie", () -> alone());
+        lamp1("adv_rtie", () -> alone());
+        lamp1("adv_lpitot", () -> sys.powered && !on("ice.pitotL"));
+        lamp1("adv_rpitot", () -> sys.powered && !on("ice.pitotR"));
+        lamp1("adv_lnoaux", () -> sys.powered && !on("fuel.auxL") && plane.cells.tip[0] > 5);
+        lamp1("adv_rnoaux", () -> sys.powered && !on("fuel.auxR") && plane.cells.tip[1] > 5);
+        lamp1("adv_afoff", () -> sys.powered && !on("engine.autofeather") && fm.gearpos > 0.98);
+        lamp1("adv_taxi", () -> sys.powered && (st.taxi || st.landing) && fm.gearpos < 0.5);
+        lamp1("adv_inbd", () -> boots(0, 5));
+        lamp1("adv_outbd", () -> boots(5, 9));
+        lamp1("adv_tail", () -> boots(9, 13));
+        lamp1("adv_rdr", () -> sys.avionics && chart == 2);
+        lamp1("adv_manties", () -> sys.powered && tie);
+        // the lights beside the mode selectors
+        for (k : {"yaw", "ap", "a", "e", "r", "t"}) modes[k] = () -> sys.ap.on;
+        modes["hdg"] = () -> sys.ap.on && sys.ap.lateral == kap.HDG;
+        modes["nav"] = () -> sys.ap.on && sys.ap.lateral == kap.NAV;
+        modes["appr"] = () -> sys.ap.on && sys.ap.lateral == kap.APR;
+        modes["bc"] = () -> sys.ap.on && sys.ap.lateral == kap.REV;
+        modes["alt"] = () -> sys.ap.on && sys.ap.vertical == kap.ALT;
+        modes["vs"] = () -> sys.ap.on && sys.ap.vertical == kap.VS;
+        modes["gs"] = () -> sys.ap.on && sys.ap.vertical == kap.GS;
+        modes["navarm"] = () -> sys.ap.armside == kap.NAV;
+        modes["apprarm"] = () -> sys.ap.armside == kap.APR;
+        modes["gsarm"] = () -> sys.ap.armgs;
+        modes["apdis"] = () -> sys.ap.off > 0;
+    }
+    priv bool lit1(String k) {
+        var f = lights.getor(k, null);
+        return f != null && f();
+    }
+    // Master warning and caution flash when a new light comes on, until they are pressed.
+    priv fun alarms(double dt) {
+        bool on = sys.powered;
+        bool fresh = watched && on;
+        for (side : 0..1) {
+            bool any = false;
+            for (k : side == 0 ? LAMPS : CAUTIONS) {
+                bool now = on && lit1(k);
+                if (now) any = true;
+                if (now && fresh && !seen.getor(k, false)) if (side == 0) warn = 12; else caution = 8;
+                seen[k] = now;
+            }
+            if (side == 0) warn = any ? max(0, warn - dt) : 0; else caution = any ? max(0, caution - dt) : 0;
+        }
+        watched = on;
+        if (!on || testing > 0) {
+            warn = 0;
+            caution = 0;
+        }
+    }
+    priv fun gauge(String name, fun() -> double value) { P.add("b350/g/" + name, (m) -> value()); }
+
+    fun feed() {
+        P.add("b350/sw/(\\w+)", (m) -> at("sw." + m[1]));
+        P.add("b350/kn/(\\w+)", (m) -> at("kn." + m[1]));
+        P.add("b350/press/(\\w+)", (m) -> pressed.getor(m[1], 0));
+        P.add("b350/lev/(\\w+)", (m) -> at("lev." + m[1]));
+        P.add("b350/lamp/(\\w+)", (m) -> flag(lit1(m[1]) || testing > 0 && sys.powered && m[1] != "alertoff" && lights.has(m[1])));
+        P.add("b350/fd/(\\w+)", (m) -> {
+            var f = modes.getor(m[1], null);
+            return flag(sys.avionics && (testing > 0 || f != null && f()));
+        });
+        P.add("b350/rmi/flag", (m) -> flag(!sys.avionics));
+        P.add("b350/rmi/([12])(vor|adf)([12])", (m) -> flag((needles[(lighter.ix(m) - 1) * 2 + lighter.ix(m, 3) - 1] == 1) == (m[2] == "adf")));
+        P.add("b350/rmi/adf[12]", (m) -> r.adf.valid ? r.adf.brg : 90.0);
+        P.add("b350/rmi/vor([12])", (m) -> {
+            var n = nav(lighter.ix(m) - 1);
+            return n.valid && !n.loc ? n.radial + 180 - r.heading : 90.0;         // parked at 3 o'clock without a signal
+        });
+        P.add("b350/door", (m) -> mx.smooth(0, 1, who.outside.door) * 0.93);
+        String[] names = {"gear-lever", "pb", "yoke-roll", "yoke-pitch", "rudder", "flap-lever", "flap-pos", "trim-pitch", "trim-roll", "trim-yaw"};
+        fun() -> double[] values = () -> ({at("gear"), at("pb"), roll, pitch, yaw, at("flapLev"), at("flapPos"), at("trimP"), at("trimR"), at("trimY")});
+        for (i : 0..names.length - 1) {
+            int n = i;
+            P.add("b350/" + names[n], (m) -> values()[n]);
+        }
+        for (i : 0..1) {
+            int n = i;
+            gauge("load{n}", () -> r.genamps[n] / 300);
+            gauge("itt{n}", () -> r.itt[n]);
+            gauge("trq{n}", () -> r.foot[n]);
+            gauge("rpm{n}", () -> r.np[n]);
+            gauge("ng{n}", () -> plane.both[n].ng);
+            gauge("ff{n}", () -> r.flows[n]);
+            gauge("oilp{n}", () -> r.oilpress[n]);
+            gauge("oilt{n}", () -> sys.powered ? r.oiltemp[n] : -20.0);
+            gauge("fuel{n}", () -> !sys.powered ? 0.0 : at("sw.FQaux") > 0.5 ? plane.cells.tip[n] : plane.cells.wing[n]);
+        }
+        gauge("volts", () -> r.volts);
+        gauge("amps", () -> mx.clamp(r.amps, -60, 60));
+        gauge("acvolts", () -> r.volts > 20 ? 115.0 : 0.0);
+        gauge("propamp", () -> r.propamps);
+        gauge("flap", () -> sys.powered ? fm.flap * 35 : 0.0);
+        gauge("vmo", () -> min(sys.vmo, r.mach > 0.2 ? 0.58 / r.mach * r.ias : 999.0));
+        gauge("ias", () -> r.ias);
+        gauge("vsi", () -> mx.clamp(r.vsi, -4000, 4000));
+        gauge("alt", () -> r.altitude);
+        gauge("hdg", () -> r.heading);
+        gauge("mag", () -> lighter.wrap(r.compass));
+        gauge("clock", () -> hour() * 3600);
+        gauge("fl", () -> st.altgoal / 100);
+        gauge("slip", () -> lighter.unit1(-r.slip * 4.5));
+        gauge("pitch", () -> mx.clamp(r.pitch, -80, 80));
+        gauge("bank", () -> r.bank);
+        gauge("cabfpm", () -> r.cabinclimb);
+        gauge("cabalt", () -> r.cabinfeet);
+        gauge("cabdiff", () -> r.cabindiff);
+        gauge("suction", () -> r.suction);
+        gauge("pneu", () -> 17 * max(lighter.part(plane.both[0].ng / 55), lighter.part(plane.both[1].ng / 55)));
+        gauge("oxy", () -> 1750.0);
+        gauge("cabtemp", () -> mx.clamp((r.oat * 1.8 + 32) * 0.25 + 54, 40, 100));
+    }
+    fun ready() {
+        super.ready();
+        gather("dials", 0.72, 0.63, 0.49);
+        show("screens.vec", false);                                       // the pointers are painted into the tubes here
+        for (i : 0..2) if (i < 2) show("screens.list.{i}", false);
+    }
+
+    // ---- controls ----
+    priv bool local(String k) { return own1.getor(k, false); }
+    // A toggle switch; rest = where it stands while it is off (0.5: it springs back to the middle).
+    priv fun flip(String obj, String guide, String name, String path, double rest = 0) {
+        wanted[key1(obj)] = () -> on(path) ? 1.0 : rest;
+        add(guide, () -> name + ": " + (on(path) ? "AÇIK" : "KAPALI"), (e) -> { sys.set(path, on(path) ? 0.0 : 1.0); });
+    }
+    priv fun simple(String obj, String guide, String name, String k, bool first = false, double rest = 0) {
+        own1[k] = first;
+        wanted[key1(obj)] = () -> local(k) ? 1.0 : rest;
+        add(guide, () -> name + ": " + (local(k) ? "AÇIK" : "KAPALI"), (e) -> { own1[k] = !local(k); });
+    }
+    priv fun pull(String obj, String guide, String name) {
+        wanted[key1(obj)] = () -> local(obj) ? 1.0 : 0.0;
+        add(guide, () -> name + ": " + (local(obj) ? "çekili" : "itili"), (e) -> { own1[obj] = !local(obj); });
+    }
+    priv fun dimmed(String guide, String name, fun() -> double get, fun(double) set) {
+        add(guide, () -> name + " %" + say.whole(get() * 100), (e) -> { set(lighter.part(get() + (e.x > 0 ? 0.25 : -0.25))); }, (s, far) -> { set(lighter.part(get() + s * 0.1)); }, null, "ew-resize");
+    }
+    priv fun dim(String obj, String guide, String name) {
+        volume[guide] = 0.6;
+        knobbed[key1(obj)] = () -> volume.getor(guide, 0) * 270;
+        dimmed(guide, name, () -> volume.getor(guide, 0), (v) -> { volume[guide] = v; });
+    }
+    priv fun paneldim(String obj, String guide, String name) {
+        if (obj != "") knobbed[key1(obj)] = () -> st.panel * 270;
+        dimmed(guide, name, () -> st.panel, (v) -> { sys.set("lights.panel", v); });
+    }
+    priv fun pushed(String obj) { pressed[key1(obj)] = 1; }
+    priv fun test(String obj, String guide, String name) {
+        if (obj != "Warn-test") wanted[key1(obj)] = () -> testing > 0 && testkey == obj ? 1.0 : 0.5;
+        add(guide, () -> name, (e) -> {
+            testing = 3;
+            testkey = obj;
+            pushed(obj);
+        });
+    }
+    // A knob that turns 15 degrees with every step.
+    priv fun round0(String[] objs, String guide, fun() -> String label, fun(double, bool) step) {
+        for (o : objs) if (!knobs.has(key1(o))) knobs[key1(o)] = 0;
+        fun(double, bool) go = (s, far) -> {
+            step(s, far);
+            for (o : objs) knobs[key1(o)] = knobs.getor(key1(o), 0) + s * 15;
+        };
+        knob(guide, label, go);
+    }
+    priv fun button(String obj, String guide, fun() -> String label, fun() act) {
+        add(guide, label, (e) -> {
+            pushed(obj);
+            act();
+        });
+    }
+    priv fun trimmer(String guide, String name, fun() -> double get, fun(double) set) {
+        fun(double) by = (d) -> { set(lighter.unit1(get() + d)); };
+        add(guide, () -> name + " " + say.whole(get() * 100) + "% (teker / sürükle)", (e) -> { by(e.y > 0 ? 0.05 : -0.05); }, (s, far) -> { by(s * 0.03); }, (dy) -> { by(dy / 300); }, "ns-resize");
+    }
+    // Each lever moves its own engine, Shift = both.
+    priv fun handle(String obj, String guide, String name, int i, fun(int) -> double get, fun(int, double) set, fun(int) -> String says, String extra = "") {
+        fun(double, bool) go = (d, both) -> {
+            double v = get(i) + d;
+            set(i, v);
+            if (both) set(1 - i, v);
+        };
+        along(add(guide, () -> name + ": " + says(i) + " (sürükle / teker · Shift: iki motor" + extra + ")", null, (s, far) -> { go(s * 0.05, far); }, (dy) -> { go(-dy / 220, opengl.key("shift")); }, "ns-resize"), obj, null, "Deck");
+    }
+    priv String percent(double v) { return "%" + say.whole(v * 100); }
+    priv fun power(int n, double v) {
+        if (v < 0 || st.reverse > 0) if (fm.wow) sys.set("engine.reverse", lighter.part(-v / REV));
+        sys.set("engine{n + 1}.throttle", lighter.part(v));
+    }
+    priv fun altitude(double d) {
+        alertoff = false;
+        sys.set("ap.altTarget", mx.clamp(st.altgoal + d, 0, 35000));
+    }
+    priv fun pilot(String obj, String b, String what, String more = "") {
+        button(obj, "KAP " + b + more, () -> "Otopilot " + b + " — " + what, () -> {
+            if (b == "BARO") alertoff = true;
+            sys.press("ap." + b);
+        });
+    }
+    priv fun height(double s, bool far) { dh = mx.clamp(dh + s * (far ? 100 : 10), 0, 2500); }
+
+    fun controls() {
+        // left sub-panel: electrics, ignition, engine and ice protection
+        flip("Batt.off", "Battery", "BATARYA", "electrical.battery");
+        flip("LGen.off", "Generator L", "Sol JENERATÖR", "electrical.gen1");
+        flip("RGen.off", "Generator R", "Sağ JENERATÖR", "electrical.gen2");
+        flip("AV.off", "Avionics", "AVIONICS MASTER", "electrical.avionics");
+        flip("ExtPwr", "Ext power", "Yer gücü (EXT PWR, yalnız yerde)", "electrical.ext");
+        simple("LAC.off", "AC bus L", "Sol AC BUS", "acL", true);
+        simple("RAC.off", "AC bus R", "Sağ AC BUS", "acR", true);
+        simple("BUS.sw", "Bus sense", "BUS SENSE", "bus", false, 0.5);
+        wanted["GENtie"] = () -> flag(tie);
+        add("Gen ties", () -> "GEN TIES elle kapalı (MAN CLOSE): " + (tie ? "AÇIK" : "KAPALI"), (e) -> { tie = !tie; });
+        flip("Lign.off", "Auto ignition L", "Sol OTOMATİK ATEŞLEME", "engine1.autoIgn");
+        flip("Rign.off", "Auto ignition R", "Sağ OTOMATİK ATEŞLEME", "engine2.autoIgn");
+        for (i : 0..1) {
+            int n = i;
+            String E = n == 0 ? "L" : "R";
+            wanted[E + "starter"] = () -> flag(plane.both[n].starter || st.ign[n]);
+            add("Start " + E, () -> (n == 0 ? "Sol" : "Sağ") + " IGNITION & ENGINE START: " + (plane.both[n].starter ? "marş dönüyor (tıkla: kes)" : plane.both[n].running() ? "motor çalışıyor" : "tıkla: marş"), (e) -> { sys.press("engine{n + 1}." + (plane.both[n].starter ? "abort" : "start")); });
+        }
+        flip("LENGice.sw", "Ice vane L", "Sol buz kanadı (ENG ANTI-ICE)", "ice.vaneL");
+        flip("RENGice.sw", "Ice vane R", "Sağ buz kanadı (ENG ANTI-ICE)", "ice.vaneR");
+        simple("LACT.sw", "Vane actuator L", "Sol buz kanadı motoru STANDBY", "a1");
+        simple("RACT.sw", "Vane actuator R", "Sağ buz kanadı motoru STANDBY", "a2");
+        flip("AUTOfthr.sw", "Autofeather", "AUTOFEATHER", "engine.autofeather", 0.5);
+        wanted["PROPtest"] = () -> governor > 0 ? governed ? 1.0 : 0.0 : 0.5;
+        for (i : 0..1) {
+            bool up = i == 0;
+            add("Prop gov test " + (up ? "L" : "R"), () -> "Pervane governor testi " + (up ? "OVERSPEED" : "LOW PITCH") + (governor > 0 && governed == up ? " (sürüyor)" : ""), (e) -> {
+                governor = 3;
+                governed = up;
+            });
+        }
+        add("Prop sync", () -> "PERVANE SENKRONU (PROP SYNC): " + (on("engine.propSync") ? "AÇIK" : "KAPALI"), (e) -> { sys.set("engine.propSync", on("engine.propSync") ? 0.0 : 1.0); });
+        add("Cabin dump", () -> "KABİN BASINCINI BOŞALT (DUMP): " + (on("env.dump") ? "AÇIK" : "KAPALI"), (e) -> { sys.set("env.dump", on("env.dump") ? 0.0 : 1.0); });
+        flip("WSHDheat1.sw", "Windshield heat L", "Kaptan ön cam ısıtma", "ice.wshldL", 0.5);
+        flip("WSHDheat2.sw", "Windshield heat R", "Yardımcı ön cam ısıtma", "ice.wshldR", 0.5);
+        flip("BRKdeice.sw", "Brake deice", "Fren buz çözme", "ice.brake");
+        flip("PROPheatA.sw", "Prop heat", "Pervane buz çözme AUTO", "ice.prop");
+        simple("PROPheatM.sw", "Prop heat manual", "Pervane buz çözme MANUAL", "pm");
+        flip("LFvent.sw", "Fuel vent L", "Sol yakıt havalık ısıtma", "ice.ventL");
+        flip("RFvent.sw", "Fuel vent R", "Sağ yakıt havalık ısıtma", "ice.ventR");
+        flip("DEICE.sw", "Surface deice", "Kanat / kuyruk buz çözme (bir çevrim)", "ice.surface", 0.5);
+        flip("STALLwrn.sw", "Stall heat", "Stall ikaz ısıtma", "ice.stall");
+        simple("ALTstatic.sw", "Alternate static", "Yedek statik hava (ALT STATIC)", "as");
+        flip("Lpitot.sw", "Pitot heat", "Sol PİTOT ısıtma", "ice.pitotL");
+        flip("Rpitot.sw", "Pitot heat R", "Sağ PİTOT ısıtma", "ice.pitotR");
+        // overhead: lights and dimmers
+        flip("Lland.off", "LAND", "Sol LANDING ışığı", "lights.landingL");
+        flip("Rland.off", "LAND R", "Sağ LANDING ışığı", "lights.landingR");
+        flip("Taxi.off", "TAXI", "TAXI ışığı", "lights.taxi");
+        flip("Extlights.003", "Ice light", "Kanat buz kontrol ışığı (ICE)", "lights.ice");
+        flip("NavL.off", "NAV", "NAV ışığı", "lights.nav");
+        flip("Rcg.off", "RECOG", "RECOG ışığı", "lights.recog");
+        flip("BcnL.off", "BEACON", "BEACON ışığı", "lights.beacon");
+        flip("StrbL.off", "STROBE", "STROBE ışığı", "lights.strobe");
+        flip("Logo.off", "Tail flood", "Kuyruk ışığı (TAIL FLOOD)", "lights.tail");
+        simple("Extlights.009", "Cabin lights", "Kabin ışıkları", "cab");
+        simple("Extlights.010", "Reading lights", "Okuma ışıkları", "read");
+        simple("Extlights.011", "Cabin sign", "KEMER BAĞLA / SİGARA İÇİLMEZ", "sign");
+        simple("Extlights.012", "Emergency exit", "Acil çıkış ışıkları", "ex1");
+        simple("Extlights.013", "Emergency exit 2", "Acil çıkış ışıkları TEST", "ex2");
+        String[] dims = {"Engine.dimmer", "Panel lights", "Motor göstergeleri", "Pilot.dimmer", "Panel lights 2", "Kaptan göstergeleri", "Avn.dimmer", "Panel lights 3", "Aviyonik panel", "Copilot.dimmer", "Panel lights 4", "Yardımcı göstergeleri", "OHflood.dimme", "Panel lights 5", "Tavan ışığı", "Console.dimmer", "Panel lights 7", "Konsol", "edgelight.dimmer", "Panel lights 8", "Alt paneller"};
+        for (i : 0..dims.length / 3 - 1) paneldim(dims[i * 3], dims[i * 3 + 1], "Panel ışıkları (" + dims[i * 3 + 2] + ")");
+        paneldim("", "Panel lights 9", "Kaptan ekranları (EADI / EHSI DIM)");
+        paneldim("", "Panel lights 11", "Yardımcı ekranları (EADI / EHSI DIM)");
+        knobbed["KLN90B_pwr"] = () -> gpsdim * 270;
+        dimmed("Panel lights 10", "GPS ekran parlaklığı", () -> gpsdim, (v) -> { gpsdim = v; });
+        dim("Instr-indirect.dimmer", "Indirect lights", "Dolaylı gösterge ışığı");
+        wanted["Masterpanel"] = () -> flag(st.panel > 0.02);
+        add("Master panel lights", () -> "MASTER PANEL LIGHTS: " + (st.panel > 0.02 ? "AÇIK" : "KAPALI"), (e) -> { sys.set("lights.panel", st.panel > 0.02 ? 0.0 : 0.7); });
+        // right sub-panel: bleed air, cabin air, tests
+        flip("inop.sw.001", "Bleed air L", "Sol BLEED AIR (kabin basıncı)", "env.bleedL");
+        flip("inop.sw", "Bleed air R", "Sağ BLEED AIR (kabin basıncı)", "env.bleedR");
+        simple("inop.sw.003", "Cabin air 3", "Kabin sıcaklığı elle (MAN TEMP)", "mt");
+        simple("inop.sw.002", "Cabin air 5", "Vantilatör (BLOWERS)", "bl", true);
+        knobbed["Cylinder_013"] = () -> climate * 40 - 80;
+        knob("Cabin air 1", () -> "Kabin iklim MODU: " + CLIMATE[(int) climate], (s, far) -> { climate = mx.clamp(climate + s, 0, 4); });
+        dim("Cylinder.014", "Cabin air 2", "Kabin sıcaklığı (CABIN TEMP)");
+        String[] pulls = {"Cylinder.011", "Cabin air 4", "Kabin havası (CABIN AIR)", "Cylinder.002", "Cabin air 6", "Kaptan havası (PILOT AIR)", "Cylinder.012", "Cabin air 7", "Yardımcı pilot havası (COPILOT AIR)", "Cylinder.001", "Cabin air 8", "Ön cam havası (DEFROST AIR)", "Cylinder.015", "Cabin air 9", "Havalandırma (VENT AIR)", "Cylinder.016", "Cabin air 10", "Kabin oksijeni", "Cylinder.017", "Oxygen", "Mürettebat oksijeni"};
+        for (i : 0..pulls.length / 3 - 1) pull(pulls[i * 3], pulls[i * 3 + 1], pulls[i * 3 + 2]);
+        test("Warn-test", "Warning test", "İkaz lambaları testi (tıkla)");
+        test("inop.sw.004", "Stall warning test", "Aşırı sürat / stall ikaz testi");
+        for (i : 0..3) test("inop.sw.00{i + 5}", "Fire test {i + 1}", "Motor yangın testi " + (i < 2 ? "EXT" : "LOOP") + (i % 2 == 0 ? " (sol)" : " (sağ)"));
+        // fuel panel on the left wall
+        flip("Fswitch.5", "Boost pump L", "Sol STANDBY yakıt pompası", "engine1.pump");
+        flip("Fswitch.1", "Boost pump R", "Sağ STANDBY yakıt pompası", "engine2.pump");
+        for (i : 0..1) {
+            String path = i == 0 ? "fuel.auxL" : "fuel.auxR";
+            String name = i == 0 ? "Sol" : "Sağ";
+            wanted[i == 0 ? "Laux" : "Raux"] = () -> flag(on(path));
+            add("Aux transfer " + (i == 0 ? "L" : "R"), () -> name + " yardımcı depo aktarımı: " + (on(path) ? "AUTO" : "KAPALI"), (e) -> { sys.set(path, on(path) ? 0.0 : 1.0); });
+        }
+        flip("Ftransfer.off", "Crossfeed", "ÇAPRAZ BESLEME (CROSSFEED)", "fuel.crossfeed");
+        wanted["FQaux"] = () -> flag(aux);
+        add("Fuel quantity", () -> "Yakıt göstergeleri: " + (aux ? "YARDIMCI" : "ANA") + " depolar", (e) -> { aux = !aux; });
+        // audio panels
+        String[] sets = {"COMM 1", "COMM 2", "NAV 1", "NAV 2", "MKR 1", "MKR 2", "DME 1", "DME 2", "ADF"};
+        for (i : 0..8) {
+            simple(audioswitch(i), "Audio " + sets[i], "Ses paneli (kaptan) " + sets[i], "p{i}", i == 0);
+            simple(audioswitch(19 + i), "Audio 2 " + sets[i], "Ses paneli (yardımcı) " + sets[i], "q{i}", i == 0);
+        }
+        int[] numbers = {9, 10, 11, 12, 13, 15, 16, 14};
+        String[] says = {"Ses / marker birlikte (VOICE)", "Hoparlör (AUDIO SPKR)", "Sürekli interkom (HOT INTPH)", "Yükseklik kodlayıcı (ENCD ALTM)", "Transponder seçimi (XPNDR)", "Ses / marker birlikte (yardımcı)", "Hoparlör (yardımcı)", "Marker hassasiyeti HI"};
+        for (i : 0..7) simple(audioswitch(numbers[i]), "Audio sw {i + 1}", says[i], "au{numbers[i]}");
+        simple(audioswitch(17), "Horn silence", "Takım ikazını sustur", "au17");
+        simple(audioswitch(18), "Stby instr power", "Yedek göstergeler gücü (STBY INSTR PWR)", "au18", true);
+        int[] loud = {0, 3, 1, 2, 6, 7};
+        for (i : 0..5) dim("Audioknob.{loud[i]}", "Volume {i + 1}", "Ses düzeyi");
+        for (i : 0..1) {
+            int n = i;
+            knobbed[n == 0 ? "Audioknob_8" : "Audioknob_10"] = () -> send[n] * 45;
+            knob(n == 0 ? "Audio AUTO COMM" : "Audio 2 AUTO COMM", () -> "Verici seçimi (" + (n == 0 ? "kaptan" : "yardımcı") + "): " + TX[(int) send[n]], (s, far) -> { send[n] = mx.clamp(send[n] + s, 0, 2); });
+        }
+        // gear, flaps, brake
+        gearlever();
+        add("Flaps", () -> "Flap " + FLAPS[notch()] + " (gerçek " + say.whole(fm.flap * 35) + "°)", (e) -> { flap(e.y > 0 ? -1 : 1); }, (s, far) -> { flap(-s); }, (dy) -> {
+            pulled += dy;
+            if (abs(pulled) > 25) {
+                flap(mx.sign(pulled));
+                pulled = 0;
+            }
+        }, "ns-resize");
+        parkingbrake();
+        trimmer("Elevator trim", "Elevator trim", () -> fm.trim, (v) -> { fm.trim = v; });
+        trimmer("Aileron trim", "Kanatçık trimi", () -> fm.ailerontrim, (v) -> { fm.ailerontrim = v; });
+        trimmer("Rudder trim", "Dümen trimi", () -> fm.ruddertrim, (v) -> { fm.ruddertrim = v; });
+        for (i : 0..1) {
+            String E = i == 0 ? "L" : "R";
+            String S = i == 0 ? "Sol" : "Sağ";
+            handle("Throttle{i}", "Throttle " + E, S + " güç kolu", i, (n) -> sys.leverof(n) - REV * st.reverse, (n, v) -> { power(n, v); }, (n) -> st.reverse > 0 ? "REVERSE " + percent(st.reverse) : percent(sys.leverof(n)), " · yerde geri: REVERSE");
+            handle("PropP{i}", "Prop " + E, S + " pervane kolu", i, (n) -> num("engine{n + 1}.prop"), (n, v) -> { sys.set("engine{n + 1}.prop", lighter.part(v)); }, (n) -> num("engine{n + 1}.prop") <= 0.12 ? "FEATHER" : say.whole(plane.both[n].turnsof(num("engine{n + 1}.prop"))) + " dev/dk");
+            handle("Cond{i}", "Condition " + E, S + " CONDITION kolu", i, (n) -> num("engine{n + 1}.cond"), (n, v) -> { sys.set("engine{n + 1}.cond", lighter.part(v)); }, (n) -> num("engine{n + 1}.cond") <= 0.12 ? "FUEL CUT-OFF" : num("engine{n + 1}.cond") < 0.65 ? "LOW IDLE" : "HIGH IDLE");
+        }
+        // radios and instrument knobs
+        String[] sets2 = {"COMM1", "com1", "COMM2", "com2", "NAV1", "nav1", "NAV2", "nav2"};
+        for (i : 0..3) {
+            String o = sets2[i * 2];
+            String id = sets2[i * 2 + 1];
+            String U = id.toupper();
+            double step = i < 2 ? 0.025 : 0.05;
+            button(o + ".flipflop", U, () -> U + " " + freq(id, false) + " ⇄ " + freq(id, true) + " (tıkla: değiştir)", () -> { sys.press(id + ".swap"); });
+            round0({o + ".frq-high", o + ".frq-low"}, U + " tune", () -> U + " " + freq(id, false) + " ⇄ " + freq(id, true) + " (teker: kHz · Shift: MHz)", (s, far) -> { sys.adjust(id + ".standby", s * (far ? 1.0 : step)); });
+            dim(o + ".knob2", U + " volume", U + " ses");
+        }
+        button("ADF1.flipflop", "ADF FRQ", () -> "ADF " + say.whole(st.adf.active) + " ⇄ " + say.whole(st.adf.standby) + " kHz (tıkla: değiştir)", () -> { sys.press("adf.swap"); });
+        round0({"ADF1.frq-high", "ADF1.frq-low"}, "ADF tune", () -> "ADF standby " + say.whole(st.adf.standby) + " kHz (teker: 1 · Shift: 10)", (s, far) -> { sys.adjust("adf.standby", s * (far ? 10 : 1)); });
+        dim("ADF1.knob2", "ADF volume", "ADF ses");
+        knobbed["XPDR_knob2"] = () -> st.mode * 30.0;
+        knob("Transponder mode", () -> "Transponder " + switches.MODES[st.mode] + " · " + st.code, (s, far) -> { sys.set("xpdr.mode", mx.clamp(st.mode + s, 0, 3)); });
+        round0({"XPDR.frq-high", "XPDR.frq-low"}, "Squawk", () -> "Transponder kodu " + st.code + " (teker: 1 · Shift: 100)", (s, far) -> { sys.adjust("xpdr.code", s * (far ? 100 : 1)); });
+        button("ATC.flipflop", "IDENT", () -> "Transponder IDENT", () -> { sys.press("xpdr.ident"); });
+        for (i : 0..1) round0({i == 0 ? "BaroKnob" : "BaroKnob.001"}, i == 0 ? "Altimeter setting" : "Altimeter 2 setting", () -> "Altimetre ayarı " + say.fixed(st.baro, 2) + " inHg · " + say.whole(st.baro * 33.8639) + " hPa", (s, far) -> { baro(s, far); });
+        round0({"altalert.knob"}, "KAP ALT knob", () -> "Otopilot irtifası " + say.whole(st.altgoal) + " ft (teker: 100 · Shift: 1000)", (s, far) -> { altitude(s * (far ? 1000 : 100)); });
+        knob("Altitude select", () -> "Seçili irtifa " + say.whole(st.altgoal) + " ft (teker: 1000)", (s, far) -> { altitude(s * 1000); });
+        for (i : 0..1) round0({i == 0 ? "HDGset.knob1.L" : "HDGset.knob1.R"}, i == 0 ? "Heading bug" : "Heading bug 2", () -> "HDG bug " + lighter.deg3(st.hdgbug) + "°", (s, far) -> { bug(s, far); });
+        for (i : 0..1) round0({i == 0 ? "CRSset1.knob1" : "CRSset2.knob1"}, i == 0 ? "NAV1 OBS" : "NAV1 OBS 2", () -> "NAV1 kurs " + lighter.deg3(st.nav1.obs) + "°", (s, far) -> { course(0, s, far); });
+        for (more : {"", " 2"}) knob("DH" + more, () -> "Karar yüksekliği (DH) " + say.whole(dh) + " ft (teker: 10 · Shift: 100)", (s, far) -> { height(s, far); });
+        // which station the needles of the two RMIs point to
+        String[] who4 = {"11", "DME NAV1", "12", "DME NAV2", "21", "DME NAV1 2", "22", "DME NAV2 2"};
+        for (i : 0..3) {
+            int n = i;
+            button("BrgPtr" + who4[i * 2], who4[i * 2 + 1], () -> (n > 1 ? "Yardımcı" : "Kaptan") + " RMI " + (n % 2 == 1 ? "çift" : "tek") + " ibre: " + (needles[n] == 1 ? "ADF" : "VOR {n % 2 + 1}") + " (tıkla: değiştir)", () -> { needles[n] = 1 - needles[n]; });
+        }
+        String[] four = {"RMI.btn1", "RMI.btn2", "RMI.btn1.002", "RMI.btn2.002"};
+        for (i : 0..3) {
+            int n = i;
+            button(four[i], "RMI needle {i + 1}", () -> "RMI " + (n % 2 == 1 ? "çift" : "tek") + " ibre: " + (needles[n] == 1 ? "ADF" : "VOR {n % 2 + 1}"), () -> { needles[n] = 1 - needles[n]; });
+        }
+        for (i : 0..1) button(i == 0 ? "CrsSel.L" : "CrsSel.R", i == 0 ? "DME mode" : "DME mode 2", () -> "Kurs doğrudan istasyona (" + lighter.deg3(st.nav1.obs) + "°)", () -> { if (r.nav1.valid && !r.nav1.loc) sys.set("nav1.obs", lighter.wrap(mx.round(r.nav1.radial + 180))); });
+        // colour map
+        String[] three = {"Map airports", "havaalanları", "Map centre", "uçak ortada", "Map stations", "VOR / NDB"};
+        for (i : 0..2) {
+            int n = i;
+            add(three[i * 2], () -> "Harita: " + three[n * 2 + 1] + " " + (chartkeys[n] ? "AÇIK" : "KAPALI"), (e) -> {
+                chartkeys[n] = !chartkeys[n];
+                drawn = 9;
+            });
+        }
+        knobbed["Navdata1_knob_003"] = () -> chart * 40.0;
+        knobbed["Navdata1_knob_004"] = () -> range * 30.0;
+        knob("Map mode", () -> "Harita modu: " + CHARTS[chart], (s, far) -> {
+            chart = (int) mx.clamp(chart + s, 0, 2);
+            drawn = 9;
+        });
+        knob("Map range", () -> "Harita menzili " + say.whole(RANGES[range]) + " NM", (s, far) -> {
+            range = (int) mx.clamp(range + s, 0, 5);
+            drawn = 9;
+        });
+        // autopilot
+        pilot("AP-toggle", "AP", "aç / kapa");
+        String[] keys = {"HDG", "HDG", "heading bug'ı izle", "NAV", "NAV", "VOR / LOC izle", "APPR", "APR", "ILS yaklaşma", "BC", "REV", "back course", "ALT", "ALT", "irtifayı tut", "ALTS", "ARM", "hedef irtifada yakala"};
+        for (side : 0..1) for (i : 0..5) pilot(keys[i * 3] + ".btn." + (side == 0 ? "L" : "R"), keys[i * 3 + 1], keys[i * 3 + 2], side == 0 ? "" : " 2");
+        pilot("Pitch.up", "UP", "VS +100 / irtifa +");
+        pilot("Pitch.dn", "DN", "VS −100 / irtifa −");
+        pilot("altalert.cancel", "BARO", "irtifa ikazını sil, baro ayarını göster");
+        for (i : 0..3) {
+            bool red = i < 2;
+            add((red ? "Master Warning" : "Master Caution") + (i % 2 == 1 ? " 2" : ""), () -> (red ? "MASTER WARNING" : "MASTER CAUTION") + " (tıkla: sustur)", (e) -> { if (red) warn = 0; else caution = 0; });
+        }
+    }
+    priv String audioswitch(int n) { return n == 0 ? "Audioswitch" : "Audioswitch." + say.padded("{n}", 3, "0"); }
+
+    // ---- every picture ----
+    fun glide(double dt) {
+        ease("trimP", fm.trim, dt, 8);
+        ease("trimR", fm.ailerontrim, dt, 8);
+        ease("trimY", fm.ruddertrim, dt, 8);
+        ease("gear", flag(st.geardown), dt, 9);
+        slow["flapLev"] = flaptravel(ease("flap", fm.flaps, dt, 9));
+        slow["flapPos"] = flaptravel(fm.flap);
+        slow["pb"] = 1 - ease("park", flag(fm.parking), dt, 8);
+        final double[][] POWER = {{-1, -0.24}, {0, 0.057}, {1, 1}};
+        final double[][] BLADES = {{0, -0.16}, {0.12, 0.135}, {1, 1.18}};
+        final double[][] FLOW = {{0, -0.2}, {0.4, 0.111}, {0.9, 1.173}, {1, 1.2}};
+        for (i : 0..1) {
+            ease("lev.thr{i}", stands(POWER, st.reverse > 0 ? -st.reverse : sys.leverof(i)), dt, 14);
+            ease("lev.prop{i}", stands(BLADES, num("engine{i + 1}.prop")), dt, 14);
+            ease("lev.cond{i}", stands(FLOW, num("engine{i + 1}.cond")), dt, 14);
+        }
+        for (k : wanted) {
+            var f = wanted[k];
+            ease("sw." + k, f(), dt, 22);
+        }
+        for (k : knobbed) {
+            var f = knobbed[k];
+            ease("kn." + k, f(), dt, 16);
+        }
+        for (k : knobs) ease("kn." + k, knobs[k], dt, 16);
+        for (k : pressed) if (pressed[k] > 0) pressed[k] = max(0, pressed[k] - dt * 5);
+        testing = max(0, testing - dt);
+        governor = max(0, governor - dt);
+        turn("toggles.sync", 0, (0.5 - ease("sync", flag(on("engine.propSync")), dt, 22)) * 0.66);
+        turn("toggles.dump", 0, (0.5 - ease("dump", flag(on("env.dump")), dt, 22)) * 0.66);
+        alarms(dt);
+        double panel = sys.powered ? st.panel : 0;
+        double light = panel * (0.1 + 0.9 * night);
+        double k = light * (0.3 + 0.7 * night);
+        lamp("cabinLight", 0.012 + panel * 0.03 * night);
+        lamp("cabinLight2", 0.02 + (local("cab") && sys.powered ? 0.5 : 0));
+        lamp("panelLight", panel * 0.35 * night);
+        burn("dials", k);
+        for (i : 0..7) glow("glow.{i}", 0.34 * k, 0.3 * k, 0.23 * k);
+        glow("labels.0", 0.34 * k, 0.3 * k, 0.23 * k);
+        double lit = sys.powered ? 0.95 - 0.5 * night : 0;
+        for (i : 0..2) glow("lit.{i}", lit, lit, lit);
+        double live = sys.avionics ? 0.95 - 0.5 * night : 0;
+        for (n : {"screens.mat", "screens.dmat", "mfd.mat"}) glow(n, live, live, live);
+        drawn += dt;
+        digitage += dt;
+    }
+
+    // ---- displays ----
+    String sheet(String path) { return path == "mfd.tex" ? "map" : path == "screens.tex" ? "tubes" : path == "screens.dtex" ? "digits" : ""; }
+    bool lit(String name) { return true; }
+    String[] due(String[] all, int n) {
+        String[] l = {};
+        bool live = sys.avionics;
+        if (live != livenow) {
+            livenow = live;
+            drawn = 9;
+            digits = "?";
+            l.add("tubes");
+        } else if (live && n % 2 == 0) l.add("tubes");
+        if (drawn >= 0.2) {
+            drawn = 0;
+            if (live || l.length > 0) l.add("map");
+        }
+        if (digitage > 0.12) {
+            digitage = 0;
+            String now = written();
+            if (now != digits) {
+                digits = now;
+                l.add("digits");
+            }
+        }
+        return l;
+    }
+    priv String written() {
+        if (!sys.avionics) return "off";
+        var p = r.gps;
+        return {freq("com1", false), freq("com1", true), freq("com2", false), freq("com2", true), freq("nav1", false), freq("nav1", true), freq("nav2", false), freq("nav2", true), say.whole(st.adf.active), say.whole(st.adf.standby), "{st.mode}", st.code, "{r.ident}", say.fixed(st.baro, 2),
+            p.valid ? p.id + say.fixed(p.dist, 1) + deg3(p.brg) + p.still() : "-", say.whole(r.gs), deg3(r.track), say.whole(gpsdim * 10)}.join("|");
+    }
+    fun paint(String name, web.Web g, double w, double h) {
+        if (name == "tubes") {
+            g.paint(BLACK);
+            g.area(0, 0, w, h);
+            if (!sys.avionics) return;
+            attitude(g);
+            g.save();
+            g.shift(WIDE, 0);
+            situation(g);
+            g.restore();
+        } else if (name == "digits") numerals(g);
+        else if (name == "map") plan(g, w, h);
+    }
+    priv fun word(web.Web g, String s, double x, double y, double size, u32 colour, int side = 0, int weight = 600) {
+        if (s == "") return;
+        g.css("{weight} " + say.whole(size) + "px 'Arial Narrow'");
+        g.paint(colour);
+        g.side(side);
+        g.say(s, x, y);
+    }
+    priv fun tri(web.Web g, double ax, double ay, double bx, double by, double cx, double cy, u32 colour) {
+        g.paint(colour);
+        g.begin();
+        g.moveto(ax, ay);
+        g.lineto(bx, by);
+        g.lineto(cx, cy);
+        g.close();
+        g.fill();
+    }
+    priv fun bar(web.Web g, double ax, double ay, double bx, double by, double wide, u32 colour) {
+        g.pen(colour);
+        g.width(wide);
+        g.begin();
+        g.moveto(ax, ay);
+        g.lineto(bx, by);
+        g.stroke();
+    }
+    priv fun dot(web.Web g, double x, double y) {
+        g.pen(WHITE);
+        g.width(2.4);
+        g.ring(x, y, 4.5);
+    }
+    priv bool runningon(int bit) { return (r.markers >> bit & 1) == 1; }
+
+    // Collins EFIS-84 attitude director.
+    priv fun attitude(web.Web g) {
+        g.base(web.MIDDLE);
+        double pitch1 = mx.clamp(r.pitch, -58, 58);
+        g.save();
+        g.begin();
+        g.roundrect(86, 70, 388, 330, 74);
+        g.clip();
+        g.shift(CX, CY);
+        g.turn(-r.bank * mx.DEG);
+        g.shift(0, pitch1 * PPD);
+        g.paint(0xFFB4580A);
+        g.area(-420, -1000, 840, 1000);
+        g.paint(0xFF19386A);
+        g.area(-420, 0, 840, 1000);
+        g.paint(WHITE);
+        g.area(-420, -1.6, 840, 3.2);
+        for (i : -12..12) {
+            int d = i * 5;
+            if (d == 0 || abs(d - pitch1) > 32) cont;
+            double l = d % 10 != 0 ? 24 : 52;
+            bar(g, -l, -d * PPD, l, -d * PPD, 2.2, WHITE);
+            if (d % 10 != 0) cont;
+            word(g, "{d < 0 ? -d : d}", l + 7, -d * PPD + 1, 19, WHITE);
+            word(g, "{d < 0 ? -d : d}", -l - 7, -d * PPD + 1, 19, WHITE, web.RIGHT);
+        }
+        g.restore();
+        // scale of bank
+        for (d : {-60, -30, -20, -10, 10, 20, 30, 60}) {
+            g.save();
+            g.shift(CX, CY);
+            g.turn(d * mx.DEG);
+            bar(g, 0, -144, 0, d >= 30 || d <= -30 ? -165 : -157, 2.6, WHITE);
+            g.restore();
+        }
+        for (d : {-45, 0, 45}) {
+            g.save();
+            g.shift(CX, CY);
+            g.turn(d * mx.DEG);
+            double e = d != 0 ? 6 : 10;
+            g.begin();
+            g.moveto(0, -144);
+            g.lineto(-e, -144 - e * 1.5);
+            g.lineto(e, -144 - e * 1.5);
+            g.close();
+            g.paint(WHITE);
+            g.pen(WHITE);
+            g.width(2.6);
+            if (d != 0) g.stroke(); else g.fill();
+            g.restore();
+        }
+        var n = r.nav1;
+        var ap = sys.ap;
+        word(g, "F", 58, CY - 96, 22, WHITE, web.CENTER);
+        word(g, "S", 58, CY + 96, 22, WHITE, web.CENTER);
+        for (d : {-72, -36, 36, 72}) dot(g, 58, CY + d);
+        bar(g, 46, CY, 70, CY, 2.4, WHITE);
+        if (n.gsvalid) {
+            for (d : {-76, -38, 38, 76}) dot(g, 500, CY + d);
+            bar(g, 490, CY, 510, CY, 2.4, WHITE);
+            word(g, "GS", 500, CY - 104, 18, WHITE, web.CENTER);
+        }
+        bool loc = n.valid && n.loc;
+        if (loc) {
+            for (d : {-84, -42, 42, 84}) dot(g, CX + d, 418);
+            bar(g, CX, 408, CX, 428, 2.4, WHITE);
+        }
+        String from = n.loc ? "LOC1" : "VOR1";
+        String lat = !ap.on ? "" : ap.lateral == kap.APR ? "APPR" : ap.lateral == kap.REV ? "B/C" : ap.lateral == kap.NAV ? from : ap.lateral == kap.ROL ? "ROLL" : kap.SIDE[ap.lateral];
+        word(g, lat, 60, 30, 27, GREEN);
+        word(g, ap.on ? kap.UPDOWN[ap.vertical] : "", WIDE - 60, 30, 27, GREEN, web.RIGHT);
+        word(g, ap.arms(), 60, 57, 20, WHITE);
+        bool lost1 = ap.off > 0 && (int) floor(seconds * 3) % 2 == 1;
+        word(g, lost1 ? "AP DISC" : ap.on ? "AP  YD" : "", CX, 30, 24, lost1 ? (u32) 0xFF354AFF : GREEN, web.CENTER);
+        bool below = r.agl < dh && !fm.wow;
+        word(g, "DH", 60, 440, 21, CYAN);
+        word(g, say.whole(dh), 92, 440, 25, CYAN);
+        if (r.agl < 2500) {
+            double by = r.agl < 200 ? 5 : 20;
+            word(g, say.whole(mx.round(r.agl / by) * by), WIDE - 60, 440, 28, below ? YELLOW : GREEN, web.RIGHT);
+            word(g, "RA", WIDE - 134, 440, 19, WHITE, web.RIGHT);
+        }
+        if (below) word(g, "DH", CX + 118, 380, 30, YELLOW, web.CENTER);
+        int mark = runningon(0) ? 0 : runningon(1) ? 1 : runningon(2) ? 2 : -1;
+        if (mark >= 0) {
+            g.paint(mark == 0 ? (u32) 0xFFFFA62A : mark == 1 ? (u32) 0xFF2AB5FF : WHITE);
+            g.area(WIDE - 86, 384, 52, 30);
+            word(g, {"OM", "MM", "IM"}[mark], WIDE - 60, 400, 23, 0xFF0C0804, web.CENTER, 700);
+        }
+        // pointers: bank, flight director, the aircraft, glide slope and localizer, fast / slow
+        g.save();
+        g.shift(CX, CY);
+        g.turn(-mx.clamp(r.bank, -180, 180) * mx.DEG);
+        tri(g, 0, -141, -10, -122, 10, -122, WHITE);
+        g.restore();
+        if (ap.on) {
+            g.save();
+            g.shift(CX, CY + mx.clamp(-fm.pitch * 90, -60, 60));
+            g.turn(mx.clamp(fm.roll * 26, -30, 30) * mx.DEG);
+            for (s : {-1, 1}) {
+                tri(g, 0, 0, s * 104, 32, s * 104, 45, MAGENTA);
+                tri(g, s * 104, 32, s * 120, 38, s * 104, 45, MAGENTA);
+            }
+            g.restore();
+        }
+        for (s : {-1, 1}) {
+            tri(g, CX, CY, CX + s * 88, CY + 44, CX + s * 50, CY + 44, YELLOW);
+            bar(g, CX + s * 128, CY, CX + s * 164, CY, 6, YELLOW);
+            bar(g, CX, CY, CX + s * 88, CY + 44, 1.6, 0xFF050505);
+        }
+        if (n.gsvalid) {
+            double y = CY - mx.clamp(n.gs, -1.1, 1.1) * 76;
+            tri(g, 508, y, 526, y - 10, 526, y + 10, GREEN);
+        }
+        if (loc) {
+            double x = CX + mx.clamp(n.cdi, -1.1, 1.1) * 84;
+            tri(g, x, 408, x - 10, 426, x + 10, 426, GREEN);
+        }
+        if (fm.flap > 0.02 || fm.gearpos > 0.5) {
+            double y = CY - lighter.unit1((r.ias - sys.vref) / 20) * 72;
+            tri(g, 58, y - 7, 70, y, 58, y + 7, WHITE);
+            tri(g, 58, y - 7, 46, y, 58, y + 7, WHITE);
+        }
+    }
+    // Horizontal situation indicator.
+    priv fun situation(web.Web g) {
+        var n = r.nav1;
+        double head = r.heading * mx.DEG;
+        g.save();
+        g.shift(RX, RY);
+        g.turn(-head);
+        for (i : 0..71) {
+            g.save();
+            g.turn(i * 5 * mx.DEG);
+            bar(g, 0, -RR, 0, -RR + (i % 2 == 1 ? 9 : 16), i % 2 == 1 ? 1.8 : 2.4, WHITE);
+            if (i % 6 == 0) word(g, i % 18 != 0 ? "{i / 2}" : {"N", "E", "S", "W"}[i / 18], 0, -RR + 31, i % 18 != 0 ? 22 : 25, WHITE, web.CENTER);
+            g.restore();
+        }
+        g.restore();
+        for (i : 1..7) {
+            g.save();
+            g.shift(RX, RY);
+            g.turn(i * 45 * mx.DEG);
+            g.pen(WHITE);
+            g.width(2.6);
+            g.begin();
+            g.moveto(0, -RR - 4);
+            if (i % 2 == 1) {
+                g.lineto(-6, -RR - 15);
+                g.lineto(6, -RR - 15);
+                g.close();
+            } else g.lineto(0, -RR - 16);
+            g.stroke();
+            g.restore();
+        }
+        tri(g, RX, RY - RR + 1, RX - 11, RY - RR - 18, RX + 11, RY - RR - 18, WHITE);
+        g.g.round = true;
+        bar(g, RX, RY - 17, RX, RY + 19, 3.4, WHITE);
+        bar(g, RX - 17, RY, RX + 17, RY, 3.4, WHITE);
+        bar(g, RX - 8, RY + 15, RX + 8, RY + 15, 3.4, WHITE);
+        g.g.round = false;
+        if (n.gsvalid) {
+            g.pen(WHITE);
+            g.width(2.6);
+            for (d : {-88, -44, 44, 88}) {
+                g.begin();
+                g.moveto(500, RY + d - 6.4);
+                g.lineto(506.4, RY + d);
+                g.lineto(500, RY + d + 6.4);
+                g.lineto(493.6, RY + d);
+                g.close();
+                g.stroke();
+            }
+            bar(g, 490, RY, 510, RY, 2.6, WHITE);
+        }
+        word(g, deg3(r.heading), RX, 26, 30, WHITE, web.CENTER);
+        g.pen(WHITE);
+        g.width(2);
+        g.begin();
+        g.rect(RX - 34, 8, 68, 36);
+        g.stroke();
+        word(g, n.loc ? "LOC1" : "VOR1", 56, 32, 24, GREEN);
+        word(g, n.valid ? n.ident : "", 120, 32, 21, WHITE);
+        word(g, n.valid && n.dme >= 0 ? say.fixed(n.dme, n.dme < 100 ? 1 : 0) : "--.-", 34, 62, 26, WHITE);
+        word(g, "NM", 96, 63, 17, WHITE);
+        word(g, "GSPD", WIDE - 112, 32, 17, WHITE, web.RIGHT);
+        word(g, say.whole(r.gs), WIDE - 58, 32, 26, WHITE, web.RIGHT);
+        if (r.nav2.valid && !r.nav2.loc) word(g, "VOR2", WIDE - 34, 62, 20, CYAN, web.RIGHT);
+        word(g, "CRS", WIDE - 114, 441, 18, WHITE, web.RIGHT);
+        word(g, deg3(st.nav1.obs), WIDE - 58, 440, 28, GREEN, web.RIGHT);
+        word(g, "HDG", 56, 441, 18, WHITE);
+        word(g, deg3(st.hdgbug), 98, 440, 28, CYAN);
+        if (!n.valid) {
+            g.pen(0xFF2A3BFF);
+            g.width(2);
+            g.begin();
+            g.rect(RX - 74, RY + 74, 44, 24);
+            g.stroke();
+            word(g, "NAV", RX - 52, RY + 87, 18, 0xFF2A3BFF, web.CENTER);
+        }
+        // course arrow, deviation bar, to / from
+        if (n.gsvalid) {
+            double y = RY - mx.clamp(n.gs, -1.1, 1.1) * 88;
+            tri(g, 508, y, 526, y - 10, 526, y + 10, GREEN);
+        }
+        g.save();
+        g.shift(RX, RY);
+        g.turn(st.nav1.obs * mx.DEG - head);
+        bar(g, 0, -RR + 40, 0, -66, 4, GREEN);
+        bar(g, 0, 66, 0, RR - 40, 4, GREEN);
+        tri(g, 0, -RR + 20, -11, -RR + 42, 11, -RR + 42, GREEN);
+        for (x : {-76, -38, 38, 76}) {
+            tri(g, x - 5, 0, x, -5, x + 5, 0, WHITE);
+            tri(g, x - 5, 0, x + 5, 0, x, 5, WHITE);
+        }
+        if (n.valid) {
+            double d = mx.clamp(n.cdi, -1.1, 1.1) * 76;
+            bar(g, d, -62, d, 62, 5, GREEN);
+            double f = n.to == -1 ? 1 : -1;
+            if (!n.loc) tri(g, 24, f * 52, 16, f * 36, 32, f * 36, WHITE);
+        }
+        g.restore();
+        // heading bug, bearing to station 2
+        g.save();
+        g.shift(RX, RY);
+        g.turn(st.hdgbug * mx.DEG - head);
+        for (s : {-1, 1}) {
+            tri(g, s * 3, -RR + 2, s * 14, -RR + 2, s * 14, -RR - 11, CYAN);
+            tri(g, s * 3, -RR + 2, s * 14, -RR - 11, s * 9, -RR - 11, CYAN);
+        }
+        g.restore();
+        if (r.nav2.valid && !r.nav2.loc) {
+            g.save();
+            g.shift(RX, RY);
+            g.turn((r.nav2.radial + 180) * mx.DEG - head);
+            bar(g, 0, -RR + 44, 0, -92, 2.4, CYAN);
+            bar(g, 0, 92, 0, RR - 44, 2.4, CYAN);
+            bar(g, 0, -RR + 44, -9, -RR + 58, 2.4, CYAN);
+            bar(g, 0, -RR + 44, 9, -RR + 58, 2.4, CYAN);
+            g.restore();
+        }
+    }
+
+    // ---- orange figures of the radios and altimeters, page of the KLN 90B ----
+    priv fun seven(web.Web g, String s, double x, double y, double h) {
+        double w = h * 0.52;
+        double t = h * 0.13;
+        double e = t * 0.75;
+        final double[][] bars = {{0, 0, 1, 0}, {1, 0, 1, 0.5}, {1, 0.5, 1, 1}, {0, 1, 1, 1}, {0, 0.5, 0, 1}, {0, 0, 0, 0.5}, {0, 0.5, 1, 0.5}};
+        double q = x + h * 0.09;
+        g.pen(ORANGE);
+        g.paint(ORANGE);
+        g.width(t);
+        g.g.round = true;
+        for (i : 0..s.length - 1) {
+            String c = s.charat(i);
+            if (c == ".") {
+                g.ring(q - w * 0.2 - 0.09 * h, y + h, t * 0.62, true);
+                q += w * 0.12;
+                cont;
+            }
+            String l = c == "9" ? "abcdfg" : lighter.strokes(c);
+            for (k : 0..6) {
+                if (!l.contains("abcdefg".charat(k))) cont;
+                var b = bars[k];
+                double vx = b[2] - b[0];
+                double vy = b[3] - b[1];
+                double ay = b[1] * h + vy * e * 2;
+                double cy = b[3] * h - vy * e * 2;
+                g.begin();
+                g.moveto(q + b[0] * w + vx * e - 0.09 * ay, y + ay);
+                g.lineto(q + b[2] * w - vx * e - 0.09 * cy, y + cy);
+                g.stroke();
+            }
+            q += w * 1.42;
+        }
+        g.g.round = false;
+    }
+    priv fun pair2(web.Web g, double x, double y, String a, String b) {
+        seven(g, a, x + 10, y + 21, 36);
+        if (b != "" && !"0123456789-".contains(b.charat(0))) {
+            g.base(web.TOP);
+            word(g, b, x + 12, y + 74, 33, ORANGE);
+        } else seven(g, b, x + 10, y + 72, 36);
+    }
+    priv fun numerals(web.Web g) {
+        g.g.wipe(1, 0.545, 0.173, 0);                                     // clear, with the colour of the figures around them
+        if (!sys.avionics) {
+            g.paint(0xFF060705);
+            g.area(0, 0, 480, 214);
+            return;
+        }
+        pair2(g, 512, 0, freq("com1", false), freq("com1", true));
+        pair2(g, 768, 0, freq("nav1", false), freq("nav1", true));
+        pair2(g, 512, 128, freq("nav2", false), freq("nav2", true));
+        pair2(g, 768, 128, freq("com2", false), freq("com2", true));
+        pair2(g, 512, 256, say.whole(st.adf.active), say.whole(st.adf.standby));
+        if (st.mode != switches.OFF) pair2(g, 768, 256, st.code, r.ident ? "IDENT" : st.mode == switches.STANDBY ? "STBY" : switches.MODES[st.mode]);
+        String[] pressures = {say.whole(st.baro * 33.8639), say.fixed(st.baro, 2)};
+        for (i : 0..1) {
+            String s = pressures[i];
+            bool point = s.contains(".");
+            seven(g, s, 170 * i + 140 - 14 - ((s.length - (point ? 1 : 0)) * 0.739 + (point ? 0.06 : 0)) * 34, 468, 34);
+        }
+        page(g, 480, 214);
+    }
+    priv fun page(web.Web g, double w, double h) {
+        var p = r.gps;
+        double k = 0.25 + 0.75 * gpsdim;
+        u32 c = web.rgba(mx.round(60 * k), mx.round(235 * k), mx.round(90 * k), 1);
+        g.paint(0xFF0A1204);
+        g.area(0, 0, w, h);
+        bar(g, w / 2, 6, w / 2, h - 38, 2, c);
+        bar(g, 4, h - 37, w - 4, h - 37, 2, c);
+        g.css("600 25px Consolas");
+        g.base(web.MIDDLE);
+        g.paint(c);
+        bool ok = p.valid;
+        String id = ok ? cut(p.id.toupper(), 0, 5) : "-----";
+        double L = w / 2 - 12;
+        double R = w / 2 + 12;
+        g.side(web.LEFT);
+        String[] left1 = {">" + id, "DIS", "GS", "ETE", "TK"};
+        String[] right1 = {ok ? deg3(p.brg) + "°" : "---°", ok ? say.fixed(p.dist, p.dist < 100 ? 1 : 0) + "NM" : "--.-NM", say.whole(r.gs) + "KT", p.still(), deg3(r.track) + "°"};
+        for (i : 0..4) {
+            g.side(web.LEFT);
+            g.say(left1[i], 12, 22 + 32 * i);
+            g.side(web.RIGHT);
+            g.say(right1[i], L, 22 + 32 * i);
+        }
+        String name = "";
+        if (ok) {
+            name = p.name.toupper();
+            for (q : {"İI", "ŞS", "ĞG", "ÜU", "ÖO", "ÇC"}) name = name.replace(q.charat(0), q.charat(1));
+        }
+        g.say("APT", w - 12, 22);
+        g.say("APT 1", w - 12, h - 18);
+        g.side(web.LEFT);
+        g.say("NEAR", R, 22);
+        g.say(id, R, 54);
+        if (name != "") {
+            g.say(cut(name, 0, 15), R, 86);
+            g.say(cut(name, 15, 30), R, 118);
+        }
+        g.say("NAV 1", 12, h - 18);
+        g.side(web.CENTER);
+        g.say("ENR-LEG", w / 2, h - 18);
+    }
+    priv String cut(String s, int from, int to) { return from >= s.length ? "" : s.substring(from, (int) min(to, s.length)); }
+
+    // ---- colour map: the arc ahead, the map around with north up, the radar (which has nothing to show) ----
+    priv fun plan(web.Web g, double w, double h) {
+        final u32 SEA = 0xFFE0D645;
+        final u32 LEAF = 0xFF62DC4F;
+        final u32 PALE = 0xFFECECE8;
+        final u32 GREY = 0xFF96958B;
+        g.paint(0xFF0A0805);
+        g.area(0, 0, w, h);
+        if (!sys.avionics) return;
+        g.base(web.LETTERS);
+        if (chart == 2) {
+            word(g, "RDR", 24, 40, 28, SEA);
+            word(g, "RADAR STBY", w / 2, h / 2, 40, 0xFF40B0F0, web.CENTER);
+            return;
+        }
+        var p = fm.pos;
+        double heading = r.heading;
+        bool rose = chart == 0 && !chartkeys[1];
+        double up = chart == 0 ? heading : 0;
+        double cx = w / 2;
+        double cy = rose ? h * 0.86 : h * 0.53;
+        double R = rose ? h * 0.68 : h * 0.4;
+        double k = R / (RANGES[range] * 1852);
+        double s = sin(up * mx.DEG);
+        double c = cos(up * mx.DEG);
+        fun(double, double) -> double X = (x, z) -> cx + (x - p[0]) * k * c + (z - p[2]) * k * s;
+        fun(double, double) -> double Y = (x, z) -> cy - ((x - p[0]) * k * s - (z - p[2]) * k * c);
+        fun(double, double) -> bool seen1 = (x, y) -> x > -20 && x < w + 20 && y > 30 && y < h + 20;
+        // range rings and compass
+        g.pen(0xFF6A6859);
+        g.width(1.5);
+        g.dash({6, 8});
+        g.ring(cx, cy, R / 2);
+        g.solid();
+        g.pen(PALE);
+        g.width(2);
+        g.ring(cx, cy, R);
+        for (i : 0..35) {
+            double t = (i * 10 - up) * mx.DEG;
+            double l = i % 3 != 0 ? 8 : 15;
+            bar(g, cx + sin(t) * R, cy - cos(t) * R, cx + sin(t) * (R + l), cy - cos(t) * (R + l), 2, PALE);
+            if (i % 3 != 0) cont;
+            g.save();
+            g.shift(cx + sin(t) * (R + 20), cy - cos(t) * (R + 20));
+            g.turn(t);
+            word(g, i % 9 != 0 ? "{i}" : {"N", "E", "S", "W"}[i / 9], 0, 0, 22, PALE, web.CENTER);
+            g.restore();
+        }
+        g.save();
+        g.shift(cx, cy);
+        g.turn((st.hdgbug - up) * mx.DEG);
+        g.paint(SEA);
+        g.begin();
+        g.moveto(-13, -R - 13);
+        g.lineto(-13, -R);
+        g.lineto(13, -R);
+        g.lineto(13, -R - 13);
+        g.lineto(0, -R - 3);
+        g.close();
+        g.fill();
+        g.restore();
+        int names = 0;
+        if (chartkeys[0]) for (a : world.airports) {
+            double x = X(a.x, a.z);
+            double y = Y(a.x, a.z);
+            if (!seen1(x, y)) cont;
+            bool strip = false;
+            for (q : a.runways) {
+                double l = q.length * k / 2;
+                if (l < 6) cont;
+                double d = (q.heading - up) * mx.DEG;
+                double mx1 = X(q.x, q.z);
+                double my1 = Y(q.x, q.z);
+                bar(g, mx1 - sin(d) * l, my1 + cos(d) * l, mx1 + sin(d) * l, my1 - cos(d) * l, max(3, q.width * k), SEA);
+                strip = true;
+            }
+            if (!strip) {
+                g.pen(SEA);
+                g.width(2.5);
+                g.ring(x, y, 7);
+            }
+            if (names < 40) word(g, cut(a.code.toupper(), 0, 5), x + 11, y + 6, 19, SEA);
+            names += 1;
+        }
+        if (chartkeys[2]) for (v : navaid.stations) {
+            bool plain1 = v.type == navaid.NDB;
+            if (!plain1 && v.type != navaid.VOR && v.type != navaid.VORDME) cont;
+            double x = X(v.x, v.z);
+            double y = Y(v.x, v.z);
+            if (!seen1(x, y)) cont;
+            bool first = !plain1 && abs(v.freq - st.nav1.active) < 0.01;
+            bool tuned = first || !plain1 && abs(v.freq - st.nav2.active) < 0.01;
+            u32 colour = tuned ? LEAF : GREY;
+            g.pen(colour);
+            g.width(2);
+            if (plain1) {
+                g.ring(x, y, 6);
+                g.ring(x, y, 2);
+            } else {
+                g.begin();
+                for (i : 0..6) g.to(i == 0, x + cos(i * mx.PI / 3) * 8, y + sin(i * mx.PI / 3) * 8);
+                g.stroke();
+            }
+            if (first && r.nav1.valid && !r.nav1.loc) {
+                double d = (st.nav1.obs - up) * mx.DEG;
+                bar(g, x - sin(d) * 2 * w, y + cos(d) * 2 * w, x + sin(d) * 2 * w, y - cos(d) * 2 * w, 2, LEAF);
+            }
+            if (names < 40) word(g, cut(v.id.toupper(), 0, 4), x + 11, y + 6, 19, colour);
+            names += 1;
+        }
+        // the aircraft and where it is going
+        if (r.gs > 30) {
+            double d = (r.track - up) * mx.DEG;
+            bar(g, cx, cy, cx + sin(d) * R, cy - cos(d) * R, 2, 0xFFE06BE3);
+        }
+        g.save();
+        g.shift(cx, cy);
+        g.turn((heading - up) * mx.DEG);
+        bar(g, 0, -16, 0, 16, 3, PALE);
+        bar(g, -15, 0, 15, 0, 3, PALE);
+        bar(g, -7, 13, 7, 13, 3, PALE);
+        g.restore();
+        g.paint(0xFF0A0805);
+        g.area(0, 0, w, 48);
+        word(g, chart == 0 ? "HDG" : "N UP", 16, 34, 24, LEAF);
+        word(g, deg0(heading), 78, 35, 30, PALE);
+        word(g, "GS " + say.whole(r.gs), 190, 35, 26, PALE);
+        word(g, "TAS " + say.whole(r.tas), 318, 35, 26, PALE);
+        word(g, "SAT " + say.whole(r.oat) + "°C", w - 16, 35, 24, PALE, web.RIGHT);
+        if (r.gps.valid) {
+            g.paint(0xCC0A0805);
+            g.area(w - 176, h - 78, 176, 78);
+            word(g, r.gps.id.toupper(), w - 14, h - 48, 24, SEA, web.RIGHT);
+            word(g, say.fixed(r.gps.dist, 1) + " NM  " + deg0(r.gps.brg) + "°", w - 14, h - 18, 22, PALE, web.RIGHT);
+        }
+        g.paint(0xCC0A0805);
+        g.area(0, h - 40, 110, 40);
+        word(g, say.whole(RANGES[range]) + " NM", 16, h - 14, 24, SEA);
+    }
+}

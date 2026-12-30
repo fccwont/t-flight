@@ -1,0 +1,110 @@
+// Numbers and texts the way the displays of the airliners write them. Those displays come from the browser game, so the rules are the ones
+// of JavaScript: 12 is "12", not "12.0"; a text that holds no number is worth mx.NIL.
+pack mx;
+
+priv String digits(double v) { return "" + (long) v; }
+// To the nearest whole number.
+String whole(double x) {
+    if (x <= mx.NIL || !mx.finite(x)) return "";
+    double v = floor(abs(x) + 0.5);
+    return x < 0 && v > 0 ? "-" + digits(v) : digits(v);
+}
+// With so many digits behind the point.
+String fixed(double x, int n) {
+    if (n <= 0 || x <= mx.NIL || !mx.finite(x)) return whole(x);
+    double v = floor(abs(x) * pow(10, n) + 0.5);
+    String s = digits(v);
+    while (s.length <= n) s = "0" + s;
+    s = s.substring(0, s.length - n) + "." + s.substring(s.length - n);
+    return x < 0 && v > 0 ? "-" + s : s;
+}
+// As short as it can be written without losing anything that matters.
+String num(double x) {
+    if (x <= mx.NIL || !mx.finite(x)) return "";
+    if (x == floor(x)) return whole(x);
+    for (n : 1..11) {
+        double k = pow(10, n);
+        if (abs(floor(abs(x) * k + 0.5) - abs(x) * k) < 1e-6) return fixed(x, n);
+    }
+    return fixed(x, 12);
+}
+// 12345 -> 12,345
+String grouped(double x) {
+    String s = whole(abs(x));
+    String r = "";
+    while (s.length > 3) {
+        r = "," + s.substring(s.length - 3) + r;
+        s = s.substring(0, s.length - 3);
+    }
+    return (x < 0 ? "-" : "") + s + r;
+}
+
+// The number that a text begins with; nothing in it = 0, no number = mx.NIL.
+double value(String s) {
+    if (s == null) return mx.NIL;
+    String t = s.trim();
+    if (t == "") return 0;
+    int i = 0;
+    int n = t.length;
+    double sign = 1;
+    if (t.startswith("-")) sign = -1;
+    if (sign < 0 || t.startswith("+")) i = 1;
+    double v = 0;
+    double part = 0;
+    int seen = 0;
+    while (i < n) {
+        int c = t.code(i);
+        if (c >= 48 && c <= 57) {
+            seen += 1;
+            if (part == 0) v = v * 10 + (c - 48);
+            else {
+                v += (c - 48) * part;
+                part /= 10;
+            }
+        } else if (c == 46 && part == 0) part = 0.1;
+        else break;
+        i += 1;
+    }
+    return seen == 0 ? mx.NIL : v * sign;
+}
+double value(double x) { return x; }
+// The same as a whole number for counting; nothing = 0.
+int count(String s) {
+    if (s == null || s == "") return 0;
+    double v = value(s);
+    return v <= mx.NIL ? 0 : (int) v;
+}
+
+bool has(String s) { return s != null && s != ""; }
+String text(String s) { return s == null ? "" : s; }
+String either(String a, String b) { return a != null && a != "" ? a : b; }
+// Filled up on the left, on the right.
+String padded(String s, int n, String fill = " ") {
+    String r = s;
+    while (r.length < n) r = fill + r;
+    return r;
+}
+String filled(String s, int n, String fill = " ") {
+    String r = s;
+    while (r.length < n) r = r + fill;
+    return r;
+}
+// From here to there; below zero counts from the end.
+String part(String s, int from, int to = 1000000) {
+    int n = s.length;
+    int a = from < 0 ? max(0, n + from) : min(from, n);
+    int b = to < 0 ? max(0, n + to) : min(to, n);
+    return b > a ? s.substring(a, b) : "";
+}
+String[] letters(String s) {
+    String[] l = {};
+    if (s != null) for (i : 0..s.length - 1) l.add(s.charat(i));
+    return l;
+}
+int code(String s, int i) { return i >= 0 && i < s.length ? s.code(i) : 0; }
+// Only the first a becomes b.
+String once(String s, String a, String b) {
+    int i = s.indexof(a);
+    return i < 0 ? s : s.substring(0, i) + b + s.substring(i + a.length);
+}
+double ms() { return clock() * 1000; }

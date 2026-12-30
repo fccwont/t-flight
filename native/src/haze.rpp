@@ -1,0 +1,71 @@
+// Hot air behind the nozzles: the last pass shifts the picture a little inside two cones that are given in parts of the picture.
+// Port of createHeatHaze in sim/world/post.js.
+pack frame;
+pack mx;
+pack pilot;
+
+class Haze {
+    priv frame.Frame f; priv frame.Live a; priv frame.Live b; priv frame.Live clock; priv pilot.Pilot p; priv double time;
+    priv double[] v = {0, 0, 0}; priv double[] w = {0, 0, 0}; priv double[] at = {0, 0, 0, 0}; priv double[] to = {0, 0, 0, 0};
+
+    Haze(frame.Frame what, pilot.Pilot who) {
+        f = what;
+        p = who;
+        f.sparing(f.drawwith("uN"));
+        a = f.live("uA", 4, 4, "uN");
+        b = f.live("uB", 4, 4, "uN");
+        clock = f.live("uT", 1, 1, "uN");
+    }
+    // Place on the picture (0..1), and the distance; false = behind the camera.
+    priv bool place(frame.Cam c, double[] x, double[] out) {
+        double d = 0;
+        double[] e = {0, 0, 0};
+        for (i : 0..2) {
+            e[i] = c.view[i] * x[0] + c.view[4 + i] * x[1] + c.view[8 + i] * x[2] + c.view[12 + i];
+            d += e[i] * e[i];
+        }
+        out[2] = sqrt(d);
+        if (e[2] >= -0.05) return false;
+        out[0] = c.projection[0] * e[0] / -e[2] * 0.5 + 0.5;
+        out[1] = c.projection[5] * e[1] / -e[2] * 0.5 + 0.5;
+        return abs(out[0] - 0.5) < 5 && abs(out[1] - 0.5) < 5;
+    }
+    fun update(double dt, frame.Cam c, bool inside) {
+        time += dt;
+        double run = mx.clamp((p.e.n2() - 15) / 50, 0, 1);
+        double hot = p.e.lit ? p.e.ab : 0.0;
+        double radius = 0.55 + hot * 0.25;
+        double turned = 1 / c.projection[5];                // tangent of half the angle of view
+        f.idle = true;
+        unsafe {
+            clock.data[0] = time;
+            for (i : 0..15) {
+                a.data[i] = 0;
+                b.data[i] = 0;
+            }
+            for (i : 0..min(p.s.motors.length, 4) - 1) {
+                a.data[i * 4 + 2] = 0.001;
+                b.data[i * 4 + 2] = 0.001;
+                if (inside || run < 0.02) cont;
+                var m = p.s.motors[i];
+                mx.turn(p.f.q, m.x, m.y, 5.78, v);
+                mx.turn(p.f.q, 0, sin(p.c.tvc), cos(p.c.tvc), w);
+                double length = 7 + hot * 14;
+                double[] x = {p.f.pos[0] + v[0], p.f.pos[1] + v[1], p.f.pos[2] + v[2]};
+                double[] y = {x[0] + w[0] * length, x[1] + w[1] * length, x[2] + w[2] * length};
+                if (!place(c, x, at) || !place(c, y, to) || at[2] > 900) cont;
+                a.data[i * 4] = at[0];
+                a.data[i * 4 + 1] = at[1];
+                a.data[i * 4 + 2] = min(0.3, radius / (at[2] * turned * 2));
+                a.data[i * 4 + 3] = run * (0.55 + hot * 0.45) * (1 - min(1.0, at[2] / 900));
+                f.idle = false;
+                b.data[i * 4] = to[0];
+                b.data[i * 4 + 1] = to[1];
+                b.data[i * 4 + 2] = min(0.5, radius * 2.2 / (to[2] * turned * 2));
+            }
+        }
+        a.stamp++;
+        b.stamp++;
+        clock.stamp++;
+    }
+}

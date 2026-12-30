@@ -1,0 +1,881 @@
+// The airports of the whole map: runways, taxiways, aprons and their lines, buildings, signs, parked aircraft and vehicles.
+// tools/native/fields.mjs builds them once with the code of the browser game (native/data/fields); here they are read when the camera
+// comes near and drawn with the shaders of the recorded airport.
+//   list.txt     airport <code> <lat> <lon> <height> <picture:repeated:plain …>
+//                paint <number> <name> <slots> <on> <points> <own pictures> <pictures of the airline>
+//   <code>.gz    one airport, places in metres from its reference point (tools/native/airports_page.js describes the parts)
+//   shapes.gz    what stands there many times
+pack blocks;
+pack earth;
+pack files;
+pack frame;
+pack gz;
+pack jpeg;
+pack kit;
+pack mx;
+pack opengl;
+
+priv final double COMES = 22000; priv final double GOES = 32000;
+priv final int COPY = 44;                   // bytes for one of many: three axes as half floats, place, colour
+
+// The numbers of the kinds in the files.
+priv final int LAMPS = 30; priv final int LAMP = 56;    // lights: bytes for each
+priv final int LAND = 2; priv final int RUNWAY = 13; priv final int MANY = 24;      // from this many copies on every one is looked at by itself
+
+class Sort { kit.Kind kind; int lay; double reach; double rough = -1; double metal; }
+class Shape { int lay; int points; int indices; double[] ball = {0, 0, 0, 0}; long at; long from; }     // first bytes of its points and indices in the common buffer
+// One or more pictures of the same size that belong together. state: 0 nothing, 1 read, 2 on the graphics chip.
+class Sheet { int users; String[] files = {}; bool pile; bool light; bool repeat; int number; int state; jpeg.Image[] images = {}; }
+class Paint { int slots; bool on; Sheet base; Sheet[] airline = {}; }
+
+class Part { Sort sort; int number; Sheet sheet; bool casts; int points; int indices; double[] ball = {0, 0, 0, 0}; long at; long bytes; kit.Draw draw; double rough = -1; double metal; }
+class Crowd {
+    Sort sort; int number; Paint paint; bool each; int casts; int copies; double[] ball = {0, 0, 0, 0}; Shape[] shapes = {}; double[] upto = {};
+    long at; kit.Draw[] draws = {}; u32 buffer;
+    float* size = null;                     // for each copy: radius of a ball around its place, metres
+}
+class Field {
+    String code; double lat; double lon; double elev; double x; double z; double wide = 1; Sheet[] sheets = {};
+    int state;                              // 0 not there, 1 being read, 2 read, 3 there, 4 cannot be read
+    int step;                               // how far it has got onto the graphics chip
+    u8* data; long mask; int mw; int mh; u8* hard;                          // hard: 1 = pavement, for every point of the mask
+    double[] rect = {0, 0, -1, -1}; double[] way = {1, 0, 0, 0}; double[] plane = {0, 0, 0, 0};
+    Part[] parts = {}; Crowd[] crowds = {}; Paint[] paints = {}; double[] socks = {}; int[] flags = {}; u32 ground;
+    double[] seen = {1e9, 0, 0}; double[] faced = {0, 0, 0}; double wideness;        // where the camera was when the crowds were chosen, which way it looked and how wide
+}
+
+class Fields {
+    Field[] list = {}; int missing;
+    int[] groups = {};                      // the recorded airports that are not needed any more: nodes
+    fun(int, u32, double[], double[]) onground;             // told which airfields lie in the ground (land.rpp)
+    priv frame.Frame f; priv earth.Earth earth; priv String root; priv String folder; priv Map<int, Sort> sorts = new Map();
+    priv Map<long, Shape> shapes = new Map(); priv Map<long, Paint> paints = new Map(); priv Map<String, Sheet> sheets = new Map();
+    priv gz.Unpacked store; priv u32 common; priv Thread first; priv Field reading; priv Field[] slots = {null, null};
+    priv int white; priv int grey; priv frame.Step sock; priv final int[] WIDTH = {32, 32, 24, 72, 28};
+
+    bool good() { return sorts.length > 0; }
+    Fields(frame.Frame scene, earth.Earth map, String where) {
+        f = scene;
+        earth = map;
+        root = where;
+        folder = "{root}/native/data/fields";
+        if (!fileexists("{folder}/list.txt") || !fileexists("{folder}/shapes.gz")) return;
+        first = new Thread(() -> open());
+        first.start();
+        kinds();
+        for (text : readfile("{folder}/list.txt").split("\n")) {
+            var w = text.trim().split(" ");
+            if (w.length > 4 && w[0] == "airport") {
+                var q = new Field();
+                q.code = w[1];
+                q.lat = w[2].todouble();
+                q.lon = w[3].todouble();
+                q.elev = w[4].todouble();
+                for (i : 5..w.length - 1) {
+                    var e = w[i].split(":");
+                    q.sheets.add(sheet(e[0], false, e[2] == "0", e[1] == "1"));
+                }
+                list.add(q);
+            } else if (w.length > 7 && w[0] == "paint") {
+                var p = new Paint();
+                p.slots = w[3].toint();
+                p.on = w[4] == "1";
+                if (w[6] != "-") p.base = sheet(w[6], true, true, true);
+                if (w[7] != "-") for (n : w[7].split(",")) p.airline.add(n == "-" ? null : sheet(n, false, true, true));
+                paints[w[1].tolong()] = p;
+            }
+        }
+        places();
+        white = flat(255);
+        grey = flat(200, true);
+    }
+    // A picture of one point.
+    priv int flat(int v, bool pile = false) {
+        unsafe {
+            u32 t = 0;
+            glCreateTextures(pile ? (u32) GL_TEXTURE_2D_ARRAY : (u32) GL_TEXTURE_2D, 1, &t);
+            if (pile) glTextureStorage3D(t, 1, GL_RGBA8, 1, 1, 1);
+            else glTextureStorage2D(t, 1, GL_RGBA8, 1, 1);
+            float* c = alloc(4);
+            for (i : 0..3) c[i] = v / 255.0;
+            glClearTexImage(t, 0, GL_RGBA, GL_FLOAT, c);
+            free(c);
+            return f.adopt(t, pile ? (int) GL_TEXTURE_2D_ARRAY : (int) GL_TEXTURE_2D, 1, 1);
+        }
+    }
+    Sheet sheet(String name, bool pile, bool light, bool repeat) {
+        String key = "{name} {pile} {light} {repeat}";
+        if (sheets.has(key)) return sheets[key];
+        var s = new Sheet();
+        for (n : name.split(",")) s.files.add(n.contains("/") ? "{root}/{n}" : "{folder}/{n}");
+        s.pile = pile;
+        s.light = light;
+        s.repeat = repeat;
+        s.number = f.adopt(0, pile ? (int) GL_TEXTURE_2D_ARRAY : (int) GL_TEXTURE_2D, 1, 1);
+        sheets[key] = s;
+        return s;
+    }
+
+    // ---- how everything is drawn: like the recorded airport ----
+    priv String above(int node) {
+        while (node >= 0) {
+            String n = f.nodes[node].name;
+            if (n != null && (n == "airports" || n.startswith("aptgen-"))) return n;
+            node = f.nodes[node].parent;
+        }
+        return "";
+    }
+    // The first recorded draw of an airport with these data per point or values and without those. test: limit of the alpha test,
+    // near: how much it is pulled to the camera.
+    priv frame.Step look(String[] has, String[] hasnot, String group = "aptgen-", double test = 0, double near = 0) {
+        for (i : f.passes[f.mainpass].draws) {
+            var s = f.steps[i];
+            if (!above(s.node).startswith(group)) cont;
+            var p = f.programs[s.program];
+            if (near > 0 && abs(p.bias - near) > 0.00002) cont;
+            bool good = true;
+            for (x : has) if (glGetAttribLocation(p.id, x) < 0 && !p.index.has(x)) good = false;
+            for (x : hasnot) if (glGetAttribLocation(p.id, x) >= 0 || p.index.has(x)) good = false;
+            if (good && test > 0) unsafe {
+                float* v = f.edit(s, "alphaTest");
+                good = v != null && abs(v[0] - test) < 0.01;
+            }
+            if (good) return s;
+        }
+        return null;
+    }
+    priv frame.Step shadow(int pass, bool many) {
+        if (pass < 0) return null;
+        for (i : f.passes[pass].draws) {
+            var s = f.steps[i];
+            var p = f.programs[s.program];
+            if (glGetAttribLocation(p.id, "position") == 0 && !p.index.has("uSunDir") && glGetAttribLocation(p.id, "aSet") < 0 && glGetAttribLocation(p.id, "instanceMatrix") == (many ? 1 : -1)) return s;
+        }
+        return null;
+    }
+    priv fun sort(int number, frame.Step like, int lay, double reach, bool casts = false, double rough = -1, double metal = 0, int program = 0) {
+        if (like == null) {
+            println("airports: no recorded draw for kind {number}");
+            return;
+        }
+        var s = new Sort();
+        bool many = number >= 20;
+        s.kind = new kit.Kind(f, f.pattern(like, program), many ? kit.MANYINDEXED : kit.INDEXED, casts ? shadow(f.nearpass, many) : null, casts ? shadow(f.farpass, many) : null);
+        s.lay = lay;
+        s.reach = reach;
+        s.rough = rough;
+        s.metal = metal;
+        sorts[number] = s;
+    }
+    priv fun kinds() {
+        double all = COMES;
+        sort(0, look({"aP"}, {}, "aptgen-", 0, 0.9986), 0, all);
+        sort(1, look({"aP"}, {}, "aptgen-", 0, 0.9981), 0, all);
+        sort(2, look({"aP"}, {}, "aptgen-", 0, 0.999), 0, all);
+        sort(3, look({"aL"}, {}), 0, 3300);
+        sort(4, look({"aB"}, {}), 0, all, true);
+        var signs = look({"map"}, {"aCtr", "emissiveMap", "alphaTest", "color"});
+        var name = look({"map", "alphaTest"}, {"aCtr"}, "aptgen-", 0.4);
+        sort(5, signs, 1, 4000);
+        sort(6, name, 1, 6000);
+        sort(7, look({"map", "alphaTest"}, {"aCtr"}, "aptgen-", 0.45), 1, 2600);
+        sort(8, look({"map", "color"}, {"emissiveMap", "aCtr"}), 1, 1800);
+        sort(9, look({"emissiveMap"}, {}), 1, 9000, true);
+        var painted = look({"color"}, {"map", "instanceMatrix"});
+        sort(10, painted, 2, 9000, true);
+        sort(11, painted, 2, 9000, true, 0.42, 0.7);
+        sort(12, painted, 2, 9000, true, 0.12, 0.6);
+        sort(13, look({"aRw"}, {}, "airports"), 3, all);
+        // aircraft and vehicles that move (fleet.rpp): with a picture, and with colours only. The pattern is the fence of the airport: a plain
+        // picture that takes the light of the masts at night; here seen from the outside only and with a colour for every point.
+        var plane = look({"map", "uAgMask0", "alphaTest"}, {"aCtr", "emissiveMap", "color"});
+        final String[] order = {"position", "0", "normal", "1", "uv", "2", "color", "3"};
+        if (plane != null) {
+            sort(16, plane, 1, 16000, true, 0.5, 0.1, f.variant(plane.program, {"#define DOUBLE_SIDED", "#define USE_COLOR", "uniform float alphaTest;", "const float alphaTest = 0.4;"}, order));
+            f.closed(sorts[16].kind.like);
+        }
+        sort(17, painted, 2, 16000, true, 0.5, 0.1);
+        // glass and turning propellers: the fourth number of their colours says how much they hide
+        if (painted != null) {
+            sort(19, painted, 2, 16000, false, 0.2, 0, f.variant(painted.program, {"#define USE_COLOR\n", "#define USE_COLOR\n#define USE_COLOR_ALPHA\n", "#define OPAQUE\n", "\n"}));
+            f.pane(sorts[19].kind.like);
+        }
+        // the deck of the carrier: one picture for 333 m, so with a grain of four centimetres close up (patchDeck in sim/f22/carrier.js)
+        if (plane != null) sort(18, plane, 1, 16000, true, 0.88, 0, f.variant(plane.program, {"#define DOUBLE_SIDED", "#define USE_COLOR", "#define USE_ALPHATEST", "",
+            "vec4 sampledDiffuseColor = texture2D( map, vMapUv );",
+            "vec4 sampledDiffuseColor = texture2D( map, vMapUv, 0.5 ); vec2 gc = floor( vMapUv * 8192.0 ); float gh = fract( sin( dot( gc, vec2( 12.9898, 78.233 ) ) ) * 43758.5453 ); sampledDiffuseColor.rgb *= 1.0 + ( gh - 0.5 ) * 0.22 * clamp( 1.0 - fwidth( vMapUv.x ) * 4096.0, 0.0, 1.0 );"}, order));
+        if (plane != null) f.closed(sorts[18].kind.like);
+        sort(14, signs, 1, 1500, true);
+        sort(15, name, 1, 1200);
+        sort(20, look({"aRound"}, {}), 0, 9000, true);
+        sort(21, look({"instanceMatrix", "instanceColor", "color"}, {"aRound", "map"}), 2, 6000, true);
+        // vehicles: recorded are those far away, put together; here each is one of many
+        var car = look({"aCtr"}, {});
+        if (car != null) {
+            int p = f.variant(car.program, {"#define SHADER_TYPE", "#define USE_INSTANCING\n#define SHADER_TYPE", "dd < uGseNear || dd > uGseFar", "dd < -1.0"},
+                {"position", "0", "instanceMatrix", "1", "normal", "5", "uv", "6", "aCtr", "7"});
+            sort(22, car, 1, 2600, true, -1, 0, p);
+        }
+        sort(23, look({"aLUv"}, {}), 4, 14000, true);
+        sock = look({"map"}, {"aCtr", "emissiveMap", "alphaTest", "color"}, "airports");
+        var lamp = look({"aPrm"}, {});
+        if (lamp != null) {
+            var s = new Sort();
+            s.kind = new kit.Kind(f, f.pattern(lamp), kit.POINTS);
+            s.kind.shape = GL_POINTS;
+            s.reach = all;
+            sorts[LAMPS] = s;
+        }
+        for (i : 0..f.nodes.length - 1) {
+            var o = f.nodes[i];
+            String called = o.name == null ? "" : o.name;
+            if (called == "airports" || called.startswith("aptgen-") || o.kind == "Points" && o.parent >= 0 && f.nodes[o.parent].name == "world") groups.add(i);
+        }
+    }
+
+    // ---- reading: on threads ----
+    priv String tag(u32 t) { return fromcode((int) (t & 255)) + fromcode((int) (t >> 8 & 255)) + fromcode((int) (t >> 16 & 255)) + fromcode((int) (t >> 24 & 255)); }
+    priv fun open() {
+        store = new gz.Unpacked("{folder}/shapes.gz");
+        unsafe {
+            long p = 0;
+            while (p + 8 <= store.size) {
+                u32* w = (u32*) &store.data[p];
+                if (tag(w[0]) != "SHAP") break;
+                var s = new Shape();
+                s.lay = (int) w[3];
+                s.points = (int) w[4];
+                s.indices = (int) w[5];
+                float* v = (float*) &w[6];
+                for (i : 0..3) s.ball[i] = v[i];
+                s.at = p + 40;
+                s.from = s.at + (long) s.points * WIDTH[s.lay];
+                shapes[(long) w[2]] = s;
+                p += 8 + (long) w[1] * 4;
+            }
+        }
+    }
+    fun pictures(Sheet s) {
+        if (s == null) return;
+        lock {
+            if (s.state > 0 || s.images.length > 0) return;
+            for (n : s.files) s.images.add(new jpeg.Image());
+        }
+        for (i : 0..s.files.length - 1) s.images[i] = jpeg.read(s.files[i]);
+        s.state = 1;
+    }
+    priv fun read(Field q) {
+        first.join();
+        for (s : q.sheets) s.users++;
+        var e = new gz.Unpacked("{folder}/{q.code}.gz");
+        unsafe {
+            q.data = e.data;
+            long p = 0;
+            while (p + 8 <= e.size) {
+                u32* h = (u32*) &q.data[p];
+                u32* w = &h[2];
+                int* n = (int*) w;
+                float* v = (float*) w;
+                switch (tag(h[0])) {
+                    case "HEAD":
+                        double* d = (double*) w;
+                        q.elev = d[2];
+                        for (i : 0..3) {
+                            q.rect[i] = v[6 + i];
+                            q.way[i] = v[10 + i];
+                            q.plane[i] = v[14 + i];
+                        }
+                    case "MASK":
+                        q.mw = n[0];
+                        q.mh = n[1];
+                        q.mask = p + 16;
+                        q.hard = alloc(q.mw * q.mh);
+                        for (i : 0..q.mw * q.mh - 1) if (q.data[q.mask + (long) i * 4 + 1] > 140) q.hard[i] = 1;
+                    case "MESH": if (sorts.has(n[0])) q.parts.add(mesh(n, v, p, q.sheets));
+                    case "MANY":
+                        var c = new Crowd();
+                        c.number = n[0];
+                        c.sort = sorts.getor(c.number, null);
+                        long paint = (long) w[1];
+                        if (paint != 0) c.paint = paints.getor(paint, null);
+                        c.each = n[2] != 0;
+                        c.casts = n[3];
+                        int levels = n[4];
+                        c.copies = n[5];
+                        for (i : 0..3) c.ball[i] = v[6 + i];
+                        for (i : 0..levels - 1) {
+                            Shape s = shapes.getor((long) w[10 + i * 2], null);
+                            if (s == null) cont;
+                            c.shapes.add(s);
+                            c.upto.add(v[11 + i * 2]);
+                        }
+                        c.at = p + 8 + 40 + levels * 8;
+                        if (c.copies >= MANY) c.each = true;
+                        if (c.sort != null && c.shapes.length > 0) {
+                            q.crowds.add(c);
+                            if (c.each) measure(q, c);
+                        }
+                        if (c.paint != null) q.paints.add(c.paint);
+                    case "SOCK": for (i : 0..(int) h[1] - 1) q.socks.add(v[i]);
+                    case "LAMP": lights(q, v, p + 8, (int) h[1] * 4 / LAMP);
+                    case "RAMP": lights(q, v, p + 8, (int) h[1] * 4 / LAMP);
+                }
+                p += 8 + (long) h[1] * 4;
+            }
+        }
+        for (s : q.sheets) pictures(s);
+        for (c : q.paints) {
+            pictures(c.base);
+            if (c.on) for (s : c.airline) pictures(s);
+        }
+        q.state = 2;
+    }
+    // How large is each of many copies?
+    priv fun measure(Field q, Crowd c) {
+        double r = 0;
+        for (s : c.shapes) r = max(r, mx.hypot3(s.ball[0], s.ball[1], s.ball[2]) + s.ball[3]);
+        unsafe {
+            c.size = alloc(c.copies);
+            for (i : 0..c.copies - 1) {
+                u16* h = (u16*) &q.data[c.at + (long) i * COPY];
+                double most = 0;
+                for (a : 0..2) most = max(most, mx.hypot3(halved(h[a * 4]), halved(h[a * 4 + 1]), halved(h[a * 4 + 2])));
+                c.size[i] = most * r;
+            }
+        }
+    }
+    priv double halved(u16 h) {
+        int e = (int) h >> 10 & 31;
+        double m = ((int) h & 1023) / 1024.0;
+        double v = e == 0 ? m / 16384 : (1 + m) * pow(2.0, e - 15.0);
+        return (int) h > 32767 ? -v : v;
+    }
+    // The meshes in a file of the same kind (fleet.rpp).
+    Part[] partsof(gz.Unpacked e, Sheet[] pictures) {
+        Part[] l = {};
+        unsafe {
+            long p = 0;
+            while (p + 8 <= e.size) {
+                u32* h = (u32*) &e.data[p];
+                int* n = (int*) &h[2];
+                float* v = (float*) n;
+                if (tag(h[0]) == "MESH" && sorts.has(n[0])) l.add(mesh(n, v, p, pictures));
+                else if (tag(h[0]) == "LOOK") for (i : 0..min(l.length, (int) h[1] / 2) - 1) {
+                    l[i].rough = v[i * 2];
+                    l[i].metal = v[i * 2 + 1];
+                }
+                p += 8 + (long) h[1] * 4;
+            }
+        }
+        return l;
+    }
+    // A part that is not from a file (its points begin at 0 of their buffer).
+    Part part(int number, Sheet picture, int points, int indices) {
+        if (!sorts.has(number)) return null;
+        var m = new Part();
+        m.number = number;
+        m.sort = sorts[number];
+        m.sheet = picture;
+        m.casts = true;
+        m.points = points;
+        m.indices = indices;
+        m.bytes = (long) m.points * WIDTH[m.sort.lay] + (long) m.indices * 4;
+        return m;
+    }
+    int layof(int number) { return sorts.has(number) ? sorts[number].lay : -1; }
+    priv Part mesh(int* n, float* v, long p, Sheet[] pictures) {
+        var m = new Part();
+        unsafe {
+            m.number = n[0];
+            m.sort = sorts[m.number];
+            m.sheet = n[1] < 0 ? null : pictures[n[1]];
+            m.casts = n[2] != 0;
+            m.points = n[3];
+            m.indices = n[4];
+            for (i : 0..3) m.ball[i] = v[5 + i];
+        }
+        m.at = p + 8 + 36;
+        m.bytes = (long) m.points * WIDTH[m.sort.lay] + (long) m.indices * 4;
+        return m;
+    }
+    priv fun lights(Field q, float* v, long at, int n) {
+        if (n == 0 || !sorts.has(LAMPS)) return;
+        var m = new Part();
+        m.number = LAMPS;
+        m.sort = sorts[LAMPS];
+        m.points = n;
+        m.at = at;
+        m.bytes = (long) n * LAMP;
+        double[] lo = {1e9, 1e9, 1e9};
+        double[] hi = {-1e9, -1e9, -1e9};
+        unsafe {
+            for (i : 0..n - 1) for (k : 0..2) {
+                double x = v[i * 14 + k];
+                lo[k] = min(lo[k], x);
+                hi[k] = max(hi[k], x);
+            }
+        }
+        for (k : 0..2) m.ball[k] = (lo[k] + hi[k]) / 2;
+        m.ball[3] = mx.hypot3(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2 + 5;
+        q.parts.add(m);
+    }
+
+    // ---- onto the graphics chip ----
+    // True when there was something to do.
+    bool paint(Sheet s) {
+        if (s == null || s.state != 1) return false;
+        s.state = 2;
+        int w = s.images[0].wide;
+        int h = s.images[0].high;
+        if (!s.images[0].there()) {
+            println("airports: no picture {s.files[0]}");
+            return false;
+        }
+        int levels = 1;
+        while (max(w, h) >> levels > 0) levels++;
+        int n = s.images.length;
+        u32 kind = s.pile ? (u32) GL_TEXTURE_2D_ARRAY : (u32) GL_TEXTURE_2D;
+        unsafe {
+            u32 t = 0;
+            glCreateTextures(kind, 1, &t);
+            u32 form = s.light ? (u32) GL_SRGB8_ALPHA8 : (u32) GL_RGBA8;
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+            if (s.pile) {
+                glTextureStorage3D(t, levels, form, w, h, n);
+                for (i : 0..n - 1) if (s.images[i].wide == w && s.images[i].high == h) glTextureSubImage3D(t, 0, 0, 0, i, w, h, 1, GL_BGRA, GL_UNSIGNED_BYTE, s.images[i].points);
+            } else {
+                glTextureStorage2D(t, levels, form, w, h);
+                glTextureSubImage2D(t, 0, 0, 0, w, h, GL_BGRA, GL_UNSIGNED_BYTE, s.images[0].points);
+            }
+            // (glGenerateTextureMipmap gives all layers the small levels of the first one: a fault of the driver)
+            glBindTexture(kind, t);
+            glGenerateMipmap(kind);
+            if (w * h * n >= 262144 && w % 4 == 0 && h % 4 == 0) t = blocks.pressed(t, kind, w, h, n, levels, s.light);
+            glTextureParameteri(t, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+            glTextureParameteri(t, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTextureParameteri(t, GL_TEXTURE_WRAP_S, s.repeat ? (int) GL_REPEAT : (int) GL_CLAMP_TO_EDGE);
+            glTextureParameteri(t, GL_TEXTURE_WRAP_T, s.repeat ? (int) GL_REPEAT : (int) GL_CLAMP_TO_EDGE);
+            glTextureParameterf(t, GL_TEXTURE_MAX_ANISOTROPY, s.pile ? 4.0 : 8.0);
+            f.replace(s.number, t);
+        }
+        for (i : s.images) i.drop();
+        s.images = {};
+        return true;
+    }
+    // What the shader takes from the points: buffer with the first one at `at`.
+    int widthof(int lay) { return WIDTH[lay]; }
+    fun layout(kit.Kind k, kit.Draw d, int lay, long at, u32 buffer = 0) {
+        k.stream(d, 0, at, WIDTH[lay], 0, buffer);
+        k.field(d, 0, k.place("position"), 3, GL_FLOAT, false, 0);
+        k.field(d, 0, k.place("normal"), 3, GL_BYTE, true, 12);
+        switch (lay) {
+            case 0:
+                k.field(d, 0, k.place("aP"), 4, GL_FLOAT, false, 16);
+                k.field(d, 0, k.place("aL"), 4, GL_FLOAT, false, 16);
+                k.field(d, 0, k.place("aB"), 4, GL_FLOAT, false, 16);
+                k.field(d, 0, k.place("aRound"), 3, GL_FLOAT, false, 16);
+            case 1:
+                k.field(d, 0, k.place("uv"), 2, GL_FLOAT, false, 16);
+                k.field(d, 0, k.place("color"), 3, GL_HALF_FLOAT, false, 24);
+            case 2: k.field(d, 0, k.place("color"), k.like.glass ? 4 : 3, GL_HALF_FLOAT, false, 16);
+            case 3:
+                k.field(d, 0, k.place("aDir"), 2, GL_FLOAT, false, 16);
+                k.field(d, 0, k.place("aRw"), 4, GL_FLOAT, false, 24);
+                k.field(d, 0, k.place("aRw2"), 4, GL_FLOAT, false, 40);
+                k.field(d, 0, k.place("aRw3"), 4, GL_FLOAT, false, 56);
+            case 4:
+                k.field(d, 0, k.place("aSlot"), 1, GL_UNSIGNED_BYTE, false, 15);
+                k.field(d, 0, k.place("color"), 4, GL_UNSIGNED_BYTE, true, 16);
+                k.field(d, 0, k.place("aLUv"), 2, GL_FLOAT, false, 20);
+        }
+    }
+    priv fun copies(kit.Kind k, kit.Draw d, long at, u32 buffer) {
+        k.stream(d, 1, at, COPY, 1, buffer);
+        int m = k.place("instanceMatrix");
+        for (c : 0..2) k.field(d, 1, m + c, 4, GL_HALF_FLOAT, false, c * 8);
+        k.field(d, 1, m + 3, 3, GL_FLOAT, false, 24);
+        k.field(d, 1, k.place("instanceColor"), 3, GL_HALF_FLOAT, false, 36);
+    }
+    // The values of one draw.
+    fun dress(Sort s, kit.Draw d) {
+        if (s.rough < 0) return;
+        f.set(f.steps[d.main], "roughness", {s.rough});
+        f.set(f.steps[d.main], "metalness", {s.metal});
+    }
+    priv fun begin(Field q, Part m) {
+        var k = m.sort.kind;
+        var d = k.take();
+        m.draw = d;
+        unsafe { k.fill(d, &q.data[m.at], m.bytes); }
+        if (m.number == LAMPS) {
+            k.stream(d, 0, 0, LAMP);
+            k.field(d, 0, k.place("position"), 3, GL_FLOAT, false, 0);
+            k.field(d, 0, k.place("color"), 3, GL_FLOAT, false, 12);
+            k.field(d, 0, k.place("aSize"), 1, GL_FLOAT, false, 24);
+            k.field(d, 0, k.place("aPrm"), 4, GL_FLOAT, false, 28);
+            k.field(d, 0, k.place("aDir"), 3, GL_FLOAT, false, 44);
+            k.call(d, 0, m.points);
+            k.put(d, q.x, 0, q.z, q.wide, m.ball[0], m.ball[1], m.ball[2], m.ball[3]);
+            return;
+        }
+        layout(k, d, m.sort.lay, 0);
+        k.indexed(d);
+        k.call(d, m.points * WIDTH[m.sort.lay], m.indices);
+        k.put(d, q.x, 0, q.z, q.wide, m.ball[0], m.ball[1], m.ball[2], m.ball[3]);
+        dress(m.sort, d);
+        if (m.number <= LAND) f.set(f.steps[d.main], "uAxis", {q.way[0], q.way[1]});
+        if (m.sheet != null) f.paint(f.steps[d.main], m.number == RUNWAY ? "uDesig" : "map", m.sheet.number);
+    }
+    priv fun begin(Field q, Crowd c) {
+        int n = c.shapes.length;
+        long room = (long) c.copies * COPY;
+        unsafe {
+            glCreateBuffers(1, &c.buffer);
+            if (c.each) glNamedBufferStorage(c.buffer, room * n, null, GL_DYNAMIC_STORAGE_BIT);
+            else glNamedBufferStorage(c.buffer, room, &q.data[c.at], 0);
+        }
+        var k = c.sort.kind;
+        for (l : 0..n - 1) {
+            var s = c.shapes[l];
+            var d = k.take();
+            c.draws.add(d);
+            k.borrow(d, common);
+            layout(k, d, s.lay, s.at, common);
+            copies(k, d, c.each ? room * l : 0, c.buffer);
+            k.indexed(d, common);
+            k.call(d, (int) s.from, s.indices, c.copies);
+            k.put(d, q.x, 0, q.z, q.wide, c.ball[0], c.ball[1], c.ball[2], c.ball[3]);
+            dress(c.sort, d);
+            if (c.paint == null) cont;
+            var step = f.steps[d.main];
+            var p = c.paint;
+            f.set(step, "uLivOn", {p.on ? 1.0 : 0.0});
+            f.set(step, "uLivN", {p.slots * 1.0});
+            f.set(step, "uBaseOn", {p.base != null ? 1.0 : 0.0});
+            f.paint(step, "uBase", p.base != null ? p.base.number : grey);
+            for (i : 0..6) f.paint(step, "uL{i + 1}", p.on && i < p.airline.length && p.airline[i] != null ? p.airline[i].number : white);
+        }
+    }
+    // One more piece of an airport; false = all of it is there.
+    priv bool build(Field q) {
+        for (s : q.sheets) if (paint(s)) return true;
+        for (c : q.paints) {
+            if (paint(c.base)) return true;
+            if (c.on) for (s : c.airline) if (paint(s)) return true;
+        }
+        int n = q.step;
+        q.step = n + 1;
+        if (n == 0) {
+            unsafe {
+                if (common == 0) {
+                    glCreateBuffers(1, &common);
+                    glNamedBufferStorage(common, store.size, store.data, 0);
+                    store.drop();
+                }
+                if (q.mw > 0) {
+                    int levels = 1;
+                    while (max(q.mw, q.mh) >> levels > 0) levels++;
+                    glCreateTextures(GL_TEXTURE_2D, 1, &q.ground);
+                    glTextureStorage2D(q.ground, levels, GL_RGBA8, q.mw, q.mh);
+                    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+                    glTextureSubImage2D(q.ground, 0, 0, 0, q.mw, q.mh, GL_RGBA, GL_UNSIGNED_BYTE, &q.data[q.mask]);
+                    glBindTexture(GL_TEXTURE_2D, q.ground);
+                    glGenerateMipmap(GL_TEXTURE_2D);
+                    glTextureParameteri(q.ground, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+                    glTextureParameteri(q.ground, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+                    glTextureParameteri(q.ground, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+                    glTextureParameteri(q.ground, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+                }
+            }
+            return true;
+        }
+        n--;
+        if (n < q.parts.length) {
+            begin(q, q.parts[n]);
+            return true;
+        }
+        n -= q.parts.length;
+        if (n < q.crowds.length) {
+            begin(q, q.crowds[n]);
+            return true;
+        }
+        if (sock != null && !without.has(40)) for (i : 0..q.socks.length / 3 - 1) {
+            int node = f.spot();
+            int d = f.copy(sock, sock.values, node, sock.op, sock.at);
+            f.steps[d].vao = sock.vao;
+            f.steps[d].n = sock.n;
+            f.extra.add(d);
+            var o = f.nodes[node];
+            var m = f.nodes[sock.node].world;
+            for (k : 0..11) o.own[k] = m[k];
+            o.own[12] = q.x + q.socks[i * 3] * q.wide;
+            o.own[13] = q.socks[i * 3 + 1];
+            o.own[14] = q.z + q.socks[i * 3 + 2];
+            o.r = 5;
+            o.moved = true;
+            q.flags.add(node);
+        }
+        return false;
+    }
+    priv fun drop(Field q) {
+        for (m : q.parts) if (m.draw != null) m.sort.kind.leave(m.draw);
+        for (c : q.crowds) {
+            for (d : c.draws) c.sort.kind.leave(d);
+            unsafe {
+                if (c.buffer != 0) glDeleteBuffers(1, &c.buffer);
+                if (c.size != null) free(c.size);
+                c.size = null;
+            }
+        }
+        for (n : q.flags) f.nodes[n].visible = false;
+        q.parts = {};
+        q.crowds = {};
+        q.paints = {};
+        q.socks = {};
+        q.flags = {};
+        q.step = 0;
+        q.state = 0;
+        unsafe {
+            if (q.ground != 0) glDeleteTextures(1, &q.ground);
+            if (q.data != null) free(q.data);
+            if (q.hard != null) free(q.hard);
+            q.data = null;
+            q.hard = null;
+        }
+        q.ground = 0;
+        // signs and boards belong to one airport; the paints of aircraft are kept
+        for (s : q.sheets) {
+            s.users--;
+            if (s.users > 0) cont;
+            for (i : s.images) i.drop();
+            s.images = {};
+            unsafe { if (s.state == 2 && f.textures[s.number] != 0) glDeleteTextures(1, &f.textures[s.number]); }
+            f.replace(s.number, 0);
+            s.state = 0;
+        }
+    }
+    // Before the map gets another middle: what is being read comes to an end, all airports go. Afterwards places().
+    fun clear() {
+        for (q : list) {
+            while (q.state == 1) sleep(2);
+            if (q.state == 2 || q.state == 3) drop(q);
+        }
+        for (i : 0..1) {
+            slots[i] = null;
+            if (onground != null) onground(i, 0, {0, 0, -1, -1}, {1, 0, 0, 0});
+        }
+    }
+    fun places() {
+        for (q : list) {
+            var (x, z) = earth.geo.toxz(q.lat, q.lon);
+            q.x = x;
+            q.z = z;
+            // its own map is true to scale, the map of the flight is stretched a little
+            var (x2, z2) = earth.geo.toxz(q.lat, q.lon + 1);
+            q.wide = (x2 - x) / (111194.926644 * cos(q.lat * mx.DEG));
+            q.seen[0] = 1e9;
+        }
+    }
+
+    // The light of the masts at night: the pictures of the ground of the two nearest airports (land.rpp), for everything that stands there.
+    fun lamplight(int[] masks) {
+        for (k : sorts) {
+            var l = sorts[k].kind.like;
+            for (i : 0..1) if (f.programs[l.program].index.has("uAgMask{i}")) f.paint(l, "uAgMask{i}", masks[i]);
+        }
+    }
+
+    // ---- what is seen now ----
+    // The camera looks this way, its picture is this high and wide (degrees up to down, wide / high) and has this many points from top to bottom.
+    priv double[] way = {0, 0, -1}; priv double cone = 1; priv double inner = 0.5; priv double outer = 0.87; priv double focal = 600; double turned = 0.9925;
+    fun facing(double[] back, double degrees, double aspect, int high) {
+        for (i : 0..2) way[i] = -back[i];
+        double t = tan(degrees * mx.DEG / 2);
+        cone = min(1.5, mx.atan(t * mx.hypot2(1, aspect)) + 9 * mx.DEG);
+        inner = cos(cone);
+        outer = sin(cone);
+        focal = high * 0.5 / t;
+    }
+    // The place of the player's aircraft where a flight begins: x, z, forwards x and z, half its width, metres before and behind its middle; {} =
+    // none. Parked aircraft and vehicles that stand in it are left out (buildings never are: tools/native/stands.mjs looks for a free place).
+    priv double[] kept = {};
+    fun keep(double x, double z, double heading, double[] size) {
+        kept = {};
+        if (size.length > 2) for (v : {x, z, sin(heading * mx.DEG), -cos(heading * mx.DEG), size[0] + 0.0, -size[1], size[2] + 0.0}) kept.add(v);
+        for (q : list) q.seen[0] = 1e9;
+    }
+    bool inway(double x, double z, double r) {
+        if (kept.length == 0) return false;
+        double dx = x - kept[0];
+        double dz = z - kept[1];
+        double ahead = dx * kept[2] + dz * kept[3];
+        return abs(dz * kept[2] - dx * kept[3]) < kept[4] + r * 0.8 && ahead < kept[5] + r * 0.8 && ahead > -kept[6] - r * 0.8;
+    }
+    // The same for one of many: h = its three axes as half floats, x z = its place on the map, ball = its shape.
+    bool taken(u16* h, double x, double z, double[] ball) {
+        if (kept.length == 0 || mx.hypot2(x - kept[0], z - kept[1]) > 180) return false;
+        unsafe {
+            double size = mx.hypot3(halved(h[0]), halved(h[1]), halved(h[2]));
+            return inway(x + halved(h[0]) * ball[0] + halved(h[4]) * ball[1] + halved(h[8]) * ball[2], z + halved(h[2]) * ball[0] + halved(h[6]) * ball[1] + halved(h[10]) * ball[2], ball[3] * size);
+        }
+    }
+    priv fun choose(Field q, double[] eye) {
+        double ex = (eye[0] - q.x) / q.wide;
+        double ey = eye[1];
+        double ez = eye[2] - q.z;
+        for (m : q.parts) {
+            if (m.draw == null) cont;
+            double d = mx.hypot3(ex - m.ball[0], ey - m.ball[1], ez - m.ball[2]) - m.ball[3];
+            m.sort.kind.show(m.draw, d < m.sort.reach && !without.has(m.number));
+            m.sort.kind.shadows(m.draw, m.casts && d < 500, m.casts && d < 1500);
+        }
+        bool moved = mx.hypot3(eye[0] - q.seen[0], eye[1] - q.seen[1], eye[2] - q.seen[2]) > 6 || way[0] * q.faced[0] + way[1] * q.faced[1] + way[2] * q.faced[2] < turned || abs(cone - q.wideness) > 0.05;
+        if (moved) for (i : 0..2) {
+            q.seen[i] = eye[i];
+            q.faced[i] = way[i];
+        }
+        if (moved) q.wideness = cone;
+        for (c : q.crowds) {
+            if (c.draws.length == 0) cont;
+            double d = mx.hypot3(ex - c.ball[0], ey - c.ball[1], ez - c.ball[2]);
+            double rim = d - c.ball[3];
+            var k = c.sort.kind;
+            int levels = c.draws.length;
+            if (rim > min(c.upto[levels - 1], c.sort.reach) || without.has(c.number)) {
+                for (x : c.draws) k.show(x, false);
+                cont;
+            }
+            if (!c.each) {
+                int now = 0;
+                while (now < levels && d >= c.upto[now]) now++;
+                for (l : 0..levels - 1) {
+                    k.show(c.draws[l], l == now);
+                    k.shadows(c.draws[l], l < c.casts && rim < 500, l < c.casts && rim < 1500);
+                }
+                cont;
+            }
+            if (!moved) cont;
+            // one by one: those within the first distance in the finest shape, and so on
+            unsafe {
+                u8* from = &q.data[c.at];
+                long room = (long) c.copies * COPY;
+                if (picked == null || pickedroom < room * levels) {
+                    if (picked != null) free(picked);
+                    pickedroom = room * levels;
+                    picked = alloc(pickedroom);
+                }
+                int[] n = {};
+                for (l : 0..levels - 1) n.add(0);
+                for (i : 0..c.copies - 1) {
+                    float* v = (float*) &from[(long) i * COPY + 24];
+                    double dx = v[0] - ex;
+                    double dy = v[1] - ey;
+                    double dz = v[2] - ez;
+                    double all2 = dx * dx + dy * dy + dz * dz;
+                    double far = sqrt(all2);
+                    double r = c.size[i];
+                    if (r * focal < 0.45 * far) cont;                                   // less than a point across
+                    if (kept.length > 0 && c.number > 20 && taken((u16*) &from[(long) i * COPY], q.x + v[0] * q.wide, q.z + v[2], c.shapes[0].ball)) cont;
+                    if (far > r + (c.casts > 0 ? 200 : 20)) {                           // out of the picture (what is near may still cast a shadow into it)
+                        double along = dx * way[0] + dy * way[1] + dz * way[2];
+                        if (sqrt(max(0.0, all2 - along * along)) * inner - along * outer > r) cont;
+                    }
+                    int l = 0;
+                    while (l < levels && far >= c.upto[l]) l++;
+                    if (l == levels) cont;
+                    memcpy(&picked[room * l + (long) n[l] * COPY], &from[(long) i * COPY], (u64) COPY);
+                    n[l] = n[l] + 1;
+                }
+                for (l : 0..levels - 1) {
+                    var x = c.draws[l];
+                    k.show(x, n[l] > 0);
+                    if (n[l] == 0) cont;
+                    glNamedBufferSubData(c.buffer, room * l, (long) n[l] * COPY, &picked[room * l]);
+                    k.times(x, n[l]);
+                    k.shadows(x, l < c.casts, l < c.casts);
+                }
+            }
+        }
+    }
+    priv u8* picked; priv long pickedroom;
+    int[] without = {};         // kinds that are left out (tests)
+
+    fun update(double[] eye, bool atonce = false) {
+        if (sorts.length == 0) return;
+        missing = 0;
+        Field[] want = {};
+        Field nearest = null; double least = 1e9;
+        Field second = null; double less = 1e9;
+        for (q : list) {
+            double d = mx.hypot2(eye[0] - q.x, eye[2] - q.z);
+            if (q.state == 0 && d < COMES) {
+                missing++;
+                want.add(q);
+            }
+            if (q.state == 1) missing++;
+            if (q.state == 3 && d > GOES) drop(q);
+            if (q.state == 2) {
+                missing++;
+                bool more = build(q);
+                if (atonce) while (more) more = build(q);
+                if (!more) q.state = 3;
+            }
+            if (q.state == 3) choose(q, eye);
+            if (q.state != 3 || q.ground == 0) cont;
+            if (d < least) {
+                second = nearest;
+                less = least;
+                nearest = q;
+                least = d;
+            } else if (d < less) {
+                second = q;
+                less = d;
+            }
+        }
+        // the ground of the two nearest
+        for (i : 0..1) {
+            var q = i == 0 ? nearest : second;
+            if (q == slots[i] || onground == null) cont;
+            slots[i] = q;
+            if (q == null) onground(i, 0, {0, 0, -1, -1}, {1, 0, 0, 0});
+            else onground(i, q.ground, {q.x + q.rect[0] * q.wide, q.z + q.rect[1], q.rect[2] * q.wide, q.rect[3]}, q.way);
+        }
+        if (want.length == 0) return;
+        if (atonce) {
+            Thread[] work = {};
+            for (q : want) {
+                q.state = 1;
+                var one = q;
+                var w = new Thread(() -> read(one));
+                w.start();
+                work.add(w);
+            }
+            for (w : work) w.join();
+            update(eye, true);
+            return;
+        }
+        if (reading != null && reading.state == 1) return;
+        want.sortby((a, b) -> mx.hypot2(eye[0] - a.x, eye[2] - a.z) < mx.hypot2(eye[0] - b.x, eye[2] - b.z));
+        reading = want[0];
+        reading.state = 1;
+        var one = reading;
+        var w = new Thread(() -> read(one));
+        w.start();
+    }
+    // The height of the pavement here; -1e9 = there is none.
+    double pavement(double x, double z) {
+        for (q : list) {
+            if (q.state < 2 || q.state > 3 || q.mw == 0) cont;
+            double lx = (x - q.x) / q.wide;
+            double lz = z - q.z;
+            double u = (lx - q.rect[0]) / q.rect[2];
+            double v = (lz - q.rect[1]) / q.rect[3];
+            if (u < 0 || v < 0 || u >= 1 || v >= 1) cont;
+            bool hard = false;
+            unsafe { hard = q.hard[(int) (v * q.mh) * q.mw + (int) (u * q.mw)] != 0; }
+            if (hard) return q.elev + q.plane[0] * (lx - q.plane[2]) + q.plane[1] * (lz - q.plane[3]) + 0.05;
+        }
+        return -1e9;
+    }
+}
+extern "ucrtbase" void* memcpy(void* to, void* from, u64 n);

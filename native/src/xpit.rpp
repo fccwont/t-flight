@@ -1,0 +1,288 @@
+// The moving parts and the lamps of the FlyByWire A380X flight deck: every point of the model knows its part; the matrices of the parts
+// lie in one small picture, the brightness of the lamps in another. Port of sim/aircraft/a380/a380xPit.js.
+//   space of the model: metres, x left, y up, z forward
+pack cockpit;
+pack frame;
+pack json;
+pack mx;
+pack parts;
+
+priv class Track { int motion; int kind; double[] t = {}; double[] v = {}; }       // kind 0 = turn, 1 = place, 2 = size
+class Piece {
+    String name = ""; int parent; double[] pre = {}; double[] back = {}; double[] now = new double[16]; double[] at = {}; double[] turn = {}; double[] size = {}; double[] box = {};
+    priv Track[] tracks = {}; bool due = true; bool moved; String[] moves = {};
+}
+priv class Motion { String name; int[] pieces = {}; double now = -9; double pressed = -1; }
+priv class Rider { cockpit.Control c; int piece; double[] own = {}; }
+
+class Body {
+    Piece[] pieces = {}; Map<String, int> named = new Map(); String[] legends = {}; String[] kinds = {}; frame.Frame f; double now;
+    priv Motion[] motions = {}; priv Map<String, int> motionof = new Map(); priv Map<String, int> legendof = new Map(); priv Rider[] riders = {}; priv double[] place = {};
+    priv float* table; priv float* light; priv int high; priv u32 tablepicture; priv u32 lightpicture; priv bool any = true; priv bool lit = true; priv double[] m1 = new double[16]; priv double[] m2 = new double[16];
+    priv double[] q0 = {0, 0, 0, 1}; priv double[] q1 = {0, 0, 0, 1}; priv double[] q2 = {0, 0, 0, 1}; priv double[] p0 = {0, 0, 0}; priv double[] s0 = {1, 1, 1};
+
+    Body(json.Json j, frame.Frame what, frame.Thing t) {
+        f = what;
+        var l = j.get("parts");
+        for (i : 0..l.length() - 1) pieces.add(piece(l.get(i), i));
+        l = j.get("legends");
+        for (i : 0..l.length() - 1) {
+            String n = l.get(i).get(0).text();
+            legends.add(n);
+            kinds.add(l.get(i).get(1).text());
+            if (!legendof.has(n)) legendof[n] = i;
+        }
+        high = j.get("high").toint();
+        tablepicture = f.textures[j.get("table").toint() + t.base];
+        lightpicture = f.textures[j.get("lamptable").toint() + t.base];
+        l = j.get("start");
+        unsafe {
+            table = alloc(pieces.length * 12);
+            for (i : 0..pieces.length - 1) for (k : {0, 5, 10}) table[i * 12 + k] = 1;
+            light = alloc(64 * high * 4);
+            for (i : 0..min(l.length(), 64 * high * 4) - 1) light[i] = l.get(i).number();
+        }
+        var o = f.nodes[j.get("place").toint() + t.first].own;
+        for (i : 0..15) place.add(o[i]);
+        flush();
+    }
+    priv double[] inverse(double[] m) {
+        double a = m[5] * m[10] - m[9] * m[6];
+        double b = m[9] * m[2] - m[1] * m[10];
+        double e = m[1] * m[6] - m[5] * m[2];
+        double k = 1 / (m[0] * a + m[4] * b + m[8] * e);
+        double[] o = {
+            a * k, b * k, e * k, 0,
+            (m[8] * m[6] - m[4] * m[10]) * k, (m[0] * m[10] - m[8] * m[2]) * k, (m[4] * m[2] - m[0] * m[6]) * k, 0,
+            (m[4] * m[9] - m[8] * m[5]) * k, (m[8] * m[1] - m[0] * m[9]) * k, (m[0] * m[5] - m[4] * m[1]) * k, 0,
+            0, 0, 0, 1
+        };
+        for (i : 0..2) o[12 + i] = -(o[i] * m[12] + o[4 + i] * m[13] + o[8 + i] * m[14]);
+        return o;
+    }
+    priv int motion(String name) {
+        int i = motionof.getor(name, -1);
+        if (i >= 0) return i;
+        var o = new Motion();
+        o.name = name;
+        motions.add(o);
+        motionof[name] = motions.length - 1;
+        return motions.length - 1;
+    }
+    priv Piece piece(json.Json q, int number) {
+        var a = new Piece();
+        a.name = q.get("n").text();
+        if (number == 0) return a;
+        if (!named.has(a.name)) named[a.name] = number;
+        a.parent = q.get("p").toint();
+        a.pre = parts.numbersof(q.get("e"));
+        a.at = parts.numbersof(q.get("t"));
+        a.turn = parts.numbersof(q.get("r"));
+        a.size = parts.numbersof(q.get("c"));
+        a.box = parts.numbersof(q.get("b"));
+        var rest = parts.numbersof(q.get("w"));
+        a.back = inverse(rest);
+        a.now = rest;
+        var k = q.get("k");
+        for (i : 0..k.length() - 1) {
+            String called = k.get(i).get("a").text();
+            int m = motion(called);
+            a.moves.add(called);
+            motions[m].pieces.add(number);
+            var l = k.get(i).get("l");
+            for (n : 0..l.length() - 1) {
+                var o = new Track();
+                String kind = l.get(n).get("k").text();
+                o.motion = m;
+                o.kind = kind == "r" ? 0 : kind == "t" ? 1 : 2;
+                o.t = parts.numbersof(l.get(n).get("t"));
+                o.v = parts.numbersof(l.get(n).get("v"));
+                a.tracks.add(o);
+            }
+        }
+        var w = q.get("x");
+        for (i : 0..w.length() - 1) motions[motion(w.get(i).get(0).text())].now = w.get(i).get(1).number();
+        return a;
+    }
+    bool has(String name) { return named.has(name); }
+    // A movement to k (0 .. 1 of its travel).
+    fun pose(String name, double k) {
+        int i = motionof.getor(name, -1);
+        if (i >= 0) posed(i, k);
+    }
+    priv fun posed(int i, double k) {
+        var o = motions[i];
+        if (abs(o.now - k) <= 1e-4) return;
+        o.now = k;
+        for (n : o.pieces) pieces[n].due = true;
+        any = true;
+    }
+    // A pushbutton goes down and comes up again.
+    fun press(String name) {
+        int i = named.getor(name, -1);
+        if (i < 0 || pieces[i].moves.length == 0) return;
+        var a = pieces[i];
+        motions[motion(a.moves.has(name) ? name : a.moves[0])].pressed = now;
+    }
+    // A lamp by its name, 1 = as bright as it gets.
+    fun lamp(String name, double v) {
+        int i = legendof.getor(name, -1);
+        if (i < 0) return;
+        unsafe {
+            if (abs(light[i * 4] - v) <= 0.004) return;
+            light[i * 4] = v;
+        }
+        lit = true;
+    }
+    // The lettering that is always printed there.
+    fun lettering(double v) {
+        unsafe {
+            if (abs(light[0] - v) <= 0.004) return;
+            light[0] = v;
+        }
+        lit = true;
+    }
+    // This place to click rides on a part from now on.
+    fun ride(String name, cockpit.Control c) {
+        int i = named.getor(name, -1);
+        if (i < 0 || c.mid.length != 3) return;
+        var r = new Rider();
+        r.c = c;
+        r.piece = i;
+        double[] z = {c.axes[0], c.axes[1], c.axes[2], 0, c.axes[3], c.axes[4], c.axes[5], 0, c.axes[6], c.axes[7], c.axes[8], 0, c.mid[0], c.mid[1], c.mid[2], 1};
+        var o = new double[16];
+        multiply(inverse(whole(i)), z, o);
+        r.own = o;
+        riders.add(r);
+    }
+    // Where a part is on the aircraft, without its size.
+    priv double[] whole(int i) {
+        var o = new double[16];
+        multiply(place, pieces[i].now, o);
+        for (a : 0..2) {
+            double l = max(1e-9, sqrt(o[a * 4] * o[a * 4] + o[a * 4 + 1] * o[a * 4 + 1] + o[a * 4 + 2] * o[a * 4 + 2]));
+            for (k : 0..2) o[a * 4 + k] /= l;
+        }
+        return o;
+    }
+    fun tick(double dt) {
+        now += dt;
+        for (i : 0..motions.length - 1) {
+            var o = motions[i];
+            if (o.pressed < 0) cont;
+            double x = (now - o.pressed) * 1000;
+            if (x > 260) {
+                posed(i, 0);
+                o.pressed = -1;
+            } else posed(i, x < 60 ? x / 60 : x < 130 ? 1.0 : max(0.0, 1 - (x - 130) / 80));
+        }
+        flush();
+    }
+    // Several movements of one part add up as offsets from its rest.
+    priv fun local(Piece a, double[] out) {
+        for (i : 0..2) {
+            p0[i] = a.at[i];
+            s0[i] = a.size[i];
+        }
+        for (i : 0..3) q0[i] = a.turn[i];
+        for (o : a.tracks) {
+            double k = motions[o.motion].now;
+            if (k < -8) cont;
+            int n = o.t.length;
+            double x = o.t[0] + (o.t[n - 1] - o.t[0]) * mx.clamp(k, 0, 1);
+            int i = 0;
+            while (i < n - 2 && x > o.t[i + 1]) i++;
+            double w = 0;
+            if (n > 1) {
+                double d = o.t[i + 1] - o.t[i];
+                w = mx.clamp((x - o.t[i]) / (d == 0 ? 1.0 : d), 0, 1);
+            }
+            int wide = o.kind == 0 ? 4 : 3;
+            int from = i * wide;
+            int next = min(n - 1, i + 1) * wide;
+            if (o.kind == 0) {
+                double same = 0;
+                for (c : 0..3) same += o.v[from + c] * o.v[next + c];
+                double turned = same < 0 ? -1.0 : 1.0;
+                same = min(1.0, abs(same));
+                double u = 1 - w;
+                double z = w;
+                if (same < 0.9995) {
+                    double angle = mx.acos(same);
+                    double s = sin(angle);
+                    u = sin((1 - w) * angle) / s;
+                    z = sin(w * angle) / s;
+                }
+                for (c : 0..3) q1[c] = o.v[from + c] * u + o.v[next + c] * z * turned;
+                double len = sqrt(q1[0] * q1[0] + q1[1] * q1[1] + q1[2] * q1[2] + q1[3] * q1[3]);
+                for (c : 0..3) q1[c] /= len;
+                // now * rest', then on top of what is there
+                times(q1, {-a.turn[0], -a.turn[1], -a.turn[2], a.turn[3]}, q2);
+                times(q2, q0, q1);
+                for (c : 0..3) q0[c] = q1[c];
+            } else for (c : 0..2) {
+                double v = o.v[from + c] + (o.v[next + c] - o.v[from + c]) * w;
+                if (o.kind == 1) p0[c] += v - a.at[c];
+                else s0[c] = v;
+            }
+        }
+        double x = q0[0];
+        double y = q0[1];
+        double z = q0[2];
+        double w = q0[3];
+        out[0] = (1 - 2 * (y * y + z * z)) * s0[0];
+        out[1] = 2 * (x * y + z * w) * s0[0];
+        out[2] = 2 * (x * z - y * w) * s0[0];
+        out[3] = 0;
+        out[4] = 2 * (x * y - z * w) * s0[1];
+        out[5] = (1 - 2 * (x * x + z * z)) * s0[1];
+        out[6] = 2 * (y * z + x * w) * s0[1];
+        out[7] = 0;
+        out[8] = 2 * (x * z + y * w) * s0[2];
+        out[9] = 2 * (y * z - x * w) * s0[2];
+        out[10] = (1 - 2 * (x * x + y * y)) * s0[2];
+        out[11] = 0;
+        for (i : 0..2) out[12 + i] = p0[i];
+        out[15] = 1;
+    }
+    priv fun times(double[] a, double[] b, double[] o) {
+        o[0] = a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1];
+        o[1] = a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0];
+        o[2] = a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3];
+        o[3] = a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2];
+    }
+    priv fun multiply(double[] a, double[] b, double[] o) {
+        for (c : 0..3) for (r : 0..3) o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+    }
+    // Works out what has moved (parents come before their children), then the places to click that ride on it.
+    priv fun flush() {
+        if (any) {
+            any = false;
+            for (i : 1..pieces.length - 1) {
+                var a = pieces[i];
+                bool with = a.parent > 0 && pieces[a.parent].moved;
+                a.moved = a.due || with;
+                if (!a.moved) cont;
+                a.due = false;
+                local(a, m1);
+                if (a.parent > 0) {
+                    multiply(pieces[a.parent].now, a.pre, m2);
+                    multiply(m2, m1, a.now);
+                } else multiply(a.pre, m1, a.now);
+                multiply(a.now, a.back, m1);
+                unsafe { for (r : 0..2) for (k : 0..3) table[i * 12 + r * 4 + k] = m1[k * 4 + r]; }
+            }
+            glTextureSubImage2D(tablepicture, 0, 0, 0, 3, pieces.length, GL_RGBA, GL_FLOAT, table);
+            for (r : riders) {
+                if (!pieces[r.piece].moved) cont;
+                multiply(whole(r.piece), r.own, m1);
+                for (a : 0..2) for (k : 0..2) r.c.axes[a * 3 + k] = m1[a * 4 + k];
+                for (k : 0..2) r.c.mid[k] = m1[12 + k];
+            }
+        }
+        if (lit) {
+            lit = false;
+            glTextureSubImage2D(lightpicture, 0, 0, 0, 64, high, GL_RGBA, GL_FLOAT, light);
+        }
+    }
+}

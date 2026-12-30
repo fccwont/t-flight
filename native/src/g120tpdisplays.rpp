@@ -1,0 +1,1231 @@
+// Grob G 120TP displays (own drawing, laid out like the four portrait IDU-680 units of the real panel): PFD (left and right
+// outer screens show the same picture), two multi-function displays with pages ENG / MAP / RAD, electronic standby, clock,
+// magnetic compass. Canvas textures, at most one redrawn per frame. The attitude comes straight from the quaternion, so it
+// stays correct inverted and through the vertical. Soft keys: key(screen, 'L' | 'R', row) -> { name, act } or null.
+pack flight;
+pack groundmap;
+pack kap;
+pack lists;
+pack mx;
+pack navaid;
+pack outer;
+pack say;
+pack spec;
+pack switches;
+pack systems;
+pack touch;
+pack web;
+
+class Radios {
+    String k = ""; double d; double a2;
+    Radios(String k = "", double d = 0, double a2 = 0) {
+        this.k = k;
+        this.d = d;
+        this.a2 = a2;
+    }
+}
+class Row {
+    String t = ""; double k;
+    Row(String t = "", double k = 0) {
+        this.t = t;
+        this.k = k;
+    }
+}
+class Row2 {
+    double q; double x; String n = "";
+    Row2(double q = 0, double x = 0, String n = "") {
+        this.q = q;
+        this.x = x;
+        this.n = n;
+    }
+}
+
+final double DEG = mx.PI / 180;
+final double FT = 3.28084;
+final double NM = 1852;
+final double LB = 2.20462;
+final double HPA = 33.8639;
+double w360(double a) { return (a % 360 + 360) % 360; }
+double w180(double a) { return ((a + 180) % 360 + 360) % 360 - 180; }
+String d3(double a) { return say.padded(say.num(mx.round(w360(a)) != 0 ? mx.round(w360(a)) : 360.0), 3, "0"); }
+final u32 WHITE = 0xFFF5F4F2; final u32 CYAN = 0xFFF0E035; final u32 GREEN = 0xFF60E033; final u32 MAGENTA = 0xFFF24DFF; final u32 YELLOW = 0xFF3AD9FF;
+final u32 RED = 0xFF303BFF; final u32 GREY = 0xFFA7A199; final u32 GROUND = 0xFF0A0704; final u32 BOX = 0xB80E0B08; final u32 LINE = 0xFF4B443B;
+String font0(double px, double b = 0) { return (b != 0 ? "600 " : "") + say.num(px) + "px \"Roboto Condensed\",\"Arial Narrow\",Arial,sans-serif"; }
+double[] RANGES = {2.0, 5, 10, 20, 40, 80};
+double ROW(double k) { return 892 * (0.0625 + 0.125 * k); }
+String hms(double t) { return {floor(t / 3600), floor(t / 60) % 60, floor(t) % 60}.map(v -> say.padded(say.num(v), 2, "0")).join(":"); }
+Radios[] RADIOS = {new Radios("com1", 3, 0.025), new Radios("com2", 3, 0.025), new Radios("nav1", 2, 0.05), new Radios("nav2", 2, 0.05)};
+
+class G120TPDisplays {
+    systems.Systems sys; flight.Flight fm; outer.World world; int[] range = {}; String[] page = {}; groundmap.GroundMap mapS;
+    int tuned;
+    double t; double timer; double gMax; double gMin; double gs; double attP; double attB; double open0;
+    bool timing;
+
+    String rose(double a) { return a == 0 ? "N" : a == 90 ? "E" : a == 180 ? "S" : a == 270 ? "W" : say.whole(a / 10); }
+    double third(double other) { return sys.vfe.length > 2 ? sys.vfe[2] : other; }
+    fun begin(systems.Systems s, outer.World w) {
+        sys = s;
+        fm = s.f;
+        world = w;
+        mapS = new groundmap.GroundMap();
+        range = {2, 2};
+        page = {"ENG", "MAP"};
+        gMax = 1;
+        gMin = 1;
+        gs = 1;
+    }
+    fun step(double dt, systems.Readings r) {
+        t += dt;
+        if (timing) timer += dt;
+        var q = fm.q;
+        attP = mx.asin(mx.clamp(-2 * (q[1] * q[2] - q[3] * q[0]), -1, 1)) / DEG;
+        attB = atan2(-2 * (q[0] * q[1] + q[3] * q[2]), 1 - 2 * (q[0] * q[0] + q[2] * q[2])) / DEG;
+        if (!fm.onground) {
+            gMax = max(gMax, r.gload);
+            gMin = min(gMin, r.gload);
+        }
+        gs += (r.gload - gs) * min(1.0, dt * 8);
+        double far = 0;
+        for (i : 0..1) if (page[i] == "MAP") far = max(far, RANGES[range[i]]);
+        if (r.avionics && far > 0) mapS.step(world, fm.pos, far * NM * 3.4);
+    }
+    // Sky and ground around the horizon at y; colours change up to so far above and below it.
+    fun field(web.Web g, double r, double y, double up, double down) {
+        g.paint(0xFFA45014);
+        g.area(-r, -r, 2 * r, max(0.0, y - up + r));
+        g.shade(-r, y - up, 2 * r, up, 0xFFA45014, 0xFFD8934F, 24);
+        g.shade(-r, y, 2 * r, down, 0xFF305A7B, 0xFF19384F, 24);
+        g.paint(0xFF19384F);
+        g.area(-r, y + down, 2 * r, max(0.0, r - y - down));
+    }
+    touch.Soft key(int scr, bool left, int k) {
+        var st = sys.st;
+        if (scr == 0 || scr == 3) {
+            if (left) {
+                if (k == 5) return new touch.Soft("G RST", () -> { gMax = fm.onground ? 1 : gs; gMin = gMax; });
+                if (k == 6) return new touch.Soft(timing ? "STOP" : "TIMER", () -> { timing = !timing; }, () -> timing);
+                if (k == 7) return new touch.Soft("T RST", () -> { timer = 0; });
+                return null;
+            }
+            if (k == 5) return new touch.Soft("STD", () -> { sys.press("altimeter.std"); });
+            if (k == 6) return new touch.Soft("HDG SYNC", () -> { sys.set("ap.hdgBug", navaid.wrap360(mx.round(sys.r.heading))); });
+            if (k == 7) return new touch.Soft("ALT SYNC", () -> { sys.set("ap.altTarget", mx.round(sys.r.altitude / 100) * 100); });
+            return null;
+        }
+        int i = scr - 1;
+        String pg = page[i];
+        if (left && k < 3) {
+            String p = k == 0 ? "ENG" : k == 1 ? "MAP" : "RAD";
+            return new touch.Soft(p, () -> { page[i] = p; }, () -> page[i] == p);
+        }
+        if (pg == "MAP") {
+            if (left || k > 1) return null;
+            int way = k == 1 ? -1 : 1;
+            return new touch.Soft(k == 1 ? "RNG −" : "RNG +", () -> { range[i] = (int) mx.clamp(range[i] + way, 0, RANGES.length - 1); });
+        }
+        if (pg != "RAD") return null;
+        String id = RADIOS[tuned].k;
+        double fine = RADIOS[tuned].a2;
+        if (left) {
+            if (k < 3 || k > 6) return new touch.Soft("IDENT", () -> { sys.press("xpdr.ident"); });
+            int n = k - 3;
+            return new touch.Soft(RADIOS[n].k.toupper(), () -> { tuned = n; }, () -> tuned == n);
+        }
+        if (k == 0) return new touch.Soft("⇄", () -> { sys.press(id + ".swap"); });
+        if (k == 1) return new touch.Soft("+1", () -> { sys.adjust(id + ".standby", 1); });
+        if (k == 2) return new touch.Soft("−1", () -> { sys.adjust(id + ".standby", -1); });
+        if (k == 3) return new touch.Soft("+", () -> { sys.adjust(id + ".standby", fine); });
+        if (k == 4) return new touch.Soft("−", () -> { sys.adjust(id + ".standby", -fine); });
+        if (k == 5) return new touch.Soft("XPDR", () -> { sys.set("xpdr.mode", switches.MODES[st.mode == switches.STANDBY ? switches.ON : st.mode == switches.ON ? switches.ALT : switches.STANDBY]); });
+        if (k == 6) return new touch.Soft("VFR", () -> { sys.set("xpdr.code", "1200"); });
+        return new touch.Soft("CRS", () -> { sys.set("nav1.obs", navaid.wrap360(st.nav1.obs + 10)); });
+    }
+    fun keys(web.Web g, int scr) {
+        g.css(font0(19, 1));
+        g.base(web.MIDDLE);
+        for (side : 0..1) for (k : 0..7) {
+            var q = key(scr, side == 0, k);
+            if (q == null) cont;
+            bool on = q.on();
+            double w = max(44.0, g.measure(q.name) + 14);
+            double x = side == 0 ? 2 : 638 - w;
+            double y = ROW(k);
+            g.paint(on ? (u32) 0xFF524A0F : web.rgba(16, 21, 25, 0.86));
+            g.area(x, y - 15, w, 30);
+            g.pen(on ? CYAN : (u32) 0xFF6A6155);
+            g.width(1.5);
+            g.box(x, y - 15, w, 30);
+            g.paint(on ? (u32) 0xFFFFFADF : WHITE);
+            g.side(web.CENTER);
+            g.say(q.name, x + w / 2, y + 1);
+        }
+    }
+
+    // ---------- attitude (full ladder to +/-90 deg) ----------
+    fun attitude(web.Web g, double x, double y, double w, double h, double cx, double cy, double ppd, systems.Readings r) {
+        double pitch = attP;
+        double bank = attB;
+        double R = mx.hypot2(w, h);
+        fun(double, double, double) ch = (s, dir, L) -> {
+            for (q : {-1.0, 1}) {
+                g.begin();
+                g.moveto(q * L, s - dir * 26);
+                g.lineto(0, s);
+                g.stroke();
+            }
+        };
+        g.save();
+        g.begin();
+        g.rect(x, y, w, h);
+        g.clip();
+        g.shift(cx, cy);
+        g.turn(-bank * DEG);
+        fun(double) -> double Y = p -> (pitch - p) * ppd;
+        field(g, R, Y(0), 32 * ppd, 26 * ppd);
+        // runways of the airports around
+        var P = fm.pos;
+        double hd = r.trueheading * DEG;
+        double sn = sin(hd);
+        double cs = cos(hd);
+        double f = ppd / DEG;
+        if (abs(pitch) < 25) {
+            for (a : world.airports) {
+                if (mx.hypot2(a.x - P[0], a.z - P[2]) > 18000) cont;
+                for (q : a.runways) {
+                    double rx = q.x - P[0];
+                    double rz = q.z - P[2];
+                    double h2 = q.heading * DEG;
+                    double L = q.length / 2;
+                    double W = (q.width != 0 ? q.width : 30.0) / 2;
+                    double dy = P[1] - a.height;
+                    double ux = sin(h2);
+                    double uz = -cos(h2);
+                    double fc = rx * sn - rz * cs;
+                    double fu = ux * sn - uz * cs;
+                    double t0 = -L;
+                    double t1 = L;
+                    double nr = 25 + W;
+                    if (abs(fu) > 0.001) {
+                        double t = (nr - fc) / fu;
+                        if (fu > 0) t0 = max(t0, t);
+                        else t1 = min(t1, t);
+                    } else if (fc < nr) cont;
+                    if (t0 >= t1) cont;
+                    double[][] all = {};
+                    fun(double[]) -> double[] work2 = q0 -> {
+                        double t = q0[0];
+                        double s = q0[1];
+                        double X = rx + ux * t - uz * s;
+                        double Q = rz + uz * t + ux * s;
+                        double fw = X * sn - Q * cs;
+                        return {(X * cs + Q * sn) / fw * f, Y(0) + dy / fw * f, fw};
+                    };
+                    for (q : {{t0, -W}, {t0, W}, {t1, W}, {t1, -W}}) all.add(work2(q));
+                    var c = all;
+                    if (!(c[0][2] > 1 && c[1][2] > 1 && c[2][2] > 1 && c[3][2] > 1)) cont;
+                    g.begin();
+                    g.moveto(c[0][0], c[0][1]);
+                    for (i : 1..3) g.lineto(c[i][0], c[i][1]);
+                    g.close();
+                    g.paint(0xFF64605C);
+                    g.fill();
+                    g.pen(0xFFE8E8E8);
+                    g.width(1);
+                    g.stroke();
+                }
+            }
+        }
+        g.paint(0xFFFFFFFF);
+        g.pen(g.area());
+        g.width(2);
+        g.begin();
+        g.moveto(-R, Y(0));
+        g.lineto(R, Y(0));
+        g.stroke();
+        g.css(font0(19, 1));
+        g.base(web.MIDDLE);
+        for (k : 0..72) {
+            double p = -90 + k * 2.5;
+            double yy = Y(p);
+            if (p == 0 || abs(yy) > h * 0.42 || abs(p) > 30 && p % 5 != 0) cont;
+            double L = p % 10 == 0 ? 62.0 : p % 5 == 0 ? 34.0 : 14.0;
+            g.begin();
+            if (p > 0) {
+                g.moveto(-L, yy);
+                g.lineto(L, yy);
+            } else {
+                for (s : {-1.0, 1}) {
+                    g.moveto(s * L, yy);
+                    g.lineto(s * L * 0.3, yy);
+                }
+            }
+            g.stroke();
+            if (p % 10 == 0) {
+                g.side(web.RIGHT);
+                g.say(say.num(abs(p)), -L - 7, yy);
+                g.side(web.LEFT);
+                g.say(say.num(abs(p)), L + 7, yy);
+            }
+        }
+        g.pen(RED);
+        g.width(5);
+        for (p : {45.0, 60, 75}) {
+            for (s : {-1.0, 1}) {
+                if (abs(Y(s * p)) < h) ch(Y(s * p), s, 34);
+            }
+        }   // chevrons point back to the horizon
+        g.restore();
+    }
+    fun tape(web.Web g, double x, double y, double w, double h, double v, double per, double major, double minor, bool right, double div = 1) {
+        g.paint(0x8C120E0A);
+        g.area(x, y, w, h);
+        g.save();
+        g.begin();
+        g.rect(x, y, w, h);
+        g.clip();
+        g.paint(0xFFFFFFFF);
+        g.pen(g.area());
+        g.width(2);
+        g.css(font0(24, 0));
+        g.base(web.MIDDLE);
+        g.side(right ? web.LEFT : web.RIGHT);
+        double c = y + h / 2;
+        double n = h / 2 / per;
+        for (k1 : 0..99999) {
+            double q = ceil((v - n) / minor) * minor + k1 * minor;
+            if (!(q <= v + n)) break;
+            if (q < 0 && !right) cont;
+            double yy = c - (q - v) * per;
+            bool M = abs(q / major - mx.round(q / major)) < 0.000001;
+            double l = M ? 14.0 : 8.0;
+            g.begin();
+            g.moveto(right ? x : x + w, yy);
+            g.lineto(right ? x + l : x + w - l, yy);
+            g.stroke();
+            if (M) g.say(say.num(q / div), right ? x + 19 : x + w - 19, yy + 1);
+        }
+        g.restore();
+    }
+    fun drawPFD(web.Web g, systems.Readings r) {
+        double W = 640;
+        var st = sys.st;
+        if (!r.powered) return;
+        double cx = 320;
+        double cy = 262;
+        double top = 38;
+        double bot = 512;
+        var v = r.by;
+        double bank = attB;
+        attitude(g, 0, top, W, bot - top, cx, cy, 9.5, r);
+        fun(double, double, double, double, String, u32, double, String) box = (x, y, w, h, t, col, px, al) -> {
+            g.paint(0xFF0A0805);
+            g.pen(0xFFD7D4CF);
+            g.width(1.5);
+            g.area(x, y, w, h);
+            g.box(x, y, w, h);
+            g.paint(col);
+            g.css(font0(px, 1));
+            g.side(web.sideof(al));
+            g.base(web.MIDDLE);
+            g.say(t, al == "center" ? x + w / 2 : x + w - 6, y + h / 2 + 1);
+        };
+        // bank scale + slip
+        g.save();
+        g.shift(cx, cy);
+        g.save();
+        g.turn(-bank * DEG);
+        g.paint(0xFFFFFFFF);
+        g.pen(g.area());
+        g.width(2);
+        g.begin();
+        g.arc(0, 0, 172, -150 * DEG, -30 * DEG);
+        g.stroke();
+        for (a : {10.0, 20, 30, 45, 60}) {
+            for (q : {-1.0, 1}) {
+                double t = (-90 + q * a) * DEG;
+                double l = a % 30 != 0 ? 10.0 : 18.0;
+                g.begin();
+                g.moveto(cos(t) * 172, sin(t) * 172);
+                g.lineto(cos(t) * (172 + l), sin(t) * (172 + l));
+                g.stroke();
+            }
+        }
+        g.begin();
+        g.moveto(0, -172);
+        g.lineto(-9, -187);
+        g.lineto(9, -187);
+        g.fill();
+        g.restore();
+        g.paint(0xFFFFFFFF);
+        g.begin();
+        g.moveto(0, -170);
+        g.lineto(-10, -154);
+        g.lineto(10, -154);
+        g.fill();
+        g.area(-11 + mx.clamp(r.slip, -1.6, 1.6) * 16, -151, 22, 5);
+        if (r.by.ap.on) {
+            double e = r.by.ap.lateral == kap.HDG ? w180(st.hdgbug - r.heading) : r.by.ap.lateral == kap.ROL ? 0.0 : r.nav1.cdi * 20;
+            double vs = r.by.ap.vertical == kap.VS ? st.vsgoal : r.by.ap.vertical == kap.ALT ? (r.by.ap.althold - r.altitude) * 4 : r.vsi;
+            double b = mx.clamp(mx.clamp(e * 1.2, -25, 25) - bank, -25, 25);
+            double p = mx.clamp((vs - r.vsi) / 200, -5, 5);
+            g.save();
+            g.shift(0, -p * 9.5);
+            g.turn(b * DEG);
+            g.paint(MAGENTA);
+            for (q : {-1.0, 1}) {
+                g.begin();
+                g.moveto(0, -3);
+                g.lineto(q * 90, 26);
+                g.lineto(q * 90, 34);
+                g.lineto(0, 5);
+                g.fill();
+            }
+            g.restore();
+        }
+        g.paint(0xFF00E1FF);
+        g.pen(0xFF000000);
+        g.width(1.2);
+        for (q : {-1.0, 1}) {
+            g.begin();
+            g.moveto(0, 0);
+            g.lineto(q * 80, 32);
+            g.lineto(q * 48, 32);
+            g.close();
+            g.fill();
+            g.stroke();
+            g.area(q * 128 - 22, -4, 44, 8);
+            g.box(q * 128 - 22, -4, 44, 8);
+        }
+        if (r.gs > 30) {
+            var V = fm.vel;
+            double gam = atan2(V[1], mx.hypot2(V[0], V[2])) / DEG;
+            double a = -bank * DEG;
+            double px = mx.clamp(w180(r.track - r.trueheading), -14, 14) * 9.5;
+            double py = (attP - gam) * 9.5;
+            double u = px * cos(a) - py * sin(a);
+            double q = px * sin(a) + py * cos(a);
+            if (abs(q) < 215 && abs(u) < 170) {
+                g.pen(GREEN);
+                g.width(3);
+                g.begin();
+                g.arc(u, q, 8, 0, 7);
+                g.moveto(u - 22, q);
+                g.lineto(u - 8, q);
+                g.moveto(u + 8, q);
+                g.lineto(u + 22, q);
+                g.moveto(u, q - 8);
+                g.lineto(u, q - 17);
+                g.stroke();
+            }
+        }
+        g.restore();
+        // ---- airspeed
+        double ax = 8;
+        double aw = 84;
+        double ay = 74;
+        double ah = 376;
+        var ac = ay + ah / 2;
+        double per = 3.6;
+        double ias = max(0, r.ias);
+        tape(g, ax, ay, aw, ah, ias, per, 20, 10, false, 1);
+        fun(double, double, u32, double, double) band = (a, b, col, wd, off) -> {
+            double y1 = mx.clamp(ac - (b - ias) * per, ay, ay + ah);
+            double y2 = mx.clamp(ac - (a - ias) * per, ay, ay + ah);
+            if (y2 > y1) {
+                g.paint(col);
+                g.area(ax + aw - wd - off, y1, wd, y2 - y1);
+            }
+        };
+        band(0, v.vs0, RED, 6, 0);
+        band(v.vs, 162, GREEN, 6, 0);
+        band(162, v.vmo, YELLOW, 6, 0);
+        band(v.vmo, 600, RED, 6, 0);
+        band(v.vs0, third(113), 0xFFFFFFFF, 4, 6);
+        bool oS = ias > v.vmo || r.overspeed;
+        box(ax, ac - 23, 72, 46, ias < 20 ? "---" : say.whole(mx.round(ias)), oS || r.stallwarning ? RED : WHITE, 34, "center");
+        box(ax, ay + ah, aw, 28, "TAS " + say.whole(mx.round(r.tas)), WHITE, 19, "center");
+        box(ax, ay + ah + 30, aw, 28, "GS " + say.whole(mx.round(r.gs)), MAGENTA, 19, "center");
+        box(ax, ay - 32, aw, 30, "KIAS", GREY, 18, "center");
+        // ---- altitude, vertical speed
+        double lx = 500;
+        double lw = 94;
+        double alt = r.altitude;
+        double pa = 0.38;
+        tape(g, lx, ay, lw, ah, alt, pa, 100, 20, true, 1);
+        double by = mx.clamp(ac - (st.altgoal - alt) * pa, ay, ay + ah);
+        g.paint(CYAN);
+        g.begin();
+        g.moveto(lx, by);
+        g.lineto(lx + 9, by - 9);
+        g.lineto(lx + 9, by - 17);
+        g.lineto(lx - 3, by - 17);
+        g.lineto(lx - 3, by + 17);
+        g.lineto(lx + 9, by + 17);
+        g.lineto(lx + 9, by + 9);
+        g.fill();
+        double rad = r.agl * FT;
+        if (rad < 1000) {
+            double gy = mx.clamp(ac + rad * pa, ay, ay + ah);
+            g.paint(0xB3286496);
+            g.area(lx, gy, lw, ay + ah - gy);
+        }
+        box(lx + 6, ac - 23, lw - 6, 46, say.whole(mx.round(alt / 10) * 10), WHITE, 30, "right");
+        box(lx, ay - 32, lw, 30, say.num(st.altgoal), CYAN, 22, "center");
+        box(lx, ay + ah, lw, 28, say.whole(mx.round(st.baro * HPA)) + " hPa", CYAN, 19, "center");
+        box(lx, ay + ah + 30, lw, 28, say.fixed(st.baro, 2) + " in", CYAN, 19, "center");
+        double vx = lx + lw + 2;
+        double vv = mx.clamp(r.vsi, -6000, 6000);
+        fun(double) -> double vy = q -> ac - mx.sign(q) * pow(abs(q) / 6000, 0.6) * (ah / 2 - 18);
+        g.paint(0x8C120E0A);
+        g.area(vx, ay, 42, ah);
+        g.paint(0xFFFFFFFF);
+        g.pen(g.area());
+        g.width(2);
+        g.css(font0(16, 0));
+        g.side(web.LEFT);
+        for (q : {500.0, 1000, 2000, 4000, 6000}) {
+            for (k : {-1.0, 1}) {
+                double yy = vy(q * k);
+                g.begin();
+                g.moveto(vx, yy);
+                g.lineto(vx + 8, yy);
+                g.stroke();
+                if (q >= 1000) g.say(say.num(q / 1000), vx + 12, yy + 1);
+            }
+        }
+        g.pen(GREEN);
+        g.width(5);
+        g.begin();
+        g.moveto(vx + 3, ac);
+        g.lineto(vx + 3, vy(vv));
+        g.stroke();
+        if (abs(vv) > 200) {
+            g.paint(GREEN);
+            g.css(font0(18, 1));
+            g.side(web.RIGHT);
+            g.say(say.whole(mx.round(vv / 100) * 100), 638, vv > 0 ? ay + 12 : ay + ah - 10);
+        }
+        if (r.stallwarning) {
+            g.paint(RED);
+            g.area(cx - 62, cy - 116, 124, 34);
+            g.paint(0xFFFFFFFF);
+            g.css(font0(26, 1));
+            g.side(web.CENTER);
+            g.say("STALL", cx, cy - 98);
+        }
+        // ---- ball: large and simple, the instrument that matters in aerobatics and spins
+        g.paint(0xFF120F0B);
+        g.area(cx - 92, 480, 184, 32);
+        g.pen(0xFFBBB6AE);
+        g.width(1.5);
+        g.box(cx - 92, 480, 184, 32);
+        g.paint(0xFFFFFFFF);
+        g.begin();
+        g.arc(cx + mx.clamp(r.slip, -1.8, 1.8) * 42, 496, 12, 0, 7);
+        g.fill();
+        g.begin();
+        g.moveto(cx - 16, 481);
+        g.lineto(cx - 16, 511);
+        g.moveto(cx + 16, 481);
+        g.lineto(cx + 16, 511);
+        g.stroke();
+        // ---- HSI
+        g.paint(0xFF110E0A);
+        g.area(0, bot, W, 892 - bot);
+        g.paint(LINE);
+        g.area(0, bot, W, 2);
+        double hx = 320;
+        double hy = 716;
+        double hr = 136;
+        double hdg = r.heading;
+        var n1 = r.nav1;
+        g.save();
+        g.shift(hx, hy);
+        g.paint(0xFFFFFFFF);
+        g.pen(g.area());
+        g.width(2);
+        for (a : 0..359 step 10) {
+            double q = (a - hdg - 90) * DEG;
+            double l = a % 30 != 0 ? 9.0 : 15.0;
+            g.begin();
+            g.moveto(cos(q) * hr, sin(q) * hr);
+            g.lineto(cos(q) * (hr - l), sin(q) * (hr - l));
+            g.stroke();
+            if (a % 30 == 0) {
+                g.save();
+                g.turn((a - hdg) * DEG);
+                g.css(font0(24, 1));
+                g.side(web.CENTER);
+                g.say(rose(a), 0, -hr + 30);
+                g.restore();
+            }
+        }
+        g.save();
+        g.turn((st.hdgbug - hdg) * DEG);
+        g.paint(CYAN);
+        g.begin();
+        g.moveto(-14, -hr - 2);
+        g.lineto(-14, -hr + 10);
+        g.lineto(-6, -hr + 10);
+        g.lineto(0, -hr + 1);
+        g.lineto(6, -hr + 10);
+        g.lineto(14, -hr + 10);
+        g.lineto(14, -hr - 2);
+        g.fill();
+        g.restore();
+        double crs = n1.loc ? mx.known(n1.course) : st.nav1.obs;
+        g.save();
+        g.turn((crs - hdg) * DEG);
+        g.paint(GREEN);
+        g.pen(g.area());
+        g.width(4);
+        g.begin();
+        g.moveto(0, 98);
+        g.lineto(0, 56);
+        g.moveto(0, -56);
+        g.lineto(0, -86);
+        g.stroke();
+        g.begin();
+        g.moveto(0, -102);
+        g.lineto(-10, -82);
+        g.lineto(10, -82);
+        g.fill();
+        g.width(2);
+        g.pen(0xFFFFFFFF);
+        for (q : {-2.0, -1, 1, 2}) {
+            g.begin();
+            g.arc(q * 22, 0, 4, 0, 7);
+            g.stroke();
+        }
+        if (n1.valid) {
+            g.pen(GREEN);
+            g.width(5);
+            double q = mx.clamp(n1.cdi, -1, 1) * 44;
+            g.begin();
+            g.moveto(q, -50);
+            g.lineto(q, 50);
+            g.stroke();
+            if (!n1.loc) {
+                double k = n1.to == -1 ? 1.0 : -1;
+                g.begin();
+                g.moveto(52, k * 30);
+                g.lineto(44, k * 14);
+                g.lineto(60, k * 14);
+                g.fill();
+            }
+        }
+        g.restore();
+        if (r.gps.valid) {
+            g.save();
+            g.turn((r.gps.brg - hdg) * DEG);
+            g.pen(MAGENTA);
+            g.width(3);
+            g.begin();
+            g.moveto(0, -hr + 18);
+            g.lineto(-8, -hr + 34);
+            g.moveto(0, -hr + 18);
+            g.lineto(8, -hr + 34);
+            g.moveto(0, -hr + 18);
+            g.lineto(0, -62);
+            g.stroke();
+            g.restore();
+        }
+        g.paint(0xFFFFFFFF);
+        g.begin();
+        g.moveto(0, -18);
+        g.lineto(4, -4);
+        g.lineto(20, 5);
+        g.lineto(4, 4);
+        g.lineto(8, 16);
+        g.lineto(-8, 16);
+        g.lineto(-4, 4);
+        g.lineto(-20, 5);
+        g.lineto(-4, -4);
+        g.fill();
+        g.restore();
+        box(hx - 36, hy - hr - 38, 72, 32, d3(hdg) + "°", WHITE, 25, "center");
+        // g load, angle of attack
+        double G = gs;
+        g.side(web.LEFT);
+        g.paint(GREY);
+        g.css(font0(19, 1));
+        g.say("G", 12, 538);
+        g.paint(G > 6 || G < -4 ? RED : G > 5 || G < -3 ? YELLOW : WHITE);
+        g.css(font0(42, 1));
+        g.say((G < 0 ? "−" : "+") + say.fixed(abs(G), 1), 32, 546);
+        g.css(font0(20, 1));
+        g.paint(gMax > 6 ? RED : CYAN);
+        g.say("MAX +" + say.fixed(gMax, 1), 12, 578);
+        g.paint(gMin < -4 ? RED : CYAN);
+        g.say("MIN " + (gMin < 0 ? "−" : "+") + say.fixed(abs(gMin), 1), 100, 578);
+        g.side(web.RIGHT);
+        g.paint(GREEN);
+        g.css(font0(20, 1));
+        g.say("NAV1 " + say.fixed(st.nav1.active, 2) + " " + n1.ident, 630, 532);
+        g.say(mx.known(n1.dme) != mx.NIL ? "DME " + say.fixed(mx.known(n1.dme), 1) + " NM" : n1.valid && mx.some(mx.known(n1.distance)) ? say.fixed(mx.known(n1.distance) / NM, 1) + " NM" : "CRS " + d3(crs) + "°", 630, 556);
+        if (r.gps.valid) {
+            g.paint(MAGENTA);
+            g.say(r.gps.id + " " + say.fixed(r.gps.dist, 1) + " NM", 630, 580);
+        }
+        if (n1.gsvalid) {
+            double gx = 478;
+            double gy = hy;
+            g.pen(0xFFFFFFFF);
+            g.width(2);
+            for (q : {-2.0, -1, 1, 2}) {
+                g.begin();
+                g.arc(gx, gy + q * 40, 4, 0, 7);
+                g.stroke();
+            }
+            g.paint(GREEN);
+            double q = gy - mx.clamp(n1.gs, -1, 1) * 80;
+            g.begin();
+            g.moveto(gx, q - 11);
+            g.lineto(gx + 9, q);
+            g.lineto(gx, q + 11);
+            g.lineto(gx - 9, q);
+            g.fill();
+        }
+        var wn = wind(r);
+        g.paint(WHITE);
+        g.css(font0(20, 1));
+        g.side(web.LEFT);
+        if (wn != null) g.say("RÜZGÂR " + d3(wn[0]) + "/" + say.whole(mx.round(wn[1])), 90, 868);
+        g.side(web.RIGHT);
+        g.paint(WHITE);
+        g.say(hms(timer), 180, ROW(6) + 1);
+        g.paint(CYAN);
+        g.say("HDG " + d3(st.hdgbug), 548, 868);
+        // top bar: autopilot modes
+        g.paint(0xFF110E0A);
+        g.area(0, 0, W, top);
+        g.paint(LINE);
+        g.area(0, top - 1, W, 1);
+        g.css(font0(22, 1));
+        g.side(web.CENTER);
+        if (r.by.ap.on) {
+            g.paint(GREEN);
+            g.say(kap.SIDE[r.by.ap.lateral], 220, 20);
+            g.say("AP", 320, 20);
+            g.say(kap.UPDOWN[r.by.ap.vertical] + (r.by.ap.vertical == kap.VS ? " " + say.num(st.vsgoal) : ""), 430, 20);
+            g.paint(0xFFFFFFFF);
+            g.css(font0(17, 0));
+            g.say(r.by.ap.arms(), 560, 20);
+        } else {
+            g.paint(GREY);
+            g.say("AP OFF", 320, 20);
+        }
+        var warn = alerts(r).filter(q -> q.k > 0);
+        if (warn.length != 0) {
+            var al = warn[0];
+            g.side(web.LEFT);
+            g.css(font0(20, 1));
+            g.paint(al.k > 1 ? RED : YELLOW);
+            g.say(al.t, 10, 20);
+        }
+        if (!r.avionics) {
+            g.paint(0xE60A0704);
+            g.area(cx - 120, 440, 240, 34);
+            g.paint(YELLOW);
+            g.css(font0(21, 1));
+            g.side(web.CENTER);
+            g.say("AVIONICS OFF", cx, 458);
+        }
+        keys(g, 0);
+    }
+    double[] wind(systems.Readings r) {
+        var w = fm.wind;
+        double s = mx.hypot2(w[0], w[2]) * 1.94384;
+        return s < 1 ? null : {w360(atan2(-w[0], w[2]) / DEG), s};
+    }
+    Row[] alerts(systems.Readings r) {
+        var a = r;
+        var st = sys.st;
+        Row[] out = {};
+        fun(bool, String, double) q = (c, t, k) -> { if (c) out.add(new Row(t, k)); };
+        bool run = r.running;
+        q(a.gearhorn, "GEAR", 2);
+        q(a.overspeed, "OVERSPEED", 2);
+        q(run && (a.lowoil[0] || a.lowoil[1]), "OIL PRESS", 2);
+        q(r.torque[0] > 101, "TORQUE", 2);
+        q(!run, "ENGINE OFF", 1);
+        q(r.torque[0] > 86, "TRQ > MCP", 1);
+        q(a.lowvolts, "LOW VOLTS", 1);
+        q(run && a.genoff[0], "GENERATOR", 1);
+        q(a.lowfuel[0] || a.lowfuel[1], "FUEL LOW", 1);
+        q(!sys.flagged("fuel.pump") && run, "FUEL PUMP OFF", 1);
+        q(open0 > 0.01, "CANOPY OPEN", 1);
+        q(!st.pitotheat && r.oat < 5, "PITOT HEAT OFF", 1);
+        q(a.ignon[0], "IGNITION", 0);
+        q(a.starter[0], "STARTER", 0);
+        q(sys.flagged("electrical.ext"), "EXT POWER", 0);
+        q(fm.parking, "PARK BRAKE", 0);
+        q(r.rev[0] > 0.02, "REVERSE", 0);
+        q(st.pitotheat, "PITOT HEAT", 0);
+        return out;
+    }
+
+    // ---------- multi-function displays ----------
+    fun drawMFD(web.Web g, int i, systems.Readings r) {
+        double W = 640;
+        double H = 892;
+        if (!r.powered) return;
+        if (!r.avionics && page[i] != "ENG") {
+            g.paint(YELLOW);
+            g.css(font0(26, 1));
+            g.side(web.CENTER);
+            g.base(web.MIDDLE);
+            g.say("AVIONICS OFF", W / 2, H / 2);
+            keys(g, i + 1);
+            return;
+        }
+        if (page[i] == "MAP") map(g, i, r);
+        else if (page[i] == "RAD") radio(g, i, r);
+        else engine(g, i, r);
+        keys(g, i + 1);
+    }
+    fun arc(web.Web g, double x, double y, double R, String t, String unit, double v, double max0, double amber, double red, double dg = 0) {
+        double a0 = 140 * DEG;
+        double a1 = 400 * DEG;
+        fun(double) -> double f = q -> a0 + mx.clamp(q / max0, 0, 1) * (a1 - a0);
+        double k = R / 90;
+        u32 col = v > red ? RED : v > amber ? YELLOW : WHITE;
+        fun(double, double, u32, double, double) A = (p, q, c, w, d) -> {
+            if (q <= p) return;
+            g.pen(c);
+            g.width(w * k);
+            g.begin();
+            g.arc(x, y, R - d, f(p), f(q));
+            g.stroke();
+        };
+        A(0, max0, 0xFF2C2720, 14, 0);
+        A(0, amber, 0xFF3F8A1F, 5, -4 * k);
+        A(amber, red, YELLOW, 5, -4 * k);
+        A(red, max0, RED, 5, -4 * k);
+        A(0, v, col == WHITE ? (u32) 0xFFE8E5DF : col, 12, 1);
+        double q = f(red);
+        g.pen(RED);
+        g.width(4);
+        g.begin();
+        g.moveto(x + cos(q) * (R - 14 * k), y + sin(q) * (R - 14 * k));
+        g.lineto(x + cos(q) * (R + 9 * k), y + sin(q) * (R + 9 * k));
+        g.stroke();
+        g.side(web.CENTER);
+        g.paint(col);
+        g.css(font0(46 * k, 1));
+        g.say(say.fixed(v, (int) dg), x, y + 2);
+        g.paint(GREY);
+        g.css(font0(21 * k, 1));
+        g.say(unit, x, y + 32 * k);
+        g.paint(WHITE);
+        g.css(font0(24 * k, 1));
+        g.say(t, x, y + 64 * k);
+    }
+    fun engine(web.Web g, int i, systems.Readings r) {
+        var st = sys.st;
+        g.base(web.MIDDLE);
+        arc(g, 205, 116, 92, "TORQUE", "%", r.torque[0], 110, 84.5, 100, 0);
+        arc(g, 435, 116, 92, "TOT", "°C", r.itt[0], 1000, 752, 810, 0);
+        arc(g, 205, 306, 78, "Ng", "%", r.ng, 110, 103, 105, 1);
+        arc(g, 435, 306, 78, "PROP", "RPM", r.np[0], 2300, 2030.5, 2090, 0);
+        fun(double, String) hr = (y, t) -> {
+            g.paint(LINE);
+            g.area(74, y, 492, 1);
+            g.css(font0(18, 1));
+            g.side(web.LEFT);
+            g.paint(0xFFC4C0B9);
+            g.say(t, 76, y + 15);
+        };
+        fun(double, double, String, String, u32) val = (x, y, a, b, col) -> {
+            g.css(font0(20, 1));
+            g.side(web.LEFT);
+            g.paint(GREY);
+            g.say(a, x, y);
+            g.side(web.RIGHT);
+            g.paint(col);
+            g.css(font0(23, 1));
+            g.say(b, x + 228, y);
+        };
+        hr(396, "OIL · FUEL FLOW");
+        double op = r.oilpress[0];
+        double ot = r.oiltemp[0];
+        val(76, 436, "OIL PRESS", say.whole(mx.round(op)) + " psi", r.running ? (op < 50 ? RED : GREEN) : WHITE);
+        val(76, 466, "OIL TEMP", say.whole(mx.round(ot)) + " °C", ot > 107 ? RED : GREEN);
+        val(336, 436, "FUEL FLOW", say.whole(mx.round(r.ff[0] / LB)) + " kg/h", WHITE);
+        val(336, 466, "OAT", say.whole(mx.round(r.oat)) + " °C", WHITE);
+        hr(490, "FUEL kg");
+        double cap = 275 / 2.0;
+        double L = r.leftfuel / LB;
+        double R = r.rightfuel / LB;
+        for (q8 : {new Row2(L, 76, "L"), new Row2(R, 336, "R")}) {
+            double q = q8.q;
+            double x = q8.x;
+            String n = q8.n;
+            g.paint(0xFF27221B);
+            g.area(x + 26, 522, 140, 22);
+            g.paint(q < 25 ? YELLOW : GREEN);
+            g.area(x + 26, 522, 140 * mx.clamp(q / cap, 0, 1), 22);
+            g.side(web.LEFT);
+            g.paint(GREY);
+            g.css(font0(20, 1));
+            g.say(n, x, 534);
+            g.side(web.RIGHT);
+            g.paint(WHITE);
+            g.css(font0(23, 1));
+            g.say(say.whole(mx.round(q)), x + 228, 534);
+        }
+        double ff = r.ff[0] / LB;
+        val(76, 570, "TOTAL", say.whole(mx.round(L + R)) + " kg", WHITE);
+        val(336, 570, "ENDURANCE", ff > 15 ? say.whole(floor((L + R) / ff)) + ":" + say.padded(say.whole(floor((L + R) / ff % 1 * 60)), 2, "0") : "--:--", WHITE);
+        hr(594, "ELECTRICAL");
+        val(76, 632, "BUS", say.fixed(r.volts, 1) + " V", r.volts < 24.5 ? YELLOW : GREEN);
+        val(336, 632, "GEN", say.whole(mx.round(r.genamps[0] + r.genamps[1])) + " A", r.genonline[0] ? GREEN : YELLOW);
+        hr(656, "FLAPS · TRIM · GEAR");
+        double f = fm.flap;
+        String n = f < 0.03 ? "UP" : abs(f - 0.5) < 0.03 ? "T/O" : f > 0.97 ? "LDG" : "//";
+        val(76, 696, "FLAPS", n, n == "//" ? YELLOW : GREEN);
+        g.paint(GREY);
+        g.css(font0(20, 1));
+        g.side(web.LEFT);
+        g.say("TRIM", 76, 728);
+        g.paint(0xFF27221B);
+        g.area(150, 720, 154, 14);
+        g.paint(GREEN);
+        g.area(150 + 77 + 0.1 * 77 - 14, 720, 28, 14);
+        g.paint(0xFFFFFFFF);
+        double tx = 227 + fm.trim * 77;
+        g.begin();
+        g.moveto(tx, 733);
+        g.lineto(tx - 7, 716);
+        g.lineto(tx + 7, 716);
+        g.fill();
+        for (k : 0..2) {
+            double x = lists.itemof({450.0, 390, 510}, k);
+            double y = lists.itemof({694.0, 726, 726}, k);
+            bool d = r.green[k];
+            bool t = !d && r.legs()[k] > 0.02;
+            g.begin();
+            g.arc(x, y, 14, 0, 7);
+            g.width(2.5);
+            g.pen(d ? GREEN : t ? RED : GREY);
+            g.stroke();
+            if (d) {
+                g.paint(GREEN);
+                g.fill();
+            }
+        }
+        hr(754, "CAS");
+        for (q : 0..lists.part(alerts(r), 0, 8).length - 1) {
+            var q8 = lists.part(alerts(r), 0, 8)[q];
+            String t = q8.t;
+            double k = q8.k;
+            g.side(web.LEFT);
+            g.css(font0(21, 1));
+            g.paint(k > 1 ? RED : k != 0 ? YELLOW : WHITE);
+            g.say(t, 76 + q % 2 * 260, 790 + floor(q / 2.0) * 25);
+        }
+    }
+    fun map(web.Web g, int i, systems.Readings r) {
+        // heading up
+        double W = 640;
+        double H = 892;
+        double cx = 320;
+        double cy = 560;
+        double R = 262;
+        double rng = RANGES[range[i]];
+        double ppm = R / (rng * NM);
+        var P = fm.pos;
+        double hd = r.trueheading * DEG;
+        var st = sys.st;
+        var S = mapS;
+        g.save();
+        g.paint(0xFF583212);
+        g.area(0, 0, W, H);
+        g.shift(cx, cy);
+        g.turn(-hd);
+        if (S.ready) {
+            double s = S.span * ppm;
+            g.picture(mapS.picture, (S.cx - P[0]) * ppm - s / 2, (S.cz - P[2]) * ppm - s / 2, s, s);
+        }
+        fun(double, double) -> double[] at = (x, z) -> { return {(x - P[0]) * ppm, (z - P[2]) * ppm}; };
+        fun(double, double, String, u32, double) label = (x, y, t, col, px) -> {
+            g.save();
+            g.shift(x, y);
+            g.turn(hd);
+            g.css(font0(px, 1));
+            g.side(web.LEFT);
+            g.base(web.MIDDLE);
+            g.width(3.5);
+            g.pen(0xBF000000);
+            g.outline(t, 12, 0);
+            g.paint(col);
+            g.say(t, 12, 0);
+            g.restore();
+        };
+        for (a : world.airports) {
+            var got = at(a.x, a.z);
+            double x = got[0];
+            double y = got[1];
+            if (mx.hypot2(x, y) > 700) cont;
+            g.pen(0xFFF0EDE9);
+            for (q : a.runways) {
+                var got2 = at(q.x, q.z);
+                double u = got2[0];
+                double v = got2[1];
+                double h = q.heading * DEG;
+                double L = q.length / 2 * ppm;
+                if (L < 4) cont;
+                g.width(max(2.5, (q.width != 0 ? q.width : 30.0) * ppm));
+                g.begin();
+                g.moveto(u - sin(h) * L, v + cos(h) * L);
+                g.lineto(u + sin(h) * L, v - cos(h) * L);
+                g.stroke();
+            }
+            g.pen(CYAN);
+            g.width(2);
+            g.begin();
+            g.arc(x, y, 7, 0, 7);
+            g.stroke();
+            label(x, y, a.code, CYAN, 18);
+        }
+        for (q : navaid.stations) {
+            if (q.type != navaid.VOR && q.type != navaid.VORDME && q.type != navaid.NDB) cont;
+            var got3 = at(q.x, q.z);
+            double x = got3[0];
+            double y = got3[1];
+            if (mx.hypot2(x, y) > 700) cont;
+            g.pen(q.type != navaid.NDB ? (u32) 0xFF8DE07F : (u32) 0xFFE08BD7);
+            g.width(2);
+            g.begin();
+            for (k : 0..5) {
+                double a = k * mx.PI / 3;
+                if (k != 0) g.lineto(x + 8 * cos(a), y + 8 * sin(a));
+                else g.moveto(x + 8 * cos(a), y + 8 * sin(a));
+            }
+            g.close();
+            g.stroke();
+            if (rng <= 40) label(x, y, q.id, 0xFFAAE89F, 16);
+        }
+        if (r.gps.valid) {
+            double b = r.gps.brg * DEG;
+            double d = r.gps.dist * NM * ppm;
+            g.pen(MAGENTA);
+            g.width(3);
+            g.begin();
+            g.moveto(0, 0);
+            g.lineto(sin(b) * d, -cos(b) * d);
+            g.stroke();
+        }
+        g.restore();
+        g.save();
+        g.shift(cx, cy);
+        g.paint(0xFFEAE8E4);
+        g.pen(g.area());
+        g.width(1.8);
+        g.begin();
+        g.arc(0, 0, R, 0, 7);
+        g.stroke();
+        g.dash({5.0, 7});
+        g.begin();
+        g.arc(0, 0, R / 2, 0, 7);
+        g.stroke();
+        g.dash({});
+        g.base(web.MIDDLE);
+        for (a : 0..359 step 10) {
+            g.save();
+            g.turn((a - r.heading) * DEG);
+            g.begin();
+            g.moveto(0, -R);
+            g.lineto(0, -R + (a % 30 != 0 ? 8.0 : 15.0));
+            g.stroke();
+            if (a % 30 == 0) {
+                g.css(font0(22, 1));
+                g.side(web.CENTER);
+                g.say(rose(a), 0, -R + 30);
+            }
+            g.restore();
+        }
+        g.save();
+        g.turn((st.hdgbug - r.heading) * DEG);
+        g.paint(CYAN);
+        g.area(-12, -R - 7, 24, 7);
+        g.restore();
+        g.paint(0xFFFFFFFF);
+        g.pen(0xFF000000);
+        g.begin();
+        for (q : {{0.0, -20}, {4.0, -5}, {24.0, 4}, {4.0, 5}, {9.0, 17}, {-9.0, 17}, {-4.0, 5}, {-24.0, 4}, {-4.0, -5}}) {
+            double x = q[0];
+            double y = q[1];
+            g.lineto(x, y);
+        }
+        g.close();
+        g.fill();
+        g.stroke();
+        g.restore();
+        fun(double, double, double, String, u32) tag = (x, y, w, t, col) -> {
+            g.paint(BOX);
+            g.area(x, y, w, 30);
+            g.paint(col);
+            g.css(font0(21, 1));
+            g.side(web.CENTER);
+            g.base(web.MIDDLE);
+            g.say(t, x + w / 2, y + 16);
+        };
+        tag(cx - 34, cy - R - 38, 68, d3(r.heading) + "°", WHITE);
+        tag(W - 100, H - 38, 92, say.num(rng) + " NM", WHITE);
+        tag(8, H - 38, 110, "GS " + say.whole(mx.round(r.gs)), MAGENTA);
+        if (r.gps.valid) tag(cx - 140, 14, 280, r.gps.id + "  " + say.fixed(r.gps.dist, 1) + " NM  " + d3(r.gps.brg) + "°  " + r.gps.still(), MAGENTA);
+    }
+    fun radio(web.Web g, int i, systems.Readings r) {
+        var st = sys.st;
+        g.base(web.MIDDLE);
+        for (n : 0..RADIOS.length - 1) {
+            var q = RADIOS[n];
+            String k = q.k;
+            double d = q.d;
+            double y = ROW(n + 3);
+            bool on = tuned == n;
+            g.paint(on ? (u32) 0xFF2A2312 : (u32) 0xFF14110C);
+            g.area(84, y - 46, 472, 92);
+            g.pen(on ? CYAN : LINE);
+            g.width(2);
+            g.box(84, y - 46, 472, 92);
+            g.side(web.LEFT);
+            g.paint(GREY);
+            g.css(font0(21, 1));
+            g.say(k.toupper(), 100, y - 24);
+            g.css(font0(42, 1));
+            g.paint(GREEN);
+            g.say(say.fixed(st.radio(k).active, (int) d), 100, y + 14);
+            g.side(web.RIGHT);
+            g.paint(on ? CYAN : WHITE);
+            g.say(say.fixed(st.radio(k).standby, (int) d), 540, y + 14);
+            g.css(font0(18, 1));
+            g.paint(GREY);
+            g.say("STBY", 540, y - 24);
+        }
+        g.paint(0xFF14110C);
+        g.area(84, 190, 472, 116);
+        g.pen(LINE);
+        g.box(84, 190, 472, 116);
+        g.side(web.LEFT);
+        g.paint(GREY);
+        g.css(font0(21, 1));
+        g.say("XPDR", 100, 214);
+        g.paint(GREEN);
+        g.css(font0(54, 1));
+        g.say(st.code, 100, 262);
+        g.side(web.RIGHT);
+        g.css(font0(34, 1));
+        g.say(r.xpdr + (r.ident ? "  ID" : ""), 540, 262);
+        g.paint(WHITE);
+        g.css(font0(26, 1));
+        g.side(web.CENTER);
+        g.say("RADIO · TRANSPONDER", 320, 40);
+        g.paint(GREY);
+        g.css(font0(20, 1));
+        g.say("CRS " + d3(st.nav1.obs) + "°", 320, 868);
+    }
+
+    // ---------- standby, clock, compass ----------
+    fun drawSTBY(web.Web g, systems.Readings r) {
+        double W = 288;
+        double H = 240;
+        if (!r.powered) return;
+        double pitch = attP;
+        double bank = attB;
+        g.save();
+        g.begin();
+        g.rect(58, 26, 158, 188);
+        g.clip();
+        g.shift(137, 120);
+        g.turn(-bank * DEG);
+        g.shift(0, pitch * 3.6);
+        g.paint(0xFFC46F1F);
+        g.area(-300, -700, 600, 700);
+        g.paint(0xFF224A6B);
+        g.area(-300, 0, 600, 700);
+        g.pen(0xFFFFFFFF);
+        g.width(2);
+        g.begin();
+        g.moveto(-300, 0);
+        g.lineto(300, 0);
+        for (p : 10..80 step 10) {
+            for (q : {-1.0, 1}) {
+                g.moveto(-20, q * p * 3.6);
+                g.lineto(20, q * p * 3.6);
+            }
+        }
+        g.stroke();
+        g.restore();
+        g.paint(0xFF00E1FF);
+        g.area(88, 118, 32, 5);
+        g.area(154, 118, 32, 5);
+        g.area(134, 117, 7, 7);
+        tape(g, 0, 26, 58, 188, max(0, r.ias), 2.1, 20, 10, false, 1);
+        tape(g, 216, 26, 72, 188, r.altitude, 0.2, 200, 100, true, 100);
+        fun(double, double, double) b = (x, w, t) -> {
+            g.paint(0xFF000000);
+            g.area(x, 103, w, 34);
+            g.pen(0xFFCCCCCC);
+            g.width(1.5);
+            g.box(x, 103, w, 34);
+            g.paint(WHITE);
+            g.css(font0(26, 1));
+            g.side(web.CENTER);
+            g.base(web.MIDDLE);
+            g.say(say.num(t), x + w / 2, 121);
+        };
+        b(1, 56, mx.round(r.ias));
+        b(212, 75, mx.round(r.altitude / 10) * 10);
+        g.paint(0xFF000000);
+        g.area(0, 0, W, 25);
+        g.area(0, 215, W, 25);
+        g.paint(CYAN);
+        g.css(font0(20, 1));
+        g.say(say.whole(mx.round(sys.st.baro * HPA)) + " hPa", 236, 13);
+        g.paint(WHITE);
+        g.say(d3(r.heading) + "°", 137, 228);
+    }
+    fun drawClock(web.Web g, systems.Readings r) {
+        double W = 128;
+        double H = 84;
+        g.paint(0xFF808D86);
+        g.area(0, 0, W, H);
+        g.paint(0xFF0F1714);
+        g.side(web.CENTER);
+        g.base(web.MIDDLE);
+        double h = world.time;
+        double m = floor(h % 1 * 60);
+        g.css(font0(42, 1));
+        g.say(say.padded(say.num(floor(h) % 24), 2, "0") + ":" + say.padded(say.num(m), 2, "0"), W / 2, 30);
+        g.css(font0(24, 1));
+        g.say(hms(timer), W / 2, 66);
+    }
+    fun drawCompass(web.Web g, systems.Readings r) {
+        double W = 192;
+        double H = 96;
+        g.paint(0xFF1A1715);
+        g.area(0, 0, W, H);
+        double h = r.compass;
+        g.pen(0xFFDAE6E8);
+        g.paint(g.line());
+        g.width(3);
+        g.side(web.CENTER);
+        g.base(web.MIDDLE);
+        g.css(font0(38, 1));
+        for (a : -60..60 step 10) {
+            double q = mx.round(h / 10) * 10 + a;
+            double x = W / 2 - w180(q - h) * 2.4;
+            double n = w360(q);
+            g.begin();
+            g.moveto(x, H);
+            g.lineto(x, H - (n % 30 != 0 ? 16.0 : 28.0));
+            g.stroke();
+            if (n % 30 == 0) g.say(rose(n), x, 36);
+        }
+        g.paint(0xFF1C60E0);
+        g.area(W / 2 - 2, 0, 4, H);
+    }
+}

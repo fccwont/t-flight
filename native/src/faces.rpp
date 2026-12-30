@@ -1,0 +1,93 @@
+// Digits and small windows of gauges (port of parts of sim/aircraft/faces.js).
+pack say;
+pack web;
+
+// The bars of a digit with seven of them: a top, b c right, d bottom, e f left, g middle.
+priv String bars(String c) {
+    switch (c) {
+        case "0": return "abcdef";
+        case "1": return "bc";
+        case "2": return "abged";
+        case "3": return "abgcd";
+        case "4": return "fgbc";
+        case "5": return "afgcd";
+        case "6": return "afgedc";
+        case "7": return "abc";
+        case "8": return "abcdefg";
+        case "9": return "abcdfg";
+        case "-": return "g";
+        case "A": return "abcefg";
+        case "E": return "adefg";
+        case "F": return "aefg";
+        case "L": return "def";
+        case "P": return "abefg";
+        case "r": return "eg";
+        case "o": return "cdeg";
+        case "n": return "ceg";
+    }
+    return "";
+}
+priv fun bar(web.Web g, String s, double x, double y, double h, double w, double t, double lean) {
+    double hh = h / 2;
+    bool flat = s == "a" || s == "g" || s == "d";
+    double x0 = flat ? t * 0.6 : s == "f" || s == "e" ? 0.0 : w - t;
+    double y0 = s == "a" ? 0.0 : s == "g" ? hh - t / 2 : s == "d" ? h - t : s == "f" || s == "b" ? t * 0.6 : hh + t * 0.1;
+    double a = x + lean * (1 - y0 / h) + x0;
+    g.begin();
+    if (flat) {
+        double b = x + lean * (1 - y0 / h) + w - t * 0.6;
+        g.moveto(a + t * 0.5, y + y0);
+        g.lineto(b - t * 0.5, y + y0);
+        g.lineto(b, y + y0 + t / 2);
+        g.lineto(b - t * 0.5, y + y0 + t);
+        g.lineto(a + t * 0.5, y + y0 + t);
+        g.lineto(a, y + y0 + t / 2);
+    } else {
+        double y1 = s == "f" || s == "b" ? hh - t * 0.1 : h - t * 0.6;
+        double b = x + lean * (1 - y1 / h) + x0;
+        g.moveto(a, y + y0 + t * 0.5);
+        g.lineto(a + t / 2, y + y0);
+        g.lineto(a + t, y + y0 + t * 0.5);
+        g.lineto(b + t, y + y1 - t * 0.5);
+        g.lineto(b + t / 2, y + y1);
+        g.lineto(b, y + y1 - t * 0.5);
+    }
+    g.close();
+    g.fill();
+}
+// Digits of h points in height from (x, y) on, a point belongs to the digit before it; ghost = the colour of bars that are off (0 = none).
+double seven(web.Web g, String s, double x, double y, double h, u32 col, u32 ghost = 0) {
+    double w = h * 0.55;
+    double t = h * 0.12;
+    double gap = h * 0.22;
+    double at = x;
+    for (i : 0..s.length - 1) {
+        String c = s.charat(i);
+        if (c == ".") {
+            g.paint(col);
+            g.area(at - gap * 0.75, y + h - t, t, t);
+            cont;
+        }
+        String on = bars(c);
+        for (b : {"a", "b", "c", "d", "e", "f", "g"}) {
+            bool lit = on.contains(b);
+            if (!lit && ghost == 0) cont;
+            g.paint(lit ? col : ghost);
+            bar(g, b, at, y, h, w, t, h * 0.1);
+        }
+        at += w + gap;
+    }
+    return at - x;
+}
+// The little window of an altimeter with the pressure set.
+fun window(web.Web g, double w, double h, double inches) {
+    g.paint(web.colour("#e9e5da"));
+    g.area(0, 0, w, h);
+    g.shade(0, 0, w, h * 0.3, web.rgba(0, 0, 0, 0.55), web.rgba(0, 0, 0, 0), 8);
+    g.shade(0, h * 0.7, w, h * 0.3, web.rgba(0, 0, 0, 0), web.rgba(0, 0, 0, 0.55), 8);
+    g.paint(web.colour("#111111"));
+    g.css("bold {h * 0.5}px Arial");
+    g.side(web.CENTER);
+    g.base(web.MIDDLE);
+    g.say(say.fixed(inches, 2), w / 2, h / 2);
+}

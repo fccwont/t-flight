@@ -1,0 +1,177 @@
+// The cabin of the Cessna 402C (FlightGear's Cessna 310 cockpit with the radios and gyros of the 421). Port of sim/aircraft/c402/c402Cockpit.js,
+// c402Props.js and c402Panel.js.
+pack captain;
+pack lighter;
+pack mx;
+pack say;
+pack systems;
+
+final String[] SIDES = {"SOL", "SAĞ"};
+final String[] SWITCHES = {"battery", "gen1", "gen2", "avionics", "pitot", "pump1", "pump2", "mag1L", "mag1R", "mag2L", "mag2R", "start1", "start2", "nav", "beacon", "strobe", "taxi", "landing"};
+final String[] PATHS = {"electrical.battery", "electrical.gen1", "electrical.gen2", "electrical.avionics", "pitotHeat", "engine1.pump", "engine2.pump", "engine1.magL", "engine1.magR", "engine2.magL", "engine2.magR", "", "", "lights.nav", "lights.beacon", "lights.strobe", "lights.taxi", "lights.landing"};
+final String[] FLAPS = {"UP", "15°", "30°", "45°"};
+
+class Pit extends lighter.Lighter {
+    double yokes = 1; double dome; double[] visors = {0, 0}; double[] lamps5 = {0, 0, 0, 0, 0};
+
+    Pit(captain.Captain flyer) {
+        super(flyer);
+        strict = true;
+    }
+    fun ready() {
+        device = new lighter.KapUnit(this);
+        super.ready();
+    }
+
+    fun feed() {
+        // engine, fuel and electrical gauges
+        P.add("instrumentation/manifold-pressure/indicated-manifold-pressure-inhg[n]", (m) -> r.maps[lighter.ix(m)]);
+        P.add("instrumentation/rpm/indicated-rpm[n]", (m) -> r.np[lighter.ix(m)]);
+        P.add("c402/fuel-flow-gph[n]", (m) -> r.flows[lighter.ix(m)]);
+        P.add("c402/egt-degf[n]", (m) -> r.egts[lighter.ix(m)]);
+        P.add("c402/cht-degf[n]", (m) -> r.powered ? r.chts[lighter.ix(m)] : 0.0);
+        P.add("instrumentation/engine-combo[n]/indicated-oil-temperature-degf", (m) -> r.powered ? r.oiltemp[lighter.ix(m)] * 9 / 5 + 32 : 0.0);
+        P.add("instrumentation/engine-combo[n]/indicated-oil-pressure-psi", (m) -> r.oilpress[lighter.ix(m)]);
+        P.add("instrumentation/engine-combo[n]/indicated-fuel-pressure-psi", (m) -> r.fuelpress);
+        P.add("instrumentation/fuel-quantity/indicated-fuel-level-gal_us[n]", (m) -> !r.powered ? 0.0 : lighter.ix(m) == 1 ? r.fuelright : r.fuelleft);
+        P.add("c402/bus-volts", (m) -> r.volts);
+        P.add("c402/alternator-amps[n]", (m) -> r.genamps[lighter.ix(m)]);
+        P.add("instrumentation/vacuum/indicated-suction-inhg", (m) -> r.suction);
+        P.add("instrumentation/oat/indicated-outside-air-temperature-degf", (m) -> r.oat * 9 / 5 + 32);
+        P.add("instrumentation/flap-position/indicated-flap-position-deg", (m) -> fm.flap * 45);
+        P.add("instrumentation/clock/indicated-hours", (m) -> hour() % 12);
+        P.add("instrumentation/clock/indicated-minutes", (m) -> (hour() * 60) % 60);
+        P.add("instrumentation/clock/indicated-seconds", (m) -> floor(hour() * 3600) % 60);
+        // gyros, radar altimeter
+        P.add("orientation/heading-magnetic-deg", (m) -> r.heading);
+        P.add("orientation/roll-deg", (m) -> r.bank);
+        P.add("orientation/pitch-deg", (m) -> mx.clamp(r.pitch, -30, 30));
+        P.add("position/altitude-agl-ft", (m) -> sys.avionics ? mx.clamp(r.agl, 0, 2600) : 0.0);
+        P.add("instrumentation/radar-altimeter/decision-height", (m) -> 200.0);
+        P.add("autopilot/internal/fdm-heading-bug-error-deg", (m) -> (st.hdgbug - r.heading + 540) % 360 - 180);
+        P.add("controls/electric/battery-switch", (m) -> flag(r.powered));
+        // switches, levers, yokes, pedals, trims
+        P.add("c402/sw/dim", (m) -> st.panel);
+        P.add("c402/sw/(\\w+)", (m) -> at("sw." + m[1]));
+        P.add("controls/engines/engine[n]/throttle", (m) -> sys.leverof(lighter.ix(m)));
+        P.add("controls/engines/engine[n]/propeller-pitch", (m) -> num("engine{lighter.ix(m) + 1}.prop"));
+        P.add("controls/engines/engine[n]/mixture", (m) -> num("engine{lighter.ix(m) + 1}.mixture"));
+        P.add("controls/engines/friction-norm", (m) -> 0.35);
+        P.add("controls/fuel/selector[n]", (m) -> at("sel{lighter.ix(m)}"));      // 0 OFF, 1 own main tank, 3 crossfeed
+        P.add("controls/gear/brake-parking", (m) -> at("pb"));
+        P.add("controls/flight/elevator", (m) -> -lighter.unit1(pitch));   // (+ = push)
+        P.add("controls/flight/aileron", (m) -> lighter.unit1(roll));
+        P.add("controls/flight/rudder", (m) -> lighter.unit1(yaw));
+        P.add("controls/flight/elevator-trim", (m) -> at("trim"));
+        P.add("controls/flight/aileron-trim", (m) -> lighter.unit1(fm.ailerontrim));
+        P.add("controls/flight/rudder-trim", (m) -> lighter.unit1(fm.ruddertrim));
+        P.add("sim/model/controls/show-yokes", (m) -> yokes);
+        P.add("sim/model/sun-visors/pos-norm[n]", (m) -> at("visor{lighter.ix(m)}"));
+        P.add("controls/lighting/front-dome", (m) -> dome);
+        P.add("controls/lighting/(red|uv)-instrument-norm", (m) -> st.panel);
+        P.add("surface-positions/aileron-pos-norm", (m) -> lighter.unit1(roll));
+        P.add("c402/door-norm", (m) -> mx.smooth(0, 1, who.outside.door));
+        // radios
+        P.add("systems/electrical/outputs/(comm|nav)[n]", (m) -> flag(sys.avionics) * 28);
+        P.add("instrumentation/(comm|nav)[n]/(serviceable|power-btn)", (m) -> flag(sys.avionics));
+        P.add("instrumentation/(comm|nav)[n]/volume", (m) -> 0.6);
+        P.add("instrumentation/(comm|nav)[n]/frq-swap-btn", (m) -> 0.0);
+        // HSI (KI252A) = NAV1, the round indicators = NAV2
+        P.add("instrumentation/nav[n]/(data-is-valid|in-range)", (m) -> flag(nav(lighter.ix(m)).valid));
+        P.add("instrumentation/nav[n]/cdi/serviceable", (m) -> flag(nav(lighter.ix(m)).valid));
+        P.add("instrumentation/nav[n]/(has-gs|gs/serviceable)", (m) -> flag(nav(lighter.ix(m)).gsvalid));
+        P.add("c402/nav2-flag", (m) -> r.nav2.valid ? r.nav2.to : 0.0);
+        P.add("instrumentation/nav[n]/gs-distance", (m) -> 0.0);
+        P.add("instrumentation/nav[n]/heading-needle-deflection", (m) -> needle(m) * 10);
+        P.add("instrumentation/nav[n]/heading-needle-deflection-norm", (m) -> needle(m));
+        P.add("instrumentation/nav[n]/gs-needle-deflection", (m) -> path(m) * 10);
+        P.add("instrumentation/nav[n]/gs-needle-deflection-norm", (m) -> lighter.ix(m) == 0 && path(m) < 0 ? path(m) * 0.5 : path(m));
+        // KT 76A
+        P.add("instrumentation/kt76a/digit(\\d)", (m) -> squawk(lighter.ix(m) - 1));
+        P.add("instrumentation/kt76a/mode", (m) -> st.mode == 3 ? 4.0 : st.mode == 2 ? 3.0 : st.mode + 0.0);
+        // KNS 80 = NAV2 with its DME
+        P.add("instrumentation/kns80/powered", (m) -> flag(sys.avionics));
+        P.add("instrumentation/kns80/(use|display)", (m) -> 1.0);
+        P.add("instrumentation/kns80/(data-mode|nav-mode|dme-hold|select-pulled|display-timer)", (m) -> 0.0);
+        P.add("instrumentation/kns80/displayed-frequency", (m) -> st.nav2.active);
+        P.add("instrumentation/kns80/displayed-(distance|radial)", (m) -> 0.0);
+        P.add("instrumentation/kns80/dme/indicated-distance-nm", (m) -> mx.clamp(r.nav2.dme, 0, 199.9));
+        P.add("instrumentation/kns80/dme/indicated-ground-speed-kt", (m) -> mx.round(r.gs));
+        P.add("instrumentation/kns80/dme/indicated-time-min", (m) -> r.nav2.dme >= 0 && r.gs > 20 ? min(99.0, r.nav2.dme / r.gs * 60) : 0.0);
+        P.add(".*params/dme-in-range", (m) -> flag(r.nav2.dme >= 0));
+        P.add(".*params/nav-in-range", (m) -> flag(r.nav2.valid));
+        P.add(".*params/nav-loc", (m) -> flag(r.nav2.loc));
+        P.add(".*params/(nav|dme)-frequency", (m) -> 1.0);
+        P.add(".*params/nav-volume", (m) -> 0.6);
+    }
+    priv double needle(String[] m) { return nav(lighter.ix(m)).valid ? lighter.unit1(nav(lighter.ix(m)).cdi) : 0.0; }
+    priv double path(String[] m) { return nav(lighter.ix(m)).gsvalid ? lighter.unit1(nav(lighter.ix(m)).gs) : 0.0; }
+
+    fun controls() {
+        toggle("electrical.battery", "Battery", "BATTERY");
+        toggle("electrical.gen1", "Alternator L", "ALTERNATÖR SOL");
+        toggle("electrical.gen2", "Alternator R", "ALTERNATÖR SAĞ");
+        toggle("electrical.avionics", "Avionics", "AVIONICS");
+        toggle("lights.beacon", "BEACON", "BEACON ışığı");
+        toggle("lights.nav", "NAV", "NAV ışığı");
+        toggle("lights.strobe", "STROBE", "STROBE ışığı");
+        toggle("lights.landing", "LAND", "LAND ışığı");
+        toggle("lights.taxi", "TAXI", "TAXI ışığı");
+        toggle("pitotHeat", "Pitot heat", "PITOT HEAT");
+        for (i : 0..1) {
+            int n = i;
+            String S = SIDES[n];
+            String E = n == 0 ? "L" : "R";
+            String en = "engine{n + 1}.";
+            toggle(en + "magL", "Mag " + E + " L", S + " motor manyeto L");
+            toggle(en + "magR", "Mag " + E + " R", S + " motor manyeto R");
+            toggle(en + "pump", "Boost pump " + E, S + " motor yakıt pompası (BOOST)");
+            add("Start " + E, () -> S + " motor marş " + (r.starter[n] ? "(dönüyor)" : r.engineon[n] ? "(motor çalışıyor)" : "(tıkla)"), (e) -> { sys.press(en + "start"); });
+            add("Fuel selector " + E, () -> S + " motor yakıt seçici: " + (!st.fuel[n] ? "OFF" : st.crossfeed ? "CROSSFEED" : n == 0 ? "L MAIN" : "R MAIN") + " (tıkla: ON/OFF · teker: crossfeed)", (e) -> { sys.toggle(en + "fuel"); }, (s, far) -> { sys.toggle("fuel.crossfeed"); }, null, "ew-resize");
+        }
+        panellight();
+        gearlever();
+        flaplever(FLAPS, 45);
+        parkingbrake();
+        trimwheel("Elevator trim", "Elevator trim", () -> fm.trim, (v) -> { fm.trim = v; });
+        // extras of this cabin: yokes out of the way, sun visors, dome light
+        for (i : 0..1) add("Yoke", () -> "Lövyeler " + (yokes > 0 ? "takılı (tıkla: gizle)" : "gizli (tıkla: göster)"), (e) -> { yokes = 1 - yokes; });
+        for (i : 0..1) {
+            int n = i;
+            add("Sun visor " + (n == 0 ? "L" : "R"), () -> (n == 0 ? "Sol" : "Sağ") + " güneşlik " + (visors[n] > 0 ? "inik" : "yukarıda"), (e) -> { visors[n] = 1 - visors[n]; });
+        }
+        add("Dome light", () -> "Tavan lambası " + lighter.onoff(dome > 0), (e) -> { dome = 1 - dome; });
+        quadrant(SIDES, -0.447, -2.402);
+        kx165(1);
+        kx165(2);
+        baroknob();
+        hsiknobs();
+        obsknob();
+        knob("KNS80", () -> "KNS 80: NAV2 " + freq("nav2", false) + " MHz (Shift: MHz)", (s, far) -> { sys.adjust("nav2.active", s * (far ? 1 : 0.05)); });
+        transponder(() -> "Transponder " + r.xpdr + " · " + st.code, (d) -> "Transponder kodu " + st.code);
+        device.controls();
+    }
+
+    fun glide(double dt) {
+        ease("trim", fm.trim, dt, 8);
+        ease("pb", flag(fm.parking), dt, 8);
+        for (i : 0..1) {
+            ease("sel{i}", !st.fuel[i] ? 0.0 : st.crossfeed ? 3.0 : 1.0, dt, 8);
+            ease("visor{i}", visors[i] * 0.55, dt, 5);
+        }
+        for (i : 0..SWITCHES.length - 1) ease("sw." + SWITCHES[i], flag(SWITCHES[i] == "start1" ? r.starter[0] : SWITCHES[i] == "start2" ? r.starter[1] : on(PATHS[i])), dt, 18);
+        // landing gear and flap unit (parts of its own)
+        turn("panel.gearLever", 0, -ease("gearhandle", st.geardown ? -1.0 : 1.0, dt, 9) * 25 * mx.DEG);
+        place("panel.flapLever", 1, 0.024 - ease("flaphandle", fm.flaps, dt, 10) * 0.06);
+        bool pow = r.powered;
+        bool[] want = {pow && r.green[0], pow && r.green[1], pow && r.green[2], pow && r.gearunsafe, pow && r.stallwarning};
+        for (i : 0..4) {
+            lamps5[i] += (flag(want[i]) - lamps5[i]) * min(1.0, dt * 20);
+            burn("panel.lamps.{i}.m", lamps5[i] < 0.004 ? 0.0 : lamps5[i] * (night > 0 ? 0.55 : 1.7));
+        }
+        // the lamps over the panel and the seats
+        double shine = cp.powered() ? dome : 0.0;
+        lamp("cabinLight", (cp.powered() ? st.panel : 0.0) * 0.05 * night + shine * 0.6);
+        lamp("cabinLight2", shine * 0.35);
+    }
+}

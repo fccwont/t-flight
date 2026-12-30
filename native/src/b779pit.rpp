@@ -1,0 +1,112 @@
+// The flight deck of the 777-9 and the 777F (b779cockpit, b779deck, b779displays) in the cab.
+pack basics;
+pack b779cockpit;
+pack b779deck;
+pack b779displays;
+pack cab;
+pack captain;
+pack cockpit;
+pack mx;
+pack numbers;
+pack web;
+
+class Pit extends cab.Face {
+    b779cockpit.B779Cockpit pit; b779deck.B779Deck deck; b779displays.B779Displays pages = new b779displays.B779Displays(); captain.Captain who;
+    priv String[] slow = {};
+
+    Pit(captain.Captain flyer) {
+        who = flyer;
+        pit = new b779cockpit.B779Cockpit(who.outside, who.sys, who.f, who.world);
+        cp = pit;
+        common = new basics.Basics(pit);
+        deck = new b779deck.B779Deck(pit);
+        pit.deck = deck;
+        pit.dk = deck;
+        pages.ctl = pit;
+        pages.cp = pit;
+        pages.fm = who.f;
+        pages.sys = who.sys;
+        pages.world = who.world;
+        who.automatic = () -> pit.at.on;
+    }
+    priv double lever() { return who.sys.st.throttle; }
+    priv fun push(double v) {
+        pit.at.on = false;
+        who.sys.set("engine.throttle", mx.clamp(v, 0, 1));
+    }
+    fun ready() {
+        deck.feed();
+        pit.feed();
+        for (g : pit.grouped("pk")) {
+            if (g.box.length < 6 || cockpit.sizeof(g.box) > 0.6) cont;
+            var c = deck.ctl(g);
+            if (c != null) pit.zone(cockpit.padded(g.box), c);
+        }
+        // thrust levers: they move together; Shift and a click = TO/GA
+        var t = pit.box("Pedestal", "^(LH|RH)Throttle$");
+        if (t.length == 6) {
+            t[1] = t[4] - (t[4] - t[1]) * 0.45;
+            pit.zone(cockpit.padded(t), new cockpit.Control(() -> "Thrust levers: %" + numbers.round(lever() * 100) + " (sürükle / tekerlek · Shift+tık: TO/GA)", {"Thrust levers", "TO/GA"}, "ns-resize",
+                (at, e) -> { if (e.shift) deck.toga(); }, (n, e) -> push(lever() + n * 0.05), (dy, dx) -> push(lever() - dy * 0.005)));
+        }
+        var b = pit.box("Pedestal", "^(LH|RH)RevThrust\\.lever$");
+        if (b.length == 6) pit.zone(cockpit.padded(b, 0.01), new cockpit.Control(() -> "Reverse thrust levers: " + (who.sys.st.reverse > 0.5 ? "REVERSE" : "STOWED"), {"Reversers"}, null, (at, e) -> {
+            if (lever() > 0.05 && who.sys.st.reverse <= 0) {
+                deck.msg = "Reverse: önce gaz kolları IDLE";
+                return;
+            }
+            who.sys.set("engine.reverse", who.sys.st.reverse > 0.5 ? 0.0 : 1.0);
+            pit.click();
+        }));
+        // the hub of a yoke hides or shows both
+        for (side : {"^Yoke$", "^Yoke\\.001$"}) {
+            var y = pit.box("interior", side);
+            if (y.length != 6) cont;
+            pit.zone(cockpit.padded(cockpit.boxat(cockpit.middleof(y), 0.06, 0.05, 0.05)), new cockpit.Control(() -> pit.yokesHidden ? "Yoke: göster" : "Yoke: gizle", null, null, (at, e) -> {
+                pit.yokesHidden = !pit.yokesHidden;
+                pit.click();
+            }));
+        }
+        start();
+    }
+    fun start() {
+        pit.mcp.hdg = who.sys.st.hdgbug;
+        pit.mcp.alt = who.sys.st.altgoal;
+        deck.setAb(-1);
+    }
+    String told() {
+        String s = deck.msg;
+        deck.msg = "";
+        return s;
+    }
+    bool hud(String name) { return pit.powered() && pit.hudOn(name == "hudR"); }
+    bool shows(String name) { return !name.startswith("hud") || hud(name); }
+    String[] due(String[] all, int n) {
+        String[] now = {};
+        for (x : {"hudL", "hudR"}) if (all.indexof(x) >= 0 && hud(x)) now.add(x);
+        if (slow.length == 0) for (x : all) if (!x.startswith("hud")) slow.add(x);
+        now.add(slow[n * 2 % slow.length]);
+        now.add(slow[(n * 2 + 1) % slow.length]);
+        return now;
+    }
+    bool lit(String name) { return name.startswith("hud") ? hud(name) : pit.powered() && deck.duOn(name); }
+    fun tick(double dt) { pages.t += dt; }
+    fun paint(String name, web.Web g, double w, double h) {
+        var r = pit.r;
+        double k = w / 512;
+        g.scale(k, k);
+        switch (name) {
+            case "pfdL": pages.pfd(g, r, false);
+            case "pfdR": pages.pfd(g, r, true);
+            case "ndL": pages.nd(g, r, false);
+            case "ndR": pages.nd(g, r, true);
+            case "eicas": pages.eicas(g, r);
+            case "mfd": pages.mfd(g, r, h / k);
+            case "cduL": pages.cdu(g, r, 0, h / k);
+            case "cduR": pages.cdu(g, r, 1, h / k);
+            case "isfd": pages.isfd(g, r);
+            case "hudL": pages.hud(g, r, h / k, false);
+            case "hudR": pages.hud(g, r, h / k, true);
+        }
+    }
+}

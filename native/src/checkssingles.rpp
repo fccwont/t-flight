@@ -1,0 +1,1976 @@
+// Check lists of the singles, made by tools/native/port/checks.mjs from sim/ui/checklist*.js: change them there.
+pack captain;
+pack checks;
+pack kap;
+pack mx;
+pack say;
+pack small;
+pack switches;
+pack systems;
+
+priv final String[] MAGS = {"OFF", "R", "L", "BOTH", "START"};
+priv String pick(String[] all, int i) { return i >= 0 && i < all.length ? all[i] : "?"; }
+priv bool bit(double v, double b) { return (int) v / (int) b % 2 == 1; }
+
+// c172
+class C172 extends checks.Checks {
+    C172(captain.Captain c) {
+        super(c);
+        list("Before Start");
+        item("Parking brake", "SET", "V tuşu veya panelin sol altındaki kol", "Parking brake");
+        item("Avionics master", "OFF", "Kontak anahtarının hemen sağındaki AVIONICS şalteri", "Avionics BUS 1");
+        item("Fuel selector", "BOTH", "Koltukların arasında, yerdeki döner seçici", "Fuel selector");
+        item("Fuel shutoff valve", "ON (in)", "Yakıt seçicinin OFF konumu: seçicinin ön ucuna tıkla (açık/kapalı)", "Fuel shutoff");
+        item("Master switch (BAT)", "ON", "Panelin en sol altı: kırmızı çift MASTER şalterinin SAĞ yarısı (BAT)", "Master BAT");
+        item("Beacon", "ON", "Sol yoke'un altındaki ışık şalterleri, alt sıra: NAV'ın hemen sağı (BCN)", "BEACON");
+        list("Engine Start");
+        item("Throttle", "OPEN ¼ inch", "Ortadaki siyah kol: biraz it (R tuşu veya sürükle), %5-20", "Throttle");
+        item("Mixture", "RICH", "Gazın sağındaki kırmızı kol: tam ileri (Shift+R veya sürükle)", "Mixture");
+        item("Fuel pump", "ON 3–5 s, then OFF", "Primer: MASTER'ın altındaki krom çekme düğmesi — çek, 3-5 sn sonra geri it (prime)", "FUEL PUMP");
+        item("Propeller area", "CLEAR", "", "");
+        item("Ignition", "START, release when running", "MASTER'ın sağındaki kontak anahtarı (sol yoke'un arkası): sağ yarısına tıklayarak BOTH'a getir, sonra basılı tut = START, motor çalışınca bırak", "Ignition");
+        item("Oil pressure", "CHECK (green)", "30 sn içinde yeşile gelmeli", "");
+        item("Throttle", "1000 RPM", "Takometreye bak (sol alttaki büyük gösterge)", "Throttle");
+        item("Alternator (ALT)", "ON", "Kırmızı MASTER şalterinin SOL yarısı", "Master ALT");
+        item("Avionics master", "ON", "Kontak anahtarının sağındaki AVIONICS şalteri: telsizler açılır", "Avionics BUS 1");
+        list("Before Taxi");
+        item("Nav lights", "ON", "Işık şalterleri alt sıra: PITOT'un sağı", "NAV O");
+        item("Taxi light", "ON", "Işık şalterleri üst sıra: LAND'in solu", "TAXI O");
+        item("Flaps", "UP", "Panelin sağ altındaki flap kolu ([ ve ] tuşları)", "Flaps");
+        item("Altimeter", "SET", "Altimetrenin sol altındaki düğme: tekerle çevir", "Altimeter setting");
+        item("Heading indicator", "SET to compass", "Pusula göstergesinin sol altındaki düğme: üstteki manyetik pusulaya eşitle", "Heading indicator set");
+        item("Transponder", "SBY", "Telsiz yığınının en altındaki cihaz, mod düğmesi", "Transponder mode");
+        item("Parking brake", "RELEASE", "V tuşu veya park freni kolu", "Parking brake");
+        list("Run-up");
+        item("Parking brake", "SET", "V tuşu veya panelin sol altındaki kol", "Parking brake");
+        item("Throttle", "1800 RPM", "", "");
+        item("Magnetos", "CHECK L / R (drop < 150)", "Anahtarı L ve R konumlarına alıp tekrar BOTH yap", "");
+        item("Magnetos", "BOTH", "", "");
+        item("Suction gauge", "CHECK 4.5–5.4", "", "");
+        item("Engine instruments", "CHECK green", "", "");
+        item("Throttle", "IDLE, then 1000 RPM", "", "");
+        list("Before Takeoff");
+        item("Flaps", "0°–10°", "", "");
+        item("Elevator trim", "TAKEOFF", "Koltuklar arasındaki trim tekeri (T/G)", "Elevator trim");
+        item("Mixture", "RICH", "Gazın sağındaki kırmızı kol: tam ileri (Shift+R veya sürükle)", "Mixture");
+        item("Fuel selector", "BOTH", "Koltukların arasında, yerdeki döner seçici", "Fuel selector");
+        item("Landing light", "ON", "Işık şalterleri üst sıra: TAXI'nin sağı (veya L tuşu)", "LAND O");
+        item("Strobes", "ON", "Işık şalterleri alt sıra: en sağdaki (STROBE)", "STROBE");
+        item("Transponder", "ALT", "Transponder mod düğmesini ALT'a çevir", "Transponder mode");
+        item("Parking brake", "RELEASED", "", "");
+        list("Takeoff & Climb");
+        item("Throttle", "FULL", "", "");
+        item("Rotate", "55 KIAS", "", "");
+        item("Climb speed", "74 KIAS (Vy)", "", "");
+        item("Flaps", "UP", "Panelin sağ altındaki flap kolu ([ ve ] tuşları)", "Flaps");
+        item("Landing light", "OFF (above 1000 ft AGL)", "", "");
+        list("Before Landing");
+        item("Fuel selector", "BOTH", "Koltukların arasında, yerdeki döner seçici", "Fuel selector");
+        item("Mixture", "RICH", "Gazın sağındaki kırmızı kol: tam ileri (Shift+R veya sürükle)", "Mixture");
+        item("Landing light", "ON", "Işık şalterleri üst sıra: TAXI'nin sağı (veya L tuşu)", "LAND O");
+        item("Autopilot", "OFF", "", "");
+        item("Flaps", "AS REQUIRED (30° final)", "", "");
+        item("Airspeed", "65 KIAS on final", "", "");
+        list("Shutdown");
+        item("Parking brake", "SET", "V tuşu veya panelin sol altındaki kol", "Parking brake");
+        item("Throttle", "IDLE", "", "");
+        item("Avionics master", "OFF", "Kontak anahtarının hemen sağındaki AVIONICS şalteri", "Avionics BUS 1");
+        item("Electrical equipment", "OFF", "", "");
+        item("Mixture", "IDLE CUTOFF", "Kırmızı mixture kolunu tamamen geri çek", "Mixture");
+        item("Ignition", "OFF", "Anahtarı OFF'a çevir", "Ignition");
+        item("Master switch", "OFF", "Kırmızı MASTER şalterinin iki yarısı da", "Master BAT");
+    }
+    bool done(int n) {
+        switch (n) {
+            case 0: return f.parking;
+            case 1: return !st.avionics;
+            case 2: return tank() == "BOTH";
+            case 3: return sys.on("fuel.shutoff");
+            case 4: return st.battery;
+            case 5: return st.beacon;
+            case 6: return st.throttle > 0.03 && st.throttle < 0.25;
+            case 7: return st.get("engine.mixture") > 0.9;
+            case 8: return has("primed") && !sys.on("engine.fuelPump");
+            case 9: return true;
+            case 10: return r.running;
+            case 11: return r.running && r.oilpressure > 25;
+            case 12: return r.running && r.rpm > 850 && r.rpm < 1250;
+            case 13: return sys.on("electrical.alternator");
+            case 14: return st.avionics;
+            case 15: return st.nav;
+            case 16: return st.taxi;
+            case 17: return f.flaps < 0.01;
+            case 18: return has("altSet") || abs(r.altitude - r.fieldfeet) < 60;
+            case 19: return abs(((r.heading - r.compass) % 360 + 540) % 360 - 180) < 5;
+            case 20: return st.mode != switches.OFF;
+            case 21: return !f.parking;
+            case 22: return f.parking || has("runupDone");
+            case 23: return has("runupDone") || r.rpm > 1700 && r.rpm < 1950;
+            case 24: return has("magL") && has("magR");
+            case 25: return st.get("engine.magnetos") == 3;
+            case 26: return r.suction > 4.4;
+            case 27: return r.running && r.oilpressure > 25;
+            case 28: return has("runupDone") && r.rpm < 1250;
+            case 29: return f.flaps < 0.4;
+            case 30: return f.trim > -0.1 && f.trim < 0.35;
+            case 31: return st.get("engine.mixture") > 0.9;
+            case 32: return tank() == "BOTH";
+            case 33: return st.landing;
+            case 34: return st.strobe;
+            case 35: return st.mode == switches.ALT;
+            case 36: return !f.parking;
+            case 37: return st.throttle > 0.95 || has("airborne");
+            case 38: return has("airborne");
+            case 39: return has("airborne") && abs(r.ias - 74) < 8;
+            case 40: return has("airborne") && f.flaps < 0.01;
+            case 41: return !st.landing && r.agl > 1000;
+            case 42: return tank() == "BOTH";
+            case 43: return st.get("engine.mixture") > 0.9;
+            case 44: return st.landing;
+            case 45: return !sys.ap.on;
+            case 46: return f.flaps > 0.6;
+            case 47: return abs(r.ias - 65) < 7;
+            case 48: return f.parking;
+            case 49: return st.throttle < 0.05;
+            case 50: return !st.avionics;
+            case 51: return !st.landing && !st.taxi && !st.strobe;
+            case 52: return st.get("engine.mixture") < 0.02;
+            case 53: return st.get("engine.magnetos") == 0 && !r.running;
+            case 54: return !st.battery && !sys.on("electrical.alternator");
+        }
+        return false;
+    }
+    String todo(int n) {
+        switch (n) {
+            case 0: return f.parking ? "" : "Çek (V)";
+            case 1: return sw(st.avionics, false);
+            case 2: return "Çevir: " + tank() + " → BOTH";
+            case 3: return "İçeri it (tıkla)";
+            case 4: return sw(st.battery);
+            case 5: return sw(st.beacon);
+            case 6: return "Gaz %" + say.whole(mx.round(st.throttle * 100)) + " → %10 " + (st.throttle < 0.03 ? "(biraz it, R)" : "(biraz çek, F)");
+            case 7: return "Mixture %" + say.whole(mx.round(st.get("engine.mixture") * 100)) + " → %100 (tam it)";
+            case 8: {
+                if (has("primed")) return sys.on("engine.fuelPump") ? "Şimdi kapat → OFF" : "";
+                if (!sys.on("engine.fuelPump")) return st.get("engine.mixture") < 0.5 ? "Önce mixture RICH, sonra pompayı aç" : "Aç → ON";
+                return "Bekle… " + say.fixed(min(3.0, had("pumpT")), 1) + " / 3 sn";
+            }
+            case 10: {
+                var m1 = st.get("engine.magnetos");
+                if (m1 < 3) return "Çevir: " + MAGS[(int) m1] + " → BOTH (sağ yarıya tıkla)";
+                if (m1 == 3) return "Sağ yarıya BASILI TUT → START";
+                return "Tut… motor çalışınca bırak";
+            }
+            case 11: return r.running ? "Bekle… " + say.whole(mx.round(r.oilpressure)) + " psi (25+)" : "Önce motoru çalıştır";
+            case 12: return "" + say.whole(mx.round(r.rpm)) + " → 1000 RPM: gazı " + (r.rpm < 1000 ? "artır (R)" : "azalt (F)");
+            case 13: return sw(sys.on("electrical.alternator"));
+            case 14: return sw(st.avionics, true);
+            case 15: return sw(st.nav);
+            case 16: return sw(st.taxi);
+            case 17: return "Flap " + say.whole(mx.round(f.flaps * 30)) + "° → 0° ( [ )";
+            case 18: {
+                var d1 = mx.round(r.fieldfeet - r.altitude);
+                return "Çevir: " + say.whole(mx.round(r.altitude)) + " → " + say.whole(mx.round(r.fieldfeet)) + " ft (teker " + (d1 > 0 ? "yukarı ↑" : "aşağı ↓") + ")";
+            }
+            case 19: {
+                var target1 = r.compass;
+                var d1 = mx.round(turned(target1 - r.heading));
+                return "Çevir: " + three(r.heading) + " → " + three(target1) + " (" + (d1 > 0 ? "+" : "") + say.whole(d1) + "°, teker " + (d1 > 0 ? "yukarı ↑" : "aşağı ↓") + (abs(d1) >= 10 ? ", Shift = 10°" : "") + ")";
+            }
+            case 20: return "Çevir: " + switches.MODES[st.mode] + " → SBY";
+            case 21: return f.parking ? "Bırak (V)" : "";
+            case 22: return f.parking ? "" : "Çek (V)";
+            case 23: return "" + say.whole(mx.round(r.rpm)) + " → 1800 RPM: gazı " + (r.rpm < 1800 ? "artır (R)" : "azalt (F)");
+            case 24: return "Anahtar: L " + (has("magL") ? "✓" : "…") + " · R " + (has("magR") ? "✓" : "…") + " (şu an " + MAGS[(int) st.get("engine.magnetos")] + ")";
+            case 25: return "Çevir: " + MAGS[(int) st.get("engine.magnetos")] + " → BOTH";
+            case 28: return "" + say.whole(mx.round(r.rpm)) + " → 1000 RPM (F)";
+            case 29: return "Flap " + say.whole(mx.round(f.flaps * 30)) + "° → 0-10° ( [ )";
+            case 30: return "Trim " + (f.trim < -0.1 ? "burun yukarı (T)" : "burun aşağı (G)");
+            case 31: return "Mixture %" + say.whole(mx.round(st.get("engine.mixture") * 100)) + " → %100 (tam it)";
+            case 32: return "Çevir: " + tank() + " → BOTH";
+            case 33: return sw(st.landing);
+            case 34: return sw(st.strobe);
+            case 35: return "Çevir: " + switches.MODES[st.mode] + " → ALT";
+            case 36: return f.parking ? "Bırak (V)" : "";
+            case 37: return "Gaz %" + say.whole(mx.round(st.throttle * 100)) + " → %100 (R basılı)";
+            case 38: return "" + say.whole(mx.round(r.ias)) + " kt… 55'te lövyeyi hafif çek (S)";
+            case 39: return "" + say.whole(mx.round(r.ias)) + " → 74 kt (" + (r.ias > 74 ? "burnu kaldır" : "burnu indir") + ")";
+            case 40: return "Flap " + say.whole(mx.round(f.flaps * 30)) + "° → 0° ( [ )";
+            case 41: return st.landing ? (r.agl > 1000 ? "Tıkla → OFF" : "" + say.whole(mx.round(r.agl)) + " ft AGL, 1000'i bekle") : "" + say.whole(mx.round(r.agl)) + " / 1000 ft AGL";
+            case 42: return "Çevir: " + tank() + " → BOTH";
+            case 43: return "Mixture %" + say.whole(mx.round(st.get("engine.mixture") * 100)) + " → %100 (tam it)";
+            case 44: return sw(st.landing);
+            case 45: return "AP butonuna bas";
+            case 46: return "Flap " + say.whole(mx.round(f.flaps * 30)) + "° → 30° ( ] )";
+            case 47: return "" + say.whole(mx.round(r.ias)) + " → 65 kt";
+            case 48: return f.parking ? "" : "Çek (V)";
+            case 49: return "Gaz %" + say.whole(mx.round(st.throttle * 100)) + " → %0 (F)";
+            case 50: return sw(st.avionics, false);
+            case 51: return "LAND, TAXI, STROBE → OFF";
+            case 52: return "Mixture %" + say.whole(mx.round(st.get("engine.mixture") * 100)) + " → %0 (tam çek)";
+            case 53: return "Çevir: " + MAGS[(int) st.get("engine.magnetos")] + " → OFF";
+            case 54: return "İki yarısı da → OFF";
+        }
+        return "";
+    }
+}
+
+// sr22
+class Sr22 extends checks.Checks {
+    Sr22(captain.Captain c) {
+        super(c);
+        list("Before Start");
+        item("Parking brake", "SET", "V tuşu veya konsolun önündeki PARK BRAKE düğmesi", "Parking brake");
+        item("Battery 1 + 2", "ON", "Alt şalter sırasındaki BAT", "Battery");
+        item("Avionics", "OFF", "AVIONICS şalteri motor çalışana kadar kapalı", "Avionics");
+        item("Fuel selector", "LEFT or RIGHT", "Konsoldaki seçici: daha dolu depo", "Fuel selector");
+        item("Mixture", "FULL RICH", "Kırmızı kol tam ileri (Shift+R)", "Mixture");
+        item("Throttle", "1/4 INCH", "Gaz kolu neredeyse kapalı", "Throttle");
+        item("Strobes", "ON", "STROBE şalteri", "STROBE");
+        list("Engine Start");
+        item("Fuel pump", "ON (prime)", "Konsoldaki BOOST pompası: 2-3 sn basınç ver", "Fuel pump");
+        item("Ignition", "START", "Anahtar BOTH'ta iken sağ yarısını basılı tut", "Ignition");
+        item("Oil pressure", "IN GREEN (30 s)", "MFD'nin sol şeridi: OIL PSI yeşil olmalı", "");
+        item("Fuel pump", "OFF", "Motor düzgün çalışınca pompayı kapat", "Fuel pump");
+        item("Alternators", "ON", "ALT şalteri", "Alternator");
+        item("Avionics", "ON", "AVIONICS şalteri: telsizler, harita ve otopilot", "Avionics");
+        list("Before Taxi");
+        item("Nav lights", "ON", "NAV şalteri", "NAV");
+        item("Altimeter", "SET", "PFD sağındaki BARO halkası", "Altimeter setting");
+        item("Transponder", "SBY / ON", "PFD altındaki XPDR tuşu", "PFD XPDR");
+        item("Parking brake", "RELEASE", "V tuşu", "Parking brake");
+        list("Run-up");
+        item("Magneto check", "1700 rpm · R / L", "Fren çekili, 1700 dev/dk: anahtarı R, sonra L, sonra BOTH yap; düşüş en çok 150 dev/dk", "Ignition");
+        item("Ignition", "BOTH", "Anahtar BOTH konumunda", "Ignition");
+        item("CAPS handle", "LOCATE", "Tavandaki kırmızı kol: fareyle üstüne gel. 133 kt ve altında, tercihen yerden 500 ft üstünde kullanılır", "CAPS");
+        list("Before Takeoff");
+        item("Flaps", "50 %", "Flap kolu ([ ve ] tuşları)", "Flaps");
+        item("Elevator trim", "TAKEOFF", "T burun yukarı, Y burun aşağı", "Elevator trim");
+        item("Mixture", "FULL RICH", "Kırmızı kol tam ileri", "Mixture");
+        item("Fuel pump", "ON", "Kalkışta, tırmanışta ve inişte açık", "Fuel pump");
+        item("Pitot heat", "ON", "ICE PROTECT / PITOT HEAT şalteri", "Pitot heat");
+        item("Landing light", "ON", "LAND şalteri (L tuşu)", "LAND");
+        item("Transponder", "ALT", "PFD altındaki XPDR tuşu", "PFD XPDR");
+        list("Takeoff & Climb");
+        item("Power", "FULL · 2700 rpm", "R tuşunu basılı tut; pervane sola çeker, sağ rudder ver", "Throttle");
+        item("Rotate", "70 KIAS", "Lövyeyi yumuşakça çek", "");
+        item("Flaps", "UP (above 80 KIAS)", "[ tuşu", "Flaps");
+        item("Climb speed", "101 KIAS (Vy)", "", "");
+        list("Cruise");
+        item("Power", "55 – 75 %", "Gazı geri al: % GÜÇ göstergesi PFD ve MFD solunda", "Throttle");
+        item("Mixture", "LEAN", "MFD ENGINE sayfası, LEAN tuşu: en yüksek EGT değerini bul (Shift+F fakirleştirir)", "Mixture");
+        item("Fuel pump", "OFF", "Seyirde kapalı", "Fuel pump");
+        item("Fuel balance", "CHECK", "Fark 10 galonu geçmesin: seçiciyi değiştir", "Fuel selector");
+        list("Landing");
+        item("Mixture", "FULL RICH", "Kırmızı kol ileri", "Mixture");
+        item("Fuel pump", "ON", "Konsoldaki BOOST pompası", "Fuel pump");
+        item("Flaps", "100 % (below 104 KIAS)", "119 kt altında %50, 104 kt altında %100", "Flaps");
+        item("Autopilot", "OFF", "Z tuşu", "AP AP");
+        item("Airspeed", "78 KIAS", "", "");
+        list("CAPS");
+        item("Airspeed", "133 KIAS or less", "", "");
+        item("Mixture", "CUTOFF", "Zaman varsa", "Mixture");
+        item("CAPS handle", "PULL", "Kırmızı kola iki kez tıkla: uçak yaklaşık 1700 ft/dk ile iner", "CAPS");
+        list("Shutdown");
+        item("Parking brake", "SET", "V tuşu", "Parking brake");
+        item("Throttle", "IDLE", "Gaz geride (F)", "Throttle");
+        item("Avionics", "OFF", "AVIONICS şalteri", "Avionics");
+        item("Mixture", "CUTOFF", "Kırmızı kol en geride", "Mixture");
+        item("Ignition", "OFF", "Anahtar OFF", "Ignition");
+        item("Alternators", "OFF", "ALT şalteri", "Alternator");
+        item("Battery 1 + 2", "OFF", "BAT şalteri", "Battery");
+    }
+    bool done(int n) {
+        switch (n) {
+            case 0: return f.parking;
+            case 1: return st.battery;
+            case 2: return !st.avionics || r.running;
+            case 3: return tank() != "OFF";
+            case 4: return st.get("engine.mixture") > 0.9;
+            case 5: return st.throttle < 0.3 || r.running;
+            case 6: return st.strobe;
+            case 7: return sys.on("engine.pump") || r.running;
+            case 8: return r.running;
+            case 9: return r.running && r.oilpressure > 25;
+            case 10: return has("airborne") || r.running && !sys.on("engine.pump");
+            case 11: return st.gen1 && st.gen2;
+            case 12: return st.avionics;
+            case 13: return st.nav;
+            case 14: return has("altSet") || abs(r.altitude - r.fieldfeet) < 60;
+            case 15: return st.mode != switches.OFF;
+            case 16: return has("airborne") || !f.parking;
+            case 17: return has("airborne") || had("magChk") == 3;
+            case 18: return st.get("engine.magnetos") == 3;
+            case 19: return has("capsSeen") || has("airborne") || r.caps;
+            case 20: return abs(f.flaps - 0.5) < 0.1;
+            case 21: return f.trim > -0.05 && f.trim < 0.4;
+            case 22: return st.get("engine.mixture") > 0.9;
+            case 23: return has("airborne") || sys.on("engine.pump");
+            case 24: return st.pitotheat;
+            case 25: return has("airborne") || st.landing;
+            case 26: return st.mode == switches.ALT;
+            case 27: return st.throttle > 0.95 || has("airborne");
+            case 28: return has("airborne");
+            case 29: return has("airborne") && f.flaps < 0.02;
+            case 30: return has("airborne") && abs(r.ias - 101) < 12;
+            case 31: return has("airborne") && r.percent < 82;
+            case 32: return has("airborne") && st.get("engine.mixture") < 0.92;
+            case 33: return has("airborne") && !sys.on("engine.pump");
+            case 34: return has("airborne") && abs(r.fuelleft - r.fuelright) < 10;
+            case 35: return st.get("engine.mixture") > 0.9;
+            case 36: return sys.on("engine.pump");
+            case 37: return f.flaps > 0.95;
+            case 38: return !sys.ap.on;
+            case 39: return abs(r.ias - 78) < 7;
+            case 40: return r.ias <= 135;
+            case 41: return st.get("engine.mixture") < 0.05;
+            case 42: return r.caps;
+            case 43: return f.parking;
+            case 44: return st.throttle < 0.05;
+            case 45: return !st.avionics;
+            case 46: return st.get("engine.mixture") < 0.05;
+            case 47: return st.get("engine.magnetos") == 0 && !r.running;
+            case 48: return !st.gen1;
+            case 49: return !st.battery;
+        }
+        return false;
+    }
+    String todo(int n) {
+        switch (n) {
+            case 4: return "%" + say.whole(mx.round(st.get("engine.mixture") * 100));
+            case 8: return !st.battery ? "Önce batarya" : tank() == "OFF" ? "Önce yakıt seçici" : !(st.get("engine.mixture") > 0.5) ? "Önce karışım" : "Marş · " + say.whole(mx.round(r.rpm)) + " rpm";
+            case 9: return "" + say.whole(mx.round(r.oilpressure)) + " psi";
+            case 17: return "" + say.whole(mx.round(r.rpm)) + " rpm · R " + (bit(had("magChk"), 1) ? "tamam" : "—") + ", L " + (bit(had("magChk"), 2) ? "tamam" : "—");
+            case 18: return "Anahtar " + pick(MAGS, (int) st.get("engine.magnetos"));
+            case 20: return "Şu an %" + say.whole(mx.round(f.flap * 100));
+            case 22: return "%" + say.whole(mx.round(st.get("engine.mixture") * 100));
+            case 28: return "" + say.whole(mx.round(r.ias)) + " kt";
+            case 29: return "Şu an %" + say.whole(mx.round(f.flap * 100));
+            case 31: return "%" + say.whole(mx.round(r.percent)) + " · " + say.whole(mx.round(r.rpm)) + " rpm · " + say.fixed(r.fuelflow, 1) + " gph";
+            case 32: return "%" + say.whole(mx.round(st.get("engine.mixture") * 100));
+            case 35: return "%" + say.whole(mx.round(st.get("engine.mixture") * 100));
+            case 37: return "Şu an %" + say.whole(mx.round(f.flap * 100));
+            case 41: return "%" + say.whole(mx.round(st.get("engine.mixture") * 100));
+            case 46: return "%" + say.whole(mx.round(st.get("engine.mixture") * 100));
+            case 47: return "Anahtar " + pick(MAGS, (int) st.get("engine.magnetos"));
+        }
+        return "";
+    }
+}
+
+// pa18
+class Pa18 extends checks.Checks {
+    Pa18(captain.Captain c) {
+        super(c);
+        list("Before Start");
+        item("Parking brake", "SET", "V tuşu veya panelin altındaki el freni kolu", "Parking brake");
+        item("Fuel selector", "LEFT or RIGHT", "Sol duvardaki kırmızı ibre: daha dolu depo", "Fuel selector");
+        item("Fuel gauges", "CHECK", "Kanat köklerindeki iki cam tüp", "");
+        item("Mixture", "FULL RICH", "Kırmızı MIXTURE düğmesi tam içeri (Shift+R)", "Mixture");
+        item("Carb heat", "COLD", "CARB HEAT düğmesi içeride", "Carb heat");
+        item("Throttle", "1/4 INCH", "Sol duvardaki kol neredeyse kapalı", "Throttle");
+        list("Engine Start");
+        item("Master switch", "ON", "Panelin sağındaki şalter sırası: MASTER", "Master");
+        item("Primer", "3 – 4 STROKES", "PRIMER düğmesine 3-4 kez tıkla; sıcak motorda gerekmez", "Primer");
+        item("Ignition", "START", "Anahtar BOTH'ta iken sağ yarısını basılı tut", "Ignition");
+        item("Oil pressure", "IN GREEN (30 s)", "Paneldeki birleşik yağ göstergesi", "");
+        item("Avionics", "ON", "MASTER yanındaki AVION şalteri: telsizler açılır", "Avionics");
+        list("Taxi");
+        item("Altimeter", "SET", "Altimetrenin sol altındaki düğme", "Altimeter setting");
+        item("Transponder", "SBY / ON", "KT 76A mod düğmesi", "XPDR mode");
+        item("Parking brake", "RELEASE", "V tuşu", "Parking brake");
+        item("Stick", "HOLD BACK", "Kuyruk tekerlekli uçak: yerde ve frende lövye hep geride", "");
+        list("Run-up");
+        item("Magneto check", "1700 rpm · R / L", "Fren çekili, 1700 dev/dk: anahtarı R, sonra L, sonra BOTH yap", "Ignition");
+        item("Ignition", "BOTH", "Anahtar BOTH konumunda", "Ignition");
+        item("Carb heat", "CHECK, then COLD", "Çek: devir 100 kadar düşer. Sonra geri it", "Carb heat");
+        list("Before Takeoff");
+        item("Flaps", "0 – 36°", "Kısa pistte 36° ( ] tuşu iki kez)", "Flaps");
+        item("Elevator trim", "NEUTRAL", "Sol duvardaki trim kolu (T / Y)", "Elevator trim");
+        item("Mixture", "FULL RICH", "Düğme tam içeri", "Mixture");
+        item("Transponder", "ALT", "KT 76A mod düğmesi", "XPDR mode");
+        list("Takeoff & Climb");
+        item("Power", "FULL", "R tuşunu basılı tut; burun sola kaçar, sağ rudder ver", "Throttle");
+        item("Tail", "LET IT RISE", "Lövyeyi biraz bırak: kuyruk 25-30 kt civarında kalkar", "");
+        item("Lift off", "38 KIAS", "Lövyeyi yumuşakça çek", "");
+        item("Flaps", "UP (above 55 KIAS)", "[ tuşu", "Flaps");
+        item("Climb speed", "65 KIAS (Vy)", "", "");
+        list("Cruise");
+        item("Power", "2300 – 2500 rpm", "Gazı geri al: devir saati üst sıranın sağ ucunda", "Throttle");
+        item("Mixture", "LEAN", "3000 ft üstünde devir en yüksek olana dek fakirleştir (Shift+F)", "Mixture");
+        item("Fuel balance", "CHECK", "Yarım saatte bir depo değiştir", "Fuel selector");
+        list("Landing");
+        item("Mixture", "FULL RICH", "Düğme içeri", "Mixture");
+        item("Carb heat", "AS REQUIRED", "Uzun süreli kısık gazda çek", "Carb heat");
+        item("Flaps", "36 – 50° (below 74 KIAS)", "] tuşu", "Flaps");
+        item("Airspeed", "52 KIAS", "", "");
+        item("Touchdown", "THREE POINT", "Pistin hemen üstünde lövyeyi sonuna kadar çek: üç tekerlek birlikte değsin. Sonra lövye geride, yön rudder ile", "");
+        list("Shutdown");
+        item("Parking brake", "SET", "V tuşu", "Parking brake");
+        item("Throttle", "IDLE", "Gaz geride (F)", "Throttle");
+        item("Mixture", "CUTOFF", "Düğme tam dışarı", "Mixture");
+        item("Avionics", "OFF", "AVION şalteri", "Avionics");
+        item("Ignition", "OFF", "Anahtar OFF", "Ignition");
+        item("Master switch", "OFF", "MASTER şalteri", "Master");
+        item("Fuel selector", "OFF", "Sol duvardaki ibre", "Fuel selector");
+    }
+    bool done(int n) {
+        switch (n) {
+            case 0: return f.parking;
+            case 1: return tank() != "OFF";
+            case 2: return r.gallons > 3;
+            case 3: return st.get("engine.mixture") > 0.9;
+            case 4: return !sys.on("engine.carbHeat");
+            case 5: return st.throttle < 0.3 || r.running;
+            case 6: return st.battery;
+            case 7: return r.running || has("primed");
+            case 8: return r.running;
+            case 9: return r.running && r.oilpressure > 25;
+            case 10: return st.avionics;
+            case 11: return has("altSet") || abs(r.altitude - r.fieldfeet) < 60;
+            case 12: return st.mode != switches.OFF;
+            case 13: return has("airborne") || !f.parking;
+            case 14: return has("airborne") || has("stickBack") || f.pitch > 0.4;
+            case 15: return has("airborne") || had("magChk") == 3;
+            case 16: return st.get("engine.magnetos") == 3;
+            case 17: return has("airborne") || has("carbChk") && !sys.on("engine.carbHeat");
+            case 18: return has("airborne") || f.flaps < 0.8;
+            case 19: return abs(f.trim) < 0.25;
+            case 20: return st.get("engine.mixture") > 0.9;
+            case 21: return st.mode == switches.ALT;
+            case 22: return st.throttle > 0.95 || has("airborne");
+            case 23: return has("airborne") || r.ias > 20 && r.truepitch < 9;
+            case 24: return has("airborne");
+            case 25: return has("airborne") && f.flaps < 0.02;
+            case 26: return has("airborne") && abs(r.ias - 65) < 9;
+            case 27: return has("airborne") && r.rpm > 2200 && r.rpm < 2560;
+            case 28: return has("airborne") && (st.get("engine.mixture") < 0.95 || r.altitude < 3000);
+            case 29: return has("airborne") && abs(r.fuelleft - r.fuelright) < 6;
+            case 30: return st.get("engine.mixture") > 0.9;
+            case 31: return has("airborne");
+            case 32: return f.flaps > 0.6;
+            case 33: return abs(r.ias - 52) < 6;
+            case 34: return has("airborne") && f.onground;
+            case 35: return f.parking;
+            case 36: return st.throttle < 0.05;
+            case 37: return st.get("engine.mixture") < 0.05;
+            case 38: return !st.avionics;
+            case 39: return st.get("engine.magnetos") == 0 && !r.running;
+            case 40: return !st.battery;
+            case 41: return tank() == "OFF";
+        }
+        return false;
+    }
+    String todo(int n) {
+        switch (n) {
+            case 3: return "%" + say.whole(mx.round(st.get("engine.mixture") * 100));
+            case 6: return st.battery ? "ON" : "OFF";
+            case 8: return !st.battery ? "Önce batarya" : tank() == "OFF" ? "Önce yakıt seçici" : !(st.get("engine.mixture") > 0.5) ? "Önce karışım" : "Marş · " + say.whole(mx.round(r.rpm)) + " rpm";
+            case 9: return "" + say.whole(mx.round(r.oilpressure)) + " psi";
+            case 15: return "" + say.whole(mx.round(r.rpm)) + " rpm · R " + (bit(had("magChk"), 1) ? "tamam" : "—") + ", L " + (bit(had("magChk"), 2) ? "tamam" : "—");
+            case 16: return "Anahtar " + pick(MAGS, (int) st.get("engine.magnetos"));
+            case 20: return "%" + say.whole(mx.round(st.get("engine.mixture") * 100));
+            case 22: return "" + say.whole(mx.round(r.rpm)) + " rpm";
+            case 23: return "" + say.whole(mx.round(r.ias)) + " kt · burun " + say.whole(mx.round(r.truepitch)) + "°";
+            case 27: return "" + say.whole(mx.round(r.rpm)) + " rpm";
+            case 28: return "%" + say.whole(mx.round(st.get("engine.mixture") * 100));
+            case 30: return "%" + say.whole(mx.round(st.get("engine.mixture") * 100));
+            case 37: return "%" + say.whole(mx.round(st.get("engine.mixture") * 100));
+            case 39: return "Anahtar " + pick(MAGS, (int) st.get("engine.magnetos"));
+            case 40: return st.battery ? "ON" : "OFF";
+        }
+        return "";
+    }
+}
+
+// g115
+class G115 extends checks.Checks {
+    G115(captain.Captain c) {
+        super(c);
+        list("Before Start");
+        item("Parking brake", "SET", "V tuşu veya panelin sağ altındaki kol", "Parking brake");
+        item("Canopy", "CLOSED", "U tuşu", "");
+        item("Fuel cock", "OPEN", "Koltukların arasındaki kırmızı musluk", "Fuel cock");
+        item("Fuel selector", "BOTH", "Orta konsoldaki seçici", "Fuel selector");
+        item("Alternate air", "CLOSED", "Flap göstergesinin solundaki düğme içeride", "Alternate air");
+        item("Propeller", "MAX RPM", "Orta kol tam ileri (Shift+PgUp)", "Propeller");
+        item("Mixture", "FULL RICH", "Kırmızı kol tam ileri (Shift+R)", "Mixture");
+        item("Throttle", "1/4 INCH", "Gaz kolu neredeyse kapalı", "Throttle");
+        item("Circuit breakers", "ALL IN", "Sol paneldeki ve şalter sırasındaki sigortalar takılı olmalı", "");
+        list("Engine Start");
+        item("Battery", "ON", "Panelin altındaki şalter sırası, sağda BATTERY", "Battery");
+        item("Anti-collision", "RED", "STROBE şalteri alt konum", "Strobes");
+        item("Magnetos", "BOTH", "Dört konumlu anahtar: sağ yarısına üç kez tıkla", "Magnetos");
+        item("Fuel pump", "ON (prime)", "FUEL PUMP: 2-3 sn basınç ver", "Fuel pump");
+        item("Starter", "PRESS", "Anahtarın sağındaki düğme; motor tutana dek çevirir", "Starter");
+        item("Oil pressure", "IN GREEN (30 s)", "Sol panelde OIL göstergesi", "");
+        item("Generator", "ON", "BATTERY yanındaki GENERATOR", "Generator");
+        item("Fuel pump", "OFF", "Motor düzgün çalışınca pompayı kapat", "Fuel pump");
+        item("Avionics", "ON", "AVIONIC MASTER", "Avionics");
+        list("Before Taxi");
+        item("Nav lights", "ON", "NAV LIGHTS şalteri", "Nav lights");
+        item("Altimeter", "SET", "Altimetrenin altındaki düğme", "Altimeter setting");
+        item("Transponder", "SBY / ON", "KT 76A mod düğmesi", "XPDR mode");
+        item("Flaps", "UP", "[ tuşu", "Flaps");
+        item("Parking brake", "RELEASE", "V tuşu", "Parking brake");
+        list("Run-up");
+        item("Magneto check", "1700 rpm · R / L", "Fren çekili, 1700 dev/dk: anahtarı R, sonra L, sonra BOTH yap", "Magnetos");
+        item("Magnetos", "BOTH", "Anahtar BOTH konumunda", "Magnetos");
+        item("G meter", "RESET", "İvmeölçerin sol altındaki düğme", "G meter reset");
+        list("Before Takeoff");
+        item("Flaps", "T/O", "] tuşu, flap şalteri", "Flaps");
+        item("Elevator trim", "TAKEOFF", "T burun yukarı, Y burun aşağı", "Elevator trim");
+        item("Propeller", "MAX RPM", "Orta kol tam ileri", "Propeller");
+        item("Mixture", "FULL RICH", "Kırmızı kol tam ileri", "Mixture");
+        item("Fuel pump", "ON", "Kalkışta ve inişte açık", "Fuel pump");
+        item("Pitot heat", "ON", "PITOT HEAT şalteri", "Pitot heat");
+        item("Landing light", "ON", "LANDING LIGHT şalteri (L tuşu)", "Landing light");
+        item("Strobes", "WHITE", "STROBE şalteri üst konum", "Strobes");
+        item("Transponder", "ALT", "KT 76A mod düğmesi", "XPDR mode");
+        list("Takeoff & Climb");
+        item("Power", "FULL · 2700 rpm", "R tuşunu basılı tut; pervane sola çeker, sağ rudder ver", "Throttle");
+        item("Rotate", "58 KIAS", "Lövyeyi yumuşakça çek", "");
+        item("Flaps", "UP", "300 ft üstünde, [ tuşu", "Flaps");
+        item("Climb speed", "80 KIAS (Vy)", "", "");
+        item("Fuel pump", "OFF", "Tırmanış oturunca kapat", "Fuel pump");
+        list("Aerobatics");
+        item("Height", "3000 ft AGL", "Bütün hareketler yerden 3.000 ft üstünde bitsin", "");
+        item("Flaps", "UP", "Flap açıkken akrobasi yok", "Flaps");
+        item("Fuel pump", "ON", "Ters uçuşta basınç düşmesin", "Fuel pump");
+        item("Entry speed", "125 KIAS (loop)", "Yunuslayarak hızlan; looping 3,5-4 g ile başlar. Tono: 110 kt", "");
+        item("G limits", "+6 / −3 g", "Panelin ortasındaki ivmeölçer", "");
+        list("Approach & Landing");
+        item("Fuel selector", "BOTH", "Orta konsoldaki seçici", "Fuel selector");
+        item("Mixture", "FULL RICH", "Kırmızı kol ileri", "Mixture");
+        item("Propeller", "MAX RPM", "Finalde orta kol tam ileri", "Propeller");
+        item("Fuel pump", "ON", "FUEL PUMP", "Fuel pump");
+        item("Flaps", "LDG (below 110 KIAS)", "] tuşu", "Flaps");
+        item("Final speed", "68 KIAS", "Eşikte 65 kt", "");
+        list("Shutdown");
+        item("Parking brake", "SET", "V tuşu", "Parking brake");
+        item("Avionics", "OFF", "AVIONIC MASTER", "Avionics");
+        item("Mixture gate", "OPEN", "Karışım kolunun yanındaki kilide tıkla", "Mixture gate");
+        item("Mixture", "CUT OFF", "Kırmızı kol en geri", "Mixture");
+        item("Magnetos", "OFF", "Motor durunca", "Magnetos");
+        item("Generator", "OFF", "GENERATOR", "Generator");
+        item("Battery", "OFF", "BATTERY", "Battery");
+        item("Fuel cock", "CLOSED", "Koltukların arasındaki kırmızı musluk", "Fuel cock");
+    }
+    bool done(int n) {
+        switch (n) {
+            case 0: return f.parking;
+            case 1: return !who.outside.doorgoal;
+            case 2: return sys.on("fuel.cock");
+            case 3: return tank() == "BOTH";
+            case 4: return !sys.on("engine.carbHeat");
+            case 5: return st.get("engine.prop") > 0.95;
+            case 6: return st.get("engine.mixture") > 0.9;
+            case 7: return st.throttle < 0.3 || r.running;
+            case 8: return !fuseout();
+            case 9: return st.battery;
+            case 10: return st.get("strobeSel") == -1 || has("airborne") || st.get("strobeSel") == 1;
+            case 11: return st.get("engine.magnetos") == 3;
+            case 12: return sys.on("engine.pump") || r.running;
+            case 13: return r.running;
+            case 14: return r.running && r.oilpressure > 25;
+            case 15: return st.gen1;
+            case 16: return has("airborne") || r.running && !sys.on("engine.pump");
+            case 17: return st.avionics;
+            case 18: return st.nav;
+            case 19: return has("altSet") || abs(r.altitude - r.fieldfeet) < 60;
+            case 20: return st.mode != switches.OFF;
+            case 21: return has("airborne") || f.flaps < 0.02;
+            case 22: return has("airborne") || !f.parking;
+            case 23: return has("airborne") || had("magChk") == 3;
+            case 24: return st.get("engine.magnetos") == 3;
+            case 25: return has("airborne") || r.gmax < 1.3;
+            case 26: return has("airborne") || abs(f.flaps - 0.375) < 0.1;
+            case 27: return f.trim > -0.1 && f.trim < 0.35;
+            case 28: return st.get("engine.prop") > 0.95;
+            case 29: return st.get("engine.mixture") > 0.9;
+            case 30: return has("airborne") || sys.on("engine.pump");
+            case 31: return st.pitotheat;
+            case 32: return has("airborne") || st.landing;
+            case 33: return st.get("strobeSel") == 1;
+            case 34: return st.mode == switches.ALT;
+            case 35: return st.throttle > 0.95 || has("airborne");
+            case 36: return has("airborne");
+            case 37: return has("airborne") && f.flaps < 0.02;
+            case 38: return has("airborne") && abs(r.ias - 80) < 10;
+            case 39: return has("airborne") && !sys.on("engine.pump");
+            case 40: return has("airborne") && r.agl > 3000;
+            case 41: return has("airborne") && f.flaps < 0.02;
+            case 42: return has("airborne") && sys.on("engine.pump");
+            case 43: return has("airborne") && r.ias > 118;
+            case 44: return has("airborne") && r.gmax < 6 && r.gmin > -3;
+            case 45: return tank() == "BOTH";
+            case 46: return st.get("engine.mixture") > 0.9;
+            case 47: return st.get("engine.prop") > 0.95;
+            case 48: return sys.on("engine.pump");
+            case 49: return f.flaps > 0.95;
+            case 50: return has("airborne") && abs(r.ias - 68) < 8;
+            case 51: return f.onground && f.parking;
+            case 52: return !st.avionics;
+            case 53: return !r.running;
+            case 54: return st.get("engine.mixture") < 0.05;
+            case 55: return st.get("engine.magnetos") == 0;
+            case 56: return !st.gen1;
+            case 57: return !st.battery;
+            case 58: return !sys.on("fuel.cock");
+        }
+        return false;
+    }
+    String todo(int n) {
+        switch (n) {
+            case 5: return "%" + say.whole(mx.round(st.get("engine.prop") * 100)) + " · " + say.whole(mx.round(r.rpm)) + " rpm";
+            case 6: return "%" + say.whole(mx.round(st.get("engine.mixture") * 100));
+            case 11: return pick(MAGS, (int) st.get("engine.magnetos"));
+            case 13: return !st.battery ? "Önce batarya" : !sys.on("fuel.cock") ? "Önce yakıt musluğu" : !(st.get("engine.mixture") > 0.5) ? "Önce karışım" : st.get("engine.magnetos") != 3 && st.get("engine.magnetos") == 0 ? "Önce manyetolar" : "Marş · " + say.whole(mx.round(r.rpm)) + " rpm";
+            case 14: return "" + say.whole(mx.round(r.oilpressure)) + " psi";
+            case 21: return "Şu an " + say.whole(mx.round(f.flap * 40)) + "°";
+            case 23: return "" + say.whole(mx.round(r.rpm)) + " rpm · R " + (bit(had("magChk"), 1) ? "tamam" : "—") + ", L " + (bit(had("magChk"), 2) ? "tamam" : "—");
+            case 24: return pick(MAGS, (int) st.get("engine.magnetos"));
+            case 26: return "Şu an " + say.whole(mx.round(f.flap * 40)) + "°";
+            case 28: return "%" + say.whole(mx.round(st.get("engine.prop") * 100)) + " · " + say.whole(mx.round(r.rpm)) + " rpm";
+            case 29: return "%" + say.whole(mx.round(st.get("engine.mixture") * 100));
+            case 36: return "" + say.whole(mx.round(r.ias)) + " kt";
+            case 37: return "Şu an " + say.whole(mx.round(f.flap * 40)) + "°";
+            case 40: return "" + say.whole(mx.round(r.agl)) + " ft";
+            case 41: return "Şu an " + say.whole(mx.round(f.flap * 40)) + "°";
+            case 44: return "" + say.fixed(r.gmin, 1) + " … " + say.fixed(r.gmax, 1) + " g";
+            case 46: return "%" + say.whole(mx.round(st.get("engine.mixture") * 100));
+            case 47: return "%" + say.whole(mx.round(st.get("engine.prop") * 100)) + " · " + say.whole(mx.round(r.rpm)) + " rpm";
+            case 49: return "Şu an " + say.whole(mx.round(f.flap * 40)) + "°";
+            case 54: return "%" + say.whole(mx.round(st.get("engine.mixture") * 100));
+            case 55: return pick(MAGS, (int) st.get("engine.magnetos"));
+        }
+        return "";
+    }
+}
+
+// cap10
+class Cap10 extends checks.Checks {
+    Cap10(captain.Captain c) {
+        super(c);
+        list("Before Start");
+        item("Parking brake", "SET", "V tuşu veya panelin sol altındaki sarı kol", "Parking brake");
+        item("Canopy", "CLOSED", "U tuşu veya kanopinin önündeki kol", "Canopy");
+        item("Circuit breakers", "ALL IN", "Panelin sağ altındaki iki sıra sigorta takılı olmalı", "");
+        item("Fuel selector", "AVANT (front)", "Panelin altındaki seçici: akrobasi yalnız ön depoyla", "Fuel selector");
+        item("Trim / flaps motors", "ON", "TRIM / FLAPS ON şalteri yukarıda", "Aerobatics");
+        list("Engine Start");
+        item("Master switch", "ON", "Sol alttaki büyük kırmızı şalter", "Battery");
+        item("Alternator", "ON", "Yanındaki küçük kırmızı şalter", "Alternator");
+        item("Prime", "PUMP 5 s · RICH", "Karışım tam ileri, ELECTRIC PUMP 5-10 sn açık", "Fuel pump");
+        item("Fuel pump", "OFF", "Yakıt verince pompayı kapat", "Fuel pump");
+        item("Mixture", "CUT OFF", "Kırmızı kolu tam geri çek: motor böyle ateşler", "Mixture");
+        item("Throttle", "1 CM", "Gaz kolu neredeyse kapalı", "Throttle");
+        item("Magnetos", "1+2", "Panelin altındaki anahtar: sağ yarısına üç kez tıkla", "Magnetos");
+        item("Starter", "PRESS", "Anahtarın altındaki DÉMARREUR düğmesi", "Starter");
+        item("Mixture", "FULL RICH", "Motor tutar tutmaz tam ileri: 3 saniyen var", "Mixture");
+        item("Oil pressure", "IN GREEN (30 s)", "Sağdaki alt gösterge, OIL", "");
+        list("Before Taxi");
+        item("Avionics", "ON", "AVIONIC şalteri", "Avionics");
+        item("Horizon", "ON", "HORIZON şalteri: ufuk 14 sn içinde doğrulur", "Horizon");
+        item("Directional", "ON", "DIRECTIONAL şalteri", "Directional");
+        item("Directional gyro", "SET TO COMPASS", "Cayronun sol altındaki düğme: üstteki pusulanın değerine getir (Shift: 10°)", "Directional gyro");
+        item("Turn & bank", "ON", "TURN & BANK şalteri", "Turn and bank");
+        item("Position lights", "ON", "POSITION LIGHTS şalteri", "Nav lights");
+        item("Altimeter", "SET", "Altimetrenin sol altındaki düğme", "Altimeter setting");
+        item("Transponder", "SBY / ON", "GTX 320A mod düğmesi", "XPDR mode");
+        item("Parking brake", "RELEASE", "V tuşu", "Parking brake");
+        list("Run-up");
+        item("Magneto check", "1800 rpm · 1 / 2", "Fren çekili, 1800 dev/dk: anahtarı 1, sonra 2, sonra 1+2 yap; düşüş en çok 125 dev/dk", "Magnetos");
+        item("Magnetos", "1+2", "Anahtar 1+2 konumunda", "Magnetos");
+        item("G meter", "RESET", "Sağdaki ivmeölçerin sol altındaki düğme", "G meter reset");
+        list("Before Takeoff");
+        item("Flaps", "T/O", "] tuşu veya FLAPS şalteri", "Flaps");
+        item("Elevator trim", "NEUTRAL", "Sarı lamba yanınca trim nötrdür (T / Y tuşları)", "Elevator trim");
+        item("Mixture", "FULL RICH", "Kırmızı kol tam ileri", "Mixture");
+        item("Landing light", "ON", "LANDING LIGHT şalteri (L tuşu)", "Landing light");
+        item("Strobes", "ON", "STROBE LIGHTS şalteri", "Strobes");
+        item("Transponder", "ALT", "GTX 320A mod düğmesi", "XPDR mode");
+        item("Canopy", "LOCKED", "Kol geride", "Canopy");
+        list("Takeoff & Climb");
+        item("Power", "FULL", "Gazı yavaşça aç; uçak sola çeker, sağ pedal ver", "Throttle");
+        item("Tail", "UP", "70 km/h civarında lövyeyi hafif ileri it, kuyruk kalksın", "");
+        item("Lift off", "110 km/h (59 kt)", "Lövyeyi yumuşakça çek", "");
+        item("Climb speed", "160 km/h (86 kt)", "", "");
+        item("Flaps", "UP", "300 ft üstünde, [ tuşu", "Flaps");
+        list("Aerobatics");
+        item("Height", "3000 ft AGL", "Bütün hareketler yerden 1.500 ft üstünde bitsin", "");
+        item("Fuel selector", "AVANT · 10 L +", "Ters uçuşta yalnız ön depo besler", "Fuel selector");
+        item("Flaps", "UP", "Flap açıkken akrobasi yok", "Flaps");
+        item("Trim / flaps motors", "AEROBATICS", "Şalter aşağıda: trim yanlışlıkla oynamaz", "Aerobatics");
+        item("Entry speed", "220 km/h (120 kt) loop", "Looping ve tono 220-230, dönüşlü çıkış 200, ters looping 250 km/h", "");
+        item("G limits", "+6 / −4.5 g", "Beyaz ve siyah ivmeölçer", "");
+        list("Approach & Landing");
+        item("Trim / flaps motors", "ON", "TRIM / FLAPS ON şalteri yukarıda", "Aerobatics");
+        item("Fuel selector", "FULLER TANK", "Panelin altındaki seçici", "Fuel selector");
+        item("Mixture", "FULL RICH", "Kırmızı kol ileri", "Mixture");
+        item("Fuel pump", "ON", "ELECTRIC PUMP", "Fuel pump");
+        item("Flaps", "LDG (below 160 km/h)", "] tuşu", "Flaps");
+        item("Final speed", "115 km/h (62 kt)", "Üç nokta için lövyeyi sonuna kadar çek, yönü pedalla tut", "");
+        list("Shutdown");
+        item("Parking brake", "SET", "V tuşu", "Parking brake");
+        item("Avionics", "OFF", "AVIONIC şalteri", "Avionics");
+        item("Mixture", "CUT OFF", "Kırmızı kol tam geri", "Mixture");
+        item("Magnetos", "0", "Motor durunca", "Magnetos");
+        item("Alternator", "OFF", "Küçük kırmızı şalter", "Alternator");
+        item("Master switch", "OFF", "Büyük kırmızı şalter", "Battery");
+        item("Fuel selector", "FERMÉ", "Seçici yukarıda (FERMÉ)", "Fuel selector");
+        item("Canopy", "OPEN", "U tuşu", "Canopy");
+    }
+    bool done(int n) {
+        switch (n) {
+            case 0: return f.parking;
+            case 1: return !who.outside.doorgoal;
+            case 2: return !fuseout();
+            case 3: return tank() == "LEFT";
+            case 4: return !sys.on("acro");
+            case 5: return st.battery;
+            case 6: return st.gen1;
+            case 7: return r.running || has("airborne") || primed() > 0.5;
+            case 8: return has("airborne") || r.running || !sys.on("engine.pump");
+            case 9: return r.running || st.get("engine.mixture") < 0.05;
+            case 10: return st.throttle < 0.25 || r.running;
+            case 11: return st.get("engine.magnetos") == 3;
+            case 12: return r.running;
+            case 13: return r.running && st.get("engine.mixture") > 0.9;
+            case 14: return r.running && r.oilpressure > 25;
+            case 15: return st.avionics;
+            case 16: return sys.on("horizon");
+            case 17: return sys.on("dirGyro");
+            case 18: return has("airborne") || abs(gyrooff()) < 3;
+            case 19: return sys.on("turnBank");
+            case 20: return st.nav;
+            case 21: return has("altSet") || abs(r.altitude - r.fieldfeet) < 60;
+            case 22: return st.mode != switches.OFF;
+            case 23: return has("airborne") || !f.parking;
+            case 24: return has("airborne") || had("magChk") == 3;
+            case 25: return st.get("engine.magnetos") == 3;
+            case 26: return has("airborne") || r.gmax < 1.3;
+            case 27: return has("airborne") || abs(f.flaps - 0.375) < 0.1;
+            case 28: return has("airborne") || abs(f.trim) < 0.12;
+            case 29: return st.get("engine.mixture") > 0.9;
+            case 30: return has("airborne") || st.landing;
+            case 31: return has("airborne") || st.strobe;
+            case 32: return st.mode == switches.ALT;
+            case 33: return !who.outside.doorgoal;
+            case 34: return st.throttle > 0.95 || has("airborne");
+            case 35: return has("airborne") || r.ias > 40;
+            case 36: return has("airborne");
+            case 37: return has("airborne") && abs(r.ias - 86) < 8;
+            case 38: return has("airborne") && f.flaps < 0.02;
+            case 39: return has("airborne") && r.agl > 3000;
+            case 40: return tank() == "LEFT" && litres(0) >= 10;
+            case 41: return has("airborne") && f.flaps < 0.02;
+            case 42: return has("airborne") && sys.on("acro");
+            case 43: return has("airborne") && r.ias > 116;
+            case 44: return has("airborne") && r.gmax < 6 && r.gmin > -4.5;
+            case 45: return !sys.on("acro");
+            case 46: return tank() != "OFF";
+            case 47: return st.get("engine.mixture") > 0.9;
+            case 48: return sys.on("engine.pump");
+            case 49: return f.flaps > 0.95;
+            case 50: return has("airborne") && abs(r.ias - 62) < 7;
+            case 51: return f.onground && f.parking;
+            case 52: return !st.avionics;
+            case 53: return !r.running && st.get("engine.mixture") < 0.05;
+            case 54: return st.get("engine.magnetos") == 0;
+            case 55: return !st.gen1;
+            case 56: return !st.battery;
+            case 57: return tank() == "OFF";
+            case 58: return !(!who.outside.doorgoal);
+        }
+        return false;
+    }
+    String todo(int n) {
+        switch (n) {
+            case 3: return "" + (tank() == "LEFT" ? "AVANT" : tank() == "RIGHT" ? "ARRIÈRE" : "FERMÉ") + " · ön " + say.whole(mx.round(litres(0))) + " L, arka " + say.whole(mx.round(litres(1))) + " L";
+            case 5: return st.battery ? "ON" : "OFF";
+            case 7: return st.get("engine.mixture") < 0.5 ? "Önce karışım tam ileri" : !sys.on("engine.pump") ? "Pompayı aç" : "Yakıt veriliyor · %" + say.whole(mx.round(min(1.0, primed() * 2) * 100));
+            case 9: return "%" + say.whole(mx.round(st.get("engine.mixture") * 100));
+            case 11: return pick({"0", "1", "2", "1+2", "1+2"}, (int) st.get("engine.magnetos"));
+            case 12: return !st.battery ? "Önce ana şalter" : tank() == "OFF" ? "Önce yakıt seçici" : st.get("engine.magnetos") == 0 ? "Önce manyetolar" : "Marş · " + say.whole(mx.round(r.rpm)) + " rpm";
+            case 13: return "%" + say.whole(mx.round(st.get("engine.mixture") * 100));
+            case 14: return "" + say.whole(mx.round(r.oilpressure)) + " psi";
+            case 24: return "" + magnetos() + " · " + say.whole(mx.round(r.rpm)) + " rpm";
+            case 25: return pick({"0", "1", "2", "1+2", "1+2"}, (int) st.get("engine.magnetos"));
+            case 27: return "Şu an " + say.whole(mx.round(f.flap * 40)) + "°";
+            case 28: return "%" + say.whole(mx.round(f.trim * 100));
+            case 29: return "%" + say.whole(mx.round(st.get("engine.mixture") * 100));
+            case 34: return "" + say.whole(mx.round(r.rpm)) + " rpm";
+            case 38: return "Şu an " + say.whole(mx.round(f.flap * 40)) + "°";
+            case 39: return "" + say.whole(mx.round(r.agl)) + " ft";
+            case 40: return "" + (tank() == "LEFT" ? "AVANT" : tank() == "RIGHT" ? "ARRIÈRE" : "FERMÉ") + " · ön " + say.whole(mx.round(litres(0))) + " L, arka " + say.whole(mx.round(litres(1))) + " L";
+            case 41: return "Şu an " + say.whole(mx.round(f.flap * 40)) + "°";
+            case 43: return "" + say.whole(mx.round(r.ias * 1.852)) + " km/h";
+            case 44: return "" + say.fixed(r.gmin, 1) + " … " + say.fixed(r.gmax, 1) + " g";
+            case 46: return "" + (tank() == "LEFT" ? "AVANT" : tank() == "RIGHT" ? "ARRIÈRE" : "FERMÉ") + " · ön " + say.whole(mx.round(litres(0))) + " L, arka " + say.whole(mx.round(litres(1))) + " L";
+            case 47: return "%" + say.whole(mx.round(st.get("engine.mixture") * 100));
+            case 49: return "Şu an " + say.whole(mx.round(f.flap * 40)) + "°";
+            case 53: return "%" + say.whole(mx.round(st.get("engine.mixture") * 100));
+            case 54: return pick({"0", "1", "2", "1+2", "1+2"}, (int) st.get("engine.magnetos"));
+            case 56: return st.battery ? "ON" : "OFF";
+            case 57: return "" + (tank() == "LEFT" ? "AVANT" : tank() == "RIGHT" ? "ARRIÈRE" : "FERMÉ") + " · ön " + say.whole(mx.round(litres(0))) + " L, arka " + say.whole(mx.round(litres(1))) + " L";
+        }
+        return "";
+    }
+}
+
+// ea300
+class Ea300 extends checks.Checks {
+    Ea300(captain.Captain c) {
+        super(c);
+        list("Before Start");
+        item("Brakes", "SET", "V tuşu", "Parking brake");
+        item("Master switch", "ON", "Şalter sırasının solundaki turuncu MASTER", "MASTER");
+        item("Avionics", "OFF", "AVIONICS motor çalışana kadar kapalı", "AVIONICS");
+        item("Alternator", "ON", "İkinci turuncu şalter", "ALTERNATOR");
+        item("Position / strobe lights", "ON", "POS / STROBE şalteri", "POS / STROBE");
+        item("Circuit breakers", "ALL IN", "Panelin altındaki 13 sigorta takılı olmalı", "");
+        item("Fuel selector", "ACRO & CENTER", "Sağ dizinin yanındaki kırmızı kol", "Fuel selector");
+        item("Canopy", "CLOSED, LOCKED", "U tuşu veya soldaki kırmızı kol", "Canopy");
+        list("Engine Start");
+        item("Propeller", "HIGH RPM", "Mavi düğme tam içeri (Shift+PgUp)", "Propeller");
+        item("Throttle", "1/4 INCH", "Sol eldeki kol çok az ileri", "Throttle");
+        item("Mixture", "FULL RICH", "Kırmızı düğme tam içeri (Shift+R)", "Mixture");
+        item("Boost pump", "ON (prime 3 – 5 s)", "BOOST PUMP: 3-5 sn basınç ver", "BOOST PUMP");
+        item("Ignition", "START", "Anahtar BOTH'ta iken sağ yarısını basılı tut", "Ignition");
+        item("Oil pressure", "IN GREEN (30 s)", "OIL göstergesinin sol yarısı", "");
+        item("Boost pump", "OFF", "Motor düzgün çalışınca kapat", "BOOST PUMP");
+        item("Avionics", "ON", "AVIONICS şalteri: telsiz açılır", "AVIONICS");
+        list("Taxi");
+        item("Altimeter", "SET", "Altimetrenin sol altındaki düğme", "Altimeter setting");
+        item("Brakes", "RELEASE", "V tuşu", "Parking brake");
+        item("Stick", "HOLD BACK", "Kuyruk tekerlekli uçak: yerde lövye geride. Burun önü kapatır, S çizerek taksi yap", "");
+        list("Before Takeoff");
+        item("Magneto check", "1800 rpm · R / L", "Fren tutulu, 1800 dev/dk: anahtarı R, sonra L, sonra BOTH yap; düşüş en çok 175", "Ignition");
+        item("Ignition", "BOTH", "Anahtar BOTH konumunda", "Ignition");
+        item("Mixture", "FULL RICH", "Kırmızı düğme tam içeri", "Mixture");
+        item("Propeller", "HIGH RPM", "Mavi düğme tam içeri", "Propeller");
+        item("Elevator trim", "NEUTRAL", "Sağdaki siyah topuzlu kol (T / Y)", "Elevator trim");
+        item("Boost pump", "ON", "Kalkışta ve inişte açık", "BOOST PUMP");
+        item("G meter", "RESET", "İvmeölçerin sol altındaki düğme", "G meter reset");
+        list("Takeoff & Climb");
+        item("Power", "FULL · 2700 rpm", "R tuşunu basılı tut; burun sola kaçar, sağ rudder ver", "Throttle");
+        item("Tail", "UP", "Lövyeyi biraz bırak: kuyruk kalkar, önünü görürsün", "");
+        item("Lift off", "60 – 65 KIAS", "Lövyeyi yumuşakça çek", "");
+        item("Climb speed", "96 KIAS (Vy)", "Dakikada 2300 ft tırmanır", "");
+        item("Climb power", "24 inHg · 2400 rpm", "100 kt üstünde gazı ve mavi düğmeyi azalt", "Propeller");
+        item("Boost pump", "OFF", "Tırmanış oturunca kapat", "BOOST PUMP");
+        list("Aerobatics");
+        item("Wing tanks", "EMPTY", "Kanat deposu dolu iken ±6 / −3 g ve akrobasi yok: yakıtı kanattan harca", "Fuel selector");
+        item("Height", "3000 ft AGL", "Yeni öğrenirken bütün hareketler yerden 1.500 ft üstünde bitsin", "");
+        item("Fuel selector", "ACRO & CENTER", "Ters uçuşta yalnız bu depo besler", "Fuel selector");
+        item("Mixture, propeller", "RICH, HIGH RPM", "İki düğme de içeri", "Mixture");
+        item("Entry speed", "LOOP 100 – 190 KIAS", "Tono 80-158, hızlı (snap) tono 80-140, bıçak sırtı 150 kt üstü", "");
+        item("G limits", "±10 g (solo)", "158 kt üstünde lövyeyi sonuna kadar çekme", "G meter reset");
+        item("Hammerhead", "RUDDER AT 45 KIAS", "S ile dikine çek ve bırak. Hız 45 kt olunca Q tuşunu burun aşağı bakana kadar basılı tut, sonra S ile çek", "");
+        list("Spin");
+        item("Height", "4000 ft AGL", "Altı tur ve çıkış 2.000 ft yer", "");
+        item("Entry", "IDLE · STICK BACK · RUDDER", "Gaz kapalı, hız 60 kt altına inince lövye tam geri, bir tarafa tam rudder (Q / E)", "");
+        item("Recovery", "OPPOSITE RUDDER · STICK NEUTRAL", "Ters rudder, lövyeyi bırak: yarım turda durur. Sonra yumuşakça çek", "");
+        list("Approach & Landing");
+        item("Fuel selector", "ACRO & CENTER", "Sağdaki kırmızı kol", "Fuel selector");
+        item("Boost pump", "ON", "BOOST PUMP", "BOOST PUMP");
+        item("Mixture", "FULL RICH", "Kırmızı düğme içeri", "Mixture");
+        item("Propeller", "HIGH RPM", "Mavi düğme içeri", "Propeller");
+        item("Approach speed", "80 KIAS", "Flap yok: süzülüş dik. Önü görmek için hafif yan kay (rudder)", "");
+        item("Final speed", "74 KIAS", "", "");
+        item("Touchdown", "THREE POINT", "Pistin hemen üstünde lövyeyi çekmeye devam et: üç tekerlek birlikte değsin. Sonra lövye geride, yön rudder ile", "");
+        list("Shutdown");
+        item("Brakes", "SET", "V tuşu", "Parking brake");
+        item("Boost pump", "OFF", "BOOST PUMP", "BOOST PUMP");
+        item("Throttle", "1000 rpm (1 min)", "Motor soğusun", "Throttle");
+        item("Avionics", "OFF", "AVIONICS", "AVIONICS");
+        item("Mixture", "CUTOFF", "Kırmızı düğme tam dışarı", "Mixture");
+        item("Ignition", "OFF", "Motor durunca anahtar OFF", "Ignition");
+        item("Alternator, lights", "OFF", "ALTERNATOR ve POS / STROBE", "ALTERNATOR");
+        item("Master switch", "OFF", "MASTER", "MASTER");
+        item("Fuel selector", "OFF", "Kırmızı kol aşağı", "Fuel selector");
+    }
+    bool done(int n) {
+        switch (n) {
+            case 0: return f.parking;
+            case 1: return st.battery;
+            case 2: return !st.avionics || r.running;
+            case 3: return st.gen1;
+            case 4: return st.nav;
+            case 5: return !fuseout();
+            case 6: return has("airborne") || tank() == "ACRO";
+            case 7: return !who.outside.doorgoal;
+            case 8: return st.get("engine.prop") > 0.95;
+            case 9: return st.throttle > 0.01 && st.throttle < 0.35 || r.running;
+            case 10: return st.get("engine.mixture") > 0.9;
+            case 11: return sys.on("engine.pump") || r.running;
+            case 12: return r.running;
+            case 13: return r.running && r.oilpressure > 25;
+            case 14: return has("airborne") || r.running && !sys.on("engine.pump");
+            case 15: return st.avionics;
+            case 16: return has("altSet") || abs(r.altitude - r.fieldfeet) < 60;
+            case 17: return has("airborne") || !f.parking;
+            case 18: return has("airborne") || has("stickBack") || f.pitch > 0.4;
+            case 19: return has("airborne") || had("magChk") == 3;
+            case 20: return st.get("engine.magnetos") == 3;
+            case 21: return st.get("engine.mixture") > 0.9;
+            case 22: return st.get("engine.prop") > 0.95;
+            case 23: return abs(f.trim) < 0.2;
+            case 24: return has("airborne") || sys.on("engine.pump");
+            case 25: return has("airborne") || r.gmax < 1.4;
+            case 26: return st.throttle > 0.95 || has("airborne");
+            case 27: return has("airborne") || r.ias > 30 && r.truepitch < 6;
+            case 28: return has("airborne");
+            case 29: return has("airborne") && abs(r.ias - 96) < 12;
+            case 30: return has("airborne") && r.rpm < 2480 && r.map < 25.5;
+            case 31: return has("airborne") && !sys.on("engine.pump");
+            case 32: return has("airborne") && litres(1) < 2;
+            case 33: return has("airborne") && r.agl > 3000;
+            case 34: return has("airborne") && tank() == "ACRO";
+            case 35: return has("airborne") && st.get("engine.mixture") > 0.9 && st.get("engine.prop") > 0.95;
+            case 36: return has("airborne") && r.ias > 120 && r.ias < 195;
+            case 37: return has("airborne") && r.gmax < 10.2 && r.gmin > -10.2;
+            case 38: return has("airborne") && !(!flown("hammer"));
+            case 39: return has("airborne") && r.agl > 4000;
+            case 40: return has("airborne") && !(!flown("spin"));
+            case 41: return has("airborne") && !(!flown("spin")) && !spinning();
+            case 42: return tank() == "ACRO";
+            case 43: return sys.on("engine.pump");
+            case 44: return st.get("engine.mixture") > 0.9;
+            case 45: return st.get("engine.prop") > 0.95;
+            case 46: return has("airborne") && abs(r.ias - 80) < 9;
+            case 47: return has("airborne") && abs(r.ias - 74) < 7;
+            case 48: return has("airborne") && f.onground;
+            case 49: return f.onground && f.parking;
+            case 50: return !sys.on("engine.pump");
+            case 51: return r.rpm < 1100;
+            case 52: return !st.avionics;
+            case 53: return st.get("engine.mixture") < 0.05;
+            case 54: return st.get("engine.magnetos") == 0 && !r.running;
+            case 55: return !st.gen1 && !st.nav;
+            case 56: return !st.battery;
+            case 57: return tank() == "OFF";
+        }
+        return false;
+    }
+    String todo(int n) {
+        switch (n) {
+            case 1: return st.battery ? "ON" : "OFF";
+            case 6: return "" + (tank() == "OFF" ? "KAPALI" : tank() == "ACRO" ? "ACRO" : "KANAT") + " · " + say.whole(mx.round(litres(0))) + " / " + say.whole(mx.round(litres(1))) + " L";
+            case 8: return "%" + say.whole(mx.round(st.get("engine.prop") * 100)) + " · " + say.whole(mx.round(r.rpm)) + " rpm";
+            case 10: return "%" + say.whole(mx.round(st.get("engine.mixture") * 100));
+            case 12: return !st.battery ? "Önce MASTER" : tank() == "OFF" ? "Önce yakıt seçici" : !(st.get("engine.mixture") > 0.5) ? "Önce karışım" : st.get("engine.magnetos") < 3 ? "Anahtarı BOTH'a getir" : "Marş · " + say.whole(mx.round(r.rpm)) + " rpm";
+            case 13: return "" + say.whole(mx.round(r.oilpressure)) + " psi";
+            case 19: return "" + say.whole(mx.round(r.rpm)) + " rpm · R " + (bit(had("magChk"), 1) ? "tamam" : "—") + ", L " + (bit(had("magChk"), 2) ? "tamam" : "—");
+            case 20: return pick(MAGS, (int) st.get("engine.magnetos"));
+            case 21: return "%" + say.whole(mx.round(st.get("engine.mixture") * 100));
+            case 22: return "%" + say.whole(mx.round(st.get("engine.prop") * 100)) + " · " + say.whole(mx.round(r.rpm)) + " rpm";
+            case 27: return "" + say.whole(mx.round(r.ias)) + " kt · burun " + say.whole(mx.round(r.truepitch)) + "°";
+            case 28: return "" + say.whole(mx.round(r.ias)) + " kt";
+            case 30: return "" + say.fixed(r.map, 1) + " inHg · " + say.whole(mx.round(r.rpm)) + " rpm";
+            case 32: return "" + (tank() == "OFF" ? "KAPALI" : tank() == "ACRO" ? "ACRO" : "KANAT") + " · " + say.whole(mx.round(litres(0))) + " / " + say.whole(mx.round(litres(1))) + " L";
+            case 33: return "" + say.whole(mx.round(r.agl)) + " ft";
+            case 34: return "" + (tank() == "OFF" ? "KAPALI" : tank() == "ACRO" ? "ACRO" : "KANAT") + " · " + say.whole(mx.round(litres(0))) + " / " + say.whole(mx.round(litres(1))) + " L";
+            case 37: return "" + say.fixed(r.gmin, 1) + " … " + say.fixed(r.gmax, 1) + " g";
+            case 39: return "" + say.whole(mx.round(r.agl)) + " ft";
+            case 42: return "" + (tank() == "OFF" ? "KAPALI" : tank() == "ACRO" ? "ACRO" : "KANAT") + " · " + say.whole(mx.round(litres(0))) + " / " + say.whole(mx.round(litres(1))) + " L";
+            case 44: return "%" + say.whole(mx.round(st.get("engine.mixture") * 100));
+            case 45: return "%" + say.whole(mx.round(st.get("engine.prop") * 100)) + " · " + say.whole(mx.round(r.rpm)) + " rpm";
+            case 51: return "" + say.whole(mx.round(r.rpm)) + " rpm";
+            case 53: return "%" + say.whole(mx.round(st.get("engine.mixture") * 100));
+            case 54: return pick(MAGS, (int) st.get("engine.magnetos"));
+            case 56: return st.battery ? "ON" : "OFF";
+            case 57: return "" + (tank() == "OFF" ? "KAPALI" : tank() == "ACRO" ? "ACRO" : "KANAT") + " · " + say.whole(mx.round(litres(0))) + " / " + say.whole(mx.round(litres(1))) + " L";
+        }
+        return "";
+    }
+}
+
+// g120tp
+class G120tp extends checks.Checks {
+    G120tp(captain.Captain c) {
+        super(c);
+        list("Before Start");
+        item("Parking brake", "SET", "V tuşu veya orta konsoldaki kırmızı kol", "Parking brake");
+        item("Canopy", "CLOSED", "U tuşu veya soldaki kırmızı kol", "Canopy");
+        item("Battery", "ON", "Sağ alt paneldeki BAT şalteri", "Battery");
+        item("Avionics", "OFF", "AVIONICS MASTER: motor çalışana kadar kapalı", "Avionics");
+        item("Power lever", "IDLE", "THROTTLE kolu tamamen geri (F)", "Thrust levers");
+        item("Condition lever", "CUTOFF", "Kırmızı CONDITION kolu geride", "Fuel cutoff 1");
+        item("Gear lever", "DOWN (3 green)", "Tekerlek başlıklı kol (G): 3 yeşil ışık", "Gear lever");
+        item("Fuel pump", "ON", "FUEL PUMP şalteri", "Fuel pump");
+        item("Beacon", "ON", "Sol alt paneldeki BEACON şalteri", "Beacon");
+        list("Engine Start");
+        item("Starter", "PRESS", "IGN & START şalteri", "Engine 1 start");
+        item("Condition lever", "RUN (at 15 % Ng)", "Ng %15'i geçince CONDITION kolunu ileri", "Fuel cutoff 1");
+        item("Engine", "STABILIZED (Ng > 60 %)", "TOT tepe yapıp düşer, yağ basıncı yeşil (~30 sn)", "");
+        item("Generator", "ON", "GEN şalteri", "Gen 1");
+        item("Avionics", "ON", "AVIONICS MASTER: harita, telsiz, otopilot", "Avionics");
+        list("Before Taxi");
+        item("Pitot heat", "ON", "PITOT HEAT şalteri", "Pitot heat");
+        item("Nav lights", "ON", "NAV şalteri", "Nav lights");
+        item("Taxi light", "ON", "TAXI şalteri", "Taxi light");
+        item("Altimeter", "SET", "Sol ekranın altındaki BARO düğmesi", "Altimeter setting");
+        item("Parking brake", "RELEASE", "V tuşu veya kırmızı kol", "Parking brake");
+        list("Before Takeoff");
+        item("Flaps", "T/O", "FLAPS kolu veya ] tuşu", "Flaps");
+        item("Elevator trim", "TAKEOFF", "Yeşil bölge: T burun yukarı, Y burun aşağı", "Elevator trim");
+        item("Landing light", "ON", "LANDING şalteri (veya L)", "Landing lights");
+        item("Strobes", "ON", "STROBE şalteri", "Strobe");
+        item("Transponder", "ALT", "Orta ekran: RAD sayfası → XPDR tuşu", "");
+        item("Parking brake", "RELEASED", "V tuşu", "Parking brake");
+        list("Takeoff & Climb");
+        item("Power lever", "TAKEOFF (full)", "R tuşunu basılı tut; burun sola çeker, sağ pedal (E)", "Thrust levers");
+        item("Rotate", "75 KIAS", "", "");
+        item("Gear lever", "UP (below 135 KIAS)", "Pozitif tırmanışta G tuşu", "Gear lever");
+        item("Flaps", "UP (above 90 KIAS)", "[ tuşu", "Flaps");
+        item("Torque", "84 % (max continuous)", "Tam güç en çok 5 dakika", "Thrust levers");
+        item("Climb speed", "110 KIAS", "", "");
+        list("Aerobatics");
+        item("Altitude", "above 5000 ft AGL", "Viril 3 tur ~3300 ft kaybettirir", "");
+        item("Flaps", "UP", "+6 / −4 g yalnız flap yukarıda", "Flaps");
+        item("Gear", "UP", "G tuşu", "Gear lever");
+        item("Loop", "160-180 KIAS, 4 g", "Düz uçuştan tekerleği sabit çek (S), tepede hafif gevşet", "");
+        item("Roll", "160 KIAS, nose +10°", "Burun 10° yukarı, tam aileron (A / D)", "");
+        item("Inverted", "10 s", "Yarım tonodan sonra burnu W ile ufukta tut", "");
+        item("Spin", "80 KIAS, idle, full aft, full rudder", "Gaz rölanti, S sonuna kadar + tam Q veya E", "");
+        item("Spin recovery", "opposite rudder, stick forward", "Ters pedal, W ile orta-ileri, sonra yumuşak çıkış", "");
+        list("Approach & Landing");
+        item("Gear lever", "DOWN (below 180 KIAS)", "G tuşu, üç yeşil", "Gear lever");
+        item("Flaps", "T/O (120 KIAS)", "] tuşu (150 kt altında)", "Flaps");
+        item("Base", "100 KIAS", "", "");
+        item("Flaps", "LDG", "] tuşu (113 kt altında)", "Flaps");
+        item("Airspeed", "Vref (80 KIAS)", "", "");
+        list("Shutdown");
+        item("Parking brake", "SET", "V tuşu veya kırmızı kol", "Parking brake");
+        item("Power lever", "IDLE", "THROTTLE tamamen geri (F)", "Thrust levers");
+        item("Avionics", "OFF", "AVIONICS MASTER", "Avionics");
+        item("Exterior lights", "OFF", "", "");
+        item("Condition lever", "CUTOFF", "Kırmızı kol geri", "Fuel cutoff 1");
+        item("Generator", "OFF", "GEN şalteri", "Gen 1");
+        item("Battery", "OFF", "BAT şalteri", "Battery");
+    }
+    bool done(int n) {
+        switch (n) {
+            case 0: return f.parking;
+            case 1: return !who.outside.doorgoal;
+            case 2: return st.battery;
+            case 3: return !st.avionics;
+            case 4: return st.throttle < 0.05;
+            case 5: return !st.fuel[0] || runs(0);
+            case 6: return st.geardown && green();
+            case 7: return sys.on("fuel.pump");
+            case 8: return st.beacon;
+            case 9: return has("e1start") || runs(0);
+            case 10: return !(!st.fuel[0]);
+            case 11: return runs(0) && core(0) > 60;
+            case 12: return !(!st.gen1);
+            case 13: return st.avionics;
+            case 14: return st.pitotheat;
+            case 15: return st.nav;
+            case 16: return st.taxi;
+            case 17: return has("altSet") || abs(r.altitude - r.fieldfeet) < 60;
+            case 18: return !f.parking;
+            case 19: return abs(f.flaps - 0.5) < 0.1;
+            case 20: return f.trim > -0.02 && f.trim < 0.25;
+            case 21: return st.landing;
+            case 22: return st.strobe;
+            case 23: return st.mode == switches.ALT;
+            case 24: return !f.parking;
+            case 25: return st.throttle > 0.95 || has("airborne");
+            case 26: return has("airborne");
+            case 27: return has("airborne") && !st.geardown;
+            case 28: return has("airborne") && f.flaps < 0.01;
+            case 29: return has("airborne") && r.torque[0] < 86;
+            case 30: return has("airborne") && abs(r.ias - 110) < 10;
+            case 31: return r.agl * 3.28084 > 5000;
+            case 32: return f.flaps < 0.01;
+            case 33: return !st.geardown;
+            case 34: return has("loop");
+            case 35: return has("roll");
+            case 36: return had("invT") > 10;
+            case 37: return has("spin");
+            case 38: return has("spin") && abs(r.turnrate) < 5 && r.ias > 90;
+            case 39: return st.geardown && green();
+            case 40: return f.flaps > 0.4;
+            case 41: return r.ias < 106;
+            case 42: return f.flaps > 0.95;
+            case 43: return abs(r.ias - 80) < 7;
+            case 44: return f.parking;
+            case 45: return st.throttle < 0.05;
+            case 46: return !st.avionics;
+            case 47: return !st.landing && !st.taxi && !st.strobe;
+            case 48: return !st.fuel[0];
+            case 49: return !st.gen1;
+            case 50: return !st.battery;
+        }
+        return false;
+    }
+    String todo(int n) {
+        switch (n) {
+            case 0: return "V → çek";
+            case 1: return "U → kapat";
+            case 2: return "Tıkla → ON";
+            case 3: return "Tıkla → OFF";
+            case 4: return "Güç %" + say.whole(mx.round(st.throttle * 100)) + " → %0 (F)";
+            case 5: return "Tıkla → CUTOFF";
+            case 6: return !st.geardown ? "Kolu indir (G)" : r.powered == false ? "Batarya ON → 3 yeşil" : "Bekle… takım iniyor";
+            case 7: return "Tıkla → ON";
+            case 8: return "Tıkla → ON";
+            case 9: return !st.battery ? "Önce batarya ON" : sys.startfail[0] == "power" ? "Marş için güç yok (batarya)" : "IGN & START → tıkla";
+            case 10: return core(0) < 15 ? "Ng %" + say.whole(mx.round(core(0))) + ": %15'i geçince → RUN" : "Şimdi → RUN (tıkla)";
+            case 11: return "Bekle… Ng %" + say.whole(mx.round(core(0))) + " · TOT " + say.whole(mx.round(r.itt[0])) + "°C";
+            case 12: return "Tıkla → ON";
+            case 13: return "Tıkla → ON";
+            case 14: return "Tıkla → ON";
+            case 15: return "Tıkla → ON";
+            case 16: return "Tıkla → ON";
+            case 17: return "" + say.whole(mx.round(r.altitude)) + " → " + say.whole(mx.round(r.fieldfeet)) + " ft";
+            case 18: return "V → bırak";
+            case 19: return "Flap " + flapname() + " → T/O ( ] )";
+            case 20: return "Trim " + say.whole(mx.round(f.trim * 100)) + " → 10 (" + (f.trim < 0.1 ? "T" : "Y") + ")";
+            case 21: return "Tıkla → ON";
+            case 22: return "Tıkla → ON";
+            case 23: return "" + switches.MODES[st.mode] + " → ALT";
+            case 24: return "V → bırak";
+            case 25: return "Güç %" + say.whole(mx.round(st.throttle * 100)) + " → %100 (R basılı)";
+            case 26: return "" + say.whole(mx.round(r.ias)) + " kt… " + "75" + "'te burnu yavaşça kaldır (S)";
+            case 27: return f.onground ? "Önce kalkış" : r.vsi > 100 ? "Kolu kaldır (G)" : "Pozitif tırmanışı bekle";
+            case 28: return r.ias < 90 ? "" + say.whole(mx.round(r.ias)) + " kt: 90'ı bekle" : "Flap → UP ( [ )";
+            case 29: return "Tork %" + say.whole(mx.round(r.torque[0])) + " → %84 (F)";
+            case 30: return "" + say.whole(mx.round(r.ias)) + " → " + "110" + " kt";
+            case 31: return "" + say.whole(mx.round(r.agl * 3.28084 / 100.0) * 100) + " → 5000 ft AGL";
+            case 32: return "Flap → UP ( [ )";
+            case 33: return "Kolu kaldır (G)";
+            case 34: return "" + say.whole(mx.round(r.ias)) + " kt · " + say.fixed((r.gload != 0 ? r.gload : 1), 1) + " g";
+            case 35: return "" + say.whole(mx.round(r.ias)) + " kt · burun " + say.whole(mx.round(r.truepitch)) + "°";
+            case 36: return "" + say.whole(floor(had("invT"))) + " / 10 sn";
+            case 37: return "" + say.whole(mx.round(r.ias)) + " → 80 kt, gaz rölanti, S + Q / E";
+            case 38: return "Ters pedal + W; dönüş durunca ortala, yumuşak çek";
+            case 39: return r.ias > 180 ? "" + say.whole(mx.round(r.ias)) + " → 180 kt" : st.geardown ? "Bekle… takım iniyor" : "Kolu indir (G)";
+            case 40: return r.ias > 150 ? "" + say.whole(mx.round(r.ias)) + " → 150 kt" : "Flap " + flapname() + " → T/O ( ] )";
+            case 41: return "" + say.whole(mx.round(r.ias)) + " → 100 kt";
+            case 42: return r.ias > 113 ? "" + say.whole(mx.round(r.ias)) + " → 113 kt" : "Flap " + flapname() + " → LDG ( ] )";
+            case 43: return "" + say.whole(mx.round(r.ias)) + " → " + "80" + " kt";
+            case 44: return "V → çek";
+            case 45: return "Güç %" + say.whole(mx.round(st.throttle * 100)) + " → %0 (F)";
+            case 46: return "Tıkla → OFF";
+            case 47: return "LANDING, TAXI, STROBE → OFF";
+            case 48: return "Tıkla → CUTOFF";
+            case 49: return "Tıkla → OFF";
+            case 50: return "Tıkla → OFF";
+        }
+        return "";
+    }
+}
+
+// sf50
+class Sf50 extends checks.Checks {
+    Sf50(captain.Captain c) {
+        super(c);
+        list("Before Start");
+        item("Parking brake", "SET", "V tuşu veya orta konsolun sağındaki PARK BRAKE düğmesi", "Parking brake");
+        item("Battery", "ON", "Sol ekranın altındaki şalter sırası: BAT", "Battery");
+        item("Avionics", "OFF", "AVIONICS şalteri: motor çalışana kadar kapalı", "Avionics");
+        item("Thrust lever", "IDLE", "Orta konsoldaki gaz kolu: tamamen geri (F)", "Thrust levers");
+        item("Gear lever", "DOWN (3 green)", "Tekerlek başlıklı kol (G): 3 yeşil ışık", "Gear lever");
+        item("CAPS handle", "STOWED", "Tavandaki kırmızı paraşüt kolu yerinde", "CAPS");
+        item("Beacon", "ON", "BCN şalteri (şalter sırasının sağ altı)", "Beacon");
+        list("Engine Start");
+        item("Engine start", "PRESS", "Orta konsoldaki motor düğmesinin sağ yarısı: START", "Engine 1 start");
+        item("Engine knob", "RUN (at 10 % N2)", "Düğmenin sol yarısı: STOP → RUN (N2 %10'u geçince)", "Fuel cutoff 1");
+        item("Engine", "STABILIZED (N2 > 50 %)", "N1 ~%31, ITT düşüyor, yağ basıncı yeşil", "");
+        item("Gen 1", "ON", "GEN 1 şalteri", "Gen 1");
+        item("Gen 2", "ON", "GEN 2 şalteri (yedek alternatör)", "Gen 2");
+        item("Avionics", "ON", "AVIONICS şalteri: harita, telsiz, dokunmatik ekranlar", "Avionics");
+        list("Before Taxi");
+        item("Pitot heat", "ON", "PROBE HEAT şalteri", "Pitot heat");
+        item("Nav lights", "ON", "NAV şalteri", "Nav lights");
+        item("Taxi light", "ON", "TAXI şalteri", "Taxi light");
+        item("Altimeter", "SET", "Soldaki dokunmatik ekranın yanındaki düğme", "Altimeter setting");
+        item("Parking brake", "RELEASE", "V tuşu veya PARK BRAKE düğmesi", "Parking brake");
+        list("Before Takeoff");
+        item("Flaps", "50 %", "Flap kolu veya ] tuşu: %50", "Flaps");
+        item("Elevator trim", "TAKEOFF", "T burun yukarı, Y burun aşağı", "Elevator trim");
+        item("Landing lights", "ON", "LAND şalteri (veya L)", "Landing lights");
+        item("Strobes", "ON", "STROBE şalteri", "Strobe");
+        item("Transponder", "ALT", "Soldaki dokunmatik ekran: Transponder → ALT", "");
+        item("Parking brake", "RELEASED", "V tuşu", "Parking brake");
+        list("Takeoff & Climb");
+        item("Thrust lever", "TAKEOFF (full)", "R tuşunu basılı tut", "Thrust levers");
+        item("Rotate", "90 KIAS", "", "");
+        item("Gear lever", "UP (positive rate)", "Pozitif tırmanışta G tuşu", "Gear lever");
+        item("Flaps", "UP (above 115 KIAS)", "[ tuşu", "Flaps");
+        item("Climb speed", "160 KIAS", "", "");
+        list("Approach");
+        item("Airspeed", "below 190 KIAS", "", "");
+        item("Flaps", "50 %", "] tuşu: %50 (190 kt altında)", "Flaps");
+        item("Gear lever", "DOWN", "G tuşu (210 kt altında)", "Gear lever");
+        item("Landing lights", "ON", "LAND şalteri (veya L)", "Landing lights");
+        list("Landing");
+        item("Gear", "3 GREEN", "Üç yeşil ışık", "Gear lever");
+        item("Flaps", "100 %", "] tuşu: %100 (150 kt altında)", "Flaps");
+        item("Autopilot", "OFF", "Yan kumandanın üstündeki düğme (AP DISC)", "AP disconnect");
+        item("Airspeed", "Vref (87 KIAS)", "", "");
+        list("Shutdown");
+        item("Parking brake", "SET", "V tuşu veya PARK BRAKE düğmesi", "Parking brake");
+        item("Thrust lever", "IDLE", "Gaz kolu tamamen geri (F)", "Thrust levers");
+        item("Avionics", "OFF", "AVIONICS şalteri", "Avionics");
+        item("Exterior lights", "OFF", "", "");
+        item("Engine knob", "STOP", "Motor düğmesinin sol yarısı: STOP", "Fuel cutoff 1");
+        item("Generators", "OFF", "GEN 1 ve GEN 2", "Gen 1");
+        item("Battery", "OFF", "BAT şalteri", "Battery");
+    }
+    bool done(int n) {
+        switch (n) {
+            case 0: return f.parking;
+            case 1: return st.battery;
+            case 2: return !st.avionics;
+            case 3: return st.throttle < 0.05;
+            case 4: return st.geardown && green();
+            case 5: return !sys.on("caps");
+            case 6: return st.beacon;
+            case 7: return has("e1start") || runs(0);
+            case 8: return !(!st.fuel[0]);
+            case 9: return runs(0) && r.n2[0] > 50;
+            case 10: return !(!st.gen1);
+            case 11: return !(!st.gen2);
+            case 12: return st.avionics;
+            case 13: return st.pitotheat;
+            case 14: return st.nav;
+            case 15: return st.taxi;
+            case 16: return has("altSet") || abs(r.altitude - r.fieldfeet) < 60;
+            case 17: return !f.parking;
+            case 18: return abs(f.flaps - 0.5) < 0.1;
+            case 19: return f.trim > 0.15 && f.trim < 0.6;
+            case 20: return st.landing;
+            case 21: return st.strobe;
+            case 22: return st.mode == switches.ALT;
+            case 23: return !f.parking;
+            case 24: return st.throttle > 0.95 || has("airborne");
+            case 25: return has("airborne");
+            case 26: return has("airborne") && !st.geardown;
+            case 27: return has("airborne") && f.flaps < 0.01;
+            case 28: return has("airborne") && abs(r.ias - 160) < 12;
+            case 29: return r.ias < 190;
+            case 30: return f.flaps > 0.4;
+            case 31: return st.geardown;
+            case 32: return st.landing;
+            case 33: return st.geardown && green();
+            case 34: return f.flaps > 0.95;
+            case 35: return !sys.ap.on;
+            case 36: return abs(r.ias - 87) < 8;
+            case 37: return f.parking;
+            case 38: return st.throttle < 0.05;
+            case 39: return !st.avionics;
+            case 40: return !st.landing && !st.taxi && !st.strobe;
+            case 41: return !st.fuel[0];
+            case 42: return !st.gen1 && !st.gen2;
+            case 43: return !st.battery;
+        }
+        return false;
+    }
+    String todo(int n) {
+        switch (n) {
+            case 0: return "V → çek";
+            case 1: return "Tıkla → ON";
+            case 2: return "Tıkla → OFF";
+            case 3: return "Gaz %" + say.whole(mx.round(st.throttle * 100)) + " → %0 (F)";
+            case 4: return !st.geardown ? "Kolu indir (G)" : r.powered == false ? "Batarya ON → 3 yeşil" : "Bekle… takım iniyor";
+            case 5: return "Paraşüt açılmış: uçuşu yeniden başlat";
+            case 6: return "Tıkla → ON";
+            case 7: return !st.battery ? "Önce batarya ON" : sys.startfail[0] == "power" ? "Marş için güç yok (batarya)" : "START'a bas";
+            case 8: return mx.round(r.n2[0]) < 10 ? "N2 %" + say.whole(mx.round(r.n2[0])) + ": %10'u geçince → RUN" : "Şimdi → RUN (tıkla)";
+            case 9: return "Bekle… N2 %" + say.whole(mx.round(r.n2[0])) + " · ITT " + say.whole(mx.round(r.itt[0])) + "°C";
+            case 10: return "Tıkla → ON";
+            case 11: return "Tıkla → ON";
+            case 12: return "Tıkla → ON";
+            case 13: return "Tıkla → ON";
+            case 14: return "Tıkla → ON";
+            case 15: return "Tıkla → ON";
+            case 16: return "" + say.whole(mx.round(r.altitude)) + " → " + say.whole(mx.round(r.fieldfeet)) + " ft";
+            case 17: return "V → bırak";
+            case 18: return "Flap " + flapname() + " → %50 ( ] )";
+            case 19: return "Trim " + say.whole(mx.round(f.trim * 100)) + " → 40 (" + (f.trim < 0.4 ? "T" : "Y") + ")";
+            case 20: return "Tıkla → ON";
+            case 21: return "Tıkla → ON";
+            case 22: return "" + switches.MODES[st.mode] + " → ALT";
+            case 23: return "V → bırak";
+            case 24: return "Gaz %" + say.whole(mx.round(st.throttle * 100)) + " → %100 (R basılı)";
+            case 25: return "" + say.whole(mx.round(r.ias)) + " kt… " + "90" + "'da burnu yavaşça kaldır (S)";
+            case 26: return f.onground ? "Önce kalkış" : r.vsi > 100 ? "Kolu kaldır (G)" : "Pozitif tırmanışı bekle";
+            case 27: return r.ias < 115 ? "" + say.whole(mx.round(r.ias)) + " kt: 115'i bekle" : "Flap → UP ( [ )";
+            case 28: return "" + say.whole(mx.round(r.ias)) + " → " + "160" + " kt";
+            case 29: return "" + say.whole(mx.round(r.ias)) + " → 190 kt";
+            case 30: return "Flap " + flapname() + " → %50 ( ] )";
+            case 31: return "Kolu indir (G)";
+            case 32: return "Tıkla → ON";
+            case 33: return st.geardown ? "Bekle… takım iniyor" : "Kolu indir (G)";
+            case 34: return "Flap " + flapname() + " → %100 ( ] )";
+            case 35: return "AP DISC düğmesi veya Shift+A";
+            case 36: return "" + say.whole(mx.round(r.ias)) + " → " + "87" + " kt";
+            case 37: return "V → çek";
+            case 38: return "Gaz %" + say.whole(mx.round(st.throttle * 100)) + " → %0 (F)";
+            case 39: return "Tıkla → OFF";
+            case 40: return "LAND, TAXI, STROBE → OFF";
+            case 41: return "Tıkla → STOP";
+            case 42: return "GEN 1, GEN 2 → OFF";
+            case 43: return "Tıkla → OFF";
+        }
+        return "";
+    }
+}
+
+// b58
+class B58 extends checks.Checks {
+    B58(captain.Captain c) {
+        super(c);
+        list("Before Start");
+        item("Parking brake", "SET", "V tuşu veya sol alt panelin altındaki T kol", "Parking brake");
+        item("Battery", "ON", "Sol alt paneldeki BAT şalteri", "Battery");
+        item("Avionics", "OFF", "AVIONICS MASTER: motorlar çalışana kadar kapalı", "Avionics");
+        item("Gear handle", "DOWN (3 green)", "Panelin ortasındaki tekerlek başlıklı kol (G): 3 yeşil ışık", "Gear");
+        item("Fuel selectors", "BOTH ON", "Koltukların arasındaki iki kırmızı kol: ON, her motor kendi deposunda", "Fuel selector L");
+        item("Mixtures", "FULL RICH", "Kırmızı kollar tam ileri (Shift+R)", "Mixture L");
+        item("Propellers", "FULL FORWARD", "Mavi kollar tam ileri (Shift+PageUp)", "Prop L");
+        item("Cowl flaps", "OPEN", "Konsolun arka yüzündeki iki kol: OPEN", "Cowl flap L");
+        item("Throttles", "IDLE", "Gaz kolları geride (F)", "Throttle L");
+        item("Beacon", "ON", "Işık şalterleri: BEACON", "BEACON");
+        list("Engine Start");
+        item("L magnetos", "BOTH ON", "Sol manyeto anahtarı (sol alt panel): BOTH", "Mag L");
+        item("L boost pump", "ON (prime)", "Sol yakıt pompası: 2-3 sn basınç ver", "Boost pump L");
+        item("L engine start", "PRESS", "Sol manyeto anahtarını BOTH'tan START'a çevir: pervane döner, motor yakalar", "Start L");
+        item("L oil pressure", "IN GREEN (30 s)", "Yağ basıncı 30 sn içinde yeşile gelmeli, yoksa motoru durdur", "");
+        item("R magnetos", "BOTH ON", "Sağ manyeto anahtarı (sol alt panel): BOTH", "Mag R");
+        item("R boost pump", "ON (prime)", "Sağ yakıt pompası: 2-3 sn basınç ver", "Boost pump R");
+        item("R engine start", "PRESS", "Sağ manyeto anahtarını BOTH'tan START'a çevir: pervane döner, motor yakalar", "Start R");
+        item("R oil pressure", "IN GREEN (30 s)", "Yağ basıncı 30 sn içinde yeşile gelmeli, yoksa motoru durdur", "");
+        item("Boost pumps", "OFF", "İki motor çalışınca pompaları kapat", "Boost pump L");
+        item("Alternators", "BOTH ON", "İki alternatör şalteri", "Alternator L");
+        item("Avionics", "ON", "AVIONICS MASTER: telsizler ve otopilot açılır", "Avionics");
+        list("Before Taxi");
+        item("Nav lights", "ON", "Işık şalterleri: NAV", "NAV");
+        item("Taxi light", "ON", "Işık şalterleri: TAXI", "TAXI");
+        item("Altimeter", "SET", "Altimetre ayar düğmesi: tekerle çevir", "Altimeter setting");
+        item("Transponder", "SBY", "Transponder mod düğmesi", "Transponder mode");
+        item("Parking brake", "RELEASE", "V tuşu", "Parking brake");
+        list("Run-up");
+        item("Magneto check", "1700 rpm · L / R ayrı", "Fren çekili, ~1700 dev/dk: her motorda önce bir, sonra öteki manyetoyu kapat-aç; düşüş en çok 150 dev/dk", "Mag L");
+        item("Propellers", "EXERCISE (feather)", "Mavi kolu kısa süre en geriye çek, devir düşünce tam ileri al", "Prop L");
+        item("Magnetos", "ALL ON", "İki manyeto anahtarı BOTH'ta", "Mag L");
+        item("Suction", "4.5 – 5.5 inHg", "Vakum göstergesi yeşil bölgede", "");
+        list("Before Takeoff");
+        item("Flaps", "UP", "Flap kolu ([ ve ] tuşları)", "Flaps");
+        item("Elevator trim", "TAKEOFF", "Trim tekeri: T burun yukarı, Y burun aşağı", "Elevator trim");
+        item("Mixtures", "FULL RICH", "Kırmızı kollar tam ileri", "Mixture L");
+        item("Propellers", "FULL FORWARD", "Mavi kollar tam ileri", "Prop L");
+        item("Boost pumps", "ON", "Kalkış ve inişte iki pompa açık", "Boost pump L");
+        item("Pitot heat", "ON", "PITOT HEAT şalteri", "Pitot heat");
+        item("Landing lights", "ON", "Işık şalterleri: LAND (L tuşu)", "LAND");
+        item("Strobes", "ON", "Işık şalterleri: STROBE", "STROBE");
+        item("Transponder", "ALT", "Mod düğmesini ALT'a çevir", "Transponder mode");
+        list("Takeoff & Climb");
+        item("Throttles", "FULL · 2700 rpm", "R tuşunu basılı tut: iki gaz kolu tam ileri", "Throttle L");
+        item("Rotate", "85 KIAS", "Lövyeyi yumuşakça çek; Vmca 84 kt'nin altında havalanma", "");
+        item("Gear", "UP (positive rate)", "Pozitif tırmanışta G tuşu", "Gear");
+        item("Climb speed", "105 KIAS (Vy)", "", "");
+        item("Climb power", "25 inHg · 2500 rpm", "Gazı 25 inHg, mavi kolları 2500 dev/dk yap (Shift+PageDown)", "Prop L");
+        item("Boost pumps", "OFF", "İki yakıt pompası", "Boost pump L");
+        list("Cruise");
+        item("Power", "23 inHg · 2400 rpm", "Yaklaşık %70 güç, 180-195 kt gerçek hız; motor turbosuz: basınç irtifayla düşer, 7.000 ft üstünde tam gaz", "Throttle L");
+        item("Mixtures", "LEAN", "Shift+F ile fakirleştir: toplam ~26 gal/saat", "Mixture L");
+        item("Cowl flaps", "CLOSED", "Düz uçuşta kapat: daha az sürükleme, silindirler ılık kalır", "Cowl flap L");
+        item("Fuel balance", "CHECK", "", "");
+        list("Approach");
+        item("Mixtures", "RICH", "Kırmızı kollar ileri", "Mixture L");
+        item("Boost pumps", "ON", "İki yakıt pompası", "Boost pump L");
+        item("Airspeed", "below 152 KIAS", "", "");
+        item("Flaps", "APR 15°", "] tuşu: 152 kt altında 15°, 122 kt altında 30°", "Flaps");
+        item("Gear", "DOWN (3 green)", "G tuşu", "Gear");
+        list("Landing");
+        item("Gear", "DOWN (3 green)", "3 yeşil ışık", "Gear");
+        item("Propellers", "FULL FORWARD", "Pas geçmeye hazır: mavi kollar ileri", "Prop L");
+        item("Flaps", "DN 30°", "] tuşu ile 30°", "Flaps");
+        item("Autopilot", "OFF", "", "");
+        item("Airspeed", "95 KIAS", "", "");
+        list("Engine Out");
+        item("Airspeed", "101 KIAS (Vyse, blue line)", "Yönü rudder ile tut, 84 kt altına inme", "");
+        item("Dead engine propeller", "FEATHER", "Duran motorun mavi kolu en geriye", "Prop L");
+        item("Dead engine mixture", "CUT-OFF", "Duran motorun kırmızı kolu en geriye", "Mixture L");
+        item("Gear · flaps", "UP", "G ve [ tuşları", "Gear");
+        list("Shutdown");
+        item("Parking brake", "SET", "V tuşu", "Parking brake");
+        item("Throttles", "IDLE", "Gaz kolları geride (F)", "Throttle L");
+        item("Avionics", "OFF", "AVIONICS şalteri", "Avionics");
+        item("Mixtures", "CUT-OFF", "Kırmızı kollar en geride", "Mixture L");
+        item("Engines", "STOPPED", "", "");
+        item("Magnetos", "ALL OFF", "İki manyeto anahtarı", "Mag L");
+        item("Alternators", "OFF", "İki alternatör şalteri", "Alternator L");
+        item("Battery", "OFF", "BAT şalteri", "Battery");
+    }
+    bool done(int n) {
+        switch (n) {
+            case 0: return f.parking;
+            case 1: return st.battery;
+            case 2: return !st.avionics || r.running;
+            case 3: return st.geardown && green();
+            case 4: return !(!st.fuel[0]) && !(!st.fuel[1]) && !st.crossfeed;
+            case 5: return min(side(1, "mixture"), side(2, "mixture")) > 0.9;
+            case 6: return min(side(1, "prop"), side(2, "prop")) > 0.95;
+            case 7: return min(side(1, "cowl"), side(2, "cowl")) > 0.9;
+            case 8: return st.throttle < 0.2 || r.running;
+            case 9: return st.beacon;
+            case 10: return mags(1);
+            case 11: return !(!sys.on("engine1.pump")) || runs(0);
+            case 12: return runs(0);
+            case 13: return runs(0) && r.oilpress[0] > 25;
+            case 14: return mags(2);
+            case 15: return !(!sys.on("engine2.pump")) || runs(1);
+            case 16: return runs(1);
+            case 17: return runs(1) && r.oilpress[1] > 25;
+            case 18: return runs(0) && runs(1) && !sys.on("engine1.pump") && !sys.on("engine2.pump");
+            case 19: return !(!st.gen1) && !(!st.gen2);
+            case 20: return st.avionics;
+            case 21: return st.nav;
+            case 22: return st.taxi;
+            case 23: return has("altSet") || abs(r.altitude - r.fieldfeet) < 60;
+            case 24: return st.mode != switches.OFF;
+            case 25: return has("airborne") || !f.parking;
+            case 26: return has("airborne") || had("magChk0") == 3 && had("magChk1") == 3;
+            case 27: return has("airborne") || has("feather0") && has("feather1");
+            case 28: return mags(1) && mags(2);
+            case 29: return r.suction > 4.4;
+            case 30: return f.flaps < 0.1;
+            case 31: return f.trim > -0.1 && f.trim < 0.35;
+            case 32: return min(side(1, "mixture"), side(2, "mixture")) > 0.9;
+            case 33: return min(side(1, "prop"), side(2, "prop")) > 0.95;
+            case 34: return has("airborne") || !(!sys.on("engine1.pump")) && !(!sys.on("engine2.pump"));
+            case 35: return st.pitotheat;
+            case 36: return has("airborne") || st.landing;
+            case 37: return st.strobe;
+            case 38: return st.mode == switches.ALT;
+            case 39: return st.throttle > 0.95 || has("airborne");
+            case 40: return has("airborne");
+            case 41: return has("airborne") && !st.geardown;
+            case 42: return has("airborne") && abs(r.ias - 105) < 12;
+            case 43: return has("airborne") && (r.map != 0 ? r.map : 99) < 26.5 && r.rpm < 2600;
+            case 44: return has("airborne") && !sys.on("engine1.pump") && !sys.on("engine2.pump");
+            case 45: return has("airborne") && (r.map != 0 ? r.map : 99) < 25 && r.rpm < 2550;
+            case 46: return has("airborne") && max(side(1, "mixture"), side(2, "mixture")) < 0.9;
+            case 47: return has("airborne") && max(side(1, "cowl"), side(2, "cowl")) < 0.1;
+            case 48: return has("airborne") && abs(r.fuelleft - r.fuelright) < 20;
+            case 49: return min(side(1, "mixture"), side(2, "mixture")) > 0.9;
+            case 50: return !(!sys.on("engine1.pump")) && !(!sys.on("engine2.pump"));
+            case 51: return r.ias < 152;
+            case 52: return f.flaps > 0.4;
+            case 53: return st.geardown && green();
+            case 54: return st.geardown && green();
+            case 55: return min(side(1, "prop"), side(2, "prop")) > 0.95;
+            case 56: return f.flaps > 0.95;
+            case 57: return !sys.ap.on;
+            case 58: return abs(r.ias - 95) < 8;
+            case 59: return has("airborne") && abs(r.ias - 101) < 10;
+            case 60: return q13();
+            case 61: return min(side(1, "mixture"), side(2, "mixture")) < 0.05;
+            case 62: return !st.geardown && f.flaps < 0.02;
+            case 63: return f.parking;
+            case 64: return st.throttle < 0.05;
+            case 65: return !st.avionics;
+            case 66: return max(side(1, "mixture"), side(2, "mixture")) < 0.05;
+            case 67: return !r.running;
+            case 68: return !(sys.on("engine1.magL") || sys.on("engine1.magR") || sys.on("engine2.magL") || sys.on("engine2.magR"));
+            case 69: return !st.gen1 && !st.gen2;
+            case 70: return !st.battery;
+        }
+        return false;
+    }
+    String todo(int n) {
+        switch (n) {
+            case 5: return both("mixture");
+            case 6: return both("prop");
+            case 12: return !st.battery ? "Önce BATTERY" : !(st.get("engine1.mixture") > 0.5) ? "Önce karışımı zenginleştir" : !mags(1) ? "Önce manyetolar" : "Anahtarı START'a çevir · " + say.whole(mx.round(r.np[0])) + " rpm";
+            case 13: return "" + say.whole(mx.round(r.oilpress[0])) + " psi";
+            case 16: return !st.battery ? "Önce BATTERY" : !(st.get("engine2.mixture") > 0.5) ? "Önce karışımı zenginleştir" : !mags(2) ? "Önce manyetolar" : "Anahtarı START'a çevir · " + say.whole(mx.round(r.np[1])) + " rpm";
+            case 17: return "" + say.whole(mx.round(r.oilpress[1])) + " psi";
+            case 26: return "" + q1() + " rpm · " + ("" + (0 != 0 ? "sağ" : "sol") + " " + ("" + (((bit(had("magChk0"), 1) ? 1 : 0) + (bit(had("magChk0"), 2) ? 1 : 0)))) + "/2" + ", " + "" + (1 != 0 ? "sağ" : "sol") + " " + ("" + (((bit(had("magChk1"), 1) ? 1 : 0) + (bit(had("magChk1"), 2) ? 1 : 0)))) + "/2");
+            case 32: return both("mixture");
+            case 33: return both("prop");
+            case 40: return "" + say.whole(mx.round(r.ias)) + " kt";
+            case 43: return "" + say.fixed(r.map, 0) + " inHg · " + say.whole(mx.round(r.rpm)) + " rpm";
+            case 45: return "" + say.fixed(r.map, 0) + " inHg · " + say.whole(mx.round(r.rpm)) + " rpm";
+            case 46: return both("mixture");
+            case 49: return both("mixture");
+            case 52: return "Şu an " + say.whole(mx.round(f.flap * 30)) + "°";
+            case 55: return both("prop");
+            case 56: return "Şu an " + say.whole(mx.round(f.flap * 30)) + "°";
+            case 66: return both("mixture");
+        }
+        return "";
+    }
+    priv String q1() {
+        String[] all = {};
+        for (i : 0..r.np.length - 1) {
+            var x = r.np[i];
+            all.add(say.whole(mx.round(x)));
+        }
+        return all.join(" / ");
+    }
+    priv String q7() {
+        String[] all = {};
+        for (i : 0..r.np.length - 1) {
+            var x = r.np[i];
+            all.add(say.whole(mx.round(x)));
+        }
+        return all.join(" / ");
+    }
+    priv bool q13() {
+        for (x : r.feather) {
+            if (x > 0.9) return true;
+        }
+        return false;
+    }
+}
+
+// b350
+class B350 extends checks.Checks {
+    B350(captain.Captain c) {
+        super(c);
+        list("Before Start");
+        item("Parking brake", "SET", "V tuşu veya orta konsolun sağ arkasındaki park freni kolu", "Parking brake");
+        item("Cabin door", "CLOSED", "U tuşu; CABIN DOOR ışığı sönmeli", "");
+        item("Battery", "ON", "Sol alt paneldeki BAT şalteri", "Battery");
+        item("Avionics", "OFF", "AVIONICS MASTER: motorlar çalışana kadar kapalı", "Avionics");
+        item("Gear handle", "DOWN (3 green)", "İniş takımı kolu (G): 3 yeşil ışık", "Gear");
+        item("Power levers", "IDLE", "Güç kolları geride (F)", "Throttle L");
+        item("Prop levers", "FULL FORWARD", "Pervane kolları tam ileri (Shift+PageUp)", "Prop L");
+        item("Condition levers", "FUEL CUT-OFF", "CONDITION kolları en geride", "Condition L");
+        item("Beacon", "ON", "BEACON şalteri", "BEACON");
+        list("Engine Start");
+        item("R ignition & start", "ON", "Sağ IGNITION AND ENGINE START şalteri (sol alt panel)", "Start R");
+        item("R condition lever", "LOW IDLE (at 12 % N1)", "N1 %12'yi geçince sağ CONDITION kolunu LOW IDLE'a al: yakıt açılır", "Condition R");
+        item("R engine", "STABILIZED (N1 62 %)", "ITT tepe yapıp düşer (sınır 1000 °C); marş kendiliğinden bırakır", "");
+        item("R generator", "ON", "Sağ jeneratör şalteri: ikinci marşa yardım eder", "Generator R");
+        item("L ignition & start", "ON", "Sol IGNITION AND ENGINE START şalteri (sol alt panel)", "Start L");
+        item("L condition lever", "LOW IDLE (at 12 % N1)", "N1 %12'yi geçince sol CONDITION kolunu LOW IDLE'a al: yakıt açılır", "Condition L");
+        item("L engine", "STABILIZED (N1 62 %)", "ITT tepe yapıp düşer (sınır 1000 °C); marş kendiliğinden bırakır", "");
+        item("L generator", "ON", "Sol jeneratör şalteri", "Generator L");
+        item("Avionics", "ON", "AVIONICS MASTER: ekranlar, telsizler ve otopilot açılır", "Avionics");
+        list("Before Taxi");
+        item("Bleed air", "BOTH ON", "Sağ alt paneldeki iki BLEED AIR şalteri: kabin basıncı", "Bleed air L");
+        item("Nav lights", "ON", "NAV şalteri", "NAV");
+        item("Taxi light", "ON", "TAXI şalteri", "TAXI");
+        item("Altimeter", "SET", "Altimetre ayar düğmesi: tekerle çevir", "Altimeter setting");
+        item("Transponder", "SBY", "ATC ünitesinin sol düğmesi", "Transponder mode");
+        item("Parking brake", "RELEASE", "V tuşu", "Parking brake");
+        list("Run-up");
+        item("Propellers", "FEATHER CHECK", "Fren çekili, rölantide: pervane kolunu en geriye al, devir düşünce tam ileri it (iki motor)", "Prop L");
+        item("Prop levers", "FULL FORWARD", "Pervane kolları tam ileri", "Prop L");
+        item("Autofeather", "ARM", "AUTOFEATHER şalteri: motor durursa pervaneyi kendisi feather yapar", "Autofeather");
+        item("Ice protection", "AS REQUIRED", "5 °C altında nemli havada iki ICE VANE şalteri açık", "Ice vane L");
+        list("Before Takeoff");
+        item("Flaps", "UP or APPROACH", "Flap kolu ([ ve ] tuşları)", "Flaps");
+        item("Elevator trim", "TAKEOFF", "Trim tekeri: T burun yukarı, Y burun aşağı", "Elevator trim");
+        item("Auto ignition", "ARM", "İki ENGINE AUTO IGNITION şalteri", "Auto ignition L");
+        item("Pitot heat", "ON", "PITOT şalterleri", "Pitot heat");
+        item("Landing lights", "ON", "LANDING şalterleri (L tuşu)", "LAND");
+        item("Strobes", "ON", "STROBE şalteri", "STROBE");
+        item("Transponder", "ALT", "Mod düğmesini ALT'a çevir", "Transponder mode");
+        list("Takeoff & Climb");
+        item("Power levers", "TAKEOFF · 100 % torque", "R tuşunu basılı tut; iki L/R AUTOFEATHER ışığı yanmalı", "Throttle L");
+        item("Rotate", "107 KIAS", "Lövyeyi yumuşakça çek; Vmca 94 kt'nin altında havalanma", "");
+        item("Gear", "UP (positive rate)", "Pozitif tırmanışta G tuşu", "Gear");
+        item("Climb speed", "140 KIAS (Vy)", "", "");
+        item("Prop levers", "1600 rpm", "Pervane kolları: Shift+PageDown ile 1600 dev/dk", "Prop L");
+        item("Landing lights", "OFF", "LANDING şalterleri (L tuşu)", "LAND");
+        list("Cruise");
+        item("Prop levers", "1500 rpm", "Shift+PageDown", "Prop L");
+        item("ITT", "below 785 °C", "Yüksekte sınır tork değil ITT: gerekirse gücü azalt", "Throttle L");
+        item("Airspeed", "below 263 KIAS / M 0.58", "", "");
+        item("Cabin altitude", "CHECK", "Orta alt göstergeler: basınç farkı en çok 6,5 psi", "");
+        item("Fuel balance", "CHECK", "", "");
+        list("Approach");
+        item("Autofeather", "ARM", "AUTOFEATHER şalteri", "Autofeather");
+        item("Flaps", "APPROACH (below 202 KIAS)", "] tuşu", "Flaps");
+        item("Gear", "DOWN (below 184 KIAS)", "G tuşu, 3 yeşil", "Gear");
+        item("Landing lights", "ON", "L tuşu (ışıklar burun takımında: takım aşağıdayken yanar)", "LAND");
+        list("Landing");
+        item("Gear", "DOWN (3 green)", "3 yeşil ışık", "Gear");
+        item("Flaps", "DOWN (below 158 KIAS)", "] tuşu ile 35°", "Flaps");
+        item("Prop levers", "FULL FORWARD", "Shift+PageUp; pervane kolları tam ileri", "Prop L");
+        item("Autopilot", "OFF", "", "");
+        item("Airspeed", "109 KIAS (Vref)", "", "");
+        item("Reverse", "AS REQUIRED", "Tekerler yerdeyken Shift+F'yi basılı tut", "");
+        list("Engine Out");
+        item("Airspeed", "125 KIAS (Vyse)", "Yönü rudder ile tut, 94 kt altına inme", "");
+        item("Dead engine propeller", "FEATHER", "Autofeather yaptıysa kontrol et, yapmadıysa duran motorun pervane kolu en geriye", "Prop L");
+        item("Dead engine condition", "FUEL CUT-OFF", "Duran motorun CONDITION kolu en geriye", "Condition L");
+        item("Gear · flaps", "UP", "G ve [ tuşları", "Gear");
+        list("Shutdown");
+        item("Parking brake", "SET", "V tuşu", "Parking brake");
+        item("Power levers", "IDLE", "Güç kolları geride (F)", "Throttle L");
+        item("Avionics", "OFF", "AVIONICS MASTER", "Avionics");
+        item("Prop levers", "FEATHER", "Pervane kolları en geriye (Shift+PageDown)", "Prop L");
+        item("Condition levers", "FUEL CUT-OFF", "CONDITION kolları en geriye", "Condition L");
+        item("Generators", "OFF", "İki jeneratör şalteri", "Generator L");
+        item("Battery", "OFF", "BAT şalteri", "Battery");
+    }
+    bool done(int n) {
+        switch (n) {
+            case 0: return f.parking;
+            case 1: return !who.outside.doorgoal;
+            case 2: return st.battery;
+            case 3: return !st.avionics || r.running;
+            case 4: return st.geardown && green();
+            case 5: return st.throttle < 0.05 || r.running;
+            case 6: return min(side(1, "prop"), side(2, "prop")) > 0.95;
+            case 7: return r.running || max(side(1, "cond"), side(2, "cond")) < 0.12;
+            case 8: return st.beacon;
+            case 9: return !(!r.starter[1]) || runs(1);
+            case 10: return st.get("engine2.cond") > 0.12;
+            case 11: return runs(1) && core(1) > 58;
+            case 12: return !(!st.gen2);
+            case 13: return !(!r.starter[0]) || runs(0);
+            case 14: return st.get("engine1.cond") > 0.12;
+            case 15: return runs(0) && core(0) > 58;
+            case 16: return !(!st.gen1);
+            case 17: return st.avionics;
+            case 18: return sys.on("env.bleedL") && sys.on("env.bleedR");
+            case 19: return st.nav;
+            case 20: return st.taxi;
+            case 21: return has("altSet") || abs(r.altitude - r.fieldfeet) < 60;
+            case 22: return st.mode != switches.OFF;
+            case 23: return has("airborne") || !f.parking;
+            case 24: return has("airborne") || has("fth0") && has("fth1");
+            case 25: return min(side(1, "prop"), side(2, "prop")) > 0.95;
+            case 26: return has("airborne") || sys.on("engine.autofeather");
+            case 27: return r.oat > 5 || sys.on("ice.vaneL") && sys.on("ice.vaneR");
+            case 28: return f.flaps < 0.5;
+            case 29: return f.trim > -0.1 && f.trim < 0.35;
+            case 30: return sys.on("engine1.autoIgn") && sys.on("engine2.autoIgn");
+            case 31: return st.pitotheat;
+            case 32: return has("airborne") || st.landing;
+            case 33: return st.strobe;
+            case 34: return st.mode == switches.ALT;
+            case 35: return st.throttle > 0.9 || has("airborne");
+            case 36: return has("airborne");
+            case 37: return has("airborne") && !st.geardown;
+            case 38: return has("airborne") && abs(r.ias - 140) < 15;
+            case 39: return has("airborne") && mx.round(r.np[0]) < 1650;
+            case 40: return has("airborne") && !st.landing;
+            case 41: return has("airborne") && mx.round(r.np[0]) < 1550;
+            case 42: return has("airborne") && max(r.itt[0], r.itt[1]) < 785;
+            case 43: return has("airborne") && r.ias < 263 && r.mach < 0.58;
+            case 44: return has("airborne") && r.cabinfeet < 10000;
+            case 45: return has("airborne") && !r.imbalance;
+            case 46: return sys.on("engine.autofeather");
+            case 47: return f.flaps > 0.35;
+            case 48: return st.geardown && green();
+            case 49: return st.landing;
+            case 50: return st.geardown && green();
+            case 51: return f.flaps > 0.95;
+            case 52: return min(side(1, "prop"), side(2, "prop")) > 0.95;
+            case 53: return !sys.ap.on;
+            case 54: return abs(r.ias - 109) < 9;
+            case 55: return !(!has("rev")) || f.onground && st.reverse > 0;
+            case 56: return has("airborne") && abs(r.ias - 125) < 10;
+            case 57: return q7();
+            case 58: return min(side(1, "cond"), side(2, "cond")) < 0.12;
+            case 59: return !st.geardown && f.flaps < 0.02;
+            case 60: return f.parking;
+            case 61: return st.throttle < 0.05;
+            case 62: return !st.avionics;
+            case 63: return max(side(1, "prop"), side(2, "prop")) < 0.13;
+            case 64: return max(side(1, "cond"), side(2, "cond")) < 0.12;
+            case 65: return !st.gen1 && !st.gen2;
+            case 66: return !st.battery;
+        }
+        return false;
+    }
+    String todo(int n) {
+        switch (n) {
+            case 6: return both("prop");
+            case 7: return both("cond");
+            case 9: return !st.battery ? "Önce BAT" : sys.startfail[1] == "power" ? "Marş için güç yok" : "Şalteri aç · N1 %" + say.whole(mx.round(core(1)));
+            case 10: return core(1) < 12 ? "N1 %" + say.whole(mx.round(core(1))) + ": %12'yi bekle" : "Şimdi → LOW IDLE";
+            case 11: return "Bekle… N1 %" + say.whole(mx.round(core(1))) + " · ITT " + say.whole(mx.round(r.itt[1])) + " °C";
+            case 13: return !st.battery ? "Önce BAT" : sys.startfail[0] == "power" ? "Marş için güç yok" : "Şalteri aç · N1 %" + say.whole(mx.round(core(0)));
+            case 14: return core(0) < 12 ? "N1 %" + say.whole(mx.round(core(0))) + ": %12'yi bekle" : "Şimdi → LOW IDLE";
+            case 15: return "Bekle… N1 %" + say.whole(mx.round(core(0))) + " · ITT " + say.whole(mx.round(r.itt[0])) + " °C";
+            case 24: return "" + q1() + " rpm · sol " + (has("fth0") ? "tamam" : "–") + ", sağ " + (has("fth1") ? "tamam" : "–");
+            case 25: return both("prop");
+            case 35: return "Tork %" + q3();
+            case 36: return "" + say.whole(mx.round(r.ias)) + " kt";
+            case 39: return "Şu an " + say.whole(mx.round(r.np[0])) + " dev/dk";
+            case 41: return "Şu an " + say.whole(mx.round(r.np[0])) + " dev/dk";
+            case 42: return "" + q5() + " °C";
+            case 44: return "Kabin " + say.whole(mx.round(r.cabinfeet / 100.0) * 100) + " ft · " + say.fixed(r.cabindiff, 1) + " psi";
+            case 47: return "Şu an " + say.whole(mx.round(f.flap * 35)) + "°";
+            case 51: return "Şu an " + say.whole(mx.round(f.flap * 35)) + "°";
+            case 52: return both("prop");
+            case 63: return both("prop");
+            case 64: return both("cond");
+        }
+        return "";
+    }
+    priv String q1() {
+        String[] all = {};
+        for (i : 0..r.np.length - 1) {
+            var x = r.np[i];
+            all.add(say.whole(mx.round(x)));
+        }
+        return all.join(" / ");
+    }
+    priv String q2() {
+        String[] all = {};
+        for (i : 0..r.np.length - 1) {
+            var x = r.np[i];
+            all.add(say.whole(mx.round(x)));
+        }
+        return all.join(" / ");
+    }
+    priv String q3() {
+        String[] all = {};
+        for (i : 0..r.torque.length - 1) {
+            var x = r.torque[i];
+            all.add(say.whole(mx.round(x)));
+        }
+        return all.join(" / ");
+    }
+    priv String q4() {
+        String[] all = {};
+        for (i : 0..r.torque.length - 1) {
+            var x = r.torque[i];
+            all.add(say.whole(mx.round(x)));
+        }
+        return all.join(" / ");
+    }
+    priv String q5() {
+        String[] all = {};
+        for (i : 0..r.itt.length - 1) {
+            var x = r.itt[i];
+            all.add(say.whole(mx.round(x)));
+        }
+        return all.join(" / ");
+    }
+    priv String q6() {
+        String[] all = {};
+        for (i : 0..r.itt.length - 1) {
+            var x = r.itt[i];
+            all.add(say.whole(mx.round(x)));
+        }
+        return all.join(" / ");
+    }
+    priv bool q7() {
+        for (x : r.feather) {
+            if (x > 0.9) return true;
+        }
+        return false;
+    }
+}
+
+// c402
+class C402 extends checks.Checks {
+    C402(captain.Captain c) {
+        super(c);
+        list("Before Start");
+        item("Parking brake", "SET", "V tuşu veya panelin altındaki park freni kolu", "Parking brake");
+        item("Battery", "ON", "Panelin sol altındaki BATTERY şalteri", "Battery");
+        item("Avionics", "OFF", "AVIONICS şalteri: motorlar çalışana kadar kapalı", "Avionics");
+        item("Gear handle", "DOWN (3 green)", "Tekerlek başlıklı kol (G): 3 yeşil ışık", "Gear");
+        item("Fuel selectors", "L MAIN · R MAIN", "Konsoldaki iki yakıt seçici: her motor kendi deposunda", "Fuel selector L");
+        item("Mixtures", "FULL RICH", "Kırmızı kollar tam ileri (Shift+R)", "Mixture L");
+        item("Propellers", "FULL FORWARD", "Mavi kollar tam ileri (Shift+PageUp)", "Prop L");
+        item("Throttles", "IDLE", "Gaz kolları geride (F)", "Throttle L");
+        item("Beacon", "ON", "Işık şalterleri: BEACON", "BEACON");
+        list("Engine Start");
+        item("L magnetos", "BOTH ON", "Sol motorun iki manyeto şalteri (panelin sol altı)", "Mag L L");
+        item("L boost pump", "ON (prime)", "Sol yakıt pompası: 2-3 sn basınç ver", "Boost pump L");
+        item("L engine start", "PRESS", "Sol marş butonu: pervane döner, motor yakalar", "Start L");
+        item("L oil pressure", "IN GREEN (30 s)", "Yağ basıncı 30 sn içinde yeşile gelmeli, yoksa motoru durdur", "");
+        item("R magnetos", "BOTH ON", "Sağ motorun iki manyeto şalteri (panelin sol altı)", "Mag R L");
+        item("R boost pump", "ON (prime)", "Sağ yakıt pompası: 2-3 sn basınç ver", "Boost pump R");
+        item("R engine start", "PRESS", "Sağ marş butonu: pervane döner, motor yakalar", "Start R");
+        item("R oil pressure", "IN GREEN (30 s)", "Yağ basıncı 30 sn içinde yeşile gelmeli, yoksa motoru durdur", "");
+        item("Boost pumps", "OFF", "İki motor çalışınca pompaları kapat", "Boost pump L");
+        item("Alternators", "BOTH ON", "İki alternatör şalteri", "Alternator L");
+        item("Avionics", "ON", "AVIONICS şalteri: telsizler ve otopilot açılır", "Avionics");
+        list("Before Taxi");
+        item("Nav lights", "ON", "Işık şalterleri: NAV", "NAV");
+        item("Taxi light", "ON", "Işık şalterleri: TAXI", "TAXI");
+        item("Altimeter", "SET", "Altimetre ayar düğmesi: tekerle çevir", "Altimeter setting");
+        item("Transponder", "SBY", "Transponder mod düğmesi", "Transponder mode");
+        item("Parking brake", "RELEASE", "V tuşu", "Parking brake");
+        list("Run-up");
+        item("Magneto check", "1700 rpm · L / R ayrı", "Fren çekili, ~1700 dev/dk: her motorda önce bir, sonra öteki manyetoyu kapat-aç; düşüş en çok 150 dev/dk", "Mag L L");
+        item("Propellers", "EXERCISE (feather)", "Mavi kolu kısa süre en geriye çek, devir düşünce tam ileri al", "Prop L");
+        item("Magnetos", "ALL ON", "Dört manyeto şalteri açık", "Mag L L");
+        item("Suction", "4.5 – 5.5 inHg", "Vakum göstergesi yeşil bölgede", "");
+        list("Before Takeoff");
+        item("Flaps", "UP (15° short field)", "Flap kolu ([ ve ] tuşları)", "Flaps");
+        item("Elevator trim", "TAKEOFF", "Trim tekeri: T burun yukarı, Y burun aşağı", "Elevator trim");
+        item("Mixtures", "FULL RICH", "Kırmızı kollar tam ileri", "Mixture L");
+        item("Propellers", "FULL FORWARD", "Mavi kollar tam ileri", "Prop L");
+        item("Boost pumps", "ON", "Kalkış ve inişte iki pompa açık", "Boost pump L");
+        item("Pitot heat", "ON", "PITOT HEAT şalteri", "Pitot heat");
+        item("Landing lights", "ON", "Işık şalterleri: LAND (L tuşu)", "LAND");
+        item("Strobes", "ON", "Işık şalterleri: STROBE", "STROBE");
+        item("Transponder", "ALT", "Mod düğmesini ALT'a çevir", "Transponder mode");
+        list("Takeoff & Climb");
+        item("Throttles", "FULL · 39 inHg, 2700 rpm", "R tuşunu basılı tut: iki gaz kolu tam ileri", "Throttle L");
+        item("Rotate", "85 KIAS", "Lövyeyi yumuşakça çek; Vmca 80 kt'nin altında havalanma", "");
+        item("Gear", "UP (positive rate)", "Pozitif tırmanışta G tuşu", "Gear");
+        item("Climb speed", "109 KIAS (Vy)", "", "");
+        item("Climb power", "31 inHg · 2450 rpm", "Gazı 31 inHg, mavi kolları 2450 dev/dk yap (Shift+PageDown)", "Prop L");
+        item("Boost pumps", "OFF", "İki yakıt pompası", "Boost pump L");
+        list("Cruise");
+        item("Power", "29 inHg · 2400 rpm", "Yaklaşık %70 güç: 185-200 kt gerçek hız", "Throttle L");
+        item("Mixtures", "LEAN", "Shift+F ile fakirleştir: toplam ~32 gal/saat", "Mixture L");
+        item("Fuel balance", "CHECK", "", "");
+        list("Approach");
+        item("Mixtures", "RICH", "Kırmızı kollar ileri", "Mixture L");
+        item("Boost pumps", "ON", "İki yakıt pompası", "Boost pump L");
+        item("Airspeed", "below 180 KIAS", "", "");
+        item("Flaps", "15°", "] tuşu: 180 kt altında 15°, 149 kt altında 30-45°", "Flaps");
+        item("Gear", "DOWN (3 green)", "G tuşu", "Gear");
+        list("Landing");
+        item("Gear", "DOWN (3 green)", "3 yeşil ışık", "Gear");
+        item("Propellers", "FULL FORWARD", "Pas geçmeye hazır: mavi kollar ileri", "Prop L");
+        item("Flaps", "45°", "] tuşu ile 45°", "Flaps");
+        item("Autopilot", "OFF", "", "");
+        item("Airspeed", "95 KIAS", "", "");
+        list("Engine Out");
+        item("Airspeed", "104 KIAS (Vyse, blue line)", "Yönü rudder ile tut, 80 kt altına inme", "");
+        item("Dead engine propeller", "FEATHER", "Duran motorun mavi kolu en geriye", "Prop L");
+        item("Dead engine mixture", "CUT-OFF", "Duran motorun kırmızı kolu en geriye", "Mixture L");
+        item("Gear · flaps", "UP", "G ve [ tuşları", "Gear");
+        list("Shutdown");
+        item("Parking brake", "SET", "V tuşu", "Parking brake");
+        item("Throttles", "IDLE", "Gaz kolları geride (F)", "Throttle L");
+        item("Avionics", "OFF", "AVIONICS şalteri", "Avionics");
+        item("Mixtures", "CUT-OFF", "Kırmızı kollar en geride", "Mixture L");
+        item("Engines", "STOPPED", "", "");
+        item("Magnetos", "ALL OFF", "Dört manyeto şalteri", "Mag L L");
+        item("Alternators", "OFF", "İki alternatör şalteri", "Alternator L");
+        item("Battery", "OFF", "BATTERY şalteri", "Battery");
+    }
+    bool done(int n) {
+        switch (n) {
+            case 0: return f.parking;
+            case 1: return st.battery;
+            case 2: return !st.avionics || r.running;
+            case 3: return st.geardown && green();
+            case 4: return !(!st.fuel[0]) && !(!st.fuel[1]) && !st.crossfeed;
+            case 5: return min(side(1, "mixture"), side(2, "mixture")) > 0.9;
+            case 6: return min(side(1, "prop"), side(2, "prop")) > 0.95;
+            case 7: return st.throttle < 0.2 || r.running;
+            case 8: return st.beacon;
+            case 9: return mags(1);
+            case 10: return !(!sys.on("engine1.pump")) || runs(0);
+            case 11: return runs(0);
+            case 12: return runs(0) && r.oilpress[0] > 25;
+            case 13: return mags(2);
+            case 14: return !(!sys.on("engine2.pump")) || runs(1);
+            case 15: return runs(1);
+            case 16: return runs(1) && r.oilpress[1] > 25;
+            case 17: return runs(0) && runs(1) && !sys.on("engine1.pump") && !sys.on("engine2.pump");
+            case 18: return !(!st.gen1) && !(!st.gen2);
+            case 19: return st.avionics;
+            case 20: return st.nav;
+            case 21: return st.taxi;
+            case 22: return has("altSet") || abs(r.altitude - r.fieldfeet) < 60;
+            case 23: return st.mode != switches.OFF;
+            case 24: return has("airborne") || !f.parking;
+            case 25: return has("airborne") || had("magChk0") == 3 && had("magChk1") == 3;
+            case 26: return has("airborne") || has("feather0") && has("feather1");
+            case 27: return mags(1) && mags(2);
+            case 28: return r.suction > 4.4;
+            case 29: return f.flaps < 0.4;
+            case 30: return f.trim > -0.1 && f.trim < 0.35;
+            case 31: return min(side(1, "mixture"), side(2, "mixture")) > 0.9;
+            case 32: return min(side(1, "prop"), side(2, "prop")) > 0.95;
+            case 33: return has("airborne") || !(!sys.on("engine1.pump")) && !(!sys.on("engine2.pump"));
+            case 34: return st.pitotheat;
+            case 35: return has("airborne") || st.landing;
+            case 36: return st.strobe;
+            case 37: return st.mode == switches.ALT;
+            case 38: return st.throttle > 0.95 || has("airborne");
+            case 39: return has("airborne");
+            case 40: return has("airborne") && !st.geardown;
+            case 41: return has("airborne") && abs(r.ias - 109) < 12;
+            case 42: return has("airborne") && (r.map != 0 ? r.map : 99) < 33 && r.rpm < 2550;
+            case 43: return has("airborne") && !sys.on("engine1.pump") && !sys.on("engine2.pump");
+            case 44: return has("airborne") && (r.map != 0 ? r.map : 99) < 32 && r.rpm < 2500;
+            case 45: return has("airborne") && max(side(1, "mixture"), side(2, "mixture")) < 0.9;
+            case 46: return has("airborne") && abs(r.fuelleft - r.fuelright) < 20;
+            case 47: return min(side(1, "mixture"), side(2, "mixture")) > 0.9;
+            case 48: return !(!sys.on("engine1.pump")) && !(!sys.on("engine2.pump"));
+            case 49: return r.ias < 180;
+            case 50: return f.flaps > 0.3;
+            case 51: return st.geardown && green();
+            case 52: return st.geardown && green();
+            case 53: return min(side(1, "prop"), side(2, "prop")) > 0.95;
+            case 54: return f.flaps > 0.95;
+            case 55: return !sys.ap.on;
+            case 56: return abs(r.ias - 95) < 8;
+            case 57: return has("airborne") && abs(r.ias - 104) < 10;
+            case 58: return q13();
+            case 59: return min(side(1, "mixture"), side(2, "mixture")) < 0.05;
+            case 60: return !st.geardown && f.flaps < 0.02;
+            case 61: return f.parking;
+            case 62: return st.throttle < 0.05;
+            case 63: return !st.avionics;
+            case 64: return max(side(1, "mixture"), side(2, "mixture")) < 0.05;
+            case 65: return !r.running;
+            case 66: return !(sys.on("engine1.magL") || sys.on("engine1.magR") || sys.on("engine2.magL") || sys.on("engine2.magR"));
+            case 67: return !st.gen1 && !st.gen2;
+            case 68: return !st.battery;
+        }
+        return false;
+    }
+    String todo(int n) {
+        switch (n) {
+            case 5: return both("mixture");
+            case 6: return both("prop");
+            case 11: return !st.battery ? "Önce BATTERY" : !(st.get("engine1.mixture") > 0.5) ? "Önce karışımı zenginleştir" : !mags(1) ? "Önce manyetolar" : "START butonuna bas · " + say.whole(mx.round(r.np[0])) + " rpm";
+            case 12: return "" + say.whole(mx.round(r.oilpress[0])) + " psi";
+            case 15: return !st.battery ? "Önce BATTERY" : !(st.get("engine2.mixture") > 0.5) ? "Önce karışımı zenginleştir" : !mags(2) ? "Önce manyetolar" : "START butonuna bas · " + say.whole(mx.round(r.np[1])) + " rpm";
+            case 16: return "" + say.whole(mx.round(r.oilpress[1])) + " psi";
+            case 25: return "" + q1() + " rpm · " + ("" + (0 != 0 ? "sağ" : "sol") + " " + ("" + (((bit(had("magChk0"), 1) ? 1 : 0) + (bit(had("magChk0"), 2) ? 1 : 0)))) + "/2" + ", " + "" + (1 != 0 ? "sağ" : "sol") + " " + ("" + (((bit(had("magChk1"), 1) ? 1 : 0) + (bit(had("magChk1"), 2) ? 1 : 0)))) + "/2");
+            case 31: return both("mixture");
+            case 32: return both("prop");
+            case 39: return "" + say.whole(mx.round(r.ias)) + " kt";
+            case 42: return "" + say.fixed(r.map, 0) + " inHg · " + say.whole(mx.round(r.rpm)) + " rpm";
+            case 44: return "" + say.fixed(r.map, 0) + " inHg · " + say.whole(mx.round(r.rpm)) + " rpm";
+            case 45: return both("mixture");
+            case 47: return both("mixture");
+            case 50: return "Şu an " + say.whole(mx.round(f.flap * 45)) + "°";
+            case 53: return both("prop");
+            case 54: return "Şu an " + say.whole(mx.round(f.flap * 45)) + "°";
+            case 64: return both("mixture");
+        }
+        return "";
+    }
+    priv String q1() {
+        String[] all = {};
+        for (i : 0..r.np.length - 1) {
+            var x = r.np[i];
+            all.add(say.whole(mx.round(x)));
+        }
+        return all.join(" / ");
+    }
+    priv String q7() {
+        String[] all = {};
+        for (i : 0..r.np.length - 1) {
+            var x = r.np[i];
+            all.add(say.whole(mx.round(x)));
+        }
+        return all.join(" / ");
+    }
+    priv bool q13() {
+        for (x : r.feather) {
+            if (x > 0.9) return true;
+        }
+        return false;
+    }
+}

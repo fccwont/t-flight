@@ -1,0 +1,192 @@
+// The flight deck of the 747-400 (b744cockpit, b744deck, b744displays) in the cab, and the thrust of each of its four engines.
+pack basics;
+pack b744cockpit;
+pack b744deck;
+pack b744displays;
+pack cab;
+pack captain;
+pack cockpit;
+pack frame;
+pack match;
+pack mx;
+pack numbers;
+pack say;
+pack systems;
+pack turbine;
+pack web;
+
+class Pit extends cab.Face {
+    b744cockpit.B744Cockpit pit; b744deck.B744Deck deck; b744displays.B744Displays pages = new b744displays.B744Displays(); captain.Captain who;
+    priv int brake = -1; priv bool was;
+
+    Pit(captain.Captain flyer) {
+        who = flyer;
+        pit = new b744cockpit.B744Cockpit(who.outside, who.sys, who.f, who.world);
+        cp = pit;
+        common = new basics.Basics(pit);
+        deck = new b744deck.B744Deck(pit);
+        deck.each = {0.0, 0, 0, 0};
+        pit.deck = deck;
+        pit.dk = null;
+        pit.db = deck;
+        pages.ctl = pit;
+        pages.cp = pit;
+        pages.pit = pit;
+        pages.fm = who.f;
+        pages.sys = who.sys;
+        pages.world = who.world;
+        who.automatic = () -> pit.at.on;
+        who.sys.after = (dt, y) -> each(y);
+    }
+    // Two engines hang on each side of the systems: what every single one gives (an engine that stands still gives nothing; a thrust
+    // lever of its own that is further back takes some away).
+    priv fun each(systems.Systems y) {
+        double alt = who.f.pos[1] * 3.28084;
+        for (k : 0..3) {
+            var e = deck.eng[k];
+            var se = y.eng[k / 2];
+            double idle = turbine.N1IDLE;
+            double n = se.n1 > idle ? idle + (se.n1 - idle) * e.g : se.n1;
+            double part = e.g < 0.999 && se.n1 > 1 ? turbine.share(n, alt) / max(1e-4, turbine.share(se.n1, alt)) : 1.0;
+            who.f.jetthrust[k] = who.f.crashed != "" ? 0.0 : se.thrust * part * e.f;
+            deck.each[k] = n * e.f;
+        }
+    }
+    priv fun put(double[] b, cockpit.Control c, double pad = 0.004) { if (b.length == 6) pit.zone(cockpit.padded(b, pad), c); }
+    priv fun toggle(String pattern, String name, fun() -> String now, fun() change, String guide = null) {
+        put(pit.box("", pattern), new cockpit.Control(() -> name + ": " + now(), {guide}, null, (at, e) -> {
+            change();
+            pit.click();
+        }));
+    }
+    priv String on(bool x) { return x ? "ON" : "OFF"; }
+
+    fun ready() {
+        deck.feed();
+        // the red handle of the parking brake at the left side of the control stand
+        var t0 = pit.box("interior", "^throttle_eng\\.1$");
+        double x = (t0.length == 6 ? t0[0] : -0.1) - 0.1;
+        double y = (t0.length == 6 ? t0[1] : 3.15) - 0.03;
+        double z = (t0.length == 6 ? t0[5] : -24.35) + 0.04;
+        int g = t.moving.cockpit;
+        for (i : t.first..t.last) {
+            var n = f.nodes[i];
+            if (n.parent == g && n.kind == "Group" && abs(n.own[12] - x) < 2e-3 && abs(n.own[13] - y) < 2e-3 && abs(n.own[14] - z) < 2e-3) brake = i;
+        }
+        var c = who.f;
+        put(cockpit.boxat({x - 0.05, y + 0.01, z}, 0.06, 0.05, 0.06), new cockpit.Control(() -> "Park freni: " + (c.parking ? "SET" : "OFF"), {"Parking brake"}, null, (at, e) -> {
+            c.parking = !c.parking;
+            pit.click();
+        }));
+        // everything FlightGear's authors made switchable
+        for (q : pit.grouped("pks")) {
+            if (q.box.length < 6) cont;
+            var b = q.box;
+            if (match.test("seat$", q.obj)) {                               // of a seat only the headrest
+                var m = cockpit.middleof(b);
+                b = cockpit.boxat({m[0], b[4] - 0.12, m[2]}, 0.16, 0.14, 0.1);
+            }
+            if (cockpit.sizeof(b) > 0.6) cont;
+            var made = deck.ctl(q);
+            if (made != null) put(b, made);
+        }
+        // switches that were left without actions there
+        toggle("^windowheat\\.l\\.[lu]$", "WINDOW HEAT L", () -> on(deck.s.wh[0]), () -> { deck.s.wh[0] = !deck.s.wh[0]; }, "Window heat");
+        toggle("^windowheat\\.r\\.[lu]$", "WINDOW HEAT R", () -> on(deck.s.wh[1]), () -> { deck.s.wh[1] = !deck.s.wh[1]; }, "Window heat R");
+        toggle("^yawdamper\\.u\\.[lu]$", "YAW DAMPER UPR", () -> on(deck.s.yd[0]), () -> { deck.s.yd[0] = !deck.s.yd[0]; }, "Yaw dampers");
+        toggle("^yawdamper\\.l\\.[lu]$", "YAW DAMPER LWR", () -> on(deck.s.yd[1]), () -> { deck.s.yd[1] = !deck.s.yd[1]; }, "Yaw dampers L");
+        String[] modes = {"OFF", "ALIGN", "NAV", "ATT"};
+        String[] letters = {"l", "c", "r"};
+        for (i0 : 0..2) {
+            int i = i0;
+            fun(double) step = (d) -> {
+                deck.s.irs[i] = mx.clamp(deck.s.irs[i] + d, 0, 3);
+                deck.s.irsT[i] = 0;
+            };
+            put(pit.box("", "^irs\\." + letters[i] + "$"), new cockpit.Control(() -> "IRS " + letters[i].toupper() + ": " + modes[(int) deck.s.irs[i]] + (deck.s.irs[i] == 1 ? " (" + say.whole(mx.round(30 - deck.s.irsT[i])) + " s)" : ""),
+                {i == 0 ? "IRS" : null}, "ew-resize", (at, e) -> {
+                    step(e.shift ? -1 : 1);
+                    pit.click();
+                }, (d, e) -> step(d > 0 ? 1 : -1)));
+        }
+        toggle("^light\\.wing$", "WING lights", () -> on(deck.s.wing), () -> { deck.s.wing = !deck.s.wing; });
+        toggle("^light\\.storm$", "STORM lights", () -> on(deck.s.storm), () -> { deck.s.storm = !deck.s.storm; });
+        toggle("^light\\.dome$", "DOME light", () -> on(dome), () -> { dome = !dome; });
+        for (i0 : 0..3) {
+            int i = i0;
+            int n = i + 1;
+            toggle("^eec\\." + n + "\\.[lu]$", "EEC MODE " + n, () -> deck.s.eec[i] ? "NORM" : "ALTN", () -> { deck.s.eec[i] = !deck.s.eec[i]; });
+        }
+        put(pit.box("", "^btn\\.vnav$"), new cockpit.Control(() -> "VNAV (FLCH ile MCP irtifasına)" + (pit.vnav && pit.flch0 ? ": ON" : ""), {"VNAV"}, null, (at, e) -> {
+            deck.vert(3);
+            pit.click();
+        }));
+        put(pit.box("", "^btn\\.eicas\\.hyd$"), new cockpit.Control(() -> "EICAS sayfası: HYD", {"EICAS HYD"}, null, (at, e) -> {
+            pit.mfdPage = "hyd";
+            pit.click();
+        }));
+        put(pit.box("", "^btn\\.eicas\\.ecs$"), new cockpit.Control(() -> "EICAS sayfası: ECS", null, null, (at, e) -> {
+            pit.mfdPage = "air";
+            pit.click();
+        }));
+        put(pit.box("", "^stby\\.alt\\.knob$"), new cockpit.Control(() -> "Yedek altimetre BARO: " + say.fixed(who.sys.st.baro, 2) + " inHg (tekerlek · tık: STD)", {"Altimeter setting"}, "ew-resize", (at, e) -> {
+            who.sys.press("altimeter.std");
+            pit.click();
+        }, (d, e) -> who.sys.set("altimeter.baro", mx.clamp(who.sys.st.baro + (d > 0 ? 0.01 : -0.01), 27.5, 31.5))));
+        // the hub of a yoke hides or shows both
+        for (side : {"^left_yoke$", "^right_yoke$"}) {
+            var b = pit.box("interior", side);
+            if (b.length != 6) cont;
+            put(cockpit.boxat(cockpit.middleof(b), 0.06, 0.05, 0.05), new cockpit.Control(() -> pit.yokesHidden ? "Yoke: göster" : "Yoke: gizle", null, null, (at, e) -> {
+                pit.yokesHidden = !pit.yokesHidden;
+                pit.click();
+            }));
+        }
+        start();
+    }
+    bool dome;
+    fun start() {
+        pit.mcp.hdg = who.sys.st.hdgbug;
+        pit.mcp.alt = who.sys.st.altgoal != 0 ? who.sys.st.altgoal : 10000.0;
+        deck.setAb(-1);
+    }
+    String told() {
+        String said = deck.msg;
+        deck.msg = "";
+        return said;
+    }
+    fun tick(double dt) {
+        pages.t += dt;
+        if (brake < 0 || was == who.f.parking) return;
+        was = who.f.parking;
+        var n = f.nodes[brake];
+        double a = was ? -30 * mx.DEG : 0.0;                                // pulled up = set
+        n.own[0] = cos(a);
+        n.own[1] = sin(a);
+        n.own[4] = -sin(a);
+        n.own[5] = cos(a);
+        n.moved = true;
+    }
+    bool lit(String name) { return pit.powered() && deck.duOn(name); }
+    String[] due(String[] all, int n) { return all.length == 0 ? all : {all[n * 2 % all.length], all[(n * 2 + 1) % all.length]}; }
+    fun paint(String name, web.Web g, double w, double h) {
+        var r = pit.r;
+        double k = w / 512;
+        g.scale(k, k);
+        switch (name) {
+            case "pfdL": pages.pfd(g, r, false);
+            case "pfdR": pages.pfd(g, r, true);
+            case "ndL": pages.nd(g, r, false);
+            case "ndR": pages.nd(g, r, true);
+            case "eicas": {
+                pages.tall = h / k;
+                pages.eicas(g, r);
+            }
+            case "mfd": pages.mfd(g, r, h / k);
+            case "cduL": pages.cdu(g, r, 0, h / k);
+            case "cduR": pages.cdu(g, r, 1, h / k);
+            case "cduC": pages.cdu(g, r, 0, h / k);
+            case "isfd": pages.isfd(g, r);
+        }
+    }
+}

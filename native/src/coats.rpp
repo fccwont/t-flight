@@ -1,0 +1,233 @@
+// The paints an aircraft can wear, and putting one on the player's own. native/data/paints/list.txt (tools/native/paints.mjs):
+//   aircraft;paint;name;1 = the recording wears it;material=picture,...
+//   show;aircraft;material=number,...     which pictures of the model on the aircraft page change with the paint
+// F-22, F-117, SR-71, A400M and C-17 wear colours that their own shader lays over the skin (sim/f22/skins.js) and markings from one picture:
+// native/data/paints/skins.txt (tools/native/skins.mjs)
+//   aircraft;paint;name;picture;mode;4 colours;scale, keep, metal, rough;soft;number of markings;centre + size;cell;view, side, |x| from, to
+pack frame;
+pack jpeg;
+pack opengl;
+
+class Coat {
+    String ac; String id; String name; bool worn; String[] things = {}; String[] files = {};
+    Laid laid;                                          // colours over the skin instead of other pictures
+    // The picture for a material, "" = it stays as it is.
+    String file(String material) {
+        int i = things.indexof(material);
+        return i < 0 ? "" : files[i];
+    }
+}
+// The numbers for the shader: how it paints, its colours, the markings.
+class Laid { int mode; double[] colours = {}; double[] kind = {}; double soft; int marks; double[] places = {}; double[] cells = {}; double[] views = {}; String picture = ""; }
+// Picture number so and so of a model gets this file; "" = its own one again.
+class Swap { int number; String file; }
+
+priv String home = "";
+priv Map<String, Coat[]> all = new Map();
+priv Map<String, String> picks = new Map();
+priv Map<String, String> places = new Map();
+
+fun read(String root) {
+    if (home != "") return;
+    home = root;
+    String list = "{root}/native/data/paints/list.txt";
+    if (fileexists(list)) for (l : readfile(list).split("\n")) {
+        var w = l.trim().split(";");
+        if (w.length == 3 && w[0] == "show") places[w[1]] = w[2];
+        if (w.length < 5) cont;
+        var c = new Coat();
+        c.ac = w[0];
+        c.id = w[1];
+        c.name = w[2];
+        c.worn = w[3] == "1";
+        for (q : w[4].split(",")) {
+            int i = q.indexof("=");
+            if (i < 1) cont;
+            c.things.add(q.substring(0, i));
+            c.files.add("{root}/{q.substring(i + 1)}");
+        }
+        if (!all.has(c.ac)) {
+            Coat[] none = {};
+            all[c.ac] = none;
+        }
+        var o = all[c.ac];
+        o.add(c);
+    }
+    String more = "{root}/native/data/paints/skins.txt";
+    if (fileexists(more)) for (l : readfile(more).split("\n")) {
+        var w = l.trim().split(";");
+        if (w.length < 12) cont;
+        var c = new Coat();
+        c.ac = w[0];
+        c.id = w[1];
+        c.name = w[2];
+        c.worn = c.id == "default";
+        var q = new Laid();
+        q.picture = w[3] == "" ? "" : "{root}/{w[3]}";
+        q.mode = w[4].toint();
+        q.colours = figures(w[5], 12);
+        q.kind = figures(w[6], 4);
+        q.soft = w[7].todouble();
+        q.marks = w[8].toint();
+        q.places = figures(w[9], 48);
+        q.cells = figures(w[10], 48);
+        q.views = figures(w[11], 48);
+        c.laid = q;
+        if (!all.has(c.ac)) {
+            Coat[] none = {};
+            all[c.ac] = none;
+        }
+        var o = all[c.ac];
+        o.add(c);
+    }
+    String kept = "{root}/native/data/cache/coats.txt";
+    if (fileexists(kept)) for (l : readfile(kept).split("\n")) {
+        var w = l.trim().split("=");
+        if (w.length == 2) picks[w[0]] = w[1];
+    }
+}
+priv double[] figures(String text, int n) {
+    double[] l = {};
+    for (w : text.trim().split(" ")) if (w != "") l.add(w.todouble());
+    while (l.length < n) l.add(0);
+    return l;
+}
+Coat[] of(String ac) {
+    Coat[] none = {};
+    return all.has(ac) ? all[ac] : none;
+}
+Coat find(String ac, String id) {
+    for (c : of(ac)) if (c.id == id) return c;
+    return null;
+}
+// What the player has chosen; without a choice the paint of the recording. null = this aircraft has only one.
+Coat chosen(String ac) {
+    var c = find(ac, picks.getor(ac, ""));
+    if (c != null) return c;
+    for (q : of(ac)) if (q.worn) return q;
+    return null;
+}
+fun choose(String ac, String id) {
+    picks[ac] = id;
+    String text = "";
+    for (k : picks) text += "{k}={picks[k]}\n";
+    writefile("{home}/native/data/cache/coats.txt", text);
+}
+// For the model on the aircraft page.
+Swap[] shown(Coat c) {
+    Swap[] l = {};
+    if (c == null || !places.has(c.ac)) return l;
+    for (q : places[c.ac].split(",")) {
+        var w = q.split("=");
+        if (w.length != 2) cont;
+        var s = new Swap();
+        s.number = w[1].toint();
+        s.file = c.file(w[0]);
+        l.add(s);
+    }
+    return l;
+}
+// A picture on the graphics card with all its smaller sizes; the points are given back.
+u32 picture(jpeg.Image i, bool plain) {
+    u32 t = 0;
+    if (i == null || !i.there()) return t;
+    unsafe {
+        int levels = 1;
+        while (max(i.wide, i.high) >> levels > 0) levels++;
+        glCreateTextures(GL_TEXTURE_2D, 1, &t);
+        glTextureStorage2D(t, levels, (u32) (plain ? GL_RGBA8 : GL_SRGB8_ALPHA8), i.wide, i.high);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+        glTextureSubImage2D(t, 0, 0, 0, i.wide, i.high, GL_BGRA, GL_UNSIGNED_BYTE, i.points);
+        glGenerateTextureMipmap(t);
+        glTextureParameteri(t, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTextureParameteri(t, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTextureParameteri(t, GL_TEXTURE_WRAP_S, GL_REPEAT);
+        glTextureParameteri(t, GL_TEXTURE_WRAP_T, GL_REPEAT);
+        glTextureParameterf(t, 0x84FE, 8);                              // seen at a flat angle: 8 points along
+    }
+    i.drop();
+    return t;
+}
+
+// Puts a paint on the aircraft that has just been read: threads fetch the pictures while the rest is loading, finish() changes them.
+class Suit {
+    priv frame.Frame f; priv int[] numbers = {}; priv String[] files = {}; priv jpeg.Image[] images = {}; priv Thread[] busy = {};
+
+    // The game gives the shader of the skin these numbers from now on.
+    priv fun given(String name, int form, int count, double[] v) {
+        var l = f.live(name, form, count, "uSkM");
+        unsafe { for (i : 0..v.length - 1) l.data[i] = v[i]; }
+        l.stamp++;
+    }
+    priv fun lay(frame.Thing part, Laid q) {
+        given("uSkM", 11, 1, {q.mode});
+        given("uSkC[0]", 3, 4, q.colours);
+        given("uSkQ", 4, 1, q.kind);
+        given("uSkS", 1, 1, {q.soft});
+        given("uSkK", 11, 1, {q.marks});
+        given("uSkA[0]", 4, 12, q.places);
+        given("uSkB[0]", 4, 12, q.cells);
+        given("uSkD[0]", 4, 12, q.views);
+        if (q.picture == "") return;
+        for (s : f.steps) {
+            if (s.program < 1 || s.node < part.first || s.node > part.last || !f.programs[s.program].index.has("uSkT")) cont;
+            int n = f.picture(s, "uSkT");
+            if (n < 1 || numbers.has(n)) cont;
+            numbers.add(n);
+            files.add(q.picture);
+            images.add(null);
+        }
+        if (numbers.length == 0) println("paint: no place for {q.picture}");
+    }
+    Suit(frame.Frame scene, frame.Thing part, Coat c) {
+        f = scene;
+        if (c == null || c.worn) return;
+        if (c.laid != null) lay(part, c.laid);
+        else gather(part, c);
+        jpeg.start();
+        for (k : 0..min(4, numbers.length) - 1) {
+            int first = k;
+            var t = new Thread(() -> some(first));
+            t.start();
+            busy.add(t);
+        }
+    }
+    priv fun gather(frame.Thing part, Coat c) {
+        for (s : f.steps) {
+            if (s.mat < 0 || s.program < 1 || s.node < part.first || s.node > part.last) cont;
+            String name = f.materials[s.mat];
+            String file = c.file(name.substring(name.indexof(" ") + 1).replace("_glass", ""));
+            if (file == "") cont;
+            int n = f.picture(s, "map");
+            if (n < 1 || numbers.has(n)) cont;
+            numbers.add(n);
+            files.add(file);
+            images.add(null);
+        }
+        if (numbers.length == 0) println("paint {c.id}: no picture of {c.ac} belongs to it");
+    }
+    priv fun some(int first) {
+        int i = first;
+        while (i < files.length) {
+            images[i] = jpeg.read(files[i]);
+            i += 4;
+        }
+    }
+    fun finish() {
+        for (t : busy) t.join();
+        for (i : 0..numbers.length - 1) {
+            u32 t = picture(images[i], false);
+            if (t == 0) {
+                println("paint: {files[i]} cannot be read");
+                cont;
+            }
+            unsafe {
+                u32 old = f.textures[numbers[i]];
+                if (old != 0) glDeleteTextures(1, &old);
+            }
+            f.replace(numbers[i], t);
+        }
+        images = {};
+        busy = {};
+    }
+}

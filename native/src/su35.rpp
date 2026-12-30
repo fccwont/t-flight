@@ -1,0 +1,363 @@
+// Su-35S: outside from the FlightGear Su-27SK (Yanes Bechir and others, GPL-2.0) changed to the Su-35S, office = its tub with a front panel
+// after photographs of the real aircraft: two large displays MFI-35, the panel above them, a standby display and one at the left knee.
+// Port of sim/f22/{su35aircraft,su35cockpit}.js; the pages of the displays are in su35pages.rpp.
+pack canvas;
+pack engine;
+pack frame;
+pack jet;
+pack mx;
+pack numbers;
+pack office;
+pack state;
+pack su27;
+pack su35pages;
+pack vectoring;
+
+priv final double MOST = 15;
+priv double yes(bool b) { return b ? 1.0 : 0.0; }
+
+class Body extends jet.Jet {
+    double left; double right;                          // the nozzles in degrees, + = down and in
+    // tailerons +- 24 degrees and up to 7 against each other, flaperons 32 down and 20 either way, no air brake: both rudders move apart
+    fun law() {
+        double d = p.f.aileron * 7;
+        double q = p.f.flap * 32;
+        turn("stabL", -p.f.elevator * 24 + d);
+        turn("stabR", -p.f.elevator * 24 - d);
+        turn("flapL", q + p.f.aileron * 20);
+        turn("flapR", q - p.f.aileron * 20);
+        // the leading edge comes down with the angle of attack and with the flaps
+        double a = p.f.onground ? 0 : mx.clamp((p.c.alpha - 3) * 1.6, 0, 30) * (1 - mx.smooth(0.92, 1.15, p.f.mach));
+        double le = ease("lef", p.e.n2() > 25 ? max(p.f.flap * (p.f.onground ? 22 : 26), a) : 0, 45);
+        turn("slatL", -le);
+        turn("slatR", -le);
+        double b = ease("brk", p.f.brakepos, 1.6) * 27;
+        turn("rudL", p.f.rudder * 25 - b);
+        turn("rudR", p.f.rudder * 25 + b);
+    }
+    fun values(double dt) {
+        bool down = p.f.onground;
+        bool runs = p.e.n2() > 25;
+        set("surface-positions/left-rudder-pos-norm", down ? mx.clamp(p.f.steer / (53 * mx.DEG), -1, 1) : 0);
+        set("su35/petal", mx.clamp(p.e.nozzle, 0, 1));
+        set("su35/landlight", p.landinglight ? 1 : 0);
+        // the nozzles follow the flight control system; at rest without hydraulics they hang down, on the ground the stick moves them
+        double tv = mx.clamp(p.c.tvc / cos(vectoring.CANT * mx.DEG), -MOST, MOST);
+        double d = p.nozzles != null ? p.nozzles.d : 0.0;
+        double off = runs ? 0 : 9;
+        double both = down && runs ? -p.pitch * 9 : 0;
+        double apart = down && runs ? -(p.yaw * 8 + p.roll * 6) : 0;
+        left = ease("nzL", mx.clamp(-tv - d + off + both - apart, -MOST, MOST), 60);
+        right = ease("nzR", mx.clamp(-tv + d + off + both + apart, -MOST, MOST), 60);
+        set("su35/nozL", left);
+        set("su35/nozR", right);
+    }
+}
+
+// Lamps, what they are for: name, warning lamps of the panel.
+priv final String[] MODES = {"НАВ", "Р/С", "ГО", "В-В", "В-П"};
+priv final String[] PAGES = {"ТО", "ОВП", "ОЗП", "ТВВ", "ОПСВ", "РЛП", "ТВП", "НВГ", "ПИЛ"};
+priv final String[] SAYS = {"uçak sistemleri", "hava resmi (hedefler)", "harita", "silahlar", "tehditler", "radar", "kızılötesi arama (OLS-35)", "seyrüsefer", "uçuş ve motorlar"};
+priv final String[] KEYS = {"ВБР", "ППМ", "ВОЗВ", "СЕВ", "МСШ +", "МСШ −", "ГЛАВН", "ЛТЦ"};
+priv final String[] DOES = {"silah seç", "ara noktaya otopilot", "üsse dönüş otopilotu", "kuzey yukarı / burun yukarı", "daha geniş ölçek", "daha yakın ölçek", "ana silah şalteri", "ısı fişeği at"};
+
+class Pit extends office.Office {
+    priv su27.Panel ru; priv su35pages.Choice u = new su35pages.Choice(); priv su35pages.Pages pages; priv double[] bright = {}; priv double[] dark = {};
+    priv String[] trouble = {}; priv bool seen = true;
+
+    priv double st(String name, double other = 0) { return c.store.getor(name, other); }
+    priv bool fed(String name) { return st("su35/sw/" + name, 1) != 0; }
+    priv bool warned(String w) { return c.warn.indexof(w) >= 0; }
+    priv bool shoots() {
+        if (!c.active || c.lock == null || c.sel != "ir" && c.sel != "rdr") return false;
+        return c.sel == "ir" ? c.lock.dist > 600 && c.lock.dist < 9000 : c.lock.dist > 2200 && c.lock.dist < 34000;
+    }
+    priv bool lamp(String n) {
+        if (!c.power) return false;
+        if (ru.test()) return true;
+        switch (n) {
+            case "sig": return c.master && ru.blink(3);
+            case "arm": return st("su35/sw/arm") != 0;
+            case "shoot": return shoots() && st("su35/sw/arm") != 0;
+            case "ready": return c.active && st("su35/sw/arm") != 0;
+            case "call": return c.warn.length > 0;
+            case "fail": return trouble.length > 0;
+            case "m1": return u.mode == MODES[0];
+            case "m2": return u.mode == MODES[1];
+            case "m3": return u.mode == MODES[2];
+            case "m4": return u.mode == MODES[3];
+            case "m5": return u.mode == MODES[4];
+        }
+        return false;
+    }
+    fun values() {
+        ru = new su27.Panel(this);
+        ru.values(props);
+        u.left.page = "НВГ";
+        u.right.page = "ПИЛ";
+        pages = new su35pages.Pages(x, c, p, ru, u);
+        var a = props;
+        a.on("controls/electric/Battery-breakers", c -> yes(c.battery));
+        a.on("controls/electric/Battery-breakers[1]", c -> yes(c.battery));
+        for (n : {"Left", "Right"}) a.on("su-27/instrumentation/Energy-Engines-panel/Crank-Start-APU-{n}-pos", c -> c.apu != engine.OFF ? -1 : 1);
+        a.on("su35/sw/nav", c -> yes(c.lights));
+        a.on("su35/sw/land", c -> c.landlight ? 2 : c.sw("su35/taxi") ? 0 : 1);
+        a.all("su35/lamp/", (c, n) -> yes(lamp(n)));
+    }
+    fun ready() {
+        for (s : screens) {
+            bright.add(s.day);
+            dark.add(s.night);
+        }
+    }
+
+    // ---- displays ----
+    bool on(String name) {
+        switch (name) {
+            case "mfdL": return fed("pw_ml");
+            case "mfdR": return fed("pw_mp");
+            case "pui": return fed("pw_pui");
+            case "isrp": return fed("pw_isrp");
+            case "mfpi": return fed("pw_mfpi");
+        }
+        return true;
+    }
+    fun draw(String name, canvas.Canvas x, double w, double h) {
+        switch (name) {
+            case "mfdL": pages.large(w, h, true);
+            case "mfdR": pages.large(w, h, false);
+            case "pui": pages.front(w, h);
+            case "isrp": pages.standby(w, h);
+            case "mfpi": pages.knee(w, h);
+        }
+    }
+    // Everything is painted again at once after a key.
+    priv fun redraw() { for (s : screens) s.last = -1e9; }
+    double dimmer() { return 0.05 + 0.95 * st("controls/lighting/instruments-norm", 0.7); }
+
+    // ---- keys ----
+    // What a key of a large display does: "page name" or "side name"; "" = nothing.
+    priv String duty(String k) {
+        var s = k.charat(3) == "L" ? u.left : u.right;
+        String edge = k.charat(5);
+        int i = k.substring(6, k.length).toint() - 1;
+        String v = edge == "t" ? su35pages.TOP[i] : edge == "b" ? (i == 0 ? "НВГ" : "") : su35pages.sidename(s.page, edge == "l" ? 0 : 1, i);
+        return v == "" ? "" : (edge == "t" || edge == "b" ? "page " : "side ") + v;
+    }
+    priv fun side(su35pages.Side s, String what) {
+        switch (what) {
+            case "ВБР": order.add("cycle");
+            case "ППМ": ru.autopilot();
+            case "ВОЗВ": ru.autopilot();
+            case "СЕВ":
+                s.north = !s.north;
+                s.up = !s.up;
+            case "МСШ +": s.rng = min(su35pages.RANGES.length - 1, s.rng + 1);
+            case "МСШ −": s.rng = max(0, s.rng - 1);
+            case "ГЛАВН": set("su35/sw/arm", st("su35/sw/arm") != 0 ? 0 : 1);
+            case "ЛТЦ": order.add("cm");
+        }
+    }
+    // The job of a key at the display on the knee: "go page", "do something", "" = none.
+    priv String knee(String edge, int i) {
+        String go = pages.kneegoes(edge, i);
+        if (go != "") return "go " + go;
+        if (edge != "l" && edge != "r") return "";
+        switch (u.knee + i) {
+            case "asp0": return "do cycle";
+            case "asp1": return "do arm";
+            case "asp2": return "do cm";
+            case "sau0": return "do auto";
+            case "kss0": return "do gear";
+            case "kss1": return "do park";
+            case "kss2": return "do canopy";
+            case "kss3": return "do flaps";
+            case "kss4": return "do slow";
+            case "eng0": return "do battery";
+            case "eng1": return "do apu";
+            case "eng2": return "do engine0";
+            case "eng3": return "do engine1";
+            case "light0": return "do lights";
+            case "light1": return "do landing";
+            case "light2": return "do back";
+            case "light3": return "do night";
+            case "nav4": return edge == "l" ? "do more" : "do less";
+            case "com2": return "do one";
+            case "com3": return "do two";
+        }
+        return "";
+    }
+    priv fun work(String what) {
+        switch (what) {
+            case "cycle": order.add("cycle");
+            case "cm": order.add("cm");
+            case "arm": set("su35/sw/arm", st("su35/sw/arm") != 0 ? 0 : 1);
+            case "auto": ru.autopilot();
+            case "back":
+                double v = st("controls/lighting/instruments-norm", 0.7) + 0.2;
+                store("controls/lighting/instruments-norm", v > 1.01 ? 0.1 : v);
+            case "night":
+                u.night = !u.night;
+                p.say("Ekranlar: " + (u.night ? "gece" : "otomatik"), 1.5);
+            case "flaps": p.say("Flaplar iniş takımıyla kendiliğinden açılır", 1.5);
+            case "one": u.one = u.one % 40 + 1;
+            case "two": u.two = u.two % 40 + 1;
+            case "more": pressure(1);
+            case "less": pressure(-1);
+            def: p.act(what);
+        }
+    }
+    priv fun panel(String k) {
+        if (k.length == 2 && k.charat(0) == "m") {
+            u.mode = MODES[k.charat(1).toint() - 1];
+            u.typed = "";
+            return;
+        }
+        if (k.length == 2 && k.charat(0) == "d") {
+            String t = u.typed + k.charat(1);
+            u.typed = t.length > 6 ? t.substring(t.length - 6, t.length) : t;
+            return;
+        }
+        switch (k) {
+            case "sbr": u.typed = "";
+            case "vvd":
+                int v = u.typed == "" ? 0 : u.typed.toint();
+                if (u.mode == "Р/С" && v >= 1 && v <= 40) u.one = v;
+                else if (u.mode == "НАВ" && v >= 700 && v <= 800) c.qnh = v / 25.4 - 29.92;
+                u.typed = "";
+            case "f2": u.left.page = "ТВП";
+            case "f3": u.left.page = "ТВВ";
+            case "f4": u.left.page = "НВГ";
+            case "f5": u.night = !u.night;
+            case "f6": seen = true;
+            case "l1": work("one");
+            case "r1": work("two");
+            case "l2": work("cycle");
+            case "r2": ru.autopilot();
+            case "r3": work("cm");
+            case "gk": u.dim = !u.dim;
+        }
+    }
+    priv fun press(String k) {
+        if (k.startswith("mfi")) {
+            String d = duty(k);
+            var s = k.charat(3) == "L" ? u.left : u.right;
+            if (d.startswith("page ")) s.page = d.substring(5, d.length);
+            else if (d != "") side(s, d.substring(5, d.length));
+        } else if (k.startswith("mfpi_")) {
+            String d = knee(k.charat(5), k.substring(6, k.length).toint() - 1);
+            if (d.startswith("go ")) u.knee = d.substring(3, d.length);
+            else if (d != "") work(d.substring(3, d.length));
+        } else if (k.startswith("pui_")) panel(k.substring(4, k.length));
+        else switch (k) {
+            case "sigL": seen = true;
+            case "egear": if (c.gearhandle < 0.5) p.act("gear");
+            case "isrp3": pressure(1);
+            case "isrp4": pressure(-1);
+            case "sys_day": work("night");
+            case "sys_back": work("back");
+            case "sys_lamps": ru.tested = c.t;
+            case "sys_map": u.left.rng = (u.left.rng + 1) % su35pages.RANGES.length;
+            case "sys_voice":
+                u.mute = !u.mute;
+                p.say("Sesli bilgilendirme " + (u.mute ? "kapalı" : "açık"), 1.5);
+            case "sys_dump": p.say("Yakıt boşaltma: güvenlik kilidi kapalı", 1.5);
+        }
+        redraw();
+    }
+    priv fun pressure(int dir) { c.qnh = mx.clamp(c.qnh + dir * 0.03, -2.5, 1.5); }
+
+    // ---- switches ----
+    bool hook(String n, double v, int dir) {
+        if (n.startswith("su35/k/")) {
+            store(n, v);
+            if (v == 0) return true;
+            after(0.17, n, 0);
+            press(n.substring(7, n.length));
+            return true;
+        }
+        switch (n) {
+            case "controls/electric/Battery-breakers": p.act("battery");
+            case "controls/electric/Battery-breakers[1]": p.act("battery");
+            case "su-27/instrumentation/Energy-Engines-panel/Crank-Start-APU-Left-pos": p.act("apu");
+            case "su-27/instrumentation/Energy-Engines-panel/Crank-Start-APU-Right-pos": p.act("apu");
+            case "su35/sw/nav": p.act("lights");
+            case "su35/sw/land":
+                store("su35/taxi", v == 0 ? 1 : 0);
+                if (v == 2 != c.landlight) p.act("landing");
+            case "su35/sw/arm":
+                c.arm = v != 0;
+                return false;
+            case "su35/sw/rtrim":
+                store(n, v);
+                if (v != 0) after(0.5, n, 0);
+            case "su35/n/isrp":
+                pressure(dir);
+                store(n, (v + 1) % 2 - 1);
+            def: return ru.hook(n, v, dir);
+        }
+        return true;
+    }
+    fun nasal(String s, int dir) { ru.nasal(s); }
+    // Buttons on the stick.
+    fun act(office.Zone z, int dir) {
+        String k = z.key;
+        if (k.contains("stick.Trigger1")) order.add("fire");
+        else if (k.contains("stick.Trim")) p.trim = mx.clamp(p.trim + dir * 0.02, -1, 1);
+        else if (k.contains("stick.RTK") || k.contains("stick.StrobMarker")) order.add("cycle");
+        else if (k.contains("stick.Zapros")) order.add("cm");
+        else ru.autopilot();
+    }
+    String state(office.Zone z) {
+        String k = z.key.contains("|k_") ? z.key.substring(z.key.indexof("|k_") + 3, z.key.length) : "";
+        if (k.startswith("mfi")) {
+            z.label = k.charat(3) == "L" ? "Sol ekran" : "Sağ ekran";
+            String d = duty(k);
+            if (d == "") return "boş tuş";
+            String w = d.substring(5, d.length);
+            z.label = z.label + " " + w;
+            return d.startswith("page ") ? SAYS[PAGES.indexof(w)] : DOES[KEYS.indexof(w)];
+        }
+        if (k.startswith("mfpi_")) {
+            int i = k.substring(6, k.length).toint() - 1;
+            String d = knee(k.charat(5), i);
+            if (d == "") return "boş tuş";
+            return d.startswith("go ") ? pages.title(d.substring(3, d.length)) : pages.kneeleft(i);
+        }
+        if (k.startswith("pui_")) {
+            String[] n = {"gk", "blk", "m1", "m2", "m3", "m4", "m5", "sbr", "vvd", "f1", "f2", "f3", "f4", "f5", "f6"};
+            String[] t = {"", "", "seyrüsefer verisi", "telsiz", "grup uçuşu", "hava-hava", "hava-yer", "girişi sil", "girişi onayla", "iz filtresi", "sol ekranda OLS-35", "sol ekranda silahlar", "sol ekranda seyrüsefer", "ekran parlaklığı gece / gündüz", "uyarıyı onayla"};
+            int i = n.indexof(k.substring(4, k.length));
+            return i < 0 ? "" : t[i];
+        }
+        if (z.drag) return ru.levers("art yakıcı");
+        double v = z.name == "" ? 0.0 : value(z.name);
+        switch (z.name) {
+            case "su-27/instrumentation/PNK-10/active-mode": return "{numbers.round(v) + 1}";
+            case "su-27/instrumentation/PNK-10/manual-alt": return "{numbers.round(v)} km";
+            case "su-27/instrumentation/PNK-10/manual-speed": return "Mach " + numbers.fixed(v, 1);
+            case "su35/n/isrp": return "{numbers.round(760 + c.qnh * 25.4)} mmHg";
+            case "su35/k/sys_back": return "%{numbers.round(st("controls/lighting/instruments-norm", 0.7) * 100)}";
+            case "su35/k/sys_map": return "{su35pages.RANGES[u.left.rng]:0} km";
+        }
+        return "";
+    }
+    fun tick(double dt) {
+        ru.tick(dt);
+        hudon = fed("pw_ils");
+        // what is wrong; anything new makes the signal lamp blink until it is pressed
+        String[] now = {};
+        if (c.power) {
+            if (c.cold() < 45) now.add("hyd");
+            if (!c.gen) now.add("gen");
+            if (warned("FIRE")) now.add("fire");
+            if (c.fuel < 3300) now.add("fuel");
+            if (c.canopy > 0.02 && !c.wow) now.add("canopy");
+            if (st("su-27/SDU-10/active") == 0) now.add("fcs");
+        }
+        for (n : now) if (trouble.indexof(n) < 0) seen = false;
+        trouble = now;
+        c.master = now.length > 0 && !seen;
+        for (i : 0..screens.length - 1) screens[i].day = u.night ? dark[i] : bright[i] * (screens[i].name == "pui" && u.dim ? 0.6 : 1);
+    }
+}

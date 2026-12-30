@@ -1,0 +1,1511 @@
+// The An-225's flight deck (port of sim/aircraft/an225/an225{Cockpit,FGDeck,Gauges,PitParts,Dense}.js): six engines on the two simulated
+// ones, the auxiliary power unit, six generators, the ABSU panel with speeds in km/h and heights in metres, the automatic throttle, the
+// stations of the engineer, the electrician and the navigator. What stands where is in native/data/aircraft/an225_banks.json (made by
+// tools/native/an225_tables.sh); needles, toggles, knobs, lamps and number windows are each drawn in one go.
+pack cab;
+pack captain;
+pack cockpit;
+pack flight;
+pack frame;
+pack json;
+pack kap;
+pack mx;
+pack navaid;
+pack opengl;
+pack os;
+pack outer;
+pack parts;
+pack props;
+pack say;
+pack switches;
+pack systems;
+pack web;
+
+priv final double KMH = 1.852;                        // to a knot
+priv final double METRE = 0.3048;                     // to a foot
+priv final double KG = 0.4536;                        // to a pound
+priv final double CLIMB = 0.00508;                    // metres a second to a foot a minute
+priv final double SIDE = 2.356194490192345;           // most dials go 135 degrees to each side
+priv final String[] PAGES = {"РЛС — hava radarı", "НАВ — navigasyon", "ДВ — motor parametreleri"};
+priv final String[] COURSES = {"КУРС I", "КУРС II", "НАВИГ", "ЗАХОД"};
+priv final double[] SPREAD = {0.996, 1.0, 1.003, 1.002, 0.998, 1.004};       // no two engines turn alike
+priv final String FACE = "Bahnschrift SemiCondensed";
+
+priv double round360(double a) { return ((mx.round(a) % 360) + 360) % 360; }
+priv String whole(double v) { return say.whole(mx.round(v)); }
+priv String three(double a) { return say.padded(whole(round360(a)), 3, "0"); }
+priv String wide(String s, int n) { return say.padded(s, n, " "); }
+priv double dial(double v, double from, double to) { return -SIDE + (mx.clamp(v, from, to) - from) / (to - from) * 2 * SIDE; }
+priv double speedo(double kt) { return mx.clamp(kt * KMH, 0, 1100) / 1100 * 300 * mx.DEG; }
+priv double hand(double part) { return part * 2 * mx.PI; }
+priv int no(String[] m) { return m.length > 1 && m[1] != null ? say.count(m[1]) : 0; }
+priv double flag(bool b) { return b ? 1 : 0; }
+
+class Engine { bool cock; bool started; double spool; double since = -1e9; }
+
+// Everything the deck knows and does by itself.
+class Cabin extends cockpit.Quiet {
+    switches.Switches st; priv double flights = -1; priv navaid.Signal silent = new navaid.Signal();
+    Engine[] six = {}; bool[] gens = {false, false, false, false, false, false}; bool[] pumps = {false, false, false, false}; bool[] oil = {true, true, true, true};
+    bool master; bool cranking; bool bleed; double apu;                                 // auxiliary power unit
+    bool iceeng; bool icewing; bool icewindow; bool condl; bool condr; bool press;
+    bool aton; bool machmode; double machgoal = 0.7; priv double kept; priv double lastias = -1;    // automatic throttle
+    double speed = 450; double course; double metres; double climb; bool climbing; int sau;         // ABSU: km/h, degrees, metres, metres a second
+    double gone; priv bool flew; bool fd; bool testing; priv double testleft;
+    bool warnack; bool cautack; bool warned; bool cautioned; bool closing; bool[] out = {false, false, false, false, false, false};
+    bool panellit = true; bool floodlit = true; double dimmed = 1; bool faint; bool logo; bool dome;
+    bool air = true; bool taws = true; bool wipers; bool spare; bool cart; int page; int bright = 2; int bask; bool yokesgone;
+    bool lvor; bool rvor; double lowest = 60; int[][] dme = {{1, 1}, {1, 1}}; bool timing; double timed; int brakes;
+    String msg = "";
+
+    Cabin(outer.Craft ac, systems.Systems sys, flight.Flight fm, outer.World world) {
+        super(ac, sys, fm, world);
+        st = sys.st;
+        for (k : 0..5) six.add(new Engine());
+        table();
+    }
+    // A new flight: engines that run have their valves open and their generators on.
+    priv fun seed() {
+        flights = sys.resets;
+        bool any = false;
+        for (k : 0..5) {
+            bool on = sys.eng[k / 3].running();
+            six[k].cock = on;
+            six[k].started = on;
+            six[k].spool = on ? 1 : 0;
+            six[k].since = -1e9;
+            gens[k] = on;
+            any = any || on;
+        }
+        for (i : 0..3) {
+            pumps[i] = any;
+            oil[i] = true;
+        }
+        condl = any;
+        condr = any;
+        press = any;
+        air = true;
+        taws = true;
+        icewindow = any;
+        iceeng = false;
+        icewing = false;
+        master = false;
+        cranking = false;
+        bleed = false;
+        cart = false;
+        apu = 0;
+        aton = false;
+        machmode = false;
+        machgoal = 0.7;
+        kept = 0;
+        lastias = -1;
+        speed = 450;
+        course = round360(st.hdgbug);
+        metres = mx.round(st.altgoal * METRE / 50) * 50;
+        climb = 0;
+        climbing = false;
+        sau = 0;
+        gone = 0;
+        flew = false;
+        warnack = false;
+        cautack = false;
+        brakes = 0;
+        timing = false;
+        timed = 0;
+        tree.forget();
+    }
+    fun update(double dt, systems.Readings r, bool inside) {
+        if (flights != sys.resets) seed();
+        super.update(dt, r, inside);
+        step(dt);
+    }
+    // The other engines of a side stand still when they were not started: their share of the thrust is missing. Engines 1 and 6 have no reverser.
+    fun thrust() {
+        if (flights != sys.resets) return;
+        bool back = r.rev[0] > 0.02 || r.rev[1] > 0.02;
+        for (k : 0..5) {
+            if (six[k].spool < 0.999) fm.jetthrust[k] = fm.jetthrust[k] * mx.clamp(six[k].spool, 0, 1);
+            if (back && (k == 0 || k == 5)) fm.jetthrust[k] = 4000 * six[k].spool;
+        }
+    }
+
+    // ---- what the switches do ----
+    fun valves() {
+        for (s : 0..1) sys.set("engine" + say.whole(s + 1) + ".fuel", six[s * 3].cock || six[s * 3 + 1].cock || six[s * 3 + 2].cock);
+    }
+    fun currents() {
+        sys.set("electrical.gen1", gens[0] || gens[1] || gens[2]);
+        sys.set("electrical.gen2", gens[3] || gens[4] || gens[5]);
+    }
+    bool gives(int k) { return gens[k] && six[k].spool > 0.85; }
+    bool turning() {
+        for (e : six) if (e.spool > 0.9) return true;
+        return false;
+    }
+    bool starts(int k) { return six[k].started && six[k].spool < 0.9 && sys.time - six[k].since < 60; }
+    fun crank(int k) {
+        int s = k / 3;
+        if (!st.battery) {
+            msg = "Marş için batarya (АККУМУЛЯТОРЫ) gerekli";
+            return;
+        }
+        bool runs = sys.eng[s].running();
+        if (!(apu > 0.99 && bleed) && !runs && !turning()) {
+            msg = "Marş havası yok: APU (ВСУ) çalıştır ve ОТБОР aç";
+            return;
+        }
+        six[k].started = true;
+        six[k].since = sys.time;
+        // the first start on a side turns its simulated engine
+        if (!runs && !sys.eng[s].starter) sys.press("engine" + say.whole(s + 1) + ".start");
+    }
+    fun nocrank() {
+        sys.press("engine1.abort");
+        sys.press("engine2.abort");
+        for (e : six) if (e.spool < 0.5) e.started = false;
+    }
+    fun apustart() {
+        if (!st.battery) msg = "Önce akü (АККУМУЛЯТОРЫ)";
+        else if (!master) msg = "Önce ВСУ şalteri";
+        else if (apu < 0.99) cranking = true;
+    }
+    fun test(double seconds) {
+        testing = true;
+        testleft = seconds;
+    }
+    fun push(double v) {
+        fm.throttle = mx.clamp(v, 0, 1);
+        sys.set("engine.throttle", fm.throttle);
+    }
+    fun autothrottle() {
+        aton = !aton;
+        kept = 0;
+    }
+    // The climb rate of now is held.
+    fun hold() {
+        if (!sys.ap.on) sys.press("ap.AP");
+        if (sys.ap.vertical == kap.ALT) sys.press("ap.ALT");
+        climbing = true;
+        climb = mx.clamp(mx.round(r.vsi * CLIMB * 2) / 2, -7.5, 7.5);
+        sys.set("ap.vsTarget", climb / CLIMB);
+        sys.ap.armalt = true;
+    }
+    fun level() {
+        if (!sys.ap.on) sys.press("ap.AP");
+        if (sys.ap.lateral == kap.HDG) sys.press("ap.HDG");
+        hold();
+        climb = 0;
+        sys.set("ap.vsTarget", 0);
+    }
+    priv bool follows(int mode) { return sys.ap.lateral == mode || sys.ap.armside == mode; }
+    fun choose(int i) {
+        int was = sau;
+        sau = i;
+        if (i == 2 && !follows(kap.NAV)) sys.press("ap.NAV");
+        else if (i == 3 && !follows(kap.APR)) sys.press("ap.APR");
+        else if (i < 2 && was >= 2) {
+            if (follows(kap.NAV)) sys.press("ap.NAV");
+            if (follows(kap.APR)) sys.press("ap.APR");
+        }
+    }
+
+    // ---- every picture ----
+    priv fun step(double dt) {
+        // the valves follow the simulated ones when a key moved those
+        for (s : 0..1) {
+            bool open = six[s * 3].cock || six[s * 3 + 1].cock || six[s * 3 + 2].cock;
+            if (open == st.fuel[s]) cont;
+            for (k : s * 3..s * 3 + 2) {
+                six[k].cock = st.fuel[s];
+                if (st.fuel[s]) six[k].started = six[k].started || sys.eng[s].running();
+            }
+        }
+        if (cranking) {
+            apu = min(1, apu + dt / 25);
+            if (apu >= 1) cranking = false;
+        }
+        if (!master || !st.battery) {
+            apu = max(0, apu - dt / 10);
+            cranking = false;
+        }
+        // the running auxiliary unit and the cart on the apron feed the net
+        if (cart && (!fm.onground || r.gs > 5)) cart = false;
+        sys.extpower = apu >= 1 || cart;
+        for (k : 0..5) {
+            var e = six[k];
+            double want = e.cock && e.started ? min(1, sys.eng[k / 3].n2 / 50) : 0.0;
+            e.spool = mx.approach(e.spool, want, dt * (want > e.spool ? 0.06 : 0.12));
+            if (!e.cock) e.started = e.started && e.spool > 0.02;
+        }
+        // keys and the autopilot's window may have changed the goals
+        if (abs(st.hdgbug - course) > 0.5) course = round360(st.hdgbug);
+        double m = mx.round(st.altgoal * METRE / 50) * 50;
+        if (abs(m - metres) > 30) metres = m;
+        if (!sys.ap.on || sys.ap.vertical == kap.ALT) climbing = false;
+        gone = flew && !sys.ap.on ? 4.0 : max(0, gone - dt);
+        flew = sys.ap.on;
+        throttling(dt);
+        bool any = turning();
+        for (k : 0..5) out[k] = r.powered && any && six[k].spool < 0.5;
+        double off = abs(r.altitude * METRE - metres);
+        closing = !fm.onground && off < 300 && off > 60;
+        warned = r.warning || r.overspeed || r.shaker;
+        cautioned = r.caution;
+        if (!warned) warnack = false;
+        if (!cautioned) cautack = false;
+        if (testing) {
+            testleft -= dt;
+            if (testleft <= 0) testing = false;
+        }
+        if (timing) timed += dt;
+    }
+    priv fun throttling(double dt) {
+        if (aton && dt > 0) {
+            double goal = machmode ? r.ias + (machgoal - r.mach) * 650 : speed / KMH;
+            double err = goal - r.ias;
+            kept = mx.clamp(kept + err * dt * 0.004, -0.4, 0.4);
+            double grows = lastias >= 0 ? (r.ias - lastias) / dt : 0.0;
+            double want = mx.clamp(0.6 + err * 0.03 - grows * 0.15 + kept, 0.05, 1);
+            if (fm.onground && r.ias < 60) aton = false;
+            else push(mx.approach(fm.throttle, want, dt * 0.2));
+        }
+        lastias = r.ias;
+    }
+    // Pressure of a hydraulic system, kg/cm2.
+    double pressure(int i) { return oil[i] && some(0.8) || st.auxpump ? r.hydpress / 1500 * 210 * (1 - 0.01 * i) : 0.0; }
+    priv bool some(double k) {
+        for (e : six) if (e.spool > k) return true;
+        return false;
+    }
+    double part(int k, double[] v) { return v[k / 3] * min(1, six[k].spool / 0.9); }
+    double heat(int k) { return 15 + (r.itt[k / 3] - 15) * min(1, six[k].spool / 0.9); }
+
+    // ---- FlightGear's names of the values its instruments show ----
+    priv navaid.Signal nav(String[] m) {
+        var n = no(m) == 1 ? r.nav2 : r.nav1;
+        return n == null ? silent : n;
+    }
+    priv int eng(String[] m) { return min(5, no(m)); }
+    priv double points(bool vor, navaid.Signal n, double rest) {
+        double a = vor ? (n == null ? 0.0 : n.radial) + 180 - r.heading : r.adf != null && r.adf.valid ? r.adf.brg : rest;
+        return ((a % 360) + 360) % 360;
+    }
+    priv double hours() { return say.count(os.now("%H")) + say.count(os.now("%M")) / 60.0; }
+    priv fun table() {
+        var P = tree;
+        P.add("instrumentation/airspeed-indicator/indicated-speed-kt", m -> r.ias);
+        P.add("velocities/airspeed-kt", m -> r.ias);
+        P.add("instrumentation/airspeed-indicator/true-speed-kt", m -> r.tas);
+        P.add("velocities/groundspeed-kt", m -> r.gs);
+        P.add("velocities/mach", m -> r.mach);
+        P.add("orientation/pitch-deg", m -> r.pitch);
+        P.add("orientation/roll-deg", m -> r.bank);
+        P.add("orientation/heading-deg", m -> r.heading);
+        P.add("orientation/alpha-deg", m -> r.alpha);
+        P.add("accelerations/n-z-cg-fps_sec", m -> -r.gload * 32.174);
+        P.add("instrumentation/altimeter/indicated-altitude-ft", m -> r.altitude);
+        P.add("instrumentation/gps/indicated-altitude-ft", m -> r.altitude);
+        P.add("position/altitude-ft", m -> r.truealt);
+        P.add("position/altitude-agl-ft", m -> r.agl);
+        P.add("instrumentation/altimeter/setting-inhgN?", m -> st.baro);
+        P.add("instrumentation/altimeter/mmhg", m -> st.baro * 25.4);
+        P.add("instrumentation/altimeter/decision-height", m -> lowest / METRE);
+        P.add("instrumentation/vertical-speed-indicator/indicated-speed-fpm", m -> r.vsi);
+        P.add("instrumentation/turn-indicator/indicated-turn-rate", m -> mx.clamp(r.turnrate / 3, -1.6, 1.6));
+        P.add("instrumentation/slip-skid-ball/indicated-slip-skid", m -> mx.clamp(-r.slip * 4.5, -1, 1) * 1.6);
+        P.add("environment/temperature-degc", m -> r.oat);
+        P.add("environment/wind-from-heading-deg", m -> world.windfrom);
+        P.add("environment/wind-speed-kt", m -> world.windspeed);
+        P.add("instrumentation/alerts/(stall|aoaStall)", m -> flag(r.shaker));
+        P.add("instrumentation/nav[n]/heading-needle-deflection", m -> mx.clamp(nav(m).cdi * 10, -10, 10));
+        P.add("instrumentation/nav[n]/gs-needle-deflection", m -> mx.clamp(nav(m).gs * 3.5, -3.5, 3.5));
+        P.add("instrumentation/nav[n]/in-range", m -> flag(nav(m).valid));
+        P.add("instrumentation/nav[n]/has-gs", m -> flag(nav(m).gsvalid));
+        P.add("instrumentation/nav[n]/radials/selected-deg", m -> no(m) == 1 ? st.nav2.obs : st.nav1.obs);
+        P.add("instrumentation/nav[n]/nav-distance", m -> max(0, nav(m).dme) * 1852);
+        P.add("autopilot/settings/heading-bug-deg", m -> st.hdgbug);
+        P.add("autopilot/settings/target-speed-kt", m -> speed / KMH);
+        P.add("autopilot/settings/target-speed-mach", m -> machgoal);
+        P.add("autopilot/settings/target-altitude-ft", m -> metres / METRE);
+        P.add("autopilot/settings/vertical-speed-fpm", m -> climb / CLIMB);
+        P.add("autopilot/locks/heading", m -> props.word(!sys.ap.on ? "" : sys.ap.lateral == kap.HDG ? "dg-heading-hold" : "wing-leveler"));
+        P.add("autopilot/locks/altitude", m -> props.word(!sys.ap.on ? "" : sys.ap.vertical == kap.ALT ? "altitude-hold" : climbing ? "vertical-speed-hold" : ""));
+        P.add("autopilot/locks/speed", m -> props.word(aton ? "speed-with-throttle" : ""));
+        P.add("instrumentation/iku/l-mode", m -> flag(lvor));
+        P.add("instrumentation/iku/r-mode", m -> flag(rvor));
+        P.add("instrumentation/iku/heading-deg-1", m -> points(lvor, r.nav1, 90));
+        P.add("instrumentation/iku/heading-deg-2", m -> points(rvor, r.nav2, 135));
+        P.add("instrumentation/dme[n]/in-range", m -> flag(nav(m).dme >= 0 && r.powered));
+        P.add("instrumentation/dme[n]/indicated-distance-nm", m -> max(0, nav(m).dme));
+        P.add("instrumentation/dme[n]/indicated-ground-speed-kt", m -> r.gs);
+        P.add("instrumentation/dme[n]/indicated-time-min", m -> max(0, nav(m).dme) / max(60, r.gs) * 60);
+        P.add("instrumentation/dme[n]/switch-position[n]", m -> 1);
+        P.add("systems/electrical/outputs/(nav|dme)", m -> r.powered ? 28.0 : 0.0);
+        P.add("instrumentation/clock/local-hour", m -> hours());
+        P.add("instrumentation/clock/indicated-min", m -> say.count(os.now("%M")) + say.count(os.now("%S")) / 60.0);
+        P.add("instrumentation/clock/indicated-sec", m -> say.count(os.now("%S")));
+        P.add("instrumentation/stopwatch/flight-time/hours", m -> timed / 3600);
+        P.add("instrumentation/stopwatch/flight-time/minutes", m -> timed / 60 % 60);
+        P.add("instrumentation/stopwatch/flight-time/seconds", m -> timed % 60);
+        P.add("instrumentation/stopwatch/running", m -> flag(timing));
+        P.add("engines/engine[n]/fan", m -> part(eng(m), r.n1));
+        P.add("engines/engine[n]/(turbine|n2)", m -> part(eng(m), r.n2));
+        P.add("engines/engine[n]/fuel-flow-gph", m -> part(eng(m), r.ff) / 3 / 6.7);
+        P.add("engines/engine[n]/out-of-fuel", m -> flag(r.powered && !six[eng(m)].cock));
+        P.add("controls/engines/engine[n]/ignition", m -> flag(six[eng(m)].cock));
+        P.add("controls/engines/engine[n]/starter", m -> flag(starts(eng(m))));
+        P.add("controls/electric/engine[n]/generator", m -> flag(gens[eng(m)]));
+        P.add("controls/reverser", m -> flag(st.reverse > 0.02));
+        P.add("consumables/fuel/total-fuel-kg", m -> r.totalfuel * KG);
+        P.add("consumables/fuel/total-fuel-norm", m -> r.totalfuel / max(1, sys.tanks.sidecap * 2));
+        P.add("consumables/fuel/tank[n]/level-kg", m -> (no(m) == 0 ? r.leftfuel : r.rightfuel) * KG);
+        P.add("consumables/fuel/tank[n]/selected", m -> flag(r.powered && (pumps[0] || pumps[1] || pumps[2] || pumps[3])));
+        P.add("controls/gear/gear-down", m -> flag(fm.gear > 0.5));
+        P.add("gear/gear[n]/position-norm", m -> r.gearpos);
+        P.add("/?autopilot/autobrake/step", m -> brakes);
+        P.add("/?autopilot/autobrake/engaged", m -> flag(brakes != 0));
+        P.add("controls/flight/flaps", m -> fm.flap);
+        P.add("controls/flight/slats", m -> flag(fm.flap > 0.01));
+        P.add("controls/flight/spoilers", m -> r.speedbrake);
+        P.add("controls/switches/gauge-light", m -> flag(panellit && r.powered));
+        P.add("controls/lighting/beacon", m -> flag(st.beacon));
+        P.add("controls/lighting/strobe", m -> flag(st.strobe));
+        P.add("sim/multiplay/generic/int\\[8\\]", m -> flag(st.nav));
+        P.add("controls/switches/headlight-mode", m -> st.landing ? 2.0 : st.taxi ? 1.0 : 0.0);
+        P.add("sim/model/lights/beacon/state", m -> flag(st.beacon && sin(clock() * 6.25) > 0));
+        P.add("controls/pressurization/diffdruck", m -> 0.5);
+    }
+}
+
+// Many copies of one part in one go, each with a place of its own (16 numbers).
+priv class Bank { u32 store; float* data; int count; bool dirty; }
+priv class Needle { Bank bank; int at; double[] m = {}; double r; double long; double thick; double lift; bool wrap; bool fast; double a; fun() -> double goal; }
+priv class Bar { double[] m = {}; double x; double y0; double y1; double w; double v; fun() -> double goal; }
+priv class Toggle { double[] m = {}; double a; fun() -> bool on; }
+priv class Knob { double[] m = {}; double r; double high; double a; double shown = 1e9; fun() -> double goal; }
+priv class Window { double x; double y; double w; double h; u32 ink; u32 paper; double size; String shown = "-"; bool drum; }
+priv class Lamp { double x; double y; double w; double h; String[] text = {}; int kind; bool button; bool on; double size; }
+
+priv final String[] GLOW = {"#ffb23a", "#7dff8a", "#ff4a32", "#fff2dc", "#7fb4ff"};           // amber, green, red, white, blue
+priv final int[][] RGB = {{255, 178, 58}, {125, 255, 138}, {255, 74, 50}, {255, 242, 220}, {127, 180, 255}};
+priv final int[] THRUST = {300, 302, 304, 306, 308, 310};
+priv final int[] REVERSE = {483, 485, 487, 489};
+priv final int FLAP = 496; priv final int SPOILER = 499; priv final int TRIM = 467; priv final int PARKING = 464; priv final int TILLER = 287;
+priv final int[] COLUMN = {328, 333}; priv final int[] WHEEL = {330, 335}; priv final int[] PEDAL = {316, 319, 322, 325};
+
+class Pit extends cab.Face {
+    Cabin pit; captain.Captain who; systems.Systems sys; switches.Switches st; systems.Readings r; flight.Flight fm;
+    priv Bank narrow; priv Bank broad; priv Bank columns; priv Bank levers; priv Bank turned;
+    priv Needle[] needles = {}; priv Bar[] bars = {}; priv Toggle[] toggles = {}; priv Knob[] knobs = {}; priv Window[] windows = {}; priv Lamp[] lamps1 = {};
+    priv double[] angles = {}; priv int made; priv double pulled; priv double[] poses = {};
+    priv bool backlit; priv bool lampsold = true; priv bool textsold = true; priv double looked; priv double read; priv double drawn; priv int screen; priv frame.Step[] lens = {}; priv frame.Step[] glassy = {};
+
+    Pit(captain.Captain flyer) {
+        who = flyer;
+        sys = who.sys;
+        st = sys.st;
+        r = sys.r;
+        fm = who.f;
+        pit = new Cabin(who.outside, who.sys, who.f, who.world);
+        cp = pit;
+        placed = true;
+        finest = 2048;
+        who.automatic = () -> pit.aton;
+        who.sys.after = (dt, y) -> { pit.thrust(); };
+        for (i : 0..15) poses.add(1e9);
+    }
+    String sheet(String path) {
+        switch (path) {
+            case "bask.t": return "bask";
+            case "radar.t": return "radar";
+            case "crt.t": return "crt";
+            case "G.winTex": return "win";
+            case "lamps.emiTex": return "lamps";
+        }
+        return "";
+    }
+    bool always(String name) { return name == "win"; }
+    bool lit(String name) { return true; }
+    bool lighted() { return pit.panellit; }
+    String told() {
+        String s = pit.msg;
+        pit.msg = "";
+        return s;
+    }
+    fun ready() {
+        cp.nodes.clear();                                                // (nothing on this deck is clicked by FlightGear's own rules)
+        var j = json.parse(readfile(cab.root + "/native/data/aircraft/an225_banks.json"));
+        var l = j.get("needles");
+        narrow = bank({458}, l.get(0).length());
+        broad = bank({459}, l.get(1).length());
+        for (s : 0..1) for (i : 0..l.get(s).length() - 1) {
+            var v = parts.numbersof(l.get(s).get(i));
+            var n = new Needle();
+            n.bank = s == 0 ? narrow : broad;
+            n.at = i;
+            for (k : 0..11) n.m.add(v[k]);
+            n.r = v[12];
+            n.long = v[13];
+            n.thick = v[14];
+            n.lift = v[15];
+            n.wrap = v[16] != 0;
+            n.fast = v[17] != 0;
+            n.a = v[18];
+            needles.add(n);
+        }
+        l = j.get("bars");
+        columns = bank({460}, l.length());
+        for (i : 0..l.length() - 1) {
+            var v = parts.numbersof(l.get(i));
+            var b = new Bar();
+            for (k : 0..11) b.m.add(v[k]);
+            b.x = v[12];
+            b.y0 = v[13];
+            b.y1 = v[14];
+            b.w = v[15];
+            bars.add(b);
+        }
+        l = j.get("switches");
+        levers = bank({436}, l.length());
+        for (i : 0..l.length() - 1) {
+            var v = parts.numbersof(l.get(i));
+            var s = new Toggle();
+            for (k : 0..11) s.m.add(v[k]);
+            s.a = v[12];
+            toggles.add(s);
+        }
+        l = j.get("knobs");
+        turned = bank({461, 462}, l.length());
+        for (i : 0..l.length() - 1) {
+            var v = parts.numbersof(l.get(i));
+            var s = new Knob();
+            for (k : 0..11) s.m.add(v[k]);
+            s.r = v[12];
+            s.high = v[13];
+            s.a = v[14];
+            knobs.add(s);
+        }
+        l = j.get("windows");
+        for (i : 0..l.length() - 1) {
+            var q = l.get(i);
+            var v = parts.numbersof(q.get("at"));
+            var w = new Window();
+            w.x = v[0];
+            w.y = v[1];
+            w.w = v[2];
+            w.h = v[3];
+            w.ink = web.colour(q.get("ink").text());
+            w.paper = web.colour(q.get("paper").text());
+            w.size = q.get("size").number();
+            w.drum = i >= 12 && i <= 14 || i == 29;                      // wheels with numbers on them: seen without electricity too
+            windows.add(w);
+        }
+        l = j.get("lamps");
+        for (i : 0..l.length() - 1) {
+            var q = l.get(i);
+            var v = parts.numbersof(q.get("at"));
+            var a = new Lamp();
+            a.x = v[0];
+            a.y = v[1];
+            a.w = v[2];
+            a.h = v[3];
+            a.text = q.get("text").text().split("\n");
+            a.kind = q.get("kind").toint();
+            a.button = q.get("button").toint() != 0;
+            lamps1.add(a);
+        }
+        for (i : 0..4) objects["flood" + say.whole(i)] = t.first + 1772 + i;
+        objects["dome"] = t.first + 1777;
+        for (s : f.steps) if (s.program > 0) {
+            if (s.node == t.first + 435 && f.programs[s.program].index.has("emissive")) lens.add(s);
+            if ({361, 390, 428}.indexof(s.node - t.first) >= 0 && f.programs[s.program].index.has("diffuse")) glassy.add(s);
+        }
+        meanings();
+        controls();
+        for (n : needles) turn(n);
+        for (i : 0..bars.length - 1) stand(i);
+        for (i : 0..toggles.length - 1) tip(i);
+        for (i : 0..knobs.length - 1) dialto(i);
+        String[] alone = {};
+        for (v : moves.values) if (pit.tree.of(v.name).source == null) alone.add(v.name);
+        println("deck: {cp.hits.length} controls, {needles.length} needles, {toggles.length} switches, {lamps1.length} lamps; {alone.length} of {moves.values.length} names nobody gives: {alone.join(", ")}");
+    }
+    // Our own places of the copies instead of the recorded ones, in every picture that shows them.
+    priv Bank bank(int[] nodes, int n) {
+        var b = new Bank();
+        b.count = n;
+        int found = 0;
+        unsafe {
+            b.data = alloc(n * 16);
+            glCreateBuffers(1, &b.store);
+            glNamedBufferData(b.store, (long) n * 64, null, GL_DYNAMIC_DRAW);
+            for (s : f.steps) {
+                if (s.program <= 0 || nodes.indexof(s.node - t.first) < 0) cont;
+                int place = glGetAttribLocation(f.programs[s.program].id, "instanceMatrix");
+                if (place < 0 || s.vao <= 0) cont;
+                found += 1;
+                glBindVertexArray(f.vaos[s.vao]);
+                glBindBuffer(GL_ARRAY_BUFFER, b.store);
+                for (i : 0..3) {
+                    glEnableVertexAttribArray((u32) (place + i));
+                    glVertexAttribPointer((u32) (place + i), 4, GL_FLOAT, false, 64, (void*) (u64) (i * 16));
+                    glVertexAttribDivisor((u32) (place + i), 1);
+                }
+            }
+            glBindVertexArray(0);
+            glBindBuffer(GL_ARRAY_BUFFER, 0);
+        }
+        if (found == 0) println("deck: no picture shows the copies of {nodes[0]}");
+        return b;
+    }
+    // Copy i of a part: in the frame m (three directions, place) shifted, turned by a around the third one, with these sizes.
+    priv fun put(Bank b, int i, double[] m, double x, double y, double z, double a, double sx, double sy, double sz) {
+        double c = cos(a);
+        double s = sin(a);
+        unsafe {
+            float* o = &b.data[i * 16];
+            for (k : 0..2) {
+                o[k] = (m[k] * c + m[3 + k] * s) * sx;
+                o[4 + k] = (m[3 + k] * c - m[k] * s) * sy;
+                o[8 + k] = m[6 + k] * sz;
+                o[12 + k] = m[9 + k] + m[k] * x + m[3 + k] * y + m[6 + k] * z;
+            }
+            o[3] = 0;
+            o[7] = 0;
+            o[11] = 0;
+            o[15] = 1;
+        }
+        b.dirty = true;
+    }
+    priv fun turn(Needle n) { put(n.bank, n.at, n.m, 0, 0, n.lift, -n.a, n.thick * n.r, n.long * n.r, 1); }
+    priv fun stand(int i) {
+        var b = bars[i];
+        double h = max(1e-4, (b.y1 - b.y0) * b.v);
+        put(columns, i, b.m, b.x, b.y0 + h / 2, 0.0012, 0, b.w, h, 1);
+    }
+    // A toggle leans around the first direction of its frame.
+    priv fun tip(int i) {
+        var s = toggles[i];
+        double c = cos(-s.a);
+        double n = sin(-s.a);
+        double[] m = {s.m[0], s.m[1], s.m[2], s.m[3] * c + s.m[6] * n, s.m[4] * c + s.m[7] * n, s.m[5] * c + s.m[8] * n, s.m[6] * c - s.m[3] * n, s.m[7] * c - s.m[4] * n, s.m[8] * c - s.m[5] * n, s.m[9], s.m[10], s.m[11]};
+        put(levers, i, m, 0, 0, 0, 0, 1, 1, 1);
+    }
+    priv fun dialto(int i) {
+        var s = knobs[i];
+        s.shown = s.a;
+        put(turned, i, s.m, 0, 0, 0, -s.a, s.r, s.r, s.high);
+    }
+    priv fun flush(Bank b) {
+        if (!b.dirty) return;
+        b.dirty = false;
+        unsafe { glNamedBufferSubData(b.store, 0, (long) b.count * 64, b.data); }
+    }
+
+    // ---- what the needles, bars, toggles and knobs follow ----
+    priv fun shows(int i, fun() -> double goal) { needles[i].goal = goal; }
+    priv fun rests(int i, fun() -> bool on) { toggles[i].on = on; }
+    priv double high() { return max(0, r.altitude) * METRE; }
+    priv double rate() { return -mx.PI / 2 + mx.clamp(r.vsi * CLIMB / 30, -1, 1) * 165 * mx.DEG; }
+    priv double full(double lbs) { return lbs / max(1, sys.tanks.sidecap); }
+    priv double middle() { return full(r.leftfuel + r.rightfuel) / 2 * 0.9; }
+    priv double n1(int k) { return r.n1[k / 3] * pit.six[k].spool * SPREAD[k]; }
+    priv double flow(int k) { return r.ff[k / 3] / 3 * KG * pit.six[k].spool * SPREAD[k]; }
+    priv double gas(int k) { return r.oat + (r.itt[k / 3] - r.oat) * min(1, pit.six[k].spool * 1.2); }
+    priv double speed2(int k) { return r.n2[k / 3] * min(1, pit.six[k].spool * 1.15); }
+    priv bool anygen() {
+        for (k : 0..5) if (pit.gives(k)) return true;
+        return false;
+    }
+    priv fun meanings() {
+        // the thin needles
+        shows(0, () -> (-150 + (mx.clamp(pit.climb, -15, 15) + 15) / 30 * 120) * mx.DEG);
+        shows(1, () -> hand(high() / 10000));
+        for (k : 0..5) {
+            int e = k;
+            shows(11 + k * 2, () -> dial(r.oiltemp[e / 3] / 150 * min(1, pit.six[e].spool + 0.2), 0, 1));
+            shows(12 + k * 2, () -> dial(pit.six[e].spool > 0.5 ? 0.25 + 0.04 * sin(e * 2.3) : 0.0, 0, 1));
+        }
+        shows(24, () -> hand((say.count(os.now("%H")) % 12 + say.count(os.now("%M")) / 60.0) / 12));
+        shows(25, () -> hand(say.count(os.now("%M")) / 60.0));
+        // the broad ones
+        int w = narrow.count;
+        shows(w, () -> dial((fm.parking || fm.brake > 0.1 ? 0.6 : 0.08) * (r.hydraulics ? 1 : 0.3), 0, 1));
+        shows(w + 1, () -> dial(r.hydpress / 4000, 0, 1));
+        for (i : 0..3) {
+            int k = i;
+            shows(w + 2 + i, () -> dial(pit.pressure(k), 0, 300));
+        }
+        for (k : 0..5) {
+            int e = k;
+            shows(w + 6 + k * 3, () -> dial(n1(e), 0, 110));
+            shows(w + 7 + k * 3, () -> dial(flow(e), 0, 12000));
+            shows(w + 8 + k * 3, () -> dial(r.oilpress[e / 3] / 14.2 * min(1, pit.six[e].spool * 1.3), 0, 6));
+        }
+        shows(w + 24, () -> dial(full(r.leftfuel), 0, 1));
+        shows(w + 25, () -> dial(middle(), 0, 1));
+        shows(w + 26, () -> dial(full(r.rightfuel), 0, 1));
+        shows(w + 27, () -> speedo(r.ias));
+        shows(w + 28, () -> hand(high() % 1000 / 1000));
+        shows(w + 29, () -> rate());
+        shows(w + 38, () -> dial(pit.apu > 0.05 ? 150 + pit.apu * 430 : 15.0, 0, 800));
+        shows(w + 39, () -> dial(pit.press ? min(2400, high() * 0.22) : high(), 0, 4000));
+        shows(w + 40, () -> dial(r.volts, 0, 32));
+        shows(w + 41, () -> dial(r.altamps * 3, 0, 400));
+        shows(w + 42, () -> dial(anygen() ? 400.0 : 380.0, 380, 420));
+        shows(w + 44, () -> dial(r.hydpress / 1500 * 0.75, 0, 1));
+        shows(w + 45, () -> dial(r.oiltemp[0] / 150, 0, 1));
+        shows(w + 47, () -> speedo(r.ias));
+        shows(w + 48, () -> hand(high() % 1000 / 1000));
+        for (k : 0..5) {
+            int e = k;
+            bars[k].goal = () -> r.powered ? speed2(e) / 110 : 0.0;
+            bars[6 + k].goal = () -> r.powered ? gas(e) / 1000 : 0.0;
+            bars[12 + k].goal = () -> r.powered ? (20 + st.throttle * 100) / 120 : 0.0;
+        }
+        rests(0, () -> pit.fd);
+        rests(1, () -> pit.fd);
+        rests(2, () -> pit.faint);
+        rests(7, () -> st.landing);
+        rests(8, () -> st.taxi);
+        rests(9, () -> st.nav);
+        rests(10, () -> st.beacon);
+        rests(11, () -> st.strobe);
+        rests(12, () -> pit.logo);
+        rests(13, () -> pit.dome);
+        rests(14, () -> pit.panellit);
+        rests(15, () -> pit.floodlit);
+        rests(16, () -> st.pitotheat);
+        rests(17, () -> pit.icewindow);
+        rests(18, () -> pit.air);
+        rests(19, () -> pit.taws);
+        rests(55, () -> pit.spare);
+        rests(56, () -> pit.wipers);
+        for (i : 0..3) {
+            int k = i;
+            rests(57 + i, () -> pit.oil[k]);
+            rests(93 + i, () -> pit.pumps[k]);
+        }
+        rests(61, () -> st.auxpump);
+        rests(97, () -> st.crossfeed);
+        for (i : 0..5) {
+            int k = i;
+            rests(98 + i, () -> pit.six[k].cock);
+            rests(115 + i, () -> pit.gens[k]);
+        }
+        rests(104, () -> st.ign[0]);
+        rests(105, () -> pit.master);
+        rests(106, () -> pit.bleed);
+        rests(107, () -> pit.condl);
+        rests(108, () -> pit.condr);
+        rests(109, () -> pit.press);
+        rests(110, () -> pit.iceeng);
+        rests(111, () -> pit.icewing);
+        rests(112, () -> st.battery);
+        rests(113, () -> pit.cart);
+        rests(114, () -> st.avionics);
+        knobs[3].goal = () -> -0.9 + pit.sau * 0.6;
+        knobs[13].goal = () -> pit.dimmed * 2 - 1;
+        knobs[15].goal = () -> -0.9 + st.mode * 0.6;
+    }
+
+    // ---- what can be clicked, in the order in which the browser game made it ----
+    priv String recorded() { return made < zones.length() ? zones.get(made).get("l").text() : ""; }
+    priv cockpit.Control add(fun() -> String label = null, fun(cockpit.Event, cockpit.Event) click = null, fun(double, cockpit.Event) wheel = null, fun(double, double) drag = null, String cursor = "pointer") {
+        String[] guide = {};
+        String text = recorded();
+        if (made < zones.length() && !zones.get(made).get("g").isnull()) guide.add(zones.get(made).get("g").text());
+        fun() -> String said = label;
+        if (label == null) said = () -> text;
+        var c = new cockpit.Control(said, guide, cursor, click, wheel, drag);
+        if (made < zones.length()) c.put(parts.numbersof(zones.get(made).get("m")));
+        made += 1;
+        cp.hits.add(c);
+        return c;
+    }
+    priv fun info(fun() -> String label = null) { add(label); }
+    priv fun button(fun() act, fun() -> String label = null) { add(label, (at, e) -> { act(); }); }
+    // The recorded label ends with ": OFF" or the like.
+    priv fun toggle(fun() -> bool on, fun(bool) change, String off = "OFF", String yes = "ON") {
+        var l = recorded().split(": ");
+        String name = "";
+        for (i : 0..l.length - 2) name += l[i] + ": ";
+        add(() -> name + (on() ? yes : off), (at, e) -> { change(!on()); }, (s, e) -> { change(s > 0); });
+    }
+    priv fun path(String what, fun() -> bool on) { toggle(on, (v) -> { sys.set(what, v); }); }
+    // A knob: a click on its right half, the wheel up or a pull up turns it up; Shift ten steps. shape = the drawn knob that turns with it (-1 = none).
+    priv fun knob(fun(double) step, fun() -> String label = null, int shape = -1) {
+        fun(double, bool) by = (s, far) -> {
+            step(s * (far ? 10 : 1));
+            if (shape >= 0) knobs[shape].a += s * (far ? 10 : 1) * 0.25;
+        };
+        add(label, (at, e) -> { by(at.x > 0 ? 1.0 : -1.0, e.shift); }, (s, e) -> { by(s > 0 ? 1.0 : -1.0, e.shift); }, (dy, dx) -> { by(dy < 0 ? 1.0 : -1.0, false); }, "ew-resize");
+    }
+    priv fun speedknob(int shape = -1) { knob((d) -> { pit.speed = mx.clamp(pit.speed + d * 5, 220, 900); }, () -> "ПЗС — Hedef hız " + whole(pit.speed) + " km/h (Vпр, A/T + УСИМ okuna) — tekerlek ±5, Shift ±50", shape); }
+    priv fun climbknob(int shape = -1) {
+        knob((d) -> {
+            if (!pit.climbing) pit.hold();
+            pit.climb = mx.clamp(mx.round((pit.climb + d * 0.5) * 2) / 2, -7.5, 7.5);
+            sys.set("ap.vsTarget", pit.climb / CLIMB);
+        }, () -> "ПВМ — Dikey hız " + say.fixed(pit.climb, 1) + " m/s (Vy, ±0,5 m/s ≈ 100 fpm)", shape);
+    }
+    priv fun heightknob(int shape = -1) {
+        knob((d) -> {
+            pit.metres = mx.clamp(pit.metres + d * 50, 0, 12500);
+            sys.set("ap.altTarget", pit.metres / METRE);
+        }, () -> "ПВМ — Н ЭШЕЛОНА: " + whole(pit.metres) + " m (= " + whole(mx.round(pit.metres / METRE / 100) * 100) + " ft), tekerlek ±50 m, Shift ±500", shape);
+    }
+    priv fun courseknob(int shape = -1) {
+        knob((d) -> { pit.choose((int) mx.clamp(pit.sau + mx.sign(d), 0, 3)); }, () -> "САУ rota modu seçici: " + COURSES[pit.sau] + " (НАВИГ = VOR/LOC, ЗАХОД = ILS yaklaşma)", shape);
+    }
+    priv fun pilot() {
+        button(() -> {
+            if (sys.ap.on) sys.press("ap.DISC");
+            else sys.press("ap.AP");
+        });
+    }
+    priv fun heading() {
+        button(() -> {
+            if (!sys.ap.on) sys.press("ap.AP");
+            if (sys.ap.lateral != kap.HDG) sys.press("ap.HDG");
+        });
+    }
+    priv fun height() {
+        button(() -> {
+            if (!sys.ap.on) return;
+            pit.climbing = false;
+            if (sys.ap.vertical != kap.ALT) sys.press("ap.ALT");
+        });
+    }
+    priv fun machbutton() {
+        button(() -> {
+            pit.machmode = true;
+            pit.machgoal = r.mach > 0 ? r.mach : 0.7;
+            if (!pit.aton) pit.autothrottle();
+        });
+    }
+    priv fun bug() {
+        knob((d) -> {
+            pit.course = round360(pit.course + d);
+            sys.set("ap.hdgBug", pit.course);
+        }, () -> "ЗК — Rota seçici / heading bug " + three(pit.course) + "° (tekerlek ±1°, Shift ±10°)");
+    }
+    priv fun track(int n) {
+        String key = "nav" + say.whole(n) + ".obs";
+        knob((d) -> { sys.set(key, round360(st.get(key) + d)); }, () -> "ЗПУ — Kurs ayarı NAV " + say.whole(n) + " " + three(st.get(key)) + "° (tekerlek ±1°, Shift ±10°)");
+    }
+    priv fun baro() {
+        String side = recorded().contains("kaptan") ? "kaptan" : "yardımcı";
+        knob((d) -> { sys.set("altimeter.baro", st.baro + d * 0.03937); }, () -> "Р0 — Altimetre basınç ayarı (" + side + ") " + whole(st.baro * 25.4) + " mm Hg, tekerlek ±1");
+    }
+    priv fun radio(String key, double step, int shape) {
+        String title = recorded().split(":")[0];
+        knob((d) -> { sys.adjust(key + ".standby", abs(d) >= 10 ? mx.sign(d) : mx.sign(d) * step); }, null, shape);
+        button(() -> { sys.press(key + ".swap"); }, () -> title + ": aktif ↔ yedek");
+    }
+    priv fun cock(int k) {
+        toggle(() -> pit.six[k].cock, (v) -> {
+            pit.six[k].cock = v;
+            pit.valves();
+        }, "ЗАКР", "ОТКР");
+    }
+    priv fun starter(int k) { button(() -> { pit.crank(k); }); }
+    priv fun generator(int k) {
+        toggle(() -> pit.gens[k], (v) -> {
+            pit.gens[k] = v;
+            pit.currents();
+        });
+    }
+    priv fun parking() { button(() -> { fm.parking = !fm.parking; }, () -> "СТОЯНОЧНЫЙ ТОРМОЗ — Park freni: " + (fm.parking ? "ÇEKİLİ" : "BIRAKILDI")); }
+    priv int notch() {
+        int best = 0;
+        for (i : 0..fm.s.flapnotches.length - 1) if (abs(fm.s.flapnotches[i] - fm.flaps) < abs(fm.s.flapnotches[best] - fm.flaps)) best = i;
+        return best;
+    }
+    priv fun flapsto(int n) { fm.flaps = fm.s.flapnotches[max(0, min(fm.s.flapnotches.length - 1, n))]; }
+    priv bool reversed() { return st.reverse > 0.02; }
+    priv fun page(int n) { button(() -> { if (n < 4) pit.bask = n; }); }
+
+    priv fun controls() {
+        info();
+        // the outboard panels of both pilots
+        for (s : 1..2) {
+            button(() -> { pit.warnack = true; });
+            button(() -> { pit.cautack = true; });
+            button(() -> { pit.test(1.5); });
+            toggle(() -> pit.fd, (v) -> { pit.fd = v; });
+        }
+        glareshield();
+        pedestal();
+        overhead();
+        engineer();
+        dash();
+    }
+    priv fun glareshield() {
+        speedknob(0);
+        climbknob(1);
+        heightknob(2);
+        button(() -> { pit.hold(); });
+        button(() -> {
+            if (!sys.ap.on) return;
+            sys.ap.armalt = true;
+            sys.set("ap.altTarget", pit.metres / METRE);
+        });
+        toggle(() -> pit.faint, (v) -> { pit.faint = v; }, "ДЕНЬ", "НОЧЬ");
+        pilot();
+        button(() -> { pit.autothrottle(); });
+        button(() -> { pit.level(); });
+        heading();
+        button(() -> { pit.hold(); });
+        height();
+        button(() -> {
+            pit.machmode = false;
+            if (!pit.aton) pit.autothrottle();
+        });
+        machbutton();
+        courseknob();
+        button(() -> { sys.press("ap.DISC"); });
+    }
+    priv fun pedestal() {
+        for (i : 1..6) {
+            int n = i;
+            add(() -> "РУД " + say.whole(n) + " — Gaz kolu (6 kol birlikte; 1↔2, 6↔5 bağlı): " + whole(20 + fm.throttle * 100) + "° · %" + whole(fm.throttle * 100), null,
+                (s, e) -> {
+                    pit.aton = false;
+                    pit.push(fm.throttle + (s > 0 ? 0.05 : -0.05));
+                }, (dy, dx) -> {
+                    pit.aton = false;
+                    pit.push(fm.throttle - dy * 0.006);
+                }, "ns-resize");
+        }
+        for (i : 2..5) {
+            int n = i;
+            add(() -> "РЕВЕРС " + say.whole(n) + " — Ters itki (motor 2-5): " + (reversed() ? "%" + whole(st.reverse * 100) : "KAPALI") + " (yerde, gaz rölantide; sürükle)", (at, e) -> {
+                if (reversed()) sys.set("engine.reverse", 0);
+                else if (fm.onground) {
+                    pit.aton = false;
+                    pit.push(0);
+                    sys.set("engine.reverse", 0.3);
+                } else pit.msg = "Ters itki yalnız yerde";
+            }, null, (dy, dx) -> { if (fm.onground && fm.throttle < 0.1) sys.set("engine.reverse", mx.clamp(st.reverse - dy * 0.006, 0, 1)); }, "ns-resize");
+        }
+        add(() -> "ИНТЕРЦЕПТОРЫ — Spoiler kolu: " + (fm.speedbrake >= 0.99 ? "TAM" : fm.speedbrake > 0.01 ? "%" + whole(fm.speedbrake * 100) : "KAPALI"), (at, e) -> { fm.speedbrake = fm.speedbrake > 0.05 ? 0 : 1; },
+            (s, e) -> { fm.speedbrake = mx.clamp(fm.speedbrake + (s > 0 ? -0.25 : 0.25), 0, 1); }, (dy, dx) -> { fm.speedbrake = mx.clamp(fm.speedbrake + dy * 0.008, 0, 1); }, "ns-resize");
+        add(() -> "ЗАКРЫЛКИ — Flap kolu: " + (notch() < fm.s.flapnames.length ? fm.s.flapnames[notch()] : "") + "° (tıkla: üst yarı geri / alt yarı ileri; tekerlek)", (at, e) -> { flapsto(notch() + (at.y > 0 ? -1 : 1)); },
+            (s, e) -> { flapsto(notch() + (s > 0 ? -1 : 1)); }, null, "ns-resize");
+        add(() -> "ТРИМ СТАБ — Yunus trimi " + say.fixed(fm.trim, 2) + " (tekerlek; tıkla üst yarı = burun yukarı)", (at, e) -> { fm.trim = mx.clamp(fm.trim + (at.y > 0 ? 0.02 : -0.02), -1, 1); },
+            (s, e) -> { fm.trim = mx.clamp(fm.trim + (s > 0 ? 0.01 : -0.01), -1, 1); }, (dy, dx) -> { fm.trim = mx.clamp(fm.trim - mx.sign(dy) * 0.01, -1, 1); }, "ew-resize");
+        parking();
+        radio("nav1", 0.05, 4);
+        radio("nav2", 0.05, 5);
+        radio("com1", 0.025, 6);
+        for (i : 1..2) button(() -> { pit.yokesgone = !pit.yokesgone; }, () -> pit.yokesgone ? "Штурвал — Lövye: göster" : "Штурвал — Lövye: gizle (panele bakmak için)");
+    }
+    priv fun overhead() {
+        path("lights.landing", () -> st.landing);
+        path("lights.taxi", () -> st.taxi);
+        path("lights.nav", () -> st.nav);
+        path("lights.beacon", () -> st.beacon);
+        path("lights.strobe", () -> st.strobe);
+        toggle(() -> pit.logo, (v) -> { pit.logo = v; });
+        toggle(() -> pit.dome, (v) -> { pit.dome = v; });
+        toggle(() -> pit.panellit, (v) -> { pit.panellit = v; });
+        toggle(() -> pit.floodlit, (v) -> { pit.floodlit = v; });
+        knob((d) -> { pit.dimmed = mx.clamp(pit.dimmed + d * 0.1, 0.2, 1.5); }, () -> "ПОДСВЕТ — panel ışığı parlaklığı %" + whole(pit.dimmed * 100));
+        knob((d) -> { sys.adjust("xpdr.code", abs(d) >= 10 ? mx.sign(d) * 1000 : mx.sign(d)); }, () -> "Transponder kodu " + st.code + " (tekerlek: son hane, Shift: ilk hane)", 14);
+        knob((d) -> { sys.set("xpdr.mode", switches.MODES[(int) mx.clamp(st.mode + mx.sign(d), 0, 3)]); }, () -> "ОТВЕТЧИК РЕЖИМ — Transponder modu: " + switches.MODES[st.mode]);
+        path("pitotHeat", () -> st.pitotheat);
+        toggle(() -> pit.icewindow, (v) -> { pit.icewindow = v; });
+        toggle(() -> pit.air, (v) -> { pit.air = v; });
+        toggle(() -> pit.taws, (v) -> { pit.taws = v; });
+        toggle(() -> pit.spare, (v) -> { pit.spare = v; }, "ОСНОВ.", "РЕЗЕРВ");
+        toggle(() -> pit.wipers, (v) -> { pit.wipers = v; });
+    }
+    priv fun engineer() {
+        for (i : 0..3) {
+            int k = i;
+            toggle(() -> pit.oil[k], (v) -> { pit.oil[k] = v; });
+        }
+        path("hydraulics.auxPump", () -> st.auxpump);
+        for (i : 0..7) page(i);
+        for (i : 1..6) button(() -> { pit.msg = "Yangın yok — söndürücü korundu"; });
+        for (i : 0..3) {
+            int k = i;
+            toggle(() -> pit.pumps[k], (v) -> { pit.pumps[k] = v; });
+        }
+        path("fuel.crossfeed", () -> st.crossfeed);
+        for (k : 0..5) cock(k);
+        for (k : 0..5) starter(k);
+        toggle(() -> st.ign[0], (v) -> {
+            sys.set("engine1.ign", v);
+            sys.set("engine2.ign", v);
+        });
+        button(() -> { pit.nocrank(); });
+        toggle(() -> pit.master, (v) -> {
+            pit.master = v;
+            if (v) return;
+            pit.cranking = false;
+            pit.bleed = false;
+        });
+        button(() -> { pit.apustart(); });
+        toggle(() -> pit.bleed, (v) -> { pit.bleed = v; });
+        toggle(() -> pit.condl, (v) -> { pit.condl = v; });
+        toggle(() -> pit.condr, (v) -> { pit.condr = v; });
+        toggle(() -> pit.press, (v) -> { pit.press = v; });
+        toggle(() -> pit.iceeng, (v) -> { pit.iceeng = v; });
+        toggle(() -> pit.icewing, (v) -> { pit.icewing = v; });
+        path("electrical.battery", () -> st.battery);
+        toggle(() -> pit.cart, (v) -> { pit.cart = v; });
+        path("electrical.avionics", () -> st.avionics);
+        for (k : 0..5) generator(k);
+        knob((d) -> { sys.adjust("com2.active", abs(d) >= 10 ? mx.sign(d) : mx.sign(d) * 0.025); }, null, 51);
+    }
+    // On the panels of the real deck.
+    priv fun dash() {
+        for (k : 0..5) {
+            cock(k);
+            starter(k);
+            generator(k);
+        }
+        button(() -> {
+            if (st.geardown && fm.onground) {
+                pit.msg = "Yerde takım toplanamaz (squat switch)";
+                return;
+            }
+            fm.gear = st.geardown ? 0.0 : 1.0;
+            sys.set("gear.handle", !st.geardown);
+        }, () -> "ШАССИ — İniş takımı kolu: " + (st.geardown ? "ВЫПУЩЕНО (DOWN)" : "УБРАНО (UP)"));
+        String[] strong = {"KAPALI", "DÜŞÜK", "ORTA", "MAKS", "RTO"};
+        for (v : {1, 2, 3, -2}) {
+            int n = v;
+            button(() -> { pit.brakes = pit.brakes == n ? 0 : n; }, () -> "АВТОТОРМОЗ — Otomatik fren seçici: " + strong[pit.brakes == -2 ? 4 : pit.brakes] + " (bilgi; frenleri pedallar / B tuşu yönetir)");
+        }
+        info(() -> "ШАССИ — Takım göstergesi: " + (r.gearpos > 0.98 ? "3 YEŞİL (aşağı kilitli)" : r.gearpos < 0.02 ? "YUKARI" : "HAREKETTE"));
+        instruments(1);
+        instruments(2);
+        add(() -> "РВ-5 — Karar yüksekliği (ОПАСНАЯ ВЫСОТА): " + whole(pit.lowest) + " m (tekerlek ±5 m) — РВ " + whole(r.agl * METRE) + " m", (at, e) -> { pit.lowest = mx.clamp(pit.lowest + (at.x > 0 ? 5 : -5), 0, 750); },
+            (s, e) -> { pit.lowest = mx.clamp(pit.lowest + (s > 0 ? 5 : -5), 0, 750); }, null, "ew-resize");
+        button(() -> { pit.lowest = 0; }, () -> "ОПАСНАЯ ВЫСОТА — Karar yüksekliği ikazı (" + (r.agl * METRE < pit.lowest ? "YANIK" : "sönük") + "); tıkla: DH sıfır");
+        parking();
+        button(() -> {
+            if (reversed()) sys.set("engine.reverse", 0);
+            else if (fm.onground && st.throttle < 0.08) sys.set("engine.reverse", 1);
+            else pit.msg = "Ters itki: yerde ve gaz rölantide olmalı";
+        }, () -> "РЕВЕРС — Ters itki şalteri (motor 2-5): " + (reversed() ? "AÇIK" : "KAPALI") + " (yalnız yerde, gaz rölantide)");
+        button(() -> { sys.set("engine.reverse", 0); }, () -> "РЕВЕРС ВКЛ — Ters itki ikazı (" + (reversed() ? "YANIK" : "sönük") + "); tıkla: ters itkiyi kapat");
+        info(() -> "Ters itki lambası: " + (reversed() ? "YANIK" : "sönük"));
+        button(() -> { fm.trim = 0; }, () -> "ТРИМ РВ — Yunus trimi " + say.fixed(fm.trim, 2) + "; tıkla: nötr");
+        button(() -> { fm.ailerontrim = 0; }, () -> "ТРИМ ЭЛ — Kanatçık trimi " + say.fixed(fm.ailerontrim, 2) + "; tıkla: nötr");
+        button(() -> { fm.ruddertrim = 0; }, () -> "ТРИМ РН — Dümen trimi " + say.fixed(fm.ruddertrim, 2) + "; tıkla: nötr");
+        info(() -> "ЗАКРЫЛКИ / ПРЕДКРЫЛКИ — Flap " + whole(r.flapdeg) + "°");
+        info(() -> "ИНТЕРЦЕПТОРЫ — Spoiler " + whole(r.speedbrake * 100) + "%");
+        for (i : 0..5) {
+            int k = i;
+            String n = say.whole(i + 1);
+            info(() -> "ИТЭ-2 — Motor " + n + " devir: N1 %" + whole(pit.part(k, r.n1)) + " / N2 %" + whole(pit.part(k, r.n2)) + " · EGT " + whole(pit.heat(k)) + " °C");
+            info();
+            info(() -> "Motor " + n + " çalışıyor (yeşil): " + (pit.six[k].spool > 0.9 ? "YANIK" : "sönük"));
+        }
+        for (i : 1..4) info();
+        info(() -> "СУМ — Toplam yakıt " + whole(r.totalfuel * KG / 1000) + " t");
+        info(() -> "ТОПЛИВО — Toplam yakıt " + whole(r.totalfuel * KG / 1000) + " t");
+        for (i : 1..2) info(() -> "Yakıt akışı / depo — sol " + whole(r.leftfuel * KG / 1000) + " t, sağ " + whole(r.rightfuel * KG / 1000) + " t");
+        info(() -> "ТНВ-15 — Dış hava sıcaklığı " + whole(r.oat) + " °C");
+        info();
+        info(() -> "УВО — Altimetre (yedek): " + whole(r.altitude * METRE) + " m");
+        info(() -> "Rüzgâr göstergesi (ДИСС): " + three(cp.world.windfrom) + "° / " + whole(cp.world.windspeed * KMH) + " km/h");
+        info(() -> "ИКУ-1 — RMI: ADF / VOR iğneleri (sol " + (pit.lvor ? "VOR" : "ADF") + ", sağ " + (pit.rvor ? "VOR" : "ADF") + ")");
+        button(() -> { pit.lvor = !pit.lvor; }, () -> "ИКУ-1 sol iğne: " + (pit.lvor ? "VOR" : "ADF") + " (tıkla)");
+        button(() -> { pit.rvor = !pit.rvor; }, () -> "ИКУ-1 sağ iğne: " + (pit.rvor ? "VOR" : "ADF") + " (tıkla)");
+        for (i : 0..1) {
+            int side = i;
+            info(() -> {
+                var n = side == 0 ? r.nav1 : r.nav2;
+                return "DME " + say.whole(side + 1) + ": " + (n != null && n.dme >= 0 ? say.fixed(n.dme * KMH, 1) + " km" : "---");
+            });
+            for (k : 0..1) {
+                int which = k;
+                fun(double) by = (d) -> {
+                    var l = pit.dme[side];
+                    l[which] = (int) mx.clamp(l[which] + d, 0, 2);
+                };
+                add(() -> "DME " + say.whole(side + 1) + (which == 1 ? " kaynak" : " mod") + " düğmesi: " + say.whole(pit.dme[side][which]), (at, e) -> { by(at.x > 0 ? 1 : -1); }, (s, e) -> { by(s > 0 ? 1 : -1); }, null, "ew-resize");
+            }
+        }
+        // the helper strip of the autopilot, the setters of the ABSU
+        pilot();
+        heading();
+        height();
+        button(() -> { pit.autothrottle(); });
+        courseknob();
+        courseknob();
+        button(() -> { pit.hold(); });
+        heading();
+        machbutton();
+        heightknob(2);
+        climbknob(1);
+        path("lights.beacon", () -> st.beacon);
+        path("lights.strobe", () -> st.strobe);
+        path("lights.nav", () -> st.nav);
+        toggle(() -> pit.panellit, (v) -> { pit.panellit = v; });
+        path("lights.taxi", () -> st.taxi);
+        path("lights.landing", () -> st.landing);
+        toggle(() -> pit.icewindow, (v) -> { pit.icewindow = v; });
+        info();
+        toggle(() -> pit.panellit, (v) -> { pit.panellit = v; });
+        info();
+        button(() -> { pit.page = (pit.page + 1) % 3; }, () -> "Renkli ekran (МФИ): " + PAGES[pit.page] + " — tıkla: sonraki sayfa");
+        if (made != zones.length()) println("deck: {made} controls, {zones.length()} recorded");
+    }
+    priv fun instruments(int side) {
+        String seat = side == 1 ? "kaptan" : "yardımcı pilot";
+        bool first = side == 1;
+        info(() -> "ПКП-77 — Ana ufuk (" + seat + "): yunus " + say.fixed(r.pitch, 1) + "°, yatış " + whole(r.bank) + "°");
+        info(() -> "КУС — Hız göstergesi (" + seat + "): " + whole(r.ias * KMH) + " km/h (" + whole(r.ias) + " kt)");
+        info(() -> "УВИД-15 — Altimetre (" + seat + "): " + whole(r.altitude * METRE) + " m");
+        info(() -> "УВИД-15ФК — Altimetre (" + seat + "): " + whole(r.altitude) + " ft");
+        for (n : {"30", "75"}) {
+            String most = n;
+            info(() -> "ВАР-" + most + " — Dikey hız (" + seat + "): " + say.fixed(r.vsi * CLIMB, 1) + " m/s");
+        }
+        info();
+        if (first) {
+            info(() -> "АЧС-1 — Saat / kronometre (kaptan): " + os.now("%H:%M"));
+            info(() -> "УАП-12 — Hücum açısı " + say.fixed(r.alpha, 1) + "°, yük " + say.fixed(r.gload, 2) + " g (kaptan)");
+        }
+        info(() -> "УС-И — Gösterge hızı km/h (" + seat + "): " + whole(r.ias * KMH));
+        if (first) info(() -> "М — Mach göstergesi (kaptan): M " + say.fixed(r.mach, 2));
+        info(() -> "ДИСС — Yer hızı " + whole(r.gs * KMH) + " km/h");
+        if (first) info();
+        bug();
+        track(side);
+        info(() -> "ПНП-72 — Yatay durum göstergesi (" + seat + "): pruva " + whole(round360(r.heading)) + "°, rota " + whole(round360(side == 1 ? st.nav1.obs : st.nav2.obs)) + "°");
+        baro();
+        baro();
+        speedknob();
+        if (!first) return;
+        add(() -> "М ЗАДАН — Hedef Mach (A/T МАХ modu): " + say.fixed(pit.machgoal, 2) + " (tekerlek ±0,01)", (at, e) -> { pit.machgoal = mx.clamp(pit.machgoal + (at.x > 0 ? 0.01 : -0.01), 0.3, 0.85); },
+            (s, e) -> { pit.machgoal = mx.clamp(pit.machgoal + (s > 0 ? 0.01 : -0.01), 0.3, 0.85); }, null, "ew-resize");
+        button(() -> { pit.timing = !pit.timing; }, () -> "АЧС — Kronometre başlat / durdur (" + (pit.timing ? "çalışıyor" : "durdu") + ") " + whole(floor(pit.timed / 60)) + ":" + say.padded(whole(floor(pit.timed % 60)), 2, "0"));
+        button(() -> {
+            pit.timed = 0;
+            pit.timing = false;
+        });
+    }
+
+    // ---- every picture ----
+    priv bool fresh(int i, double v) {
+        if (abs(poses[i] - v) < 1e-5) return false;
+        poses[i] = v;
+        return true;
+    }
+    // Turns a part around the x, y or z of what it hangs on.
+    priv fun swing(int node, int axis, double a) {
+        var n = f.nodes[t.first + node];
+        double c = cos(a);
+        double s = sin(a);
+        int u = axis == 0 ? 1 : axis == 1 ? 2 : 0;
+        int v = axis == 0 ? 2 : axis == 1 ? 0 : 1;
+        n.own[u * 5] = c;
+        n.own[u * 4 + v] = s;
+        n.own[v * 4 + u] = -s;
+        n.own[v * 5] = c;
+        n.moved = true;
+    }
+    priv fun slide(int node, int axis, double v) {
+        f.nodes[t.first + node].own[12 + axis] = v;
+        f.nodes[t.first + node].moved = true;
+    }
+    fun tick(double dt) {
+        bool on = r.powered;
+        double nk = cp.nightK;
+        for (i : 0..4) lamp("flood" + say.whole(i), on && pit.floodlit ? (i < 3 ? 0.9 : 1.0) * (0.08 + 0.92 * nk) : 0.0);
+        lamp("dome", on && pit.dome ? 1.6 : 0.0);
+        double k = pit.faint || nk > 0.5 ? 0.7 : 1.6;
+        for (s : lens) f.set(s, "emissive", {k, k, k});
+        k = on ? 0.85 : 0.2;
+        for (s : glassy) f.set(s, "diffuse", {k, k, k});
+        double pace = dt > 0 ? min(1, dt * 7) : 1.0;
+        for (n : needles) {
+            if (n.goal == null) cont;
+            double to = n.goal();
+            double was = n.a;
+            if (n.wrap) {
+                double d = (to - n.a) % (2 * mx.PI);
+                if (d > mx.PI) d -= 2 * mx.PI;
+                if (d < -mx.PI) d += 2 * mx.PI;
+                n.a += d * pace;
+            } else n.a += (to - n.a) * (n.fast ? 1 : pace);
+            if (abs(n.a - was) > 1e-5) turn(n);
+        }
+        for (i : 0..bars.length - 1) {
+            double was = bars[i].v;
+            bars[i].v += (mx.clamp(bars[i].goal(), 0, 1) - was) * pace;
+            if (abs(bars[i].v - was) > 1e-5) stand(i);
+        }
+        pace = min(1, dt * 25);
+        for (i : 0..toggles.length - 1) {
+            var s = toggles[i];
+            if (s.on == null) cont;
+            double to = s.on() ? 0.42 : -0.42;
+            if (s.a == to) cont;
+            s.a = abs(to - s.a) < 0.004 ? to : s.a + (to - s.a) * pace;
+            tip(i);
+        }
+        for (i : 0..knobs.length - 1) {
+            if (knobs[i].goal != null) knobs[i].a = knobs[i].goal();
+            if (knobs[i].a != knobs[i].shown) dialto(i);
+        }
+        flush(narrow);
+        flush(broad);
+        flush(columns);
+        flush(levers);
+        flush(turned);
+        handles();
+        look();
+    }
+    priv fun handles() {
+        if (fresh(0, 0.28 - fm.throttle * 0.8)) for (n : THRUST) swing(n, 0, poses[0]);
+        if (fresh(1, st.reverse > 0.02 ? 0.4 + 0.6 * st.reverse : -0.2)) for (n : REVERSE) swing(n, 0, poses[1]);
+        if (fresh(2, -0.3 + fm.speedbrake * 0.7)) swing(SPOILER, 0, poses[2]);
+        if (fresh(3, 0.35 - notch() / max(1.0, fm.s.flapnotches.length - 1.0) * 0.7)) swing(FLAP, 0, poses[3]);
+        if (fresh(4, -fm.trim * 2.5)) swing(TRIM, 2, poses[4]);
+        if (fresh(5, fm.parking ? 0.03 : 0.004)) slide(PARKING, 2, poses[5]);
+        double e = mx.clamp(fm.elevator, -1, 1);
+        if (fresh(6, -e * (e > 0 ? 12 : 9) * mx.DEG)) for (n : COLUMN) swing(n, 0, poses[6]);
+        if (fresh(7, -mx.clamp(fm.aileron, -1, 1) * 75 * mx.DEG)) for (n : WHEEL) {
+            // leans towards the pilot, turned in its own plane
+            var m = f.nodes[t.first + n].own;
+            double c = cos(poses[7]);
+            double s = sin(poses[7]);
+            double cx = cos(-0.25);
+            double sx = sin(-0.25);
+            m[0] = c;
+            m[1] = s * cx;
+            m[2] = s * sx;
+            m[4] = -s;
+            m[5] = c * cx;
+            m[6] = c * sx;
+            m[8] = 0;
+            m[9] = -sx;
+            m[10] = cx;
+            f.nodes[t.first + n].moved = true;
+        }
+        if (fresh(8, mx.clamp(fm.rudder, -1, 1) * 0.05)) for (i : 0..3) slide(PEDAL[i], 2, -28.85 - (i % 2 == 0 ? -1 : 1) * poses[8]);
+        if (fresh(9, -fm.steer * 2)) swing(TILLER, 1, poses[9]);
+        for (n : COLUMN) f.nodes[t.first + n].visible = !pit.yokesgone;
+    }
+
+    // ---- lamps and number windows ----
+    priv bool burns(int i) {
+        var ap = sys.ap;
+        if (i >= 22 && i <= 37) {
+            switch ((i - 22) % 8) {
+                case 0: return pit.gone > 0;
+                case 3: return pit.warned;
+                case 4: return fm.gearpos > 0.98;
+                case 5: return fm.flap > 0.05;
+                case 6: return fm.speedbrake > 0.05;
+                case 7: return fm.parking;
+            }
+            return false;
+        }
+        if (i >= 60 && i <= 63) return pit.pressure(i - 60) < 120;
+        if (i >= 64 && i <= 79) return fm.gearpos > 0.98;
+        if (i >= 80 && i <= 82) return fm.gearpos > 0.02 && fm.gearpos < 0.98;
+        if (i >= 89 && i <= 94) return pit.out[i - 89];
+        if (i >= 95 && i <= 98) return pit.bask == i - 95;
+        if (i >= 132 && i <= 135) return pit.pumps[i - 132];
+        if (i >= 137 && i <= 148) return i % 2 == 1 ? pit.starts((i - 137) / 2) : pit.six[(i - 137) / 2].spool > 0.9;
+        if (i >= 153 && i <= 158) return !pit.gives(i - 153);
+        if (i >= 167 && i <= 169) return pit.turning();
+        switch (i) {
+            case 0: return pit.warned && !pit.warnack;
+            case 3: return pit.warned && !pit.warnack;
+            case 1: return pit.cautioned && !pit.cautack;
+            case 4: return pit.cautioned && !pit.cautack;
+            case 6: return ap.on && pit.climbing;
+            case 7: return ap.on && ap.armalt;
+            case 8: return ap.on;
+            case 9: return pit.aton;
+            case 10: return ap.on && ap.lateral == kap.ROL && pit.climbing && pit.climb == 0;
+            case 11: return ap.on && ap.lateral == kap.HDG;
+            case 12: return ap.on && pit.climbing;
+            case 13: return ap.on && ap.vertical == kap.ALT;
+            case 14: return pit.aton && !pit.machmode;
+            case 15: return pit.aton && pit.machmode;
+            case 47: return r.pitotice > 0.2;
+            case 48: return st.pitotheat;
+            case 49: return !pit.taws;
+            case 136: return st.crossfeed;
+            case 150: return pit.cranking;
+            case 151: return pit.apu > 0.99;
+            case 152: return pit.apu > 0.99 && pit.bleed;
+            case 159: return r.lowvolts;
+        }
+        return false;
+    }
+    priv String tonnes(double lbs) { return say.fixed(lbs * KG / 1000, 1); }
+    priv String shown(int i) {
+        if (i >= 18 && i <= 23) return wide(say.fixed((i % 2 == 1 ? r.rightfuel : r.leftfuel) * KG / 3000, 1), 4);
+        switch (i) {
+            case 0: return whole(pit.speed);
+            case 1: return say.padded(whole(pit.metres), 5, "0");
+            case 2: return three(r.track) + "°";
+            case 3: return wide(whole(r.gs * KMH), 4);
+            case 4: return "----";
+            case 5: return say.fixed(st.nav1.active, 2);
+            case 6: return say.fixed(st.nav1.standby, 2);
+            case 7: return say.fixed(st.nav2.active, 2);
+            case 8: return say.fixed(st.nav2.standby, 2);
+            case 9: return say.fixed(st.com1.active, 3);
+            case 10: return say.fixed(st.com1.standby, 3);
+            case 11: return st.code;
+            case 12: return tonnes(r.leftfuel * 0.35);
+            case 13: return tonnes((r.leftfuel + r.rightfuel) / 2 * 0.9 * 0.3);
+            case 14: return tonnes(r.rightfuel * 0.35);
+            case 15: return tonnes(r.totalfuel) + " т";
+            case 16: return say.fixed(27 + fm.trim * 3, 1) + "%";
+            case 17: return wide(tonnes(r.totalfuel), 5);
+            case 24: return place(0);
+            case 25: return place(1);
+            case 26: return whole(round360(r.track)) + "°";
+            case 27: return whole(r.gs * KMH);
+            case 28: return whole(((r.track - r.heading + 540) % 360) - 180) + "°";
+            case 29: return three(r.heading);
+            case 30: return "0657.0";
+            case 31: return say.fixed(st.com2.active, 3);
+        }
+        return "";
+    }
+    // Latitude and longitude of the aircraft.
+    priv String place(int which) {
+        if (cp.world.geo == null) return "";
+        var (lat, lon) = cp.world.geo.tolatlon(fm.pos[0], fm.pos[2]);
+        return say.fixed(which == 0 ? lat : lon, 3);
+    }
+    // What has changed since the pictures were painted.
+    priv fun look() {
+        if (clock() - looked < 0.08) return;
+        looked = clock();
+        bool dark = r.powered && pit.panellit && cp.nightK > 0.3;
+        if (dark != backlit) lampsold = true;
+        backlit = dark;
+        for (i : 0..lamps1.length - 1) {
+            bool on = r.powered && (pit.testing || burns(i));
+            if (on == lamps1[i].on) cont;
+            lamps1[i].on = on;
+            lampsold = true;
+        }
+        if (clock() - read < 0.2) return;
+        read = clock();
+        for (i : 0..windows.length - 1) {
+            String s = r.powered || windows[i].drum ? shown(i) : "";
+            if (s == windows[i].shown) cont;
+            windows[i].shown = s;
+            textsold = true;
+        }
+    }
+    String[] due(String[] all, int n) {
+        String[] l = {};
+        if (lampsold) l.add("lamps");
+        if (textsold) l.add("win");
+        if (clock() - drawn > 0.045) {
+            drawn = clock();
+            screen = (screen + 1) % 3;
+            l.add(screen == 0 ? "bask" : screen == 1 ? "crt" : "radar");
+        }
+        return l;
+    }
+    fun paint(String name, web.Web g, double w, double h) {
+        switch (name) {
+            case "win": numbers(g);
+            case "lamps": lenses(g);
+            case "bask": bask(g, w, h);
+            case "crt": crt(g, w, h);
+            case "radar": {
+                g.paint(web.colour("#021006"));
+                g.area(0, 0, w, h);
+                if (r.avionics) radar(g, w, h, {110, 255, 130}, 1);
+            }
+        }
+    }
+    priv fun numbers(web.Web g) {
+        textsold = false;
+        g.side(web.CENTER);
+        g.base(web.MIDDLE);
+        for (a : windows) {
+            g.paint(a.paper);
+            g.area(a.x, a.y, a.w, a.h);
+            if (a.shown == "" || a.shown == "-") cont;
+            g.paint(a.ink);
+            g.css("600 {mx.round(a.h * a.size)}px Consolas");
+            g.say(a.shown, a.x + a.w / 2, a.y + a.h / 2 + 2, a.w * 0.94);
+        }
+    }
+    priv fun lenses(web.Web g) {
+        lampsold = false;
+        g.side(web.CENTER);
+        g.base(web.MIDDLE);
+        for (a : lamps1) {
+            if (a.on && a.button) legend(g, a, web.colour(GLOW[a.kind]));
+            else if (a.on) {
+                // bright in the middle, darker to the edge
+                var c = RGB[a.kind];
+                for (i : 0..5) {
+                    double k = 0.76 + 0.24 * i / 5;
+                    g.paint(web.rgba(c[0] * k, c[1] * k, c[2] * k, 1));
+                    double x = 6 + i * 8;
+                    double y = 6 + i * 3.5;
+                    g.area(a.x + x, a.y + y, a.w - 2 * x, a.h - 2 * y);
+                }
+                legend(g, a, web.colour("#1a1206"));
+            } else if (backlit && a.button) legend(g, a, web.colour("#5a5040"));
+        }
+    }
+    priv fun legend(web.Web g, Lamp a, u32 col) {
+        if (a.size == 0) {
+            a.size = min(a.h * (a.text.length > 1 ? 0.36 : 0.5), 30);
+            g.css("700 {a.size}px {FACE}");
+            double most = 0;
+            for (s : a.text) most = max(most, g.measure(s));
+            if (most > a.w * 0.88) a.size = a.size * a.w * 0.88 / most;
+        }
+        g.css("700 {a.size}px {FACE}");
+        g.paint(col);
+        for (i : 0..a.text.length - 1) if (a.text[i] != "") g.say(a.text[i], a.x + a.w / 2, a.y + a.h / 2 + (i - (a.text.length - 1) / 2.0) * a.size * 1.08 + 1);
+    }
+
+    // ---- screens ----
+    priv fun word(web.Web g, u32 col, String s, double x, double y, int side = 0, double size = 14) {
+        g.css("600 {size}px {FACE}");
+        g.paint(col);
+        g.side(side == 0 ? web.LEFT : side == 1 ? web.CENTER : web.RIGHT);
+        g.base(web.MIDDLE);
+        g.say(s, x, y);
+    }
+    // The engineer's amber screen: engines, fuel, hydraulics, electricity.
+    priv fun bask(web.Web g, double w, double h) {
+        g.paint(web.colour("#0d0700"));
+        g.area(0, 0, w, h);
+        if (!r.powered) return;
+        g.paint(web.colour("#3a2408"));
+        g.area(0, 0, w, h);
+        u32 a = web.rgba(255, 176, 64, 1);
+        String[] titles = {"БАСК  ДВИГАТЕЛИ", "БАСК  ТОПЛИВО", "БАСК  ГИДРОСИСТЕМА", "БАСК  ЭЛЕКТРОСИСТЕМА"};
+        word(g, a, titles[pit.bask], w / 2, 14, 1, 15);
+        switch (pit.bask) {
+            case 0: {
+                String[] heads = {"ДВ", "n1", "n2", "Тг", "Gт", "ВИБР"};
+                double[] at = {8, 80, 130, 180, 236, 296};
+                for (i : 0..5) word(g, web.rgba(255, 176, 64, 0.8), heads[i], at[i], 40, i == 0 ? 0 : 2, 13);
+                for (k : 0..5) {
+                    double s = pit.six[k].spool;
+                    String[] row = {say.whole(k + 1), say.fixed(r.n1[k / 3] * s, 1), say.fixed(r.n2[k / 3] * min(1, s * 1.15), 1), whole(r.itt[k / 3] * min(1, s * 1.2)), whole(r.ff[k / 3] / 3 * KG * s), say.fixed(s > 0.5 ? 0.6 + 0.25 * sin(k * 3.1) : 0.0, 1)};
+                    for (i : 0..5) word(g, a, row[i], at[i], 66 + k * 26, i == 0 ? 0 : 2);
+                }
+            }
+            case 1: {
+                word(g, a, "ЛЕВ  " + tonnes(r.leftfuel) + " т", 10, 60);
+                word(g, a, "ПРАВ " + tonnes(r.rightfuel) + " т", 10, 86);
+                word(g, a, "ОБЩ  " + tonnes(r.leftfuel + r.rightfuel) + " т", 10, 118);
+                word(g, a, "РАСХ " + say.fixed((r.ff[0] + r.ff[1]) * KG / 1000, 2) + " т/ч", 10, 150);
+                String on = "";
+                for (p : pit.pumps) on += p ? "I " : "0 ";
+                word(g, a, "НАСОСЫ " + on + "  КОЛЬЦ " + (st.crossfeed ? "ОТКР" : "ЗАКР"), 10, 182);
+            }
+            case 2: for (i : 0..3) word(g, a, "ГС-" + say.whole(i + 1) + "  " + whole(pit.pressure(i)) + " кгс/см²   НАСОС " + (pit.oil[i] ? "ВКЛ" : "ОТКЛ"), 10, 60 + i * 30);
+            case 3: {
+                word(g, a, "U ШИНЫ  " + say.fixed(r.volts, 1) + " В", 10, 60);
+                String on = "";
+                for (k : 0..5) on += pit.gives(k) ? "I " : pit.gens[k] ? "- " : "0 ";
+                word(g, a, "ГЕН  " + on, 10, 90);
+                word(g, a, "ВСУ  " + (pit.apu > 0.99 ? "РАБОТА" : pit.cranking ? "ЗАПУСК " + whole(pit.apu * 100) + "%" : "ОТКЛ"), 10, 120);
+                word(g, a, "ПНК  " + (st.avionics ? "ВКЛ" : "ОТКЛ"), 10, 150);
+            }
+        }
+        word(g, web.rgba(255, 176, 64, 0.7), os.now("%H:%M:%S"), w - 8, h - 12, 2, 12);
+    }
+    priv u32 ink(int[] c, double k, double a) { return web.rgba(mx.round(c[0] * k), mx.round(c[1] * k), mx.round(c[2] * k), min(1, a)); }
+    // The green screen of the pilots: weather radar, navigation, engines.
+    priv fun crt(web.Web g, double w, double h) {
+        g.paint(web.colour("#020a04"));
+        g.area(0, 0, w, h);
+        if (!r.avionics) return;
+        g.paint(web.colour("#0b3415"));
+        g.area(0, 0, w, h);
+        for (i : 1..10) {                                                // brighter towards the middle
+            double k = i / 10.0;
+            g.paint(web.rgba(11 + 18 * k, 52 + 54 * k, 21 + 23 * k, 1));
+            g.oval(w / 2, h / 2, w * 0.7 * (1.05 - k), w * 0.7 * (1.05 - k), true);
+        }
+        int[] c = {170, 255, 170};
+        double dim = pit.bright == 0 ? 0.55 : pit.bright == 1 ? 0.8 : 1.0;
+        u32 full = ink(c, dim, 1);
+        switch (pit.page) {
+            case 0: radar(g, w, h, c, dim);
+            case 1: {
+                word(g, full, "НАВИГАЦИЯ", w / 2, 14, 1, 15);
+                double x = w / 2;
+                double y = 135;
+                g.pen(ink(c, dim, 0.52));
+                g.width(1.5);
+                g.ring(x, y, 45);
+                g.ring(x, y, 90);
+                g.save();
+                g.shift(x, y);
+                g.turn(r.heading * mx.DEG);
+                g.pen(full);
+                g.width(2);
+                g.line({0.0, -14, 0, 10});
+                g.line({-10.0, -2, 10, -2});
+                g.line({-5.0, 8, 5, 8});
+                g.dash({4, 4});
+                g.line({0.0, -14, 0, -100});
+                g.solid();
+                g.restore();
+                word(g, full, "С", x, y - 98, 1, 13);
+                var n = r.nav1;
+                word(g, full, "НАВ1 " + say.fixed(st.nav1.active, 2) + " " + (n == null || !n.valid ? "" : n.ident + (n.dme >= 0 ? "  " + say.fixed(n.dme * KMH, 1) + " км" : "")), 6, 226, 0, 12);
+                word(g, full, "ПУТЬ " + whole(round360(r.track)) + "°  W " + whole(r.gs * KMH) + " км/ч", x, 34, 1, 13);
+            }
+            case 2: {
+                word(g, full, "ДВИГАТЕЛИ  n ВЕНТ %", w / 2, 14, 1, 15);
+                for (k : 0..5) {
+                    double x = 30 + k * 52;
+                    double v = r.n1[k / 3] * pit.six[k].spool;
+                    g.pen(ink(c, dim, 0.65));
+                    g.width(2);
+                    g.box(x - 10, 40, 20, 140);
+                    double high = mx.clamp(v / 110, 0, 1) * 136;
+                    g.paint(full);
+                    g.area(x - 8, 178 - high, 16, high);
+                    word(g, full, say.whole(k + 1), x, 194, 1, 14);
+                    word(g, full, whole(v), x, 30, 1, 13);
+                }
+                word(g, full, "Σ " + say.fixed((r.ff[0] + r.ff[1]) * KG / 1000, 1) + " т/ч   ОСТАТОК " + whole(r.totalfuel * KG / 1000) + " т", w / 2, 222, 1, 13);
+            }
+        }
+    }
+    priv fun radar(web.Web g, double w, double h, int[] c, double dim) {
+        double x = w / 2;
+        double y = h - 10;
+        double a = sin(clock() * 0.9) * 0.95;
+        g.pen(ink(c, dim, 0.45));
+        g.width(2);
+        for (q : {70, 140, 210}) g.curve(x, y, q, -mx.PI / 2 - 1, -mx.PI / 2 + 1);
+        for (q : {-1.0, -0.5, 0, 0.5, 1}) g.line({x, y, x + sin(q) * 220, y - cos(q) * 220});
+        g.pen(ink(c, dim, 0.95));
+        g.width(4);
+        g.line({x, y, x + sin(a) * 230, y - cos(a) * 230});
+        g.paint(ink(c, dim, 0.65));
+        bool low = r.agl * METRE < 3000;
+        for (i : 0..59) {
+            double at = -1 + (i * 37 % 80) / 40.0;
+            double far = low ? 40.0 + i * 53 % 170 : 160.0 + i * 29 % 50;
+            if (abs(at - a) < 0.9) g.area(x + sin(at) * far - 3, y - cos(at) * far - 2, 7, 5);
+        }
+        word(g, ink(c, dim, 1), "РЛС  ГРОЗА  50 км", 6, 14, 0, 13);
+        word(g, ink(c, dim, 1), "К " + whole(round360(r.heading)) + "°", w - 6, 14, 2, 13);
+    }
+}

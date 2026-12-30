@@ -1,0 +1,495 @@
+// What an aircraft is: read from data/aircraft/<id>.json, which tools/native/specs.mjs makes from flight/<id>.js.
+// All positions in metres, body axes: x right, y up, z to the tail. The numbers mean what flight/fdm.js says about them.
+pack json;
+pack mx;
+
+// The parts that can bend or tear off. Everything else belongs to the fuselage.
+final int FUSELAGE = 0;
+final int LEFTINNER = 1;
+final int LEFTOUTER = 2;
+final int RIGHTINNER = 3;
+final int RIGHTOUTER = 4;
+final int HSTAB = 5;
+final int VSTAB = 6;
+final int NOSEGEAR = 7;
+final int LEFTGEAR = 8;
+final int RIGHTGEAR = 9;
+String[] PARTS = {"fuselage", "leftWingInner", "leftWingOuter", "rightWingInner", "rightWingOuter", "hstab", "vstab", "noseGear", "leftGear", "rightGear"};
+int part(String name) {
+    int i = PARTS.indexof(name);
+    return i < 0 ? 0 : i;
+}
+
+// One piece of wing, tail or fin with its own airflow.
+class Surface {
+    String name;
+    int part;
+    double px; double py; double pz;
+    double side;
+    double area; double chord; double ar;
+    double cl0; double cm0; double cd0;
+    double stall; double incidence; double dihedral; double sweep;
+    bool vertical; bool flap; bool spoiler;
+    double aileron; double elevator; double rudder;
+    double propwash; double vortex; double nosuction;
+    double downwash; bool fulldownwash;
+    // axes of the piece itself
+    double nx; double ny; double nz;
+    double sx; double sy; double sz;
+    double fx; double fy; double fz;
+    // now
+    double alpha; double cl; double stalled; double stallnow;
+    bool detached; bool damaged;
+}
+class Leg {
+    String name;
+    double px; double py; double pz;
+    double radius; double wheeli;
+    bool steer; bool brake; double braketorque;
+    bool oleo;
+    double tirek; double preload; double stroke; double gamma;
+    double cc0; double cc1; double cr0; double cr1; double kbottom;
+    double k; double k3; double c; double hyst;
+    double limit0; double limit1; double rise; double fstatic;
+    // now
+    double gx; double gy; double gz;        // tyre bottom, higher in the body once the strut is bent
+    double toe; double drag;
+    double compression; double load; double omega; double spin; double steerangle; double slip; double air; double loadf;
+    bool contact; bool weak;
+    bool anchored; double ax; double az;
+}
+// A place where metal can touch the ground.
+class Hard {
+    String name; double x; double y; double z; int part; double dig;
+    bool tail; bool nose; int gear;
+    bool contact; double t; double scrapet;
+}
+// A volume that floats until it is flooded.
+class Float {
+    String name; double x; double y; double z;
+    double vol; double h; double av; double ah; double flood; int part; int gear;
+    double sub; double flooded; double t;
+}
+class Panel {
+    bool there; double mass; double cap; double fcap; int child = -1;
+    double cx; double cy; double cz;        // centre of mass
+    double jx; double jy; double jz;        // joint
+    double[] low = {0, 0, 0}; double[] high = {0, 0, 0};
+}
+class Motor { double x; double y; double z; double maxthrust; }
+
+class Spec {
+    String id; String name;
+    bool jet; int lapse;
+    double mass; double emptymass; double mtow; double maxfuel; double fuelref;
+    double[] inertia;
+    Motor[] motors = {};
+    Surface[] surfaces = {};
+    Leg[] legs = {};
+    Hard[] hull = {};
+    Float[] floats = {};
+    Panel[] panels = {};
+    // propeller aircraft whose engine is a shaft (Cessna 172), and turboprops on the jet branch
+    double maxpower; double propdiameter; bool hashub; double hubx; double huby; double hubz;
+    double maxrpm; double grosspower;
+    double cq0; double j1; double propc; double propinertia; double fric0; double fric1; double breakaway; double propcompression; double v0;
+    bool turboprop; double tptorque; double tppfactor; double tpinertia;
+    double flaptime;
+    bool flapeffect; double flapcl; double flapstall; double flapcm; double flapcd; bool flapcurve;
+    bool speedbrake; double sbcd; double sblift; double sbcm; double sbtime;
+    double geartransit; double gearrise; double gearcda; double doorcda; double gdx; double gdy; double gdz;
+    double stabtrim; bool trimtabs; double tabaileron; double tabrudder;
+    bool mach; double mcr; double mcrtail; double tuck; double machstall;
+    bool wave; double mdd; double mpeak; double wavepeak; double wavesup;
+    double downwashar;
+    bool munk; double munkpitch; double munkyaw;
+    bool ref; double refarea; double refchord; double refspan;
+    bool ratedamp; double dampq; double dampr; double dampp;
+    bool groundeffect; double geh; double gespan; double gek; double getail;
+    bool steer; double steerdeg; double steerv0; double steerv1; double steerg; double steerkr;
+    double tirefnmax; double fuscapimpact; double fuscapscrape; double fireimpact;
+    double[] wingload = {4.6, -2.2, 7.2, -3.6};
+    double cdax; double cday; double cdaz;
+    double fusx; double fusy; double fusz;
+    double[] flapnotches = {0, 1}; String[] flapnames = {}; double flapmaxdeg; double minrunway;        // the flap lever
+    double restheight; double[] eye = {0, 1, -2};
+    double vs; double vref; double vr; double vlo; double vle; double vmo; double mmo;
+    double stallwarnmargin;
+    // fighters: limits of the fly-by-wire system, nozzles, engines
+    bool fbw; double alphamax; double gmax; double gmin; double pmax; double liftslope; double gainpitch; double gainroll; double gainyaw; double onspeed;
+    double tvcdeg; double tvcarm; bool hooked;
+    double[] hookat = {0, 0, 0}; double[] hookdown = {0, 0, 0}; double hooklong; double[] bar = {};         // for a carrier: hinge of the hook, its end when it is down, its length; the bar at the nose wheel
+    json.Json engine;
+    json.Json raw;
+}
+
+// A name with nothing in it (`null`) counts as missing.
+bool given(json.Json j, String name) { return j.has(name) && !j.get(name).isnull(); }
+double num(json.Json j, String name, double other) {
+    if (!given(j, name)) return other;
+    var v = j.get(name);
+    return v.kind == 1 ? (v.yes ? 1.0 : 0.0) : v.kind == 2 ? v.value : other;
+}
+bool yes(json.Json j, String name) { return num(j, name, 0) != 0; }
+String word(json.Json j, String name, String other = "") { return given(j, name) ? j.get(name).text() : other; }
+double at(json.Json list, int i, double other = 0) { return i < list.length() && list.get(i).kind == 2 ? list.get(i).value : other; }
+
+// One of the speeds that the aircraft's papers name (vref, v1, vmo ...), knots; mx.NIL when they do not.
+double speed(Spec s, String name) { return given(s.raw, "vSpeeds") ? num(s.raw.get("vSpeeds"), name, mx.NIL) : mx.NIL; }
+
+Spec load(String text) {
+    var j = json.parse(text);
+    var s = new Spec();
+    s.raw = j;
+    s.id = word(j, "id");
+    s.name = word(j, "name");
+    s.jet = yes(j, "jet");
+    s.lapse = (int) num(j, "lapse", 0);
+    s.mass = num(j, "mass", 1000);
+    s.emptymass = num(j, "emptyMass", s.mass);
+    s.mtow = num(j, "mtow", s.mass);
+    s.maxfuel = num(j, "maxFuel", 0);
+    s.fuelref = num(j, "fuelRef", 0);
+    var i3 = j.get("inertia");
+    s.inertia = {at(i3, 0), at(i3, 1), at(i3, 2)};
+    if (given(j, "engines")) {
+        for (e : j.get("engines").items) {
+            var m = new Motor();
+            m.x = at(e.get("pos"), 0);
+            m.y = at(e.get("pos"), 1);
+            m.z = at(e.get("pos"), 2);
+            m.maxthrust = num(e, "maxThrust", 0);
+            s.motors.add(m);
+        }
+    }
+    s.maxpower = num(j, "maxPower", 0);
+    s.propdiameter = num(j, "propDiameter", 0);
+    s.maxrpm = num(j, "maxRPM", 2700);
+    s.grosspower = num(j, "grossPower", 0);
+    s.hashub = given(j, "propHub");
+    if (s.hashub) {
+        s.hubx = at(j.get("propHub"), 0);
+        s.huby = at(j.get("propHub"), 1);
+        s.hubz = at(j.get("propHub"), 2);
+    }
+    if (given(j, "prop")) {
+        var p = j.get("prop");
+        s.cq0 = num(p, "cq0", 0);
+        s.j1 = num(p, "J1", 0);
+        s.propc = num(p, "c", 0);
+        s.propinertia = num(p, "inertia", 1);
+        s.fric0 = num(p, "fric0", 0);
+        s.fric1 = num(p, "fric1", 0);
+        s.breakaway = num(p, "breakaway", 0);
+        s.propcompression = num(p, "compression", 0);
+        s.v0 = num(p, "v0", 1);
+    }
+    if (given(j, "turboprop")) {
+        var t = j.get("turboprop");
+        s.turboprop = true;
+        s.tptorque = num(t, "torque", 0);
+        s.tppfactor = num(t, "pFactor", 0);
+        s.tpinertia = num(t, "inertia", 0);
+    }
+    s.flaptime = num(j, "flapTime", 7);
+    s.flapeffect = given(j, "flapEffect");
+    if (s.flapeffect) {
+        var f = j.get("flapEffect");
+        s.flapcl = num(f, "cl", 0);
+        s.flapstall = num(f, "stall", 0);
+        s.flapcm = num(f, "cm", 0);
+        s.flapcd = num(f, "cd", 0);
+        s.flapcurve = yes(f, "curve");
+    }
+    s.speedbrake = given(j, "speedbrake");
+    if (s.speedbrake) {
+        var b = j.get("speedbrake");
+        s.sbcd = num(b, "cd", 0);
+        s.sblift = num(b, "liftDump", 0);
+        s.sbcm = num(b, "cm", 0);
+        s.sbtime = num(b, "time", 1.5);
+    }
+    s.geartransit = num(j, "gearTransit", 0);
+    s.gearrise = num(j, "gearRetractRise", 0.6);
+    s.gearcda = num(j, "gearCdA", 0);
+    s.doorcda = num(j, "doorCdA", 0);
+    s.gdy = -1;
+    if (given(j, "gearDragPos")) {
+        s.gdx = at(j.get("gearDragPos"), 0);
+        s.gdy = at(j.get("gearDragPos"), 1);
+        s.gdz = at(j.get("gearDragPos"), 2);
+    }
+    s.stabtrim = num(j, "stabTrim", 0);
+    s.trimtabs = given(j, "trimTabs");
+    if (s.trimtabs) {
+        s.tabaileron = at(j.get("trimTabs"), 0);
+        s.tabrudder = at(j.get("trimTabs"), 1);
+    }
+    s.mach = given(j, "mach");
+    if (s.mach) {
+        var m = j.get("mach");
+        s.mcr = num(m, "mcr", 0.8);
+        s.mcrtail = num(m, "mcrTail", 0);
+        if (s.mcrtail == 0) s.mcrtail = s.mcr + 0.04;
+        s.tuck = num(m, "tuck", 0);
+        s.machstall = num(m, "stall", 0);
+        s.wave = given(m, "wave");
+        if (s.wave) {
+            var w = m.get("wave");
+            s.mdd = num(w, "mdd", 0.9);
+            s.mpeak = num(w, "mPeak", 1.1);
+            s.wavepeak = num(w, "peak", 0);
+            s.wavesup = num(w, "sup", 0);
+        }
+    }
+    s.downwashar = num(j, "downwashAR", 7.4);
+    s.munk = given(j, "munk");
+    if (s.munk) {
+        s.munkpitch = at(j.get("munk"), 0);
+        s.munkyaw = at(j.get("munk"), 1);
+    }
+    s.ref = given(j, "ref");
+    if (s.ref) {
+        s.refarea = num(j.get("ref"), "area", 1);
+        s.refchord = num(j.get("ref"), "chord", 1);
+        s.refspan = num(j.get("ref"), "span", 1);
+    }
+    s.ratedamp = given(j, "rateDamp");
+    if (s.ratedamp) {
+        s.dampq = at(j.get("rateDamp"), 0);
+        s.dampr = at(j.get("rateDamp"), 1);
+        s.dampp = at(j.get("rateDamp"), 2);
+    }
+    s.groundeffect = given(j, "groundEffect");
+    s.geh = 1.32;
+    s.gespan = 9;
+    s.gek = 1.5;
+    if (s.groundeffect) {
+        s.geh = num(j.get("groundEffect"), "h", 0);
+        s.gespan = num(j.get("groundEffect"), "span", 1);
+        s.gek = num(j.get("groundEffect"), "k", 1.5);
+        s.getail = num(j.get("groundEffect"), "tail", 0);
+    }
+    s.steer = given(j, "steer");
+    if (s.steer) {
+        s.steerdeg = num(j.get("steer"), "deg", 0);
+        s.steerv0 = num(j.get("steer"), "v0", 0);
+        s.steerv1 = num(j.get("steer"), "v1", 1);
+        s.steerg = num(j.get("steer"), "g", 0);
+        s.steerkr = num(j.get("steer"), "kr", 6);
+    }
+    s.tirefnmax = num(j, "tireFnMax", 160000);
+    if (s.tirefnmax == 0) s.tirefnmax = 160000;
+    if (given(j, "fuselageCap")) {
+        s.fuscapimpact = at(j.get("fuselageCap"), 0);
+        s.fuscapscrape = at(j.get("fuselageCap"), 1);
+    } else {
+        s.fuscapimpact = 170000;
+        s.fuscapscrape = 4e6;
+    }
+    s.fireimpact = num(j, "fireImpact", 120000);
+    if (given(j, "wingLoad")) for (i : 0..3) s.wingload[i] = at(j.get("wingLoad"), i);
+    s.cdax = at(j.get("fuselageCdA"), 0);
+    s.cday = at(j.get("fuselageCdA"), 1);
+    s.cdaz = at(j.get("fuselageCdA"), 2);
+    s.fusz = 0.6;
+    if (given(j, "fuselagePos")) {
+        s.fusx = at(j.get("fuselagePos"), 0);
+        s.fusy = at(j.get("fuselagePos"), 1);
+        s.fusz = at(j.get("fuselagePos"), 2);
+    }
+    s.restheight = num(j, "restHeight", 1.28);
+    if (given(j, "flapNotches")) s.flapnotches = j.get("flapNotches").items.map(x -> x.number());
+    if (given(j, "flapNames")) s.flapnames = j.get("flapNames").items.map(x -> x.text());
+    s.flapmaxdeg = num(j, "flapMaxDeg", 40);
+    s.minrunway = num(j, "minRunway", 0);
+    if (given(j, "pilotEye")) for (i : 0..2) s.eye[i] = at(j.get("pilotEye"), i);
+    if (given(j, "vSpeeds")) {
+        var v = j.get("vSpeeds");
+        s.vs = num(v, "vs", 0);
+        s.vref = num(v, "vref", 0);
+        s.vr = num(v, "vr", 0);
+        s.vlo = num(v, "vlo", 0);
+        s.vle = num(v, "vle", 0);
+        s.vmo = num(v, "vmo", 0);
+        s.mmo = num(v, "mmo", 0);
+    }
+    s.stallwarnmargin = num(j, "stallWarnMargin", 1.5);
+    s.fbw = given(j, "fcs");
+    var c = s.fbw ? j.get("fcs") : json.object();
+    s.alphamax = num(c, "alphaMax", 25);
+    s.gmax = num(c, "gMax", 9);
+    s.gmin = num(c, "gMin", -3);
+    s.pmax = num(c, "pMax", 300);
+    s.liftslope = num(c, "lift", 4.2);
+    s.gainpitch = num(c, "gainPitch", 1);
+    s.gainroll = num(c, "gainRoll", 1);
+    s.gainyaw = num(c, "gainYaw", 1);
+    s.onspeed = num(c, "onSpeed", 11);
+    if (given(j, "tvc")) {
+        s.tvcdeg = num(j.get("tvc"), "deg", 0);
+        s.tvcarm = num(j.get("tvc"), "arm", 0);
+    }
+    s.hooked = given(j, "hook");
+    if (s.hooked) {
+        var q = j.get("hook");
+        for (i : 0..2) {
+            s.hookat[i] = at(q.get("pivot"), i);
+            s.hookdown[i] = at(q.get("down"), i);
+        }
+        s.hooklong = num(q, "length", 2);
+    }
+    if (given(j, "launchBar")) for (i : 0..2) s.bar.add(at(j.get("launchBar"), i));
+    if (given(j, "engineData")) s.engine = j.get("engineData");
+
+    for (a : j.get("surfaces").items) s.surfaces.add(surface(a));
+    for (a : j.get("gear").items) s.legs.add(leg(a));
+    if (given(j, "hull")) {
+        for (a : j.get("hull").items) {
+            var h = new Hard();
+            h.name = a.get(0).text();
+            h.x = at(a, 1);
+            h.y = at(a, 2);
+            h.z = at(a, 3);
+            String p = a.get(4).text();
+            h.part = part(p);
+            h.dig = at(a, 5);
+            h.tail = h.name.length >= 4 && h.name.substring(0, 4) == "tail";
+            h.nose = h.name.length >= 4 && (h.name.substring(0, 4) == "cowl" || h.name.indexof("spinner") == 0);
+            h.gear = h.part >= NOSEGEAR ? h.part - NOSEGEAR : -1;
+            s.hull.add(h);
+        }
+    }
+    if (given(j, "floats")) {
+        for (a : j.get("floats").items) {
+            var f = new Float();
+            f.name = a.get(0).text();
+            f.x = at(a, 1);
+            f.y = at(a, 2);
+            f.z = at(a, 3);
+            f.vol = at(a, 4);
+            f.h = at(a, 5);
+            f.av = at(a, 6);
+            f.ah = at(a, 7);
+            f.flood = at(a, 8);
+            f.part = part(a.get(9).text());
+            f.gear = f.part >= NOSEGEAR ? f.part - NOSEGEAR : -1;
+            s.floats.add(f);
+        }
+    }
+    for (k : 0..PARTS.length - 1) {
+        var p = new Panel();
+        if (given(j, "parts") && given(j.get("parts"), PARTS[k])) {
+            var a = j.get("parts").get(PARTS[k]);
+            p.there = true;
+            p.mass = num(a, "mass", 0);
+            p.cap = num(a, "cap", 1);
+            p.fcap = num(a, "fcap", 1);
+            if (given(a, "child")) p.child = part(word(a, "child"));
+            p.cx = at(a.get("centroid"), 0);
+            p.cy = at(a.get("centroid"), 1);
+            p.cz = at(a.get("centroid"), 2);
+            p.jx = at(a.get("pivot"), 0);
+            p.jy = at(a.get("pivot"), 1);
+            p.jz = at(a.get("pivot"), 2);
+            for (i : 0..2) {
+                p.low[i] = at(a.get("bounds").get(0), i);
+                p.high[i] = at(a.get("bounds").get(1), i);
+            }
+        }
+        s.panels.add(p);
+    }
+    return s;
+}
+
+priv Surface surface(json.Json a) {
+    var s = new Surface();
+    s.name = word(a, "name");
+    s.part = part(word(a, "part"));
+    s.px = at(a.get("pos"), 0);
+    s.py = at(a.get("pos"), 1);
+    s.pz = at(a.get("pos"), 2);
+    s.side = num(a, "side", 0);
+    s.area = num(a, "area", 0);
+    s.chord = num(a, "chord", 0);
+    s.ar = num(a, "AR", 1);
+    s.cl0 = num(a, "cl0", 0);
+    s.cm0 = num(a, "cm0", 0);
+    s.cd0 = num(a, "cd0", 0);
+    s.stall = num(a, "stall", 15);
+    s.incidence = num(a, "incidence", 0);
+    s.dihedral = num(a, "dihedral", 0);
+    s.sweep = num(a, "sweep", 0);
+    s.vertical = yes(a, "vertical");
+    s.flap = yes(a, "flap");
+    s.spoiler = yes(a, "spoiler");
+    s.aileron = num(a, "aileron", 0);
+    // `true` stands for the usual strength
+    s.elevator = given(a, "elevator") && a.get("elevator").kind == 1 ? (yes(a, "elevator") ? 0.75 : 0.0) : num(a, "elevator", 0);
+    s.rudder = given(a, "rudder") && a.get("rudder").kind == 1 ? (yes(a, "rudder") ? 0.55 : 0.0) : num(a, "rudder", 0);
+    s.fulldownwash = given(a, "downwash") && a.get("downwash").kind == 1 && yes(a, "downwash");
+    s.downwash = num(a, "downwash", 0);
+    s.propwash = num(a, "propwash", 0);
+    s.vortex = num(a, "vortex", 0);
+    s.nosuction = num(a, "noSuction", 0);
+    double inc = s.incidence * mx.DEG;
+    double[] q = {0, 0, 0, 1};
+    double[] o = {0, 0, 0};
+    if (s.vertical) {
+        s.nx = 1;
+        s.sy = 1;
+    } else {
+        double d = s.dihedral * mx.DEG * -s.side;
+        s.nx = sin(d);
+        s.ny = cos(d);
+        s.sx = cos(d);
+        s.sy = -sin(d);
+    }
+    // incidence: the leading edge goes up
+    mx.axisangle(s.sx, s.sy, s.sz, inc, q);
+    mx.turn(q, s.nx, s.ny, s.nz, o);
+    s.nx = o[0];
+    s.ny = o[1];
+    s.nz = o[2];
+    mx.turn(q, 0, 0, -1, o);
+    s.fx = o[0];
+    s.fy = o[1];
+    s.fz = o[2];
+    return s;
+}
+priv Leg leg(json.Json a) {
+    var g = new Leg();
+    g.name = word(a, "name");
+    g.px = at(a.get("pos"), 0);
+    g.py = at(a.get("pos"), 1);
+    g.pz = at(a.get("pos"), 2);
+    g.radius = num(a, "radius", 0.3);
+    g.wheeli = num(a, "wheelI", 1);
+    g.steer = yes(a, "steer");
+    g.brake = yes(a, "brake");
+    g.braketorque = num(a, "brakeTorque", 0);
+    g.oleo = given(a, "oleo");
+    if (g.oleo) {
+        var o = a.get("oleo");
+        g.tirek = num(o, "tireK", 1);
+        g.preload = num(o, "preload", 0);
+        g.stroke = num(o, "stroke", 0.3);
+        g.gamma = num(o, "gamma", 1.3);
+        g.cc0 = at(o.get("cc"), 0);
+        g.cc1 = at(o.get("cc"), 1);
+        g.cr0 = at(o.get("cr"), 0);
+        g.cr1 = at(o.get("cr"), 1);
+        g.kbottom = num(o, "kBottom", 4e5);
+    } else if (given(a, "spring")) {
+        var o = a.get("spring");
+        g.k = num(o, "k", 1);
+        g.k3 = num(o, "k3", 0);
+        g.c = num(o, "c", 0);
+        g.hyst = num(o, "hyst", 0);
+    }
+    g.limit0 = at(a.get("limit"), 0);
+    g.limit1 = at(a.get("limit"), 1);
+    g.rise = num(a, "rise", 0);
+    g.fstatic = num(a, "fStatic", 1);
+    return g;
+}

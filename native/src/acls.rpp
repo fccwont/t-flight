@@ -1,0 +1,255 @@
+// Automatic landing on the carrier (sim/f22/acls.js), Shift+A. It flies the whole way from anywhere:
+//   transit    to the gate ten miles behind the ship on its landing course (2,500 ft, 300 kt)
+//   approach   onto the centre line at 1,200 ft, slowing down; gear, hook and flaps from 4.5 miles
+//   glide      3.5 degrees down, the throttle holds the angle of attack
+//   ball       the last 0.6 miles
+//   trap       a wire has it: idle
+// and goes round again after a wave-off or when no wire held it. The stick in the pilot's hand takes over at once.
+pack carrier;
+pack combat;
+pack mx;
+pack numbers;
+pack paint;
+pack pilot;
+
+priv final double NM = 1852; priv final double FT = 3.28084; priv final double DOWN = 62;     // the hook: ten metres before the second wire; the wheels
+// how it flies the last part: where the hook should touch (metres from the ramp; the air under the wings carries it further), degrees for a
+// metre off the line, seconds it looks ahead, how much it pushes over the deck (found with traps.rpp: 96 of 96 landings end in a wire; early = metres before the ramp where that begins)
+double aim = 46; double stiff = 0.2; double lead = 0.5; double press = 0.3; double early = 50;
+priv double wrap(double d) { return ((d % 360) + 540) % 360 - 180; }
+
+class Lander {
+    bool active; String phase = "transit"; String note = ""; bool loud; priv double told;      // loud = for tests: tells what it does
+    priv carrier.Ship ship; priv pilot.Pilot p; priv double lever; priv double around; priv double done; priv bool gate; priv double rolling; priv double held; priv bool sinking; priv double hookat; priv double rest;
+    priv double pitch; priv double roll; priv double far; priv double aside; priv double wanted; priv bool byangle; priv double over;
+
+    Lander(carrier.Ship on, pilot.Pilot who) {
+        ship = on;
+        p = who;
+    }
+    fun key() {
+        if (active) {
+            stop("ACLS ayrıldı");
+            return;
+        }
+        if (!ship.there) p.say("Yakında uçak gemisi yok", 2);
+        else if (p.f.onground || p.f.crashed != "") p.say("ACLS yalnızca havada devreye girer", 2);
+        else {
+            active = true;
+            p.steered = true;
+            p.grabbed = false;
+            p.ap.reset();
+            lever = p.f.throttle;
+            phase = "transit";
+            around = 0;
+            done = 0;
+            note = "";
+            gate = false;
+            held = 0;
+            pitch = 0;
+            roll = 0;
+            p.say("ACLS devrede: gemiye otomatik iniş\nLövyeye dokununca ayrılır", 4);
+        }
+    }
+    fun stop(String why = "") {
+        if (!active) return;
+        active = false;
+        p.steered = false;
+        p.slow = 0;
+        if (why != "") p.say(why, 3);
+    }
+    // Before every step of the flight.
+    fun fly(double dt) {
+        if (!active) return;
+        if (p.grabbed) {
+            stop("Lövye hareketi: ACLS ayrıldı");
+            return;
+        }
+        rest += dt;
+        if (rest > 1 / 60.0 - 1e-9) {
+            work(rest);
+            rest = 0;
+            if (!active) return;
+        }
+        p.pitch = pitch;
+        p.roll = roll;
+        p.yaw = 0;
+    }
+    priv fun ready() {
+        p.gear = 1;
+        p.hookgoal = 1;
+    }
+    priv fun again(String why) {
+        phase = "goround";
+        around = 0;
+        note = why;
+    }
+    priv fun work(double dt) {
+        var f = p.f;
+        if (f.crashed != "") {
+            stop();
+            return;
+        }
+        f.read(p.dials);
+        double hs = mx.hypot2(f.vel[0], f.vel[2]);
+        double gamma = atan2(f.vel[1], max(hs, 1.0)) / mx.DEG;
+        double track = hs > 5 ? (atan2(f.vel[0], -f.vel[2]) / mx.DEG + 360) % 360 : p.dials.heading;
+        double alt = f.pos[1];
+        double kcas = p.dials.ias;
+        var at = ship.spot(f.pos[0], f.pos[2]);
+        double v = at[1];
+        double dist = DOWN - at[0];                         // metres to the touch-down point
+        double course = ship.beacon.course;
+        double up = atan2(alt + p.s.eye[1] - ship.deck - 4.2, max(dist, 1.0)) / mx.DEG;
+        double onspeed = p.s.onspeed;
+        double alpha = p.c.alpha;
+        double heading = course;
+        double height = -1;
+        double g = 0;
+        double speed = 250;
+        bool angle = false;
+        double most = 30;
+        // ---- from one part to the next ----
+        bool towards = abs(wrap(track - course)) < 70;
+        if (ship.held) phase = "trap";
+        else if (phase == "trap") phase = "transit";
+        rolling = f.onground && !ship.held ? rolling + dt : 0;
+        if (phase != "trap" && phase != "goround" && rolling > 0.6 && hs > 35) again("Tel tutmadı, tekrar");
+        var out = ship.landing(DOWN - 10 * NM, 0);
+        double gateway = mx.hypot2(out[0] - f.pos[0], out[1] - f.pos[2]);
+        if (phase == "transit" && (!gate && towards && dist > 1.2 * NM && abs(v) < dist * 0.4 || gateway < 1.5 * NM)) {
+            phase = "approach";
+            gate = false;
+        }
+        // switched on late, but already on the way down to the deck: go on with it
+        if (phase == "transit" && !gate && towards && dist > 700 && dist <= 1.2 * NM && abs(v) < 60 && abs(up - carrier.SLOPE) < 1 && f.gearpos > 0.9) phase = "glide";
+        bool aligned = towards && abs(v) < 250 + dist * 0.08;
+        if (phase == "approach" && dist > 0 && aligned && dist < 6 * NM && (up <= carrier.SLOPE + 0.05 || dist < 3.5 * NM && up > carrier.SLOPE + 0.3)) phase = "glide";
+        if (phase == "glide" && !(towards && abs(v) < 400 + dist * 0.15)) phase = "approach";
+        if (phase == "glide" && dist < 0.6 * NM) phase = "ball";
+        if (phase == "glide" || phase == "ball") note = "";
+        if ((phase == "glide" || phase == "ball") && dist < 0.4 * NM && dist > 60 && (abs(v) > 12 || dist > 320 && up < carrier.SLOPE - 1)) again("Pas geçti, tekrar");
+        // ---- what each part wants ----
+        if (phase == "transit") {
+            heading = (atan2(out[0] - f.pos[0], -(out[1] - f.pos[2])) / mx.DEG + 360) % 360;
+            height = 2500 / FT;
+            speed = 300;
+            most = 45;
+            if (gateway > 4 * NM && p.gear > 0.5 && !f.onground && alt > 150) p.gear = 0;      // (a long way round: the wheels in)
+        } else if (phase == "approach") {
+            heading = course - lined(v, dist, 0.35);
+            height = 1200 / FT;
+            speed = dist > 9 * NM ? 260 : 190;
+            if (dist < 5 * NM && dist > 2 * NM && (alt > 2200 / FT || kcas > 260)) {
+                phase = "transit";
+                gate = true;
+                note = "Yaklaşma kararsız, tekrar";
+            }
+            if (dist < 4.5 * NM) ready();
+            angle = f.gearpos > 0.95;
+        } else if (phase == "glide" || phase == "ball") {
+            heading = course - lined(v, dist, phase == "ball" ? 0.5 : 0.35);
+            // the end of the hook flies the line down to just before the second wire; nobody flares on a carrier
+            var hook = ship.spot(ship.tipat[0], ship.tipat[2]);
+            double u = hook[0];
+            double line = max(0.0, (aim - u) * tan(carrier.SLOPE * mx.DEG));
+            hookat = ship.tipat[1] - ship.deck;
+            double off = hookat - line + (u < aim ? lead * (f.vel[1] + hs * tan(carrier.SLOPE * mx.DEG)) : 0.0);       // (with where it will be a moment later)
+            g = -carrier.SLOPE - mx.clamp(off * min(stiff, 115 / max(aim - u, 1.0)), -3, 3);
+            if (u < -25 && u > -260 && hookat < line - 3 || u > -400 && u < 0 && hookat > line + 10) again("Pas geçti, tekrar");
+            if (dist < 0.6 * NM) g = max(g, -carrier.SLOPE - 1.2);
+            if (u > -300) g = max(g, -atan2(4.8, max(hs, 30.0)) / mx.DEG);
+            over = u;
+            most = phase == "ball" ? 8 : 15;
+            ready();
+            angle = true;
+        } else if (phase == "trap") {
+            speed = 0;
+            if (ship.stopped) {
+                done += dt;
+                if (done > 1.5) {
+                    stop("ACLS: {ship.wire + 1}. tel yakalandı, iniş tamam");
+                    f.throttle = 0;
+                    return;
+                }
+            }
+        }
+        if (phase == "goround") {
+            around += dt;
+            heading = course;
+            height = -1;
+            g = f.onground ? 0 : 8;
+            p.slow = 0;
+            most = 10;
+            angle = false;
+            if (!f.onground && alt > 900 / FT && around > 6) {
+                phase = "transit";
+                gate = true;
+            }
+        }
+        // ---- up and down: the way through the air to the stick ----
+        if (height >= 0) g = mx.clamp((height - alt) / 25, -8, 8);
+        bool low = phase == "glide" || phase == "ball";
+        if (phase == "trap") {
+            pitch = 0;
+            roll = 0;
+        } else if (phase == "goround" && f.onground) {
+            pitch = 0.7;
+            roll = 0;
+        } else {
+            bool deck = low && over > -150;
+            held = deck ? mx.clamp(held + (g - gamma) * dt * 0.08, -0.2, 0.2) : 0;
+            sinking = low && hookat < 8 && f.vel[1] < -5;
+            pitch = mx.clamp((g - gamma) * (low ? 0.07 : 0.05) + held - f.w[0] * 0.25 + (sinking ? 0.12 : 0) - (low && over > -early && !sinking ? press * mx.clamp(1 - hookat / 13, 0, 1) : 0), deck ? -0.3 - press : -0.55, 0.55);
+            double bank = mx.clamp(wrap(heading - track) * 2, -most, most);
+            roll = mx.clamp((bank - p.dials.bank) * 0.035, -0.6, 0.6);
+        }
+        // ---- throttle: speed, or the angle of attack with the gear down ----
+        double mil = pilot.MIL;
+        double off = angle ? 0 : speed - kcas;
+        double more = 0;
+        if (phase == "trap") lever = hs < 30 ? 0 : min(lever, mil);
+        else if (phase == "goround") lever = mil;
+        else if (angle) {
+            lever = mx.clamp(lever + ((alpha - onspeed) * 0.01 + (g - gamma) * 0.01) * dt * 2 + (sinking ? 1.5 * dt : 0), 0, mil);
+            p.slow = alpha < onspeed - 3 ? 1 : alpha > onspeed - 1 ? 0 : p.slow;
+            more = (alpha - onspeed) * 0.06 + (g - gamma) * 0.15;
+        } else {
+            lever = mx.clamp(lever + off * 0.01 * dt, 0.05, mil);
+            p.slow = off < -15 ? 1 : 0;
+            more = off * 0.008;
+        }
+        f.throttle = mx.clamp(lever + more, 0, mil);
+        told += dt;
+        if (loud && dist < 500 && dist > -150 && told > 0.25) {
+            told = 0;
+            println("acls {phase} hook at {over:1} height {hookat:2} line {max(0.0, (aim - over) * tan(carrier.SLOPE * mx.DEG)):2} way {gamma:2} wants {g:2} alpha {alpha:1} throttle {f.throttle:2} lever {lever:2} stick {pitch:2} held {held:2} sink {f.vel[1]:2} speed {hs:1} ground {f.onground} brake {p.slow}");
+        }
+        far = dist;
+        aside = v;
+        wanted = speed;
+        byangle = angle;
+    }
+    // How far to turn in towards the centre line.
+    priv double lined(double v, double dist, double soft) { return mx.clamp(atan2(v, mx.clamp(dist * soft, 160, 3000)) / mx.DEG, -35, 35); }
+
+    // A small panel on the left.
+    fun draw(paint.Paint g, combat.Combat fight, u32 where, int w, int h) {
+        if (!active) return;
+        String name = phase == "transit" ? "gemiye gidiyor" : phase == "approach" ? "yaklaşma" : phase == "glide" ? "süzülüş" : phase == "ball" ? "son bölüm" : phase == "trap" ? "telde" : "pas geçiyor";
+        double k = mx.clamp(h / 900.0, 0.75, 3);
+        g.begin(where, w, h, false);
+        fight.fonts(h);
+        double x = 14 * k;
+        double y = h * 0.34;
+        String below = "Takım {p.f.gearpos > 0.98 ? "aşağıda" : "yukarıda"} · kanca {p.hook > 0.9 ? "aşağıda" : "yukarıda"} · Shift+A bırakır";
+        g.panel(x, y, max(236 * k, fight.small.wide(below) + 24 * k), (note != "" ? 98 : 80) * k, 3 * k, 0xE61E1C1B, 0xFF44403E);
+        u32 text = 0xFFE8E7E6;
+        u32 dim = 0xFFA29D9A;
+        fight.say(g, fight.strong, "ACLS · {name}", x + 12 * k, y + 22 * k, text, paint.LEFT);
+        fight.say(g, fight.small, "{far / NM:1} mil · {p.f.pos[1] * FT:0} ft · {p.dials.ias:0} kt · AOA {p.c.alpha:1}", x + 12 * k, y + 44 * k, text, paint.LEFT);
+        fight.say(g, fight.small, below, x + 12 * k, y + 64 * k, dim, paint.LEFT);
+        if (note != "") fight.say(g, fight.small, note, x + 12 * k, y + 84 * k, 0xFF50C8FF, paint.LEFT);
+        g.end();
+    }
+}

@@ -1,0 +1,2848 @@
+// A frame of the browser game as tools/native/capture.js recorded it: every graphics object, every call, and the scene behind them.
+//   play()  repeats the calls one by one, for the comparison with the browser
+//   sort()  turns the calls into steps that know everything about themselves (state, textures, values), so that single draws can be
+//           left out, moved and seen from another place
+//   draw()  draws the steps with the matrices of the scene
+// A part of the scene that was recorded on its own (an aircraft with its cockpit) comes in with add(); it takes what belongs to the
+// world (light, haze, shadows) from the scene.
+pack bones;
+pack files;
+pack opengl;
+pack ready;
+pack rig;
+
+// A value of the shaders that the game works out itself; every program that knows the name gets it.
+extern "kernel32" int K32GetProcessMemoryInfo(long process, void* out, u32 size);
+extern "ucrtbase" void* memcpy(void* to, void* from, u64 n);
+// Memory of the program in MB.
+double memory() {
+    double r = 0;
+    unsafe {
+        u64* m = alloc(10);
+        u32* size = (u32*) m;
+        size[0] = 80;
+        K32GetProcessMemoryInfo(-1, m, 80);
+        r = m[7] / 1048576.0;
+        free(m);
+    }
+    return r;
+}
+class Live { String name; int kind; int count; float* data; int stamp = 1; String beside = ""; }
+class Use { Live live; int first; int place; int seen; }
+class Program {
+    u32 id;
+    int[] places = {};
+    String[] names = {};
+    Map<String, int> index = new Map();         // number of a name; lists also without their [0]
+    int[] kinds = {};           // for values that are textures: what kind (GL_TEXTURE_2D ...), else 0
+    int[] forms = {};           // how the value was set: 1..4 numbers, 11..14 whole numbers, 33 and 34 matrices; 0 = never
+    // the values three.js sets for every object and every camera
+    int model = -1; int modelview = -1; int normal = -1; int view = -1; int projection = -1; int eye = -1;
+    int[] set = {};             // which of the recorded values the graphics chip has now
+    int values = -1;            // the list these are from
+    int cam = -1; int stamp = -1;
+    bool[] lived = {};          // values that come from the game
+    Use[] uses = {};
+    String path; long place; int words;         // where its text is: file, first byte, number of words
+    double bias;                // how much closer to the camera it draws than it is (pavements on the ground), 0 = not at all
+}
+class Node {
+    int parent; bool visible; bool moved;
+    double[] own = {}; double[] world = {};
+    String kind; String name;
+    double x; double y; double z; double r = -1;        // sphere around it, in its own space; r < 0 = unknown
+    bool shown = true; bool always;     // it and all above it are visible; drawn although it was not visible
+}
+class Cam {
+    int node; double near; double far; String name;
+    double[] view = {}; double[] projection = {}; double[] eye = {0, 0, 0};
+    int stamp;
+    double[] sides = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};   // four planes that bound the picture, seen from the camera
+}
+// How pixels are written.
+struct State {
+    int blend; int depth; int cull; int scissor; int stencil; int offset; int coverage;
+    u32 depthfunc; int depthmask; int red; int green; int blue; int alpha;
+    u32 from; u32 to; u32 fromalpha; u32 toalpha; u32 mix; u32 mixalpha;
+    u32 cullside; u32 front; float offsetfactor; float offsetunits;
+    int sx; int sy; int sw; int sh;
+    u32 stencilfunc; int stencilref; u32 stencilread; u32 stencilfail; u32 stencilzfail; u32 stencilpass; u32 stencilwrite;
+    float cr; float cg; float cb; float ca; float cz; int cs;
+}
+class Step {
+    int op; int at; int n;              // the call: number, first word, words
+    int state;
+    int picture;                        // for generateMipmap
+    // draws only
+    int program; int vao; int node = -1; int cam = -1; int mat = -1;
+    int[] units = {}; int[] pictures = {};
+    int values;                         // number of a list in Frame.values
+    bool live;                          // its matrices come from the scene
+    bool hidden;
+    bool glass; int group; int order;   // drawn after all that is solid, from far to near; order before the distance
+    double depth;                       // distance along the view, for the sorting
+    Over[] over = {};
+}
+// A value of one draw that differs from what was recorded.
+class Over { int index; int place; int comps; float* data; }
+
+// All that is drawn into one target in one go: what comes before the draws, the draws, what comes after them.
+class Pass { int from; int to; int target; int cam = -1; bool hidden; int[] head = {}; int[] draws = {}; int[] tail = {}; int[] solid = {}; int[] glass = {}; bool sorted; }
+
+// The parts of an aircraft that are more than places: lamps that shine, displays, points to click.
+class Lamp { bool spot; int number; int node; int aim; double[] colour = {0, 0, 0}; double strength; double reach; double decay; double angle; double soft; }
+class Lights { String name; Lamp[] lamps = {}; }                       // the lamps in one picture of a civil aircraft: their numbers differ inside and outside
+class Screen { String name; int picture; int wide; int high; int node; String page; }
+class Zone { double[] at = {0, 0, 0}; double[] size = {0, 0, 0}; String label; String what; }
+class Sheet { String what; String text; }                               // the moving parts of a FlightGear model (parts.rpp)
+class Look { String name; int[] near = {}; int[] main = {}; }           // the draws of one picture: into the small shadow, into the picture
+class Thing {
+    String name; int first; int last;                                   // its nodes
+    rig.Rig moving = new rig.Rig(); bones.Bones bones; int bonepicture;
+    Sheet[] sheets = {}; int base;                                      // base = pictures that were there before its own
+    Look[] looks = {}; Lamp[] lamps = {}; Lights[] lights = {}; Screen[] screens = {}; Zone[] zones = {}; double[] glass = {};
+    int look;                                                           // the one that is drawn now
+}
+// Numbers that follow the size of the picture: rule 0 = places and sizes in points, 1 = parts of the picture (1 / size), 2 = wide / high.
+class Fit { int at; int state = -1; int rule; double[] was = {}; }
+class Wanted { int slot; String name; }                                 // a picture that belongs to the world
+
+final int NONE = -1;
+priv final String GRAIN = """{
+  vec3 e = fract(a); e = e * e * (3.0 - 2.0 * e); ivec3 c = ivec3(floor(a)) & 63;
+  vec4 v = mix(texelFetch(uGrain, c, 0), texelFetch(uGrain, ivec3(c.xy, (c.z + 1) & 63), 0), e.z); v.xy = mix(v.xy, v.zw, e.y);
+  return mix(v.x, v.y, e.x);
+}
+float NAMEBefore(vec3 q) { vec3 x = q, p = q; """;
+String[] swaps = {};                    // pairs of texts for all shaders (tests: what does a part of them cost?)
+
+class Frame {
+    u32[] textures = {0}; int[] kinds = {0}; int[] texw = {0}; int[] texh = {0};
+    priv int bt; priv int bb; priv int bv; priv int bp; priv int bn; priv int bc; priv int bm; priv int bg; priv int br;     // numbers of the file begin here
+    priv Wanted[] wanted = {}; priv Live[] lives = {};
+    Thing own = new Thing(); Thing[] things = {};       // the aircraft of the scene itself; those that were added
+    int mainpass = -1; int nearpass = -1; int farpass = -1;
+    int[] extra = {}; int[] extranear = {}; int[] extrafar = {};    // draws of the game's own: in the picture, in the small and the big shadow picture
+    u32[] buffers = {0};
+    u32[] vaos = {0};
+    u32[] targets = {0};
+    int[][] attached = {{}};           // per target: its pictures
+    priv u32[][] heads = {{}}; priv u32[][] stores = {{}}; priv u32[][] frames = {{}};      // the words that textures, renderbuffers and targets were made from
+    int nowwide; int nowhigh;           // size of the picture now (wide, high = as recorded)
+    priv Fit[] fits = {};
+    u32[] renderbuffers = {0};
+    Program[] programs = {new Program()};
+    Node[] nodes = {};
+    Cam[] cams = {};
+    String[] materials = {};
+    int wide; int high;
+    u32 screen; u32 picture;            // stand in for the window of the browser
+    double[] view = {};                 // of the camera the picture was taken with
+    int[] main = {};                    // the cameras of the list that are this one
+    priv u32* first; priv int firstwords;
+    priv u32* again; priv int againwords;
+    priv u32* calls; priv int callwords;
+    u8* shot;
+    priv Program now; priv bool onscreen;
+    priv u32* all; priv int allwords; priv float* m4; priv float* m3;
+    priv void** offsets;
+    int skipped; int drawn;
+    Step[] steps = {};
+    Pass[] passes = {};
+    State[] states = {};
+    int[][] values = {};                // per value of a program: the word of `all` where it was set
+    priv int[] pictures = {};           // per texture unit: what is there now
+    priv int nowstate; priv int nowvao; priv int nowprogram;
+    int odd; int left;                  // draws whose matrices the scene does not explain; draws left out because they are not in the picture
+    long bytes; double compiling;
+
+    bool weighing;                              // tells how much memory every kind of chunk needs
+    fun(double) progress;                       // told how much of a file has been read (0 .. 1)
+    Frame(String path, fun(double) tell = null, bool weigh = false, String[] change = {}) {
+        patches = change;
+        progress = tell;
+        weighing = weigh;
+        unsafe {
+            offsets = alloc(65536);
+            m4 = alloc(16);
+            m3 = alloc(9);
+        }
+        read(path, own);
+        unsafe {
+            glGenTextures(1, &picture);
+            glBindTexture(GL_TEXTURE_2D, picture);
+            glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, wide, high);
+            glGenFramebuffers(1, &screen);
+            glBindFramebuffer(GL_FRAMEBUFFER, screen);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, picture, 0);
+            // what browsers always do and desktop OpenGL only on request
+            glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
+            glEnable(GL_PROGRAM_POINT_SIZE);
+            glEnable(GL_POINT_SPRITE);
+            glEnable(GL_FRAMEBUFFER_SRGB);
+        }
+        for (i : 0..cams.length - 1) {
+            bool same = view.length == 16;
+            if (same) for (k : 0..15) if (abs(cams[i].view[k] - view[k]) > 1e-3) same = false;
+            if (same) main.add(i);
+        }
+    }
+    // The kind of number a shader takes at one of its places.
+    priv Map<int, int> taken = new Map();
+    u32 takes(u32 program, int at) {
+        int key = (int) program * 32 + at;
+        if (taken.has(key)) return (u32) taken[key];
+        u32 kind = 0;
+        unsafe {
+            int n = 0;
+            glGetProgramiv(program, GL_ACTIVE_ATTRIBUTES, &n);
+            u8* text = alloc(256);
+            for (i : 0..n - 1) {
+                int length = 0;
+                int count = 0;
+                u32 type = 0;
+                glGetActiveAttrib(program, (u32) i, 255, &length, &count, &type, text);
+                String name = "";
+                for (k : 0..length - 1) name += fromcode((int) text[k]);
+                if (glGetAttribLocation(program, name) == at) kind = type;
+            }
+            free(text);
+        }
+        taken[key] = (int) kind;
+        return kind;
+    }
+    // Brings in a part that was recorded on its own. After sort().
+    bool asking;                                      // for tests: tells which piece of a file the graphics refuse
+    Thing add(String path, String name) {
+        var t = new Thing();
+        t.name = name;
+        int firstprogram = programs.length;
+        read(path, t);
+        things.add(t);
+        for (i : firstprogram..programs.length - 1) for (l : lives) use(programs[i], l);
+        // the pictures of the world, by their names
+        for (w : wanted) {
+            int from = worldly(w.name);
+            if (from > 0) {
+                textures[w.slot] = textures[from];
+                kinds[w.slot] = kinds[from];
+            } else println("{name}: the world has no picture {w.name}");
+        }
+        wanted = {};
+        forget();
+        return t;
+    }
+    // Reads a file and puts its objects behind those that are there.
+    priv fun read(String path, Thing who) {
+        double total = max(1.0, files.size(path) * 1.0);
+        double got = 0;
+        var file = new files.File(path);
+        bt = textures.length - 1;
+        bb = buffers.length - 1;
+        bv = vaos.length - 1;
+        bp = programs.length - 1;
+        bg = targets.length - 1;
+        br = renderbuffers.length - 1;
+        bn = nodes.length;
+        bc = cams.length;
+        bm = materials.length;
+        Map<String, double> needs = new Map();
+        double had = memory();
+        double due = 0;                     // MB on their way to the graphics chip
+        int[] picfrom = {};
+        int[] picto = {};
+        String[] picname = {};
+        unsafe {
+            u32* kept = alloc(32);
+            u32* h = alloc(2);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+            glPixelStorei(GL_PACK_ALIGNMENT, 1);
+            bool reading = true;
+            long here = 0;
+            while (reading && file.read(h, 8)) {
+                String tag = tagname(h[0]);
+                int n = (int) h[1];
+                long from = here + 8;
+                here += 8 + (long) n * 4;
+                u32* w = alloc(n + 1);
+                if (!file.read(w, (long) n * 4)) break;
+                bytes += (long) n * 4;
+                got += n * 4.0 + 8;
+                if (progress != null) progress(got / total);
+                bool keep = false;
+                switch (tag) {
+                    case "INFO":
+                        if (bt == 0) {
+                            wide = (int) w[1];
+                            high = (int) w[2];
+                            nowwide = wide;
+                            nowhigh = high;
+                        }
+                    case "BUF ":
+                        u32 b = 0;
+                        glGenBuffers(1, &b);
+                        buffers.add(b);
+                        glBindBuffer(GL_COPY_WRITE_BUFFER, b);
+                        glBufferData(GL_COPY_WRITE_BUFFER, (long) w[1], &w[2], GL_STATIC_DRAW);
+                    case "TEX ":
+                        for (i : 0..19) kept[i] = w[i];
+                        texture(w);
+                    case "TEXD": texels(kept, w, n);
+                    case "TEXM": level(kept, w, n);
+                    case "TEXC": packed(kept, w);
+                    case "TEXA": blocks(kept, w);
+                    case "TEXW":
+                        textures.add(0);
+                        kinds.add((int) w[1]);
+                        texw.add(0);
+                        texh.add(0);
+                        u32[] nohead = {};
+                        heads.add(nohead);
+                        var need = new Wanted();
+                        need.slot = textures.length - 1;
+                        var (what, end) = textat(w, 2);
+                        need.name = what;
+                        wanted.add(need);
+                    case "PIC ":
+                        var (called, begin) = textat(w, 0);
+                        picname.add(called);
+                        picfrom.add(grow(&w[begin], n - begin));
+                        picto.add(allwords);
+                    case "RB  ":
+                        u32 r = 0;
+                        glGenRenderbuffers(1, &r);
+                        renderbuffers.add(r);
+                        stores.add(words(w, 5));
+                        store(r, w);
+                    case "FBO ": target(w);
+                    case "PROG":
+                        double a = clock();
+                        program(w, n);
+                        compiling += clock() - a;
+                        var made = programs[programs.length - 1];
+                        made.path = path;
+                        made.place = from;
+                        made.words = n;
+                    case "VAO ": vertexarray(w);
+                    case "INIT":
+                        first = w;
+                        firstwords = n;
+                        keep = true;
+                    case "HEAD":
+                        again = w;
+                        againwords = n;
+                        keep = true;
+                    case "CMDS":
+                        calls = w;
+                        callwords = n;
+                        keep = true;
+                    case "SHOT":
+                        shot = (u8*) &w[2];
+                        keep = true;
+                    case "SCEN": scene(w);
+                    case "CAMS": cameras(w);
+                    case "MATS": names(w);
+                    case "RIG ": levers(w, who.moving);
+                    case "TINT": tints(w, who.moving);
+                    case "BONE":
+                        who.bones = new bones.Bones(w, n);
+                        who.bonepicture = who.bones.picture + bt;
+                    case "FGJS":
+                        var q = new Sheet();
+                        var (what, behind) = textat(w, 0);
+                        var (text, end) = textat(w, behind);
+                        q.what = what;
+                        q.text = text;
+                        who.sheets.add(q);
+                    case "SCRN": screens(w, who);
+                    case "LAMP": lamps(w, who.lamps);
+                    case "LAMC":
+                        var (view, places) = textat(w, 0);
+                        var q = new Lights();
+                        q.name = view;
+                        lamps(&w[places], q.lamps);
+                        who.lights.add(q);
+                    case "RIGC": centres(w, who.moving);
+                    case "CLIC": zones(w, who);
+                    case "GLAS":
+                        float* g = (float*) w;
+                        for (i : 0..n - 1) who.glass.add(g[i]);
+                    case "VIEW":
+                        float* f = (float*) w;
+                        if (view.length == 0) for (i : 0..15) view.add(f[i]);
+                    case "END ": reading = false;
+                }
+                if (!keep) free(w);
+                if (asking) {
+                    u32 e = glGetError();
+                    while (e != 0) {
+                        println("OpenGL error {e} in a piece {tag} of {path}: number {textures.length - 1 - bt} of the pictures, {programs.length - 1 - bp} of the programs, {vaos.length - 1 - bv} of the vaos, {n} words");
+                        e = glGetError();
+                    }
+                }
+                // the driver keeps a copy of everything that has not reached the graphics chip yet
+                due += n / 262144.0;
+                if (due > 24) {
+                    glFinish();
+                    due = 0;
+                }
+                if (weighing) {
+                    double m = memory();
+                    needs[tag] = needs.getor(tag, 0) + m - had;
+                    had = m;
+                }
+            }
+            if (weighing) for (t : needs) println("  {needs[t]:0} MB for {t}");
+            free(kept);
+            free(h);
+            closed();
+            file.close();
+        }
+        who.base = bt;
+        who.first = bn;
+        who.last = nodes.length - 1;
+        for (i : 0..picname.length - 1) look(who, picname[i], picfrom[i], picto[i]);
+    }
+    // More words behind those of the calls; gives the place of the first one.
+    priv int roomwords; priv bool pinned;
+    priv int grow(u32* w, int n) {
+        unsafe {
+            if (allwords + n > roomwords) {
+                if (pinned) throw new Exception("no words left behind the calls");
+                roomwords = max((allwords + n) * 2, 1500000);
+                u32* b = alloc(roomwords);
+                if (all != null) {
+                    memcpy(b, all, (u64) allwords * 4);
+                    free(all);
+                }
+                all = b;
+            }
+            memcpy(&all[allwords], w, (u64) n * 4);
+        }
+        int at = allwords;
+        allwords += n;
+        return at;
+    }
+    // One recorded picture of a part: its draws, with the cameras of the scene instead of its own.
+    priv fun look(Thing who, String name, int from, int to) {
+        var l = new Look();
+        l.name = name;
+        int first = steps.length;
+        list(from, to);
+        for (i : first..steps.length - 1) {
+            var s = steps[i];
+            if (s.program == 0 || s.cam < 0) cont;
+            String cam = cams[s.cam].name;
+            s.live = s.node >= who.first && s.node <= who.last;
+            // the place in the target is the scene's business
+            State n = states[s.state];
+            n.sw = 0;
+            n.sh = 0;
+            states[s.state] = n;
+            if (cam == "main" && mainpass >= 0) {
+                s.cam = passes[mainpass].cam;
+                l.main.add(i);
+            } else if (cam == "near" && nearpass >= 0) {
+                s.cam = passes[nearpass].cam;
+                l.near.add(i);
+            }
+        }
+        who.looks.add(l);
+    }
+    // The picture of the scene that its shaders have under this name ("directionalShadowMap[1]" = the second one of a list).
+    priv int worldly(String name) {
+        String base = name;
+        int number = 0;
+        if (name.endswith("]")) {
+            var part = name.split("[");
+            base = part[0];
+            number = part[1].replace("]", "").toint();
+        }
+        for (s : steps) {
+            if (s.program == 0) cont;
+            var p = programs[s.program];
+            int i = p.index.getor(base, NONE);
+            if (i < 0 || p.kinds[i] == 0) cont;
+            var l = values[s.values];
+            if (l[i] < 0) cont;
+            int at = 0;
+            for (k : 0..i - 1) if (p.kinds[k] != 0 && l[k] >= 0) unsafe { at += (int) all[l[k] + 2]; }
+            if (at + number < s.pictures.length && s.pictures[at + number] > 0) return s.pictures[at + number];
+        }
+        return NONE;
+    }
+
+    // ---- reading ----
+    priv int signed(u32* w) { unsafe { return ((int*) w)[0]; } }      // (-1 is stored as 0xFFFFFFFF)
+    priv String tagname(u32 t) { return fromcode((int) (t & 255)) + fromcode((int) (t >> 8 & 255)) + fromcode((int) (t >> 16 & 255)) + fromcode((int) (t >> 24 & 255)); }
+    // A text of the file: number of bytes, bytes, filled up to whole words. Gives the next word.
+    priv (String, int) textat(u32* w, int at) {
+        unsafe {
+            int n = (int) w[at];
+            u8* b = (u8*) &w[at + 1];
+            u8* copy = alloc(n + 1);
+            for (i : 0..n - 1) copy[i] = b[i];
+            copy[n] = 0;
+            String s = "" + (String) copy;
+            free(copy);
+            return (s, at + 1 + (n + 3) / 4);
+        }
+    }
+    // The shaders are GLSL ES 3.00, as browsers want them. OpenGL 4.3 and later takes that as it is; only gl_DrawID needs the desktop
+    // language, and then for both shaders of a program.
+    priv String desktop(String text) {
+        String[] lines = {};
+        // (the last one, OutputShader, is written in the oldest language and does not say so: the drivers of Windows guess it, those of Linux do not)
+        if (!text.contains("#version")) {
+            bool corners = text.contains("gl_Position");
+            text = "#version 460 core\n" + (corners ? "#define attribute in\n#define varying out\n" : "#define varying in\n#define texture2D texture\nout vec4 outcolour;\n") + text.replace("gl_FragColor", "outcolour");
+        }
+        bool named = text.contains("#extension GL_ANGLE_multi_draw");
+        // (names beginning with GL_ may not be defined by a shader: the question for the extension gets its answer instead)
+        for (l : text.replace("#version 300 es", "#version 460 core").split("\n")) lines.add(!named || !l.contains("GL_ANGLE_multi_draw") ? l : l.contains("#extension") ? "" : l.contains("#if !") ? "#if 0" : "#if 1");
+        return lines.join("\n");
+    }
+    String[] patches = {};                      // for tests: pairs of texts, the first is replaced by the second in every shader
+    u32 shader(u32 kind, String text, String about) {
+        for (i : 0..patches.length / 2 - 1) text = text.replace(patches[i * 2], patches[i * 2 + 1]);
+        u32 s = glCreateShader(kind);
+        unsafe {
+            u8* p = (u8*) text;
+            glShaderSource(s, 1, &p, null);
+            glCompileShader(s);
+            int ok = 0;
+            glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
+            if (ok == 0) {
+                u8* log = alloc(4000);
+                int n = 0;
+                glGetShaderInfoLog(s, 4000, &n, log);
+                println("{about}: ", (String) log);
+                free(log);
+            }
+        }
+        return s;
+    }
+    priv u32[] words(u32* w, int n) {
+        u32[] l = {};
+        unsafe { for (i : 0..n - 1) l.add(w[i]); }
+        return l;
+    }
+    priv fun store(u32 r, u32* w) {
+        unsafe {
+            glBindRenderbuffer(GL_RENDERBUFFER, r);
+            if (w[4] > 0) glRenderbufferStorageMultisample(GL_RENDERBUFFER, (int) w[4], w[1], (int) w[2], (int) w[3]);
+            else glRenderbufferStorage(GL_RENDERBUFFER, w[1], (int) w[2], (int) w[3]);
+        }
+    }
+    priv fun texture(u32* w) {
+        unsafe {
+            textures.add(make(w));
+            kinds.add((int) w[1]);
+            texw.add((int) w[3]);
+            texh.add((int) w[4]);
+            heads.add(words(w, 16));
+        }
+    }
+    // A texture from the words of its chunk, still empty.
+    priv u32 make(u32* w) {
+        unsafe {
+            u32 target = w[1];
+            u32 format = w[2];
+            int width = (int) w[3];
+            int height = (int) w[4];
+            int depth = (int) w[5];
+            u32 t = 0;
+            glGenTextures(1, &t);
+            glBindTexture(target, t);
+            int levels = max(1, (int) w[6]);
+            if (w[7] == 1) {
+                levels = 1;
+                int m = max(width, height);
+                while (m > 1) {
+                    m /= 2;
+                    levels++;
+                }
+            }
+            if (deep((int) target)) glTexStorage3D(target, levels, format, width, height, depth);
+            else glTexStorage2D(target, levels, format, width, height);
+            u32[] about = {GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER, GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T, GL_TEXTURE_WRAP_R, GL_TEXTURE_COMPARE_MODE, GL_TEXTURE_COMPARE_FUNC};
+            for (i : 0..6) glTexParameteri(target, about[i], (int) w[8 + i]);
+            float* f = (float*) w;
+            if (f[15] > 1) glTexParameterf(target, GL_TEXTURE_MAX_ANISOTROPY, f[15]);
+            return t;
+        }
+    }
+    // A new picture holds whatever was in the memory before; one bright point of that would flash up.
+    priv fun wash(u32 t, u32 inner, int levels) {
+        if (inner == 0x88F0 || inner == 0x8CAD) return;                         // depth with stencil: is wiped before every use
+        bool depth = inner == 0x81A5 || inner == 0x81A6 || inner == 0x8CAC;
+        unsafe { for (i : 0..levels - 1) glClearTexImage(t, i, (u32) (depth ? GL_DEPTH_COMPONENT : GL_RGBA), GL_FLOAT, null); }
+    }
+    priv bool deep(int target) { return target == 0x806F || target == 0x8C1A; }
+    // Pictures go to the graphics chip through one buffer of our own; the driver would keep a copy of every one of them.
+    priv u32 gate; priv u8* gateway; priv long gateat; priv final long GATE = 67108864;
+    priv void* sent(void* data, long n) {
+        unsafe {
+            if (n > GATE || n <= 0) return data;
+            if (gate == 0) {
+                glCreateBuffers(1, &gate);
+                glNamedBufferStorage(gate, GATE, null, GL_MAP_WRITE_BIT | GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT);
+                gateway = (u8*) glMapNamedBufferRange(gate, 0, GATE, GL_MAP_WRITE_BIT | GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT);
+            }
+            if (gateway == null) return data;
+            if (gateat + n > GATE) {
+                glFinish();
+                gateat = 0;
+            }
+            memcpy(gateway + gateat, data, (u64) n);
+            glBindBuffer(GL_PIXEL_UNPACK_BUFFER, gate);
+            void* place = (void*) (u64) gateat;
+            gateat += (n + 255) / 256 * 256;
+            return place;
+        }
+    }
+    priv fun closed() {
+        glFinish();
+        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+        unsafe {
+            if (gate != 0) glDeleteBuffers(1, &gate);
+            gateway = null;
+        }
+        gate = 0;
+        gateat = 0;
+    }
+    priv fun texels(u32* head, u32* w, int words) {
+        unsafe {
+            int id = (int) w[0] + bt;
+            int layer = (int) w[1];
+            int target = kinds[id];
+            u32 format = head[16];
+            u32 type = head[17];
+            glBindTexture((u32) target, textures[id]);
+            void* data = sent(&w[2], (long) (words - 2) * 4);
+            if (deep(target)) glTexSubImage3D((u32) target, 0, 0, 0, layer, (int) head[3], (int) head[4], 1, format, type, data);
+            else glTexSubImage2D((u32) (target == 0x8513 ? 0x8515 + layer : target), 0, 0, 0, (int) head[3], (int) head[4], format, type, data);
+            glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+            if (layer == (int) head[19] - 1 && head[7] == 1 && format != GL_DEPTH_COMPONENT) glGenerateMipmap((u32) target);
+        }
+    }
+    // A smaller level that is no plain reduction of the first one.
+    priv fun level(u32* head, u32* w, int words) {
+        unsafe {
+            void* data = sent(&w[5], (long) (words - 5) * 4);
+            int id = (int) w[0] + bt;
+            int target = kinds[id];
+            glBindTexture((u32) target, textures[id]);
+            if (deep(target)) glTexSubImage3D((u32) target, (int) w[1], 0, 0, (int) w[2], (int) w[3], (int) w[4], 1, head[16], head[17], data);
+            else glTexSubImage2D((u32) (target == 0x8513 ? 0x8515 + (int) w[2] : target), (int) w[1], 0, 0, (int) w[3], (int) w[4], head[16], head[17], data);
+            glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+        }
+    }
+    // One level of all layers in blocks (native/src/pack.rpp).
+    priv fun blocks(u32* head, u32* w) {
+        unsafe {
+            u32 t = textures[(int) w[0] + bt];
+            void* data = sent(&w[6], (long) w[5]);
+            if (deep((int) head[1])) glCompressedTextureSubImage3D(t, (int) w[1], 0, 0, 0, (int) w[2], (int) w[3], (int) w[4], head[2], (int) w[5], data);
+            else glCompressedTextureSubImage2D(t, (int) w[1], 0, 0, (int) w[2], (int) w[3], head[2], (int) w[5], data);
+            glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+        }
+    }
+    // Pictures that stay packed in blocks on the graphics card.
+    priv fun packed(u32* head, u32* w) {
+        unsafe {
+            int id = (int) w[0] + bt;
+            glBindTexture(GL_TEXTURE_2D, textures[id]);
+            void* data = sent(&w[5], (long) w[4]);
+            glCompressedTexSubImage2D(GL_TEXTURE_2D, (int) w[1], 0, 0, (int) w[2], (int) w[3], head[2], (int) w[4], data);
+            glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+        }
+    }
+    // 64 x 64 x 64 random numbers, each beside its neighbours to the right, above and both. The paint of the military aircraft takes its patches from
+    // a table of its own that has the numbers of its formula (sim/f22/skins.js, skH): they stay where they are on the aircraft page.
+    priv u32 grain;
+    priv fun tables() {
+        double[] a = {};
+        double[] b = {};
+        for (z : 0..63) for (y : 0..63) for (x : 0..63) {
+            double q = (x * 0.3183099 + 0.1) % 1 * 17;
+            double r = (y * 0.3183099 + 0.1) % 1 * 17;
+            double s = (z * 0.3183099 + 0.1) % 1 * 17;
+            a.add(q * r * s * (q + r + s) % 1);
+            q = part((x < 32 ? x : x - 64) * 0.1031);
+            r = part((y < 32 ? y : y - 64) * 0.1030);
+            s = part((z < 32 ? z : z - 64) * 0.0973);
+            double t = q * (r + 33.33) + r * (q + 33.33) + s * (s + 33.33);
+            b.add(part((q + r + 2 * t) * (s + t)));
+        }
+        grain = table(a);
+        glBindTextureUnit(16, grain);
+        glBindTextureUnit(17, table(b));
+    }
+    priv double part(double x) { return x - floor(x); }
+    priv u32 table(double[] l) {
+        u32 t = 0;
+        unsafe {
+            u8* d = alloc(64 * 64 * 64 * 4);
+            for (z : 0..63) for (y : 0..63) for (x : 0..63) for (k : 0..3) d[((z * 64 + y) * 64 + x) * 4 + k] = (u8) (l[(z * 64 + (y + k / 2) % 64) * 64 + (x + k % 2) % 64] * 255.0 + 0.5);
+            glCreateTextures(GL_TEXTURE_3D, 1, &t);
+            glTextureStorage3D(t, 1, GL_RGBA8, 64, 64, 64);
+            glTextureParameteri(t, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTextureParameteri(t, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            glTextureSubImage3D(t, 0, 0, 0, 0, 64, 64, 64, GL_RGBA, GL_UNSIGNED_BYTE, d);
+            free(d);
+        }
+        return t;
+    }
+    // change: pairs of texts, the first is replaced by the second in both shaders; at: names and places of data per point that differ.
+    priv fun program(u32* w, int words, String[] change = {}, String[] at_ = {}) {
+        var p = new Program();
+        unsafe {
+            int uniforms = (int) w[1];
+            int attribs = (int) w[2];
+            var (vs, a) = textat(w, 3);
+            var (fs, b) = textat(w, a);
+            int id = programs.length;
+            p.id = glCreateProgram();
+            String key = ready.key(w, words);
+            // The shading of corners works at half the size: its points lie exactly between two points of the depth picture, and which of them was
+            // read changed from column to column (thin dark lines). Now it is always the same one.
+            if (fs.length < 20000 && fs.contains("vec3 viewPos(vec2 uv)")) {
+                String[] more = change.copy();
+                for (q : {"uv", "vUv"}) {
+                    more.add("texture2D(tDepth, " + q + ").r");
+                    more.add("texelFetch(tDepth, clamp(ivec2(" + q + " * vec2(textureSize(tDepth, 0)) + 0.25), ivec2(0), textureSize(tDepth, 0) - 1), 0).r");
+                }
+                change = more;
+            }
+            // The shrubs painted on open ground are cut off when they are seen at a flat angle (dark bowls), and from near they are blots:
+            // there they fade away, with their shadows.
+            if (fs.contains("vec4 scrub(vec2 P")) {
+                String[] more = change.copy();
+                String away = "smoothstep(0.1, 0.27, V.y) * smoothstep(60.0, 160.0, dist)";
+                more.add("float a = hB.x * kB, kL");
+                more.add("float a = hB.x * kB * " + away + ", kL");
+                more.add("float sB = uSunDir.y > 0.05 ? scrub(");
+                more.add("float sB = uSunDir.y > 0.05 ? " + away + " * scrub(");
+                change = more;
+            }
+            // What the cockpit hides of the clouds is left out (cover.rpp).
+            String hides = "textureLod(uCover, vUv, 0.0).r > 0.99";
+            if (fs.contains("vec4 ndc = vec4((vUv + uJit.xy")) {
+                String[] more = change.copy();
+                for (q : {"uniform sampler2D uBlue;", "uniform sampler2D uBlue; uniform sampler2D uCover;",
+                          "vec4 ndc = vec4((vUv + uJit.xy", "if (" + hides + ") return; vec4 ndc = vec4((vUv + uJit.xy"}) more.add(q);
+                change = more;
+            }
+            if (fs.contains("vec2 g = vUv * uCurRes - uJit.xy;")) {
+                String[] more = change.copy();
+                for (q : {"uniform sampler2D uCurT;", "uniform sampler2D uCurT; uniform sampler2D uCover;",
+                          "vec2 g = vUv * uCurRes - uJit.xy;", "if (" + hides + ") { oCol = vec4(0.0); oDist = vec4(0.0); return; } vec2 g = vUv * uCurRes - uJit.xy;",
+                          "if (best < 0.002 && uKeep <= 0.0)", "if (best < 0.002)"}) more.add(q);     // (no cloud here now: what was there before would be cut off anyway)
+                change = more;
+            }
+            // The grain of paint and cloth in the cockpits was worked out from 32 random numbers for every point: now they are read from a table.
+            bool grainy = false;
+            for (q : {"vn(vec3 x)", "jn(vec3 p)", "wearN(vec3 p)", "skN(vec3 p)"}) if (fs.contains("float " + q + " { vec3 i = floor(") || fs.contains("float " + q + " {\n  vec3 i = floor(")) {
+                String[] more = change.copy();
+                String from = q == "skN(vec3 p)" ? "uCamo" : "uGrain";
+                more.add("float " + q + " {");
+                more.add((grainy ? "" : "uniform highp sampler3D " + from + ";\n") + "float " + q + " " + GRAIN.replace("NAME", q.split("(")[0]).replace("(a)", "(" + q.substring(q.length - 2, q.length - 1) + ")").replace("uGrain", from));
+                change = more;
+                grainy = true;
+            }
+            for (i : 0..swaps.length / 2 - 1) if (fs.contains(swaps[i * 2])) {
+                String[] more = change.copy();
+                more.add(swaps[i * 2]);
+                more.add(swaps[i * 2 + 1]);
+                change = more;
+            }
+            if (change.length > 0) key = ready.more(key, change);
+            if (at_.length > 0) key = ready.more(key, at_);
+            bool known = ready.load(p.id, key);
+            var near = vs.split("mvPosition.xyz *= max(0.0, ");
+            if (near.length > 1) p.bias = near[1].substring(0, 7).todouble();
+            if (!known) {
+                if (vs.contains("GL_ANGLE_multi_draw")) {
+                    vs = desktop(vs);
+                    fs = desktop(fs);
+                }
+                if (change.length > 2 && change[0] == "*") {        // both texts are new; names of values and pictures stay
+                    vs = change[1];
+                    fs = change[2];
+                } else for (i : 0..change.length / 2 - 1) {
+                    vs = vs.replace(change[i * 2], change[i * 2 + 1]);
+                    fs = fs.replace(change[i * 2], change[i * 2 + 1]);
+                }
+                glAttachShader(p.id, shader(GL_VERTEX_SHADER, vs, "vertex shader {id}"));
+                glAttachShader(p.id, shader(GL_FRAGMENT_SHADER, fs, "fragment shader {id}"));
+            }
+            int at = b;
+            for (i : 1..attribs) {
+                int place = (int) w[at];
+                var (name, next) = textat(w, at + 1);
+                for (k : 0..at_.length / 2 - 1) if (at_[k * 2] == name) place = at_[k * 2 + 1].toint();
+                if (!known) glBindAttribLocation(p.id, (u32) place, name);
+                at = next;
+            }
+            if (!known) for (k : 0..at_.length / 2 - 1) glBindAttribLocation(p.id, (u32) at_[k * 2 + 1].toint(), at_[k * 2]);
+            if (!known) glLinkProgram(p.id);
+            int ok = 0;
+            glGetProgramiv(p.id, GL_LINK_STATUS, &ok);
+            if (!known && ok != 0) ready.keep(p.id, key);
+            if (ok == 0) {
+                u8* log = alloc(4000);
+                int n = 0;
+                glGetProgramInfoLog(p.id, 4000, &n, log);
+                println("program {id}: ", (String) log);
+                free(log);
+            }
+            if (grainy) {
+                if (grain == 0) tables();
+                int g = glGetUniformLocation(p.id, "uGrain");
+                if (g >= 0) glProgramUniform1i(p.id, g, 16);            // (the recorded draws use 0 to 15)
+                g = glGetUniformLocation(p.id, "uCamo");
+                if (g >= 0) glProgramUniform1i(p.id, g, 17);
+            }
+            for (i : 1..uniforms) {
+                var (name, next) = textat(w, at);
+                p.names.add(name);
+                p.index[name] = i - 1;
+                if (name.endswith("[0]")) p.index[name.substring(0, name.length - 3)] = i - 1;
+                p.places.add(glGetUniformLocation(p.id, name));
+                p.kinds.add(0);
+                p.set.add(NONE);
+                p.lived.add(false);
+                p.forms.add(0);
+                at = next;
+                switch (name) {
+                    case "modelMatrix": p.model = i - 1;
+                    case "modelViewMatrix": p.modelview = i - 1;
+                    case "normalMatrix": p.normal = i - 1;
+                    case "viewMatrix": p.view = i - 1;
+                    case "projectionMatrix": p.projection = i - 1;
+                    case "cameraPosition": p.eye = i - 1;
+                }
+            }
+            // which of them are textures
+            int active = 0;
+            glGetProgramiv(p.id, GL_ACTIVE_UNIFORMS, &active);
+            u8* text = alloc(256);
+            for (i : 0..active - 1) {
+                int length = 0;
+                int count = 0;
+                u32 type = 0;
+                glGetActiveUniform(p.id, (u32) i, 255, &length, &count, &type, text);
+                int kind = sampler(type);
+                if (kind == 0) cont;
+                String name = "" + (String) text;
+                String base = name.endswith("[0]") ? name.substring(0, name.length - 3) : name;
+                for (k : 0..p.names.length - 1) if (p.names[k] == name || p.names[k] == base || p.names[k].startswith(base + "[")) p.kinds[k] = kind;
+            }
+            free(text);
+        }
+        programs.add(p);
+    }
+    priv int sampler(u32 t) {
+        if (t == 0x8B5E || t == 0x8B62 || t == 0x8DCA || t == 0x8DD2) return 0x0DE1;    // flat
+        if (t == 0x8B5F || t == 0x8DCB || t == 0x8DD3) return 0x806F;                   // a block
+        if (t == 0x8B60 || t == 0x8DC5 || t == 0x8DCC || t == 0x8DD4) return 0x8513;    // six sides
+        if (t == 0x8DC1 || t == 0x8DC4 || t == 0x8DCF || t == 0x8DD7) return 0x8C1A;    // a pile
+        return 0;
+    }
+    priv fun vertexarray(u32* w) {
+        unsafe {
+            u32 v = 0;
+            glGenVertexArrays(1, &v);
+            vaos.add(v);
+            glBindVertexArray(v);
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, w[1] == 0 ? 0 : buffers[(int) w[1] + bb]);
+            int n = (int) w[2];
+            for (i : 0..n - 1) {
+                u32* a = &w[3 + i * 9];
+                glBindBuffer(GL_ARRAY_BUFFER, a[8] == 0 ? 0 : buffers[(int) a[8] + bb]);
+                glEnableVertexAttribArray(a[0]);
+                void* offset = (void*) (u64) a[6];
+                if (a[4] != 0) glVertexAttribIPointer(a[0], (int) a[1], a[2], (int) a[5], offset);
+                else glVertexAttribPointer(a[0], (int) a[1], a[2], a[3] != 0, (int) a[5], offset);
+                glVertexAttribDivisor(a[0], a[7]);
+            }
+            glBindVertexArray(0);
+        }
+    }
+    priv fun target(u32* w) {
+        unsafe {
+            int n = (int) w[1];
+            int[] mine = {};
+            for (i : 0..n - 1) if (w[2 + i * 6 + 1] != 2) mine.add((int) w[2 + i * 6 + 2]);
+            attached.add(mine);
+            targets.add(join(w));
+            frames.add(words(w, 3 + n * 6 + (int) w[2 + n * 6]));
+        }
+    }
+    // A target from the words of its chunk.
+    priv u32 join(u32* w) {
+        unsafe {
+            u32 f = 0;
+            glGenFramebuffers(1, &f);
+            glBindFramebuffer(GL_FRAMEBUFFER, f);
+            int n = (int) w[1];
+            for (i : 0..n - 1) {
+                u32* a = &w[2 + i * 6];
+                if (a[1] == 2) glFramebufferRenderbuffer(GL_FRAMEBUFFER, a[0], GL_RENDERBUFFER, renderbuffers[(int) a[2]]);
+                else if (a[4] != 0xFFFFFFFF && a[5] == 0) glFramebufferTextureLayer(GL_FRAMEBUFFER, a[0], textures[(int) a[2]], (int) a[3], (int) a[4]);
+                else glFramebufferTexture2D(GL_FRAMEBUFFER, a[0], a[5], textures[(int) a[2]], (int) a[3]);
+            }
+            int at = 2 + n * 6;
+            glDrawBuffers((int) w[at], &w[at + 1]);
+            u32 state = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+            if (state != GL_FRAMEBUFFER_COMPLETE) println("target {w[0]} is not complete: {state}");
+            return f;
+        }
+    }
+    // ---- another size of the picture ----
+    int[] loose = {};               // textures that follow the size although no recorded target has them (the pictures before)
+    priv bool follows(int w, int h) { return w > 0 && h > 0 && abs(w * 1.0 * high / (h * 1.0 * wide) - 1) < 0.02; }
+    int across(int w) { return max(1, (int) floor(w * 1.0 * nowwide / wide + 0.5)); }
+    int down(int h) { return max(1, (int) floor(h * 1.0 * nowhigh / high + 0.5)); }
+    // What has to change with the size: once, before the first change.
+    priv fun fitting() {
+        String[] names = {"uTexel", "uHalf", "invSize", "uCurRes", "uRes", "uHistRes", "uAspect"};
+        unsafe {
+            for (s : steps) {
+                int* v = (int*) &all[s.at];
+                if (s.op == 21 && follows(v[2], v[3]) || s.op == 28) {
+                    for (k : 0..(s.op == 28 ? 1 : 0)) {
+                        var f = new Fit();
+                        f.at = s.at + k * 4;
+                        for (i : 0..3) f.was.add(v[k * 4 + i]);
+                        fits.add(f);
+                    }
+                }
+                if (s.program == 0) cont;
+                var p = programs[s.program];
+                for (n : names) {
+                    int i = p.index.getor(n, NONE);
+                    if (i < 0) cont;
+                    int at = values[s.values][i];
+                    if (at < 0) cont;
+                    bool have = false;
+                    for (f : fits) if (f.at == at + 3) have = true;
+                    if (have) cont;
+                    float* x = (float*) &all[at + 3];
+                    var f = new Fit();
+                    f.at = at + 3;
+                    f.rule = n == "uAspect" ? 2 : x[0] < 1 ? 1 : 3;
+                    f.was.add(x[0]);
+                    if (n != "uAspect") f.was.add(x[1]);
+                    fits.add(f);
+                }
+            }
+            for (i : 0..states.length - 1) {
+                State n = states[i];
+                if (!follows(n.sw, n.sh)) cont;
+                var f = new Fit();
+                f.state = i;
+                for (v : {n.sx, n.sy, n.sw, n.sh}) f.was.add(v);
+                fits.add(f);
+            }
+        }
+    }
+    fun resize(int w, int h) {
+        if (w == nowwide && h == nowhigh) return;
+        if (fits.length == 0) fitting();
+        nowwide = w;
+        nowhigh = h;
+        unsafe {
+            int[] done = {};
+            for (x : textures) done.add(0);
+            for (t : 1..attached.length - 1) {
+                bool mine = false;
+                for (x : attached[t]) {
+                    if (!follows((int) heads[x][3], (int) heads[x][4])) cont;
+                    mine = true;
+                    if (done[x] == 1) cont;
+                    done[x] = 1;
+                    u32[] c = {};
+                    for (v : heads[x]) c.add(v);
+                    c[3] = (u32) across((int) c[3]);
+                    c[4] = (u32) down((int) c[4]);
+                    glDeleteTextures(1, &textures[x]);
+                    textures[x] = make(&c[0]);
+                    wash(textures[x], c[2], max(1, (int) c[6]));
+                    texw[x] = (int) c[3];
+                    texh[x] = (int) c[4];
+                }
+                u32[] a = {};
+                for (v : frames[t]) a.add(v);
+                for (i : 0..(int) a[1] - 1) {
+                    if (a[2 + i * 6 + 1] != 2) cont;
+                    int r = (int) a[2 + i * 6 + 2];
+                    u32[] c = {};
+                    for (v : stores[r]) c.add(v);
+                    if (!follows((int) c[2], (int) c[3])) cont;
+                    c[2] = (u32) across((int) c[2]);
+                    c[3] = (u32) down((int) c[3]);
+                    store(renderbuffers[r], &c[0]);
+                }
+                if (!mine) cont;
+                glDeleteFramebuffers(1, &targets[t]);
+                targets[t] = join(&a[0]);
+            }
+            for (x : loose) {
+                if (done[x] == 1 || !follows((int) heads[x][3], (int) heads[x][4])) cont;
+                done[x] = 1;
+                u32[] c = {};
+                for (v : heads[x]) c.add(v);
+                c[3] = (u32) across((int) c[3]);
+                c[4] = (u32) down((int) c[4]);
+                glDeleteTextures(1, &textures[x]);
+                textures[x] = make(&c[0]);
+                wash(textures[x], c[2], max(1, (int) c[6]));
+                texw[x] = (int) c[3];
+                texh[x] = (int) c[4];
+            }
+            for (f : fits) {
+                if (f.state >= 0) {
+                    State n = states[f.state];
+                    n.sx = scaled(f.was[0], w, wide);
+                    n.sy = scaled(f.was[1], h, high);
+                    n.sw = scaled(f.was[2], w, wide);
+                    n.sh = scaled(f.was[3], h, high);
+                    states[f.state] = n;
+                    cont;
+                }
+                int* v = (int*) &all[f.at];
+                float* x = (float*) &all[f.at];
+                if (f.rule == 0) for (i : 0..3) v[i] = i % 2 == 0 ? scaled(f.was[i], w, wide) : scaled(f.was[i], h, high);
+                if (f.rule == 1) for (i : 0..1) x[i] = 1.0 / max(1, i == 0 ? scaled(1 / f.was[0], w, wide) : scaled(1 / f.was[1], h, high));
+                if (f.rule == 2) x[0] = w * 1.0 / h;
+                if (f.rule == 3) for (i : 0..1) x[i] = i == 0 ? scaled(f.was[0], w, wide) : scaled(f.was[1], h, high);
+            }
+            glDeleteTextures(1, &picture);
+            glGenTextures(1, &picture);
+            glBindTexture(GL_TEXTURE_2D, picture);
+            glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, w, h);
+            glTextureParameteri(picture, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTextureParameteri(picture, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glNamedFramebufferTexture(screen, GL_COLOR_ATTACHMENT0, picture, 0);
+        }
+        forget();
+    }
+    priv int scaled(double v, int now, int was) { return (int) floor(v * now / was + 0.5); }
+    priv double[] numbers(u32* w, int n) {
+        double[] l = {};
+        unsafe {
+            // (two words each, not always on an even place)
+            for (i : 0..n - 1) {
+                double v = 0;
+                u32* p = (u32*) &v;
+                p[0] = w[i * 2];
+                p[1] = w[i * 2 + 1];
+                l.add(v);
+            }
+        }
+        return l;
+    }
+    priv fun scene(u32* w) {
+        unsafe {
+            int n = (int) w[0];
+            int at = 1;
+            float* f = (float*) w;
+            for (i : 1..n) {
+                var o = new Node();
+                o.parent = signed(&w[at]);
+                if (o.parent >= 0) o.parent += bn;
+                o.visible = w[at + 1] != 0;
+                o.own = numbers(&w[at + 2], 16);
+                o.world = numbers(&w[at + 34], 16);
+                o.x = f[at + 66];
+                o.y = f[at + 67];
+                o.z = f[at + 68];
+                o.r = f[at + 69];
+                var (kind, a) = textat(w, at + 70);
+                var (name, b) = textat(w, a);
+                o.kind = kind;
+                o.name = name;
+                at = b;
+                nodes.add(o);
+            }
+        }
+    }
+    priv fun cameras(u32* w) {
+        unsafe {
+            int n = (int) w[0];
+            int at = 1;
+            float* f = (float*) w;
+            for (i : 1..n) {
+                var c = new Cam();
+                c.node = signed(&w[at]);
+                if (c.node >= 0) c.node += bn;
+                c.near = f[at + 1];
+                c.far = f[at + 2];
+                c.view = numbers(&w[at + 3], 16);
+                c.projection = numbers(&w[at + 35], 16);
+                var (name, b) = textat(w, at + 67);
+                c.name = name;
+                place(c);
+                at = b;
+                cams.add(c);
+            }
+        }
+    }
+    priv fun names(u32* w) {
+        unsafe {
+            int n = (int) w[0];
+            int at = 1;
+            for (i : 1..n) {
+                var (kind, a) = textat(w, at);
+                var (name, b) = textat(w, a);
+                materials.add(name == "" ? kind : "{kind} {name}");
+                at = b;
+            }
+        }
+    }
+    priv int node(u32* w) {
+        int n = signed(w);
+        return n < 0 ? n : n + bn;
+    }
+    priv fun screens(u32* w, Thing who) {
+        unsafe {
+            int at = 1;
+            for (i : 1..(int) w[0]) {
+                var s = new Screen();
+                var (name, a) = textat(w, at);
+                s.name = name;
+                s.picture = (int) w[a] + bt;
+                s.wide = (int) w[a + 1];
+                s.high = (int) w[a + 2];
+                s.node = (int) w[a + 3] + bn;
+                var (page, b) = textat(w, a + 4);
+                s.page = page;
+                at = b;
+                who.screens.add(s);
+            }
+        }
+    }
+    priv fun lamps(u32* w, Lamp[] into) {
+        unsafe {
+            float* f = (float*) w;
+            for (i : 0..(int) w[0] - 1) {
+                int at = 1 + i * 12;
+                var l = new Lamp();
+                l.spot = w[at] == 1;
+                l.number = (int) w[at + 1];
+                l.node = node(&w[at + 2]);
+                l.aim = node(&w[at + 3]);
+                for (k : 0..2) l.colour[k] = f[at + 4 + k];
+                l.strength = f[at + 7];
+                l.reach = f[at + 8];
+                l.decay = f[at + 9];
+                l.angle = f[at + 10];
+                l.soft = f[at + 11];
+                into.add(l);
+            }
+        }
+    }
+    priv fun zones(u32* w, Thing who) {
+        unsafe {
+            float* f = (float*) w;
+            int at = 1;
+            for (i : 1..(int) w[0]) {
+                var z = new Zone();
+                for (k : 0..2) {
+                    z.at[k] = f[at + k];
+                    z.size[k] = f[at + 3 + k];
+                }
+                var (label, a) = textat(w, at + 6);
+                var (what, b) = textat(w, a);
+                z.label = label;
+                z.what = what;
+                at = b;
+                who.zones.add(z);
+            }
+        }
+    }
+    // What the levers do to materials and lamps.
+    priv fun tints(u32* w, rig.Rig moving) {
+        unsafe {
+            float* f = (float*) w;
+            int at = 1;
+            for (i : 1..(int) w[0]) {
+                int lever = (int) w[at];
+                int node = (int) w[at + 1] + bn;
+                var (name, a) = textat(w, at + 2);
+                int comps = (int) w[a];
+                int steps = (int) w[a + 1];
+                rig.Tint t = null;
+                for (o : moving.tints) if (o.node == node && o.name == name) t = o;
+                int first = moving.table.length;
+                for (k : 0..(steps + 1) * comps - 1) moving.table.add(f[a + 2 + k]);
+                if (t == null) {
+                    t = new rig.Tint();
+                    t.node = node;
+                    t.name = name;
+                    t.comps = comps;
+                    t.rest = first;
+                    for (k : 0..comps - 1) t.now.add(f[a + 2 + k]);
+                    moving.tints.add(t);
+                }
+                var follow = new rig.Follow();
+                follow.lever = lever;
+                follow.at = first + comps;
+                t.follows.add(follow);
+                at = a + 2 + (steps + 1) * comps;
+            }
+        }
+    }
+    // The middle of what a part moves, in its own space.
+    priv fun centres(u32* w, rig.Rig moving) {
+        unsafe {
+            float* f = (float*) w;
+            for (i : 0..(int) w[0] - 1) {
+                int node = (int) w[1 + i * 4] + bn;
+                for (p : moving.parts) if (p.node == node) p.centre = {f[2 + i * 4], f[3 + i * 4], f[4 + i * 4]};
+            }
+        }
+    }
+    priv fun levers(u32* w, rig.Rig moving) {
+        unsafe {
+            float* f = (float*) w;
+            moving.root = node(&w[0]);
+            moving.body = node(&w[1]);
+            moving.cockpit = node(&w[2]);
+            int at = 4;
+            int[] part = {};                // per node: its place in moving.parts
+            for (n : nodes) part.add(NONE);
+            for (i : 1..(int) w[3]) {
+                var l = new rig.Lever();
+                var (name, next) = textat(w, at);
+                l.name = name;
+                l.from = f[next];
+                l.to = f[next + 1];
+                l.steps = (int) w[next + 2];
+                l.now = 0;
+                moving.levers.add(l);
+                int many = (int) w[next + 3];
+                at = next + 4;
+                for (k : 1..many) {
+                    int node = (int) w[at] + bn;
+                    int first = moving.table.length;
+                    for (j : 1..(l.steps + 1) * rig.NUMBERS) moving.table.add(f[at + j]);
+                    at += 1 + (l.steps + 1) * rig.NUMBERS;
+                    if (part[node] == NONE) {
+                        var p = new rig.Part();
+                        p.node = node;
+                        p.rest = first;
+                        part[node] = moving.parts.length;
+                        moving.parts.add(p);
+                    }
+                    var follow = new rig.Follow();
+                    follow.lever = moving.levers.length - 1;
+                    follow.at = first + rig.NUMBERS;
+                    moving.parts[part[node]].follows.add(follow);
+                }
+            }
+        }
+    }
+    // Puts the moving parts where their levers want them, and everything on a part along with it.
+    fun move() {
+        parts(own);
+        for (t : things) parts(t);
+        for (o : nodes) {
+            if (o.parent < 0) {
+                o.shown = o.visible;
+                if (o.moved) for (i : 0..15) o.world[i] = o.own[i];
+                cont;
+            }
+            var up = nodes[o.parent];
+            o.shown = o.visible && up.shown;
+            if (!o.moved && !up.moved) cont;
+            o.moved = true;
+            multiply(up.world, o.own, o.world);
+        }
+        for (o : nodes) o.moved = false;
+    }
+    priv fun parts(Thing t) {
+        var moving = t.moving;
+        moving.update();
+        for (p : moving.parts) {
+            if (!p.moved) cont;
+            p.moved = false;
+            var o = nodes[p.node];
+            for (i : 0..15) o.own[i] = p.own[i];
+            o.visible = p.visible;
+            o.moved = true;
+        }
+        for (c : moving.tints) {
+            if (!c.moved) cont;
+            c.moved = false;
+            if (!c.known) {
+                // the draws that show it
+                c.known = true;
+                for (i : 0..steps.length - 1) if (steps[i].node == c.node && steps[i].program > 0 && programs[steps[i].program].index.has(c.name)) c.steps.add(i);
+            }
+            for (i : c.steps) set(steps[i], c.name, c.now);
+        }
+    }
+    // The same for all draws of one node.
+    fun colour(int node, String name, double[] v) {
+        for (s : steps) if (s.node == node && s.program > 0 && programs[s.program].index.has(name)) set(s, name, v);
+    }
+    // This draw has its own value for a name from now on.
+    fun set(Step s, String name, double[] v) {
+        var p = programs[s.program];
+        int i = p.index.getor(name, NONE);
+        if (i < 0 || p.places[i] < 0) return;
+        Over o = null;
+        for (x : s.over) if (x.index == i) o = x;
+        unsafe {
+            if (o == null) {
+                o = new Over();
+                o.index = i;
+                o.place = p.places[i];
+                o.comps = v.length;
+                o.data = alloc(v.length);
+                s.over.add(o);
+            }
+            for (k : 0..v.length - 1) o.data[k] = v[k];
+        }
+    }
+    // Back to the recorded value.
+    fun unset(Step s, String name) {
+        int i = programs[s.program].index.getor(name, NONE);
+        for (k : 0..s.over.length - 1) if (s.over[k].index == i) {
+            s.over.remove(k);
+            return;
+        }
+    }
+    priv fun multiply(double[] a, double[] b, double[] out) {
+        for (c : 0..3) for (r : 0..3) out[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+    }
+    // Puts a node somewhere: place and turn (x, y, z, w).
+    fun put(int node, double[] at, double[] q) {
+        var o = nodes[node];
+        var m = o.own;
+        double x = q[0];
+        double y = q[1];
+        double z = q[2];
+        double w = q[3];
+        m[0] = 1 - 2 * (y * y + z * z);
+        m[1] = 2 * (x * y + z * w);
+        m[2] = 2 * (x * z - y * w);
+        m[4] = 2 * (x * y - z * w);
+        m[5] = 1 - 2 * (x * x + z * z);
+        m[6] = 2 * (y * z + x * w);
+        m[8] = 2 * (x * z + y * w);
+        m[9] = 2 * (y * z - x * w);
+        m[10] = 1 - 2 * (x * x + y * y);
+        m[12] = at[0];
+        m[13] = at[1];
+        m[14] = at[2];
+        o.moved = true;
+    }
+    // Moves the camera the picture was taken with: place, axes to the right, up and back, angle from the lower to the upper edge.
+    fun see(double[] at, double[] right, double[] up, double[] back, double degrees, double aspect, double near) {
+        double f = 1 / tan(degrees * 3.141592653589793 / 360);
+        for (i : main) {
+            var c = cams[i];
+            var v = c.view;
+            for (k : 0..2) {
+                v[k * 4] = right[k];
+                v[k * 4 + 1] = up[k];
+                v[k * 4 + 2] = back[k];
+            }
+            v[12] = -(right[0] * at[0] + right[1] * at[1] + right[2] * at[2]);
+            v[13] = -(up[0] * at[0] + up[1] * at[1] + up[2] * at[2]);
+            v[14] = -(back[0] * at[0] + back[1] * at[1] + back[2] * at[2]);
+            c.projection[0] = f / aspect;
+            c.projection[5] = f;
+            c.near = near;                          // (depth runs from 1 at the nearest distance to 0 far away)
+            c.projection[10] = near / (c.far - near);
+            c.projection[14] = c.far * near / (c.far - near);
+            place(c);
+        }
+    }
+    // Where a camera stands: the way back out of its view matrix.
+    fun place(Cam c) {
+        for (i : 0..2) c.eye[i] = -(c.view[i * 4] * c.view[12] + c.view[i * 4 + 1] * c.view[13] + c.view[i * 4 + 2] * c.view[14]);
+        c.stamp++;
+        for (k : 0..3) {
+            int row = k / 2;
+            double sign = k % 2 == 0 ? 1.0 : -1.0;
+            double length = 0;
+            for (i : 0..3) c.sides[k * 4 + i] = c.projection[i * 4 + 3] + sign * c.projection[i * 4 + row];
+            for (i : 0..2) length += c.sides[k * 4 + i] * c.sides[k * 4 + i];
+            length = sqrt(length);
+            if (length > 0) for (i : 0..3) c.sides[k * 4 + i] /= length;
+        }
+    }
+
+    // ---- the calls as they were ----
+    fun start() { unsafe { repeat(first, firstwords); } }
+    fun rewind() { unsafe { repeat(again, againwords); } }
+    fun play() {
+        drawn = 0;
+        unsafe { repeat(calls, callwords); }
+    }
+    priv fun value(int place, u32* a) {
+        unsafe {
+            int k = (int) a[2];
+            float* fv = (float*) &a[3];
+            int* iv = (int*) &a[3];
+            switch (a[1]) {
+                case 1: glUniform1fv(place, k, fv);
+                case 2: glUniform2fv(place, k, fv);
+                case 3: glUniform3fv(place, k, fv);
+                case 4: glUniform4fv(place, k, fv);
+                case 11: glUniform1iv(place, k, iv);
+                case 12: glUniform2iv(place, k, iv);
+                case 13: glUniform3iv(place, k, iv);
+                case 14: glUniform4iv(place, k, iv);
+                case 21: glUniform1uiv(place, k, &a[3]);
+                case 22: glUniform2uiv(place, k, &a[3]);
+                case 23: glUniform3uiv(place, k, &a[3]);
+                case 24: glUniform4uiv(place, k, &a[3]);
+                case 32: glUniformMatrix2fv(place, k, false, fv);
+                case 33: glUniformMatrix3fv(place, k, false, fv);
+                case 34: glUniformMatrix4fv(place, k, false, fv);
+            }
+        }
+    }
+    priv fun one(u32 op, u32* a, int n) {
+        unsafe {
+            float* f = (float*) a;
+            int* v = (int*) a;
+            switch (op) {
+                case 5:
+                    int place = now.places[(int) a[0]];
+                    if (place >= 0) value(place, a);
+                case 1:
+                    now = programs[(int) a[0]];
+                    glUseProgram(now.id);
+                case 2: glBindVertexArray(vaos[(int) a[0]]);
+                case 3: glActiveTexture(GL_TEXTURE0 + a[0]);
+                case 4: glBindTexture(a[0], textures[(int) a[1]]);
+                case 6:
+                    glDrawArrays(a[0], (int) a[1], (int) a[2]);
+                    drawn++;
+                case 7:
+                    glDrawElements(a[0], (int) a[1], a[2], (void*) (u64) a[3]);
+                    drawn++;
+                case 8:
+                    glDrawArraysInstanced(a[0], (int) a[1], (int) a[2], (int) a[3]);
+                    drawn++;
+                case 9:
+                    glDrawElementsInstanced(a[0], (int) a[1], a[2], (void*) (u64) a[3], (int) a[4]);
+                    drawn++;
+                case 10:
+                    int m = (int) a[2];
+                    for (i : 0..m - 1) offsets[i] = (void*) (u64) a[3 + m + i];
+                    glMultiDrawElements(a[0], (int*) &a[3], a[1], offsets, m);
+                    drawn++;
+                case 41:
+                    int k = (int) a[1];
+                    glMultiDrawArrays(a[0], (int*) &a[2], (int*) &a[2 + k], k);
+                    drawn++;
+                case 11: glEnable(a[0]);
+                case 12: glDisable(a[0]);
+                case 13: glDepthFunc(a[0]);
+                case 14: glDepthMask(a[0] != 0);
+                case 15: glColorMask(a[0] != 0, a[1] != 0, a[2] != 0, a[3] != 0);
+                case 16: glBlendFuncSeparate(a[0], a[1], a[2], a[3]);
+                case 17: glBlendEquationSeparate(a[0], a[1]);
+                case 18: glCullFace(a[0]);
+                case 19: glFrontFace(a[0]);
+                case 20: glPolygonOffset(f[0], f[1]);
+                case 21: glViewport(v[0], v[1], v[2], v[3]);
+                case 22: glScissor(v[0], v[1], v[2], v[3]);
+                case 23: glClearColor(f[0], f[1], f[2], f[3]);
+                case 24: glClearDepthf(f[0]);
+                case 25: glClearStencil(v[0]);
+                case 26: glClear(a[0]);
+                case 27:
+                    glBindFramebuffer(a[0], a[1] == 0 ? screen : targets[(int) a[1]]);
+                    if (a[0] != GL_READ_FRAMEBUFFER) onscreen = a[1] == 0;
+                case 28: glBlitFramebuffer(v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], a[8], a[9]);
+                case 29: if (!onscreen) glInvalidateFramebuffer(a[0], n - 1, &a[1]);
+                case 30: if (!onscreen) glDrawBuffers(n, a);
+                case 31: if (a[0] != GL_BACK) glReadBuffer(a[0]);
+                case 32: glGenerateMipmap(a[0]);
+                case 33: glClipControl(a[0], a[1]);
+                case 34: glBlendColor(f[0], f[1], f[2], f[3]);
+                case 35: glVertexAttrib4f(a[0], f[1], f[2], f[3], f[4]);
+                case 36: glClearBufferfv(a[0], (int) a[1], &f[2]);
+                case 37: glClearBufferfi(a[0], v[1], f[2], v[3]);
+                case 38: glStencilFunc(a[0], v[1], a[2]);
+                case 39: glStencilOp(a[0], a[1], a[2]);
+                case 40: glStencilMask(a[0]);
+                case 43: { }
+                def: skipped++;
+            }
+        }
+    }
+    priv fun repeat(u32* w, int words) {
+        unsafe {
+            int at = 0;
+            while (at < words) {
+                int n = (int) w[at + 1];
+                one(w[at], &w[at + 2], n);
+                at += n + 2;
+            }
+        }
+    }
+
+    // ---- the calls as steps that know everything about themselves ----
+    priv bool samevalue(int a, int b) {
+        unsafe {
+            int n = (int) all[a - 1];
+            if (n != (int) all[b - 1]) return false;
+            for (i : 0..n - 1) if (all[a + i] != all[b + i]) return false;
+            return true;
+        }
+    }
+    priv bool switched(State* st, u32 what, int on) {
+        unsafe {
+            switch (what) {
+                case 0x0BE2: st.blend = on;
+                case 0x0B71: st.depth = on;
+                case 0x0B44: st.cull = on;
+                case 0x0C11: st.scissor = on;
+                case 0x0B90: st.stencil = on;
+                case 0x8037: st.offset = on;
+                case 0x809E: st.coverage = on;
+            }
+        }
+        return true;
+    }
+    fun sort() {
+        bt = 0;
+        bv = 0;
+        bp = 0;
+        bn = 0;
+        bc = 0;
+        bm = 0;
+        unsafe {
+            int from = grow(first, firstwords);
+            grow(calls, callwords);
+            list(from, allwords);
+        }
+        split();
+    }
+    // Calls between two places as steps behind those that are there.
+    priv fun list(int start, int total) {
+        unsafe {
+            State st;
+            st.red = 1;
+            st.green = 1;
+            st.blue = 1;
+            st.alpha = 1;
+            int[] flat = {};
+            int[] block = {};
+            int[] cube = {};
+            int[] pile = {};
+            for (i : 0..63) {
+                flat.add(0);
+                block.add(0);
+                cube.add(0);
+                pile.add(0);
+            }
+            int[][] have = {};          // per program: where its values were set
+            int[] last = {};            // per program: its latest list in `values`
+            for (p : programs) {
+                int[] l = {};
+                for (n : p.names) l.add(NONE);
+                have.add(l);
+                last.add(NONE);
+            }
+            int unit = 0;
+            int prog = 0;
+            int vao = 0;
+            int node = NONE;
+            int cam = NONE;
+            int mat = NONE;
+            int flags = -1;
+            int order = 0;
+            int group = 0;
+            bool changed = true;
+            int at = start;
+            while (at < total) {
+                u32 op = all[at];
+                int n = (int) all[at + 1];
+                int place = at + 2;
+                u32* a = &all[place];
+                float* f = (float*) a;
+                at += n + 2;
+                bool step = false;
+                switch (op) {
+                    case 1: prog = (int) a[0] + bp;
+                    case 5:
+                        int u = (int) a[0];
+                        int k = (int) a[2];
+                        int old = have[prog][u];
+                        for (i : 0..k - 1) programs[prog].forms[u + i] = (int) a[1];
+                        if (old < 0 || !samevalue(old, place)) {
+                            have[prog][u] = place;
+                            for (i : 1..k - 1) have[prog][u + i] = NONE - 1;       // (set together with the first one)
+                        }
+                    case 2: vao = a[0] == 0 ? 0 : (int) a[0] + bv;
+                    case 3: unit = (int) a[0];
+                    case 4:
+                        int which = a[1] == 0 ? 0 : (int) a[1] + bt;
+                        switch (a[0]) {
+                            case 0x0DE1: flat[unit] = which;
+                            case 0x806F: block[unit] = which;
+                            case 0x8513: cube[unit] = which;
+                            case 0x8C1A: pile[unit] = which;
+                        }
+                    case 11: changed = switched(&st, a[0], 1);
+                    case 12: changed = switched(&st, a[0], 0);
+                    case 13:
+                        st.depthfunc = a[0];
+                        changed = true;
+                    case 14:
+                        st.depthmask = (int) a[0];
+                        changed = true;
+                    case 15:
+                        st.red = (int) a[0];
+                        st.green = (int) a[1];
+                        st.blue = (int) a[2];
+                        st.alpha = (int) a[3];
+                        changed = true;
+                    case 16:
+                        st.from = a[0];
+                        st.to = a[1];
+                        st.fromalpha = a[2];
+                        st.toalpha = a[3];
+                        changed = true;
+                    case 17:
+                        st.mix = a[0];
+                        st.mixalpha = a[1];
+                        changed = true;
+                    case 18:
+                        st.cullside = a[0];
+                        changed = true;
+                    case 19:
+                        st.front = a[0];
+                        changed = true;
+                    case 20:
+                        st.offsetfactor = f[0];
+                        st.offsetunits = f[1];
+                        changed = true;
+                    case 22:
+                        st.sx = signed(&a[0]);
+                        st.sy = signed(&a[1]);
+                        st.sw = signed(&a[2]);
+                        st.sh = signed(&a[3]);
+                        changed = true;
+                    case 23:
+                        st.cr = f[0];
+                        st.cg = f[1];
+                        st.cb = f[2];
+                        st.ca = f[3];
+                        changed = true;
+                    case 24:
+                        st.cz = f[0];
+                        changed = true;
+                    case 25:
+                        st.cs = (int) a[0];
+                        changed = true;
+                    case 38:
+                        st.stencilfunc = a[0];
+                        st.stencilref = signed(&a[1]);
+                        st.stencilread = a[2];
+                        changed = true;
+                    case 39:
+                        st.stencilfail = a[0];
+                        st.stencilzfail = a[1];
+                        st.stencilpass = a[2];
+                        changed = true;
+                    case 40:
+                        st.stencilwrite = a[0];
+                        changed = true;
+                    case 43:
+                        node = (int) a[0] + bn;
+                        cam = (int) a[1] + bc;
+                        mat = (int) a[2] + bm;
+                        flags = n > 3 ? (int) a[3] : -1;
+                        order = n > 4 ? signed(&a[4]) : 0;
+                        group = n > 5 ? signed(&a[5]) : 0;
+                    def: step = true;
+                }
+                if (!step) cont;
+                var s = new Step();
+                s.op = (int) op;
+                s.at = place;
+                s.n = n;
+                if (changed) {
+                    states.add(st);
+                    changed = false;
+                }
+                s.state = states.length - 1;
+                if (op == 32) s.picture = a[0] == 0x0DE1 ? flat[unit] : a[0] == 0x8513 ? cube[unit] : a[0] == 0x8C1A ? pile[unit] : block[unit];
+                if (op >= 6 && op <= 10 || op == 41) {
+                    s.program = prog;
+                    s.vao = vao;
+                    s.node = node;
+                    s.cam = cam;
+                    s.mat = mat;
+                    s.order = order;
+                    s.group = group;
+                    s.glass = flags < 0 ? st.blend != 0 : (flags & 1) != 0;
+                    var p = programs[prog];
+                    var h = have[prog];
+                    for (i : 0..h.length - 1) {
+                        if (p.kinds[i] == 0 || h[i] < 0) cont;
+                        int many = (int) all[h[i] + 2];
+                        for (k : 0..many - 1) {
+                            int w = (int) all[h[i] + 3 + k];
+                            s.units.add(w);
+                            switch (p.kinds[i]) {
+                                case 0x0DE1: s.pictures.add(flat[w]);
+                                case 0x806F: s.pictures.add(block[w]);
+                                case 0x8513: s.pictures.add(cube[w]);
+                                def: s.pictures.add(pile[w]);
+                            }
+                        }
+                    }
+                    s.live = explained(s, p, h);
+                    if (!s.live) odd++;
+                    // the same values as at the last draw with this program, apart from the matrices of the scene?
+                    int l = last[prog];
+                    bool same = l >= 0;
+                    if (same) {
+                        var before = values[l];
+                        for (i : 0..h.length - 1) {
+                            if (before[i] != h[i] && !(s.live && ofscene(p, i))) {
+                                same = false;
+                                break;
+                            }
+                        }
+                    }
+                    if (!same) {
+                        int[] copy = {};
+                        for (v : h) copy.add(v);
+                        values.add(copy);
+                        last[prog] = values.length - 1;
+                    }
+                    s.values = last[prog];
+                }
+                steps.add(s);
+            }
+        }
+    }
+    // The steps of the scene as passes: one for every target that is bound.
+    priv fun split() {
+        for (i : 0..steps.length - 1) {
+            var s = steps[i];
+            unsafe {
+                if (passes.length == 0 || s.op == 27 && all[s.at] != GL_READ_FRAMEBUFFER) {
+                    var n = new Pass();
+                    n.from = i;
+                    n.target = s.op == 27 ? (int) all[s.at + 1] : 0;
+                    passes.add(n);
+                }
+            }
+            var p = passes[passes.length - 1];
+            p.to = i;
+            if (s.cam >= 0) p.cam = s.cam;
+            if (s.program > 0) p.draws.add(i);
+            else if (p.draws.length == 0) p.head.add(i);
+            else p.tail.add(i);
+        }
+        int most = 0;
+        for (i : 0..passes.length - 1) {
+            var p = passes[i];
+            if (p.cam < 0) cont;
+            for (m : main) {
+                if (m != p.cam || p.draws.length <= most) cont;
+                most = p.draws.length;
+                mainpass = i;
+            }
+            if (cams[p.cam].projection[15] != 1 || cams[p.cam].far < 100) cont;
+            if (nearpass < 0) nearpass = i;
+            else if (farpass < 0) farpass = i;
+        }
+        // what was drawn although it is not visible (any more): always
+        for (o : nodes) o.shown = o.visible && (o.parent < 0 || nodes[o.parent].shown);
+        for (s : steps) if (s.node >= 0 && !nodes[s.node].shown) nodes[s.node].always = true;
+        if (mainpass >= 0) {
+            var p = passes[mainpass];
+            p.sorted = true;
+            for (i : p.draws) {
+                if (steps[i].glass) p.glass.add(i);
+                else p.solid.add(i);
+            }
+        }
+        forget();
+    }
+    // The draws of the picture in the order that suits the camera: solid ones from near to far (what is behind is not worked out),
+    // then the transparent ones from far to near. Those of the parts that were added come in where they belong.
+    priv fun arrange(Pass p) {
+        var c = cams[p.cam];
+        int[] solid = {};
+        int[] glass = {};
+        for (i : p.solid) solid.add(i);
+        for (i : p.glass) glass.add(i);
+        for (i : extra) {
+            var s = steps[i];
+            if (!nodes[s.node].shown) cont;
+            if (!inside(c, nodes[s.node])) {
+                left++;
+                cont;
+            }
+            if (s.glass) glass.add(i);
+            else solid.add(i);
+        }
+        int world = solid.length;
+        for (t : things) {
+            if (t.looks.length == 0) cont;
+            for (i : t.looks[t.look].main) {
+                if (steps[i].glass) glass.add(i);
+                else solid.add(i);
+            }
+        }
+        for (list : 0..1) for (i : list == 0 ? solid : glass) {
+            var s = steps[i];
+            if (s.node < 0) cont;
+            var m = nodes[s.node].world;
+            s.depth = -(c.view[2] * m[12] + c.view[6] * m[13] + c.view[10] * m[14] + c.view[14]);
+        }
+        // the aircraft hides much of the world: first of all, so that what is behind it need not be painted
+        for (i : world..solid.length - 1) steps[solid[i]].depth -= 1e7;
+        solid.sortby((a, b) -> before(a, b, 1));
+        glass.sortby((a, b) -> before(a, b, -1));
+        p.draws = solid;
+        for (i : glass) p.draws.add(i);
+    }
+    priv bool before(int i, int k, int way) {
+        var a = steps[i];
+        var b = steps[k];
+        if (a.group != b.group) return a.group < b.group;
+        if (a.order != b.order) return a.order < b.order;
+        if (a.depth != b.depth) return (a.depth < b.depth) == (way > 0);
+        return i < k;
+    }
+    priv bool ofscene(Program p, int i) { return i == p.model || i == p.modelview || i == p.normal || i == p.view || i == p.projection || i == p.eye; }
+    // Do node and camera give the matrices that were recorded for this draw?
+    priv bool explained(Step s, Program p, int[] h) {
+        if (s.node < 0 || s.cam < 0) return false;
+        unsafe {
+            if (p.modelview >= 0 && h[p.modelview] >= 0) {
+                float* was = (float*) &all[h[p.modelview] + 3];
+                product(cams[s.cam].view, nodes[s.node].world);
+                for (i : 0..15) if (abs(was[i] - m4[i]) > 1e-3 + abs(was[i]) * 1e-5) return false;
+            }
+            if (p.projection >= 0 && h[p.projection] >= 0) {
+                float* was = (float*) &all[h[p.projection] + 3];
+                for (i : 0..15) if (abs(was[i] - cams[s.cam].projection[i]) > 1e-6 + abs(was[i]) * 1e-5) return false;
+            }
+            if (p.model >= 0 && h[p.model] >= 0) {
+                float* was = (float*) &all[h[p.model] + 3];
+                for (i : 0..15) if (abs(was[i] - nodes[s.node].world[i]) > 1e-3 + abs(was[i]) * 1e-5) return false;
+            }
+        }
+        return true;
+    }
+    priv fun product(double[] a, double[] b) {
+        unsafe {
+            for (c : 0..3) for (r : 0..3) m4[c * 4 + r] = (a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3]);
+        }
+    }
+
+    // ---- drawing the steps ----
+    // What the graphics chip is set to is not known any more (after calls from elsewhere).
+    fun forget() {
+        pictures = {};
+        for (i : 0..63) pictures.add(NONE);
+        nowstate = NONE;
+        nowvao = NONE;
+        nowprogram = NONE;
+        for (p : programs) {
+            p.values = NONE;
+            p.cam = NONE;
+            for (i : 0..p.set.length - 1) p.set[i] = NONE;
+            for (u : p.uses) u.seen = 0;
+        }
+    }
+    // State, program, vertex array and the first pictures have been changed from outside.
+    fun unknown() {
+        nowstate = NONE;
+        nowprogram = NONE;
+        nowvao = NONE;
+        for (i : 0..7) pictures[i] = NONE;
+    }
+    priv fun onoff(u32 what, int on) {
+        if (on != 0) glEnable(what);
+        else glDisable(what);
+    }
+    priv fun apply(int which) {
+        if (which == nowstate) return;
+        bool whole = nowstate < 0;
+        State n = states[which];
+        State o = states[whole ? which : nowstate];
+        nowstate = which;
+        if (whole || n.blend != o.blend) onoff(GL_BLEND, n.blend);
+        if (whole || n.depth != o.depth) onoff(GL_DEPTH_TEST, n.depth);
+        if (whole || n.cull != o.cull) onoff(GL_CULL_FACE, n.cull);
+        if (whole || n.scissor != o.scissor) onoff(GL_SCISSOR_TEST, n.scissor);
+        if (whole || n.stencil != o.stencil) onoff(GL_STENCIL_TEST, n.stencil);
+        if (whole || n.offset != o.offset) onoff(GL_POLYGON_OFFSET_FILL, n.offset);
+        if (whole || n.coverage != o.coverage) onoff(GL_SAMPLE_ALPHA_TO_COVERAGE, n.coverage);
+        if (whole || n.depthfunc != o.depthfunc) glDepthFunc(n.depthfunc);
+        if (whole || n.depthmask != o.depthmask) glDepthMask(n.depthmask != 0);
+        if (whole || n.red != o.red || n.green != o.green || n.blue != o.blue || n.alpha != o.alpha) glColorMask(n.red != 0, n.green != 0, n.blue != 0, n.alpha != 0);
+        if (whole || n.from != o.from || n.to != o.to || n.fromalpha != o.fromalpha || n.toalpha != o.toalpha) glBlendFuncSeparate(n.from, n.to, n.fromalpha, n.toalpha);
+        if (whole || n.mix != o.mix || n.mixalpha != o.mixalpha) glBlendEquationSeparate(n.mix, n.mixalpha);
+        if (whole || n.cullside != o.cullside) glCullFace(n.cullside);
+        if (whole || n.front != o.front) glFrontFace(n.front);
+        if (whole || n.offsetfactor != o.offsetfactor || n.offsetunits != o.offsetunits) glPolygonOffset(n.offsetfactor, n.offsetunits);
+        if (n.sw > 0 && (whole || n.sx != o.sx || n.sy != o.sy || n.sw != o.sw || n.sh != o.sh)) glScissor(n.sx, n.sy, n.sw, n.sh);
+        if (whole || n.cr != o.cr || n.cg != o.cg || n.cb != o.cb || n.ca != o.ca) glClearColor(n.cr, n.cg, n.cb, n.ca);
+        if (whole || n.cz != o.cz) glClearDepthf(n.cz);
+        if (whole || n.cs != o.cs) glClearStencil(n.cs);
+        if (n.stencilfunc != 0 && (whole || n.stencilfunc != o.stencilfunc || n.stencilref != o.stencilref || n.stencilread != o.stencilread)) glStencilFunc(n.stencilfunc, n.stencilref, n.stencilread);
+        if (n.stencilfail != 0 && (whole || n.stencilfail != o.stencilfail || n.stencilzfail != o.stencilzfail || n.stencilpass != o.stencilpass)) glStencilOp(n.stencilfail, n.stencilzfail, n.stencilpass);
+        if (n.stencilfunc != 0 && (whole || n.stencilwrite != o.stencilwrite)) glStencilMask(n.stencilwrite);
+    }
+    // ---- values from the game ----
+    // The value of this name comes from the game from now on. kind as in the recording: 1..4 numbers, 11..14 whole numbers, 33 and 34
+    // matrices; beside = only in programs that also have this one.
+    Live live(String name, int kind, int count = 1, String beside = "") {
+        var l = new Live();
+        l.name = name;
+        l.kind = kind;
+        l.count = count;
+        l.beside = beside;
+        unsafe { l.data = alloc(count * 16); }
+        lives.add(l);
+        for (p : programs) use(p, l);
+        return l;
+    }
+    priv fun use(Program p, Live l) {
+        int first = p.index.getor(l.name, NONE);
+        if (first < 0 || l.beside != "" && !p.index.has(l.beside)) return;
+        if (p.places[first] < 0 || p.forms[first] != l.kind) return;
+        var u = new Use();
+        u.live = l;
+        u.first = first;
+        u.place = p.places[first];
+        p.uses.add(u);
+        for (i : 0..l.count - 1) p.lived[first + i] = true;
+    }
+    // What was recorded for this name (the first `n` numbers).
+    double[] recorded(String name, int n, String beside = "") {
+        double[] out = {};
+        unsafe {
+            for (s : steps) {
+                if (s.program == 0) cont;
+                var p = programs[s.program];
+                int first = p.index.getor(name, NONE);
+                if (first < 0 || p.kinds[first] != 0 || beside != "" && !p.index.has(beside)) cont;
+                int v = values[s.values][first];
+                if (v < 0) cont;
+                float* f = (float*) &all[v + 3];
+                for (i : 0..n - 1) out.add(f[i]);
+                return out;
+            }
+        }
+        return out;
+    }
+    // The recorded value itself, for one draw: to be changed in place. null = this draw does not have it.
+    float* edit(Step s, String name) {
+        var p = programs[s.program];
+        unsafe {
+            int i = p.index.getor(name, NONE);
+            if (i < 0 || p.kinds[i] != 0) return null;
+            int v = values[s.values][i];
+            if (v < 0) return null;
+            p.set[i] = NONE;
+            p.values = NONE;
+            return (float*) &all[v + 3];
+        }
+    }
+    // The picture this draw has for a name; -1 = none.
+    int picture(Step s, String name) {
+        var p = programs[s.program];
+        var l = values[s.values];
+        int at = 0;
+        for (i : 0..p.names.length - 1) {
+            if (p.kinds[i] == 0 || l[i] < 0) cont;
+            if (p.names[i] == name) return s.pictures[at];
+            unsafe { at += (int) all[l[i] + 2]; }
+        }
+        return NONE;
+    }
+    // First draw of a program that has this value.
+    Step drawwith(String name) {
+        for (s : steps) {
+            if (s.program > 0 && programs[s.program].index.has(name)) return s;
+        }
+        return null;
+    }
+    // ---- draws of the game's own, made after a recorded one ----
+    // Words for their values and calls; from the first ones on `all` stays where it is.
+    priv u32[] blank = {};
+    priv int room(int words) {
+        while (blank.length < words) blank.add(0);
+        unsafe {
+            int at = grow(&blank[0], words);
+            pinned = true;
+            return at;
+        }
+    }
+    // A list of values that begins as that of a recorded draw.
+    int like(Step s) {
+        int[] l = {};
+        for (v : values[s.values]) l.add(v);
+        values.add(l);
+        return values.length - 1;
+    }
+    // Gives this list a value of its own; what is written to the place counts from the next changed() on. kind: see Live.
+    u32* own(int list, Program p, String name, int kind, int count) {
+        unsafe {
+            int i = p.index.getor(name, NONE);
+            if (i < 0) return null;
+            int n = count * (kind > 30 ? (kind % 10) * (kind % 10) : kind % 10);
+            int at = room(n + 4);
+            all[at] = (u32) (n + 3);
+            all[at + 1] = (u32) i;
+            all[at + 2] = (u32) kind;
+            all[at + 3] = (u32) count;
+            values[list][i] = at + 1;
+            return &all[at + 4];
+        }
+    }
+    fun changed(Program p, String name) {
+        int i = p.index.getor(name, NONE);
+        if (i < 0) return;
+        p.set[i] = NONE;
+        p.values = NONE;
+    }
+    // A picture of the game's own gets a number.
+    int adopt(u32 texture, int kind, int w, int h) {
+        textures.add(texture);
+        kinds.add(kind);
+        texw.add(w);
+        texh.add(h);
+        u32[] none = {};
+        heads.add(none);
+        return textures.length - 1;
+    }
+    // Another texture under a number that is in use; 0 = none.
+    fun replace(int number, u32 texture) {
+        textures[number] = texture;
+        for (i : 0..pictures.length - 1) if (pictures[i] == number) pictures[i] = NONE;
+    }
+    // A bigger picture under a recorded number, with all smaller levels; what was in the old one is gone.
+    fun enlarge(int number, int w, int h) {
+        u32[] c = {};
+        for (v : heads[number]) c.add(v);
+        if (c[2] == 0x8E8C) c[2] = 0x8058;                                      // nothing can be painted into a packed picture
+        if (c[2] == 0x8E8D) c[2] = 0x8C43;
+        c[3] = (u32) w;
+        c[4] = (u32) h;
+        c[7] = 1;
+        c[8] = 0x2703;
+        unsafe {
+            glDeleteTextures(1, &textures[number]);
+            replace(number, make(&c[0]));
+        }
+        texw[number] = w;
+        texh[number] = h;
+        unknown();
+    }
+    // This draw takes another picture for a name of its shader.
+    fun paint(Step s, String name, int number) {
+        var p = programs[s.program];
+        var l = values[s.values];
+        int at = 0;
+        for (i : 0..p.names.length - 1) {
+            if (p.kinds[i] == 0 || l[i] < 0) cont;
+            if (p.names[i] == name) {
+                s.pictures[at] = number;
+                return;
+            }
+            unsafe { at += (int) all[l[i] + 2]; }
+        }
+    }
+    // The number of the picture that this draw takes for a name of its shader, -1 = none.
+    int sheet(Step s, String name) {
+        var p = programs[s.program];
+        var l = values[s.values];
+        int at = 0;
+        for (i : 0..p.names.length - 1) {
+            if (p.kinds[i] == 0 || l[i] < 0) cont;
+            if (p.names[i] == name) return s.pictures[at];
+            unsafe { at += (int) all[l[i] + 2]; }
+        }
+        return -1;
+    }
+    // The world once more for a display, with another camera into this picture: what the game itself puts on the ground. Whoever calls this
+    // turns the lamps to that camera and back again.
+    priv u32 second; priv int secondof = -1;
+    fun glance(int number, double[] at, double[] right, double[] up, double[] back, double degrees, double near) {
+        int w = texw[number];
+        int h = texh[number];
+        if (secondof != number) {
+            u32 deep = 0;
+            unsafe {
+                if (second == 0) glCreateFramebuffers(1, &second);
+                glCreateRenderbuffers(1, &deep);
+            }
+            glNamedRenderbufferStorage(deep, GL_DEPTH_COMPONENT32F, w, h);
+            glNamedFramebufferTexture(second, GL_COLOR_ATTACHMENT0, textures[number], 0);
+            glNamedFramebufferRenderbuffer(second, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, deep);
+            secondof = number;
+        }
+        double[][] kept = {};
+        double was = cams[main[0]].near;
+        for (i : main) {
+            kept.add(cams[i].view.copy());
+            kept.add(cams[i].projection.copy());
+        }
+        see(at, right, up, back, degrees, w * 1.0 / h, near);
+        unknown();
+        glBindFramebuffer(GL_FRAMEBUFFER, second);
+        glViewport(0, 0, w, h);
+        glDisable(GL_SCISSOR_TEST);
+        glColorMask(true, true, true, true);
+        glDepthMask(true);
+        glClearColor(0.4, 0.48, 0.6, 1);
+        glClearDepth(0);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        for (i : extra) if (!steps[i].glass) step(i);
+        for (i : 0..main.length - 1) {
+            var c = cams[main[i]];
+            c.view = kept[i * 2];
+            c.projection = kept[i * 2 + 1];
+            c.near = was;
+            place(c);
+        }
+        unknown();
+    }
+    // A node without parent, hidden, for a draw of the game's own; r = radius of the sphere around x, y, z in its own space.
+    int spot() {
+        var o = new Node();
+        o.parent = -1;
+        o.own = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        o.world = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        o.kind = "own";
+        nodes.add(o);
+        return nodes.length - 1;
+    }
+    // glDrawElements with whole numbers of four bytes: gives the place of the call.
+    int call(int indices) { return order({GL_TRIANGLES, (u32) indices, GL_UNSIGNED_INT, 0}); }
+    // A program like a recorded one with other text (see program above): it takes the same values and pictures.
+    int variant(int like, String[] change, String[] places = {}) {
+        var o = programs[like];
+        unsafe {
+            u32* w = alloc(o.words + 1);
+            var file = new files.File(o.path);
+            file.skip(o.place);
+            bool whole = file.read(w, (long) o.words * 4);
+            file.close();
+            if (whole) program(w, o.words, change, places);
+            free(w);
+            if (!whole) return like;
+        }
+        var p = programs[programs.length - 1];
+        for (i : 0..o.forms.length - 1) {
+            p.forms[i] = o.forms[i];
+            p.kinds[i] = o.kinds[i];
+        }
+        for (l : lives) use(p, l);
+        return programs.length - 1;
+    }
+    // A recorded draw as a pattern for others, with another program; it is never drawn itself, but keeps its pictures.
+    Step pattern(Step s, int program = 0) {
+        int n = copy(s, like(s), spot());
+        steps[n].hidden = true;
+        if (program > 0) steps[n].program = program;
+        return steps[n];
+    }
+    // This pattern lets through what is behind it: mixed by its alpha, seen from both sides, drawn after all that is solid.
+    fun pane(Step s) {
+        State o = states[s.state];
+        var n = new State();
+        n.blend = 1;
+        n.depth = o.depth;
+        n.depthfunc = o.depthfunc;
+        n.red = 1;
+        n.green = 1;
+        n.blue = 1;
+        n.alpha = 1;
+        n.from = GL_SRC_ALPHA;
+        n.to = GL_ONE_MINUS_SRC_ALPHA;
+        n.fromalpha = GL_ONE;
+        n.toalpha = GL_ONE_MINUS_SRC_ALPHA;
+        n.mix = GL_FUNC_ADD;
+        n.mixalpha = GL_FUNC_ADD;
+        n.cullside = o.cullside;
+        n.front = o.front;
+        n.cz = o.cz;
+        states.add(n);
+        s.state = states.length - 1;
+        s.glass = true;
+    }
+    // This pattern is seen from the outside only and is mixed with what is behind it: its own light times `from` + the other one times `to`.
+    fun mixed(Step s, u32 from, u32 to) {
+        State n = states[s.state];
+        n.blend = 1;
+        n.from = from;
+        n.to = to;
+        n.fromalpha = from;
+        n.toalpha = to;
+        n.mix = GL_FUNC_ADD;
+        n.mixalpha = GL_FUNC_ADD;
+        n.depthmask = 0;
+        n.cull = 1;
+        n.cullside = GL_BACK;
+        n.front = GL_CCW;
+        states.add(n);
+        s.state = states.length - 1;
+        s.glass = true;
+    }
+    // A program of the game's own that reads the table of random numbers (uGrain).
+    fun grained(int program) {
+        if (grain == 0) tables();
+        u32 id = programs[program].id;
+        int g = glGetUniformLocation(id, "uGrain");
+        if (g >= 0) glProgramUniform1i(id, g, 16);
+    }
+    // The same way of drawing, but the depth stays as it is.
+    priv Map<int, int> shallow = new Map();
+    fun unmarked(Step s) {
+        if (states[s.state].depthmask == 0) return;
+        if (!shallow.has(s.state)) {
+            State n = states[s.state];
+            n.depthmask = 0;
+            states.add(n);
+            shallow[s.state] = states.length - 1;
+        }
+        s.state = shallow[s.state];
+    }
+    // This pattern is seen from the outside only.
+    fun closed(Step s) {
+        State n = states[s.state];
+        if (n.cull != 0) return;
+        n.cull = 1;
+        n.cullside = GL_BACK;
+        states.add(n);
+        s.state = states.length - 1;
+    }
+    // The words of any call; Kind (kit.rpp) changes them for every new object.
+    int order(u32[] words) {
+        int at = room(words.length);
+        unsafe { for (i : 0..words.length - 1) all[at + i] = words[i]; }
+        return at;
+    }
+    u32* words(int at) { unsafe { return &all[at]; } }
+    // A draw like a recorded one with its own values, vertices and place. It has to be put into extra or extrafar.
+    int copy(Step s, int list, int node, int op = 7, int at = 0) {
+        var n = new Step();
+        n.op = op;
+        n.n = op == 6 ? 3 : op == 9 ? 5 : 4;
+        n.at = at;
+        n.glass = s.glass;
+        n.state = s.state;
+        n.program = s.program;
+        n.node = node;
+        n.cam = s.cam;
+        n.mat = s.mat;
+        for (u : s.units) n.units.add(u);
+        for (x : s.pictures) n.pictures.add(x);
+        n.values = list;
+        n.live = true;
+        n.group = s.group;
+        n.order = s.order;
+        vaos.add(0);
+        n.vao = vaos.length - 1;
+        steps.add(n);
+        return steps.length - 1;
+    }
+    // A recorded draw of a pass whose node hangs directly below this one; null = none.
+    Step below(int pass, int root) {
+        if (pass < 0) return null;
+        for (i : passes[pass].draws) if (steps[i].node >= 0 && nodes[steps[i].node].parent == root) return steps[i];
+        return null;
+    }
+
+    // The first recorded draw of a pass somewhere below a node, with a shader that takes these data per point and none of those.
+    Step sample(int pass, int root, String[] has, String[] hasnot) {
+        if (pass < 0 || root < 0) return null;
+        for (i : passes[pass].draws) {
+            var s = steps[i];
+            int n = s.node;
+            while (n >= 0 && n != root) n = nodes[n].parent;
+            if (n < 0) cont;
+            u32 id = programs[s.program].id;
+            bool good = true;
+            for (x : has) if (glGetAttribLocation(id, x) < 0 && glGetUniformLocation(id, x) < 0) good = false;
+            for (x : hasnot) if (glGetAttribLocation(id, x) >= 0 || glGetUniformLocation(id, x) >= 0) good = false;
+            if (good) return s;
+        }
+        return null;
+    }
+
+    // Two pictures change places: what was drawn last time is what is read this time.
+    fun swap(int a, int b) {
+        u32 t = textures[a];
+        textures[a] = textures[b];
+        textures[b] = t;
+        for (i : 0..pictures.length - 1) if (pictures[i] == a || pictures[i] == b) pictures[i] = NONE;
+    }
+    int find(String name, int under = -1) {
+        for (i : 0..nodes.length - 1) if (nodes[i].name == name && (under < 0 || nodes[i].parent == under)) return i;
+        return NONE;
+    }
+    priv fun send(Use u) {
+        var l = u.live;
+        u.seen = l.stamp;
+        unsafe {
+            switch (l.kind) {
+                case 1: glUniform1fv(u.place, l.count, l.data);
+                case 2: glUniform2fv(u.place, l.count, l.data);
+                case 3: glUniform3fv(u.place, l.count, l.data);
+                case 4: glUniform4fv(u.place, l.count, l.data);
+                case 11: glUniform1i(u.place, (int) l.data[0]);
+                case 33: glUniformMatrix3fv(u.place, l.count, false, l.data);
+                case 34: glUniformMatrix4fv(u.place, l.count, false, l.data);
+            }
+        }
+    }
+    // Where a pass puts its picture: moves the place of its viewport and its scissor box to the right (two shadow boxes share one picture).
+    fun shift(Pass p, int wide, int x) {
+        unsafe {
+            for (i : p.from..p.to) {
+                var s = steps[i];
+                int* v = (int*) &all[s.at];
+                if (s.op == 21 && v[2] == wide) v[0] = x;
+                State n = states[s.state];
+                if (n.sw == wide) {
+                    n.sx = x;
+                    states[s.state] = n;
+                }
+            }
+            nowstate = NONE;
+        }
+    }
+
+    // Draws a pass into a square of another size in the corner of its picture.
+    fun window(Pass p, int was, int wide) {
+        unsafe {
+            for (i : p.from..p.to) {
+                var s = steps[i];
+                int* v = (int*) &all[s.at];
+                if (s.op == 21 && v[2] == was) {
+                    v[2] = wide;
+                    v[3] = wide;
+                }
+                State n = states[s.state];
+                if (n.sw == was) {
+                    n.sw = wide;
+                    n.sh = wide;
+                    states[s.state] = n;
+                }
+            }
+            nowstate = NONE;
+        }
+    }
+
+    fun draw() {
+        whole();
+        if (turned) exchange();
+        turned = false;
+    }
+    priv fun whole() {
+        drawn = 0;
+        left = 0;
+        if (measuring) {
+            measured();
+            return;
+        }
+        if (timing) {
+            while (worked.length < passes.length) worked.add(0);
+            for (i : 0..passes.length - 1) {
+                double t = clock();
+                if (!passes[i].hidden) run(passes[i]);
+                worked[i] += clock() - t;
+            }
+            turnsworked++;
+            return;
+        }
+        for (p : passes) if (!p.hidden) run(p);
+    }
+    bool timing; priv double[] worked = {}; priv int turnsworked;       // the processor's time for every pass
+    fun worktable() {
+        for (i : 0..worked.length - 1) if (worked[i] / max(turnsworked, 1) > 0.0001) println("    {worked[i] * 1000 / max(turnsworked, 1):2} ms  pass {i}, target {passes[i].target}, {passes[i].draws.length} draws");
+    }
+    // The browser game draws everything into pictures with four samples per point and copies them again and again. After the scene
+    // itself one sample is enough: passes that draw one sheet over the whole picture go straight to where the copy would have
+    // brought them, and the copy is left out. Gives the number of copies saved.
+    int lean() {
+        int saved = 0;
+        blind();
+        int from = 0;                       // read target of the copies
+        int to = 0;
+        int[] same = {};                    // per target: the target that holds the same picture, 0 = none
+        for (t : targets) same.add(0);
+        int[] since = {};                   // passes that have drawn into a target since its last copy
+        unsafe {
+            for (i : 0..passes.length - 1) {
+                var p = passes[i];
+                for (k : p.from..p.to) {
+                    var s = steps[k];
+                    if (s.op == 27 && all[s.at] == GL_READ_FRAMEBUFFER) from = (int) all[s.at + 1];
+                    if (s.op == 27 && all[s.at] == 0x8CA9) to = (int) all[s.at + 1];
+                    if (s.program > 0 && (since.length == 0 || since[since.length - 1] != i)) since.add(i);
+                    if (s.op != 28 || from == 0 || to == 0) cont;
+                    bool good = true;
+                    int[] mine = {};
+                    for (j : since) if (passes[j].target == from) mine.add(j);
+                    for (j : mine) {
+                        var q = passes[j];
+                        int draws = 0;
+                        bool wiped = false;
+                        for (n : q.from..q.to) {
+                            var d = steps[n];
+                            if (d.op == 26 && draws == 0) wiped = true;
+                            if (d.program == 0) cont;
+                            draws++;
+                            for (x : d.pictures) for (y : attached[to]) if (x == y) good = false;
+                        }
+                        if (draws != 1 || !wiped && same[from] != to) good = false;
+                    }
+                    if (good && mine.length > 0) {
+                        for (j : mine) {
+                            passes[j].target = to;
+                            for (n : passes[j].from..passes[j].to) if (steps[n].op == 27 && all[steps[n].at] != GL_READ_FRAMEBUFFER && (int) all[steps[n].at + 1] == from) all[steps[n].at + 1] = (u32) to;
+                        }
+                        s.hidden = true;
+                        saved++;
+                    }
+                    same[from] = to;
+                    int[] rest = {};
+                    for (j : since) if (passes[j].target != from && passes[j].target != to) rest.add(j);
+                    since = rest;
+                }
+            }
+        }
+        return saved;
+    }
+    // Shadow pictures: only the depth is ever read, the colours that belong to them are left away.
+    priv fun blind() {
+        int[] read = {};
+        for (x : textures) read.add(0);
+        for (s : steps) for (x : s.pictures) read[x] = 1;
+        for (t : 1..attached.length - 1) {
+            int depth = 0;
+            int colour = 0;
+            for (x : attached[t]) {
+                u32 k = heads[x][2];
+                if (k == 0x81A5 || k == 0x81A6 || k == 0x8CAC || k == 0x88F0 || k == 0x8CAD) depth = x;
+                else colour = x;
+            }
+            if (attached[t].length != 2 || depth == 0 || colour == 0 || read[depth] == 0 || read[colour] == 1 || texw[colour] < 2048 || texw[colour] != texw[depth]) cont;
+            glNamedFramebufferTexture(targets[t], GL_COLOR_ATTACHMENT0, 0, 0);
+            glNamedFramebufferDrawBuffer(targets[t], GL_NONE);
+            unsafe { glDeleteTextures(1, &textures[colour]); }
+            textures[colour] = 0;
+        }
+    }
+    // Forgets the pictures and draws of a branch that is never shown again (the aircraft of the recording, after another one has come).
+    // Gives the numbers of those pictures; native/src/pack.rpp can leave them out of the small file.
+    // The pictures of this draw are needed later, too (nothing may be drawn with them yet: a flight can begin high above all trees).
+    priv int[] held = {};
+    fun hold(Step s) { for (x : s.pictures) if (x > 0 && held.indexof(x) < 0) held.add(x); }
+    String cut(int root) {
+        int[] under = {};
+        for (i : 0..nodes.length - 1) under.add(i == root || nodes[i].parent >= 0 && nodes[i].parent < i && under[nodes[i].parent] == 1 ? 1 : 0);
+        int[] needed = {};
+        for (x : textures) needed.add(0);
+        for (l : attached) for (x : l) needed[x] = 1;
+        for (x : held) needed[x] = 1;
+        for (w : wanted) needed[w.slot] = 1;
+        for (t : things) {
+            for (s : t.screens) needed[s.picture] = 1;
+            if (t.bones != null) needed[t.bonepicture] = 1;
+        }
+        for (s : own.screens) needed[s.picture] = 1;
+        for (s : steps) {
+            if (s.node >= 0 && under[s.node] == 1) s.hidden = true;
+            else for (x : s.pictures) needed[x] = 1;
+        }
+        int gone = 0;
+        String list = "";
+        for (i : 1..textures.length - 1) {
+            if (needed[i] == 1 || textures[i] == 0) cont;
+            bool used = false;
+            for (s : steps) if (s.hidden) for (x : s.pictures) if (x == i) used = true;
+            if (!used) cont;
+            unsafe { glDeleteTextures(1, &textures[i]); }
+            textures[i] = 0;
+            if (texw[i] > 4) list += " {i}";
+            gone++;
+        }
+        return list;
+    }
+    // Tells about every draw of a part why it is seen or not.
+    fun why(Thing t) {
+        println("{t.name}: {t.looks[t.look].name}, {t.looks[t.look].near.length} draws for the near shadow, {t.looks[t.look].main.length} for the picture");
+        for (i : t.looks[t.look].near) {
+            var s = steps[i];
+            var o = nodes[s.node];
+            println("shadow {i} {materials[s.mat]} | {o.kind} {o.name} | {s.live ? "live" : "fixed"} {o.shown ? "shown" : "hidden"} {inside(cams[s.cam], o) ? "in" : "out"} | program {s.program}, {s.hidden ? "cut away" : "drawn"}");
+        }
+        for (i : t.looks[t.look].main) {
+            var s = steps[i];
+            var o = nodes[s.node];
+            var m = o.world;
+            println("{i} {materials[s.mat]} | {o.kind} {o.name} | {s.live ? "live" : "fixed"} {o.shown ? "shown" : "hidden"} {inside(cams[s.cam], o) ? "in" : "out"} | r {o.r:3} at {m[12]:2} {m[13]:2} {m[14]:2} | program {s.program} state {s.state} glass {s.glass} order {s.order}");
+        }
+    }
+    // ---- what every pass costs the graphics chip ----
+    bool measuring; priv u32* marks; priv double[] cost = {}; priv int rounds;
+    priv fun measured() {
+        unsafe {
+            int n = passes.length;
+            if (marks == null) {
+                marks = alloc(n + 1);
+                glGenQueries(n + 1, marks);
+                for (p : passes) cost.add(0);
+            }
+            for (i : 0..n - 1) {
+                glQueryCounter(marks[i], GL_TIMESTAMP);
+                if (!passes[i].hidden) run(passes[i]);
+            }
+            glQueryCounter(marks[n], GL_TIMESTAMP);
+            u64 a = 0;
+            u64 b = 0;
+            for (i : 0..n - 1) {
+                glGetQueryObjectui64v(marks[i], GL_QUERY_RESULT, &a);
+                glGetQueryObjectui64v(marks[i + 1], GL_QUERY_RESULT, &b);
+                cost[i] += (b - a) / 1e6;
+            }
+            rounds++;
+        }
+    }
+    fun costs() {
+        double all = 0;
+        for (c : cost) all += c;
+        println("graphics {all / max(rounds, 1):2} ms per picture over {rounds} pictures:");
+        for (i : 0..passes.length - 1) {
+            var p = passes[i];
+            int draws = 0;
+            String what = "";
+            for (k : p.from..p.to) {
+                var s = steps[k];
+                if (s.program > 0) draws++;
+                unsafe {
+                    if (s.op == 28) what += " copy into {all_(s, 0)}";
+                    if (s.op == 21) what += " {all_(s, 2)} x {all_(s, 3)}";
+                }
+            }
+            if (cost[i] / rounds > 0.05) println("  {cost[i] / rounds:2} ms  target {p.target}, {draws} draws,{what}");
+        }
+    }
+    priv u32 all_(Step s, int i) { unsafe { return all[s.at + i]; } }
+    bool watch;             // looks for errors after every step (slow)
+    priv fun check(Step s, int number) {
+        u32 e = glGetError();
+        if (e == 0) return;
+        var was = steps[max(0, number - 1)];
+        println("OpenGL error {e} before step {number} (op {s.op}); step before: op {was.op}, program {was.program}, {was.mat >= 0 ? materials[was.mat] : ""}, node {was.node >= 0 ? nodes[was.node].name : ""}");
+    }
+    Pass marked = null; fun() mark = null;                  // before this pass the game does something of its own (cover.rpp)
+    // A pass that copies its picture and changes something in it only now and then (hot air behind the nozzles). When there is nothing to change it is
+    // left out: the picture it reads and the one it draws into change places for the rest of the way.
+    bool idle; priv Pass spare = null; priv int[] couple = {}; priv bool turned;
+    fun sparing(Step s) {
+        int read = s == null ? NONE : picture(s, "tDiffuse");
+        if (read <= 0) return;
+        Pass w = null;
+        for (q : passes) for (i : q.from..q.to) if (steps[i] == s) w = q;
+        int from = 0;
+        for (t : 1..attached.length - 1) if (colourof(t) == read) from = t;
+        int to = w == null || w.target <= 0 ? NONE : colourof(w.target);
+        if (from == 0 || to <= 0 || to == read || texw[to] != texw[read] || heads[to][2] != heads[read][2]) return;
+        couple = {read, to, from, w.target};
+        spare = w;
+    }
+    priv int colourof(int target) {
+        for (x : attached[target]) {
+            u32 k = heads[x][2];
+            if (k != 0x81A5 && k != 0x81A6 && k != 0x8CAC && k != 0x88F0 && k != 0x8CAD) return x;
+        }
+        return NONE;
+    }
+    priv fun exchange() {
+        swap(couple[0], couple[1]);
+        u32 t = targets[couple[2]];
+        targets[couple[2]] = targets[couple[3]];
+        targets[couple[3]] = t;
+    }
+    fun run(Pass which) {
+        if (mark != null && which == marked) mark();
+        if (which == spare && idle) {
+            exchange();
+            turned = true;
+            return;
+        }
+        for (i : which.head) other(i);
+        // (a part that was added casts its shadow and is seen like everything else)
+        if (which.sorted) arrange(which);
+        bool shadow = nearpass >= 0 && passes[nearpass] == which;
+        if (heavy) {
+            for (i : which.draws) weigh(i);
+            if (shadow) for (t : things) if (t.looks.length > 0) for (i : t.looks[t.look].near) weigh(i);
+            for (i : which.tail) other(i);
+            return;
+        }
+        if (stalls) for (i : which.draws) stalled(i);
+        else for (i : which.draws) step(i);
+        if (shadow) for (t : things) if (t.looks.length > 0) for (i : t.looks[t.look].near) step(i);
+        if (shadow) for (i : extranear) step(i);
+        if (farpass >= 0 && passes[farpass] == which) for (i : extrafar) step(i);
+        for (i : which.tail) other(i);
+    }
+    // ---- the time of the graphics chip for every single draw (test) ----
+    bool heavy; priv double[] weights = {}; priv double[] dots = {}; priv int[] weighings = {}; priv u32 scales; priv u32 dotted; priv bool counts;
+    priv fun weigh(int number) {
+        while (weights.length < steps.length) {
+            weights.add(0);
+            dots.add(0);
+            weighings.add(0);
+        }
+        int before = drawn;
+        unsafe {
+            if (scales == 0) {
+                glGenQueries(1, &scales);
+                glGenQueries(1, &dotted);
+                counts = !("" + (String) glGetString(GL_VERSION)).startswith("Vulkan");
+            }
+            glBeginQuery(GL_TIME_ELAPSED, scales);
+            if (counts) glBeginQuery(GL_FRAGMENT_SHADER_INVOCATIONS, dotted);
+            step(number);
+            glEndQuery(GL_TIME_ELAPSED);
+            if (counts) glEndQuery(GL_FRAGMENT_SHADER_INVOCATIONS);
+            u64 t = 0;
+            u64 n = 0;
+            glGetQueryObjectui64v(scales, GL_QUERY_RESULT, &t);
+            if (counts) glGetQueryObjectui64v(dotted, GL_QUERY_RESULT, &n);
+            if (drawn == before) return;
+            weights[number] += t / 1e6;
+            dots[number] += n / 1e6;
+            weighings[number]++;
+        }
+    }
+    // Corners of a draw, all copies together.
+    priv double corners(Step s) {
+        unsafe {
+            u32* a = &all[s.at];
+            switch (s.op) {
+                case 6: return a[2];
+                case 7: return a[1];
+                case 8: return a[2] * 1.0 * a[3];
+                case 9: return a[1] * 1.0 * a[4];
+                case 10:
+                    double n = 0;
+                    for (i : 0..(int) a[2] - 1) n += a[3 + i];
+                    return n;
+            }
+        }
+        return 0;
+    }
+    fun weighed(int most) {
+        double all = 0;
+        double[] per = {};
+        for (i : 0..weights.length - 1) {
+            per.add(weighings[i] > 0 ? weights[i] / weighings[i] : 0.0);
+            all += per[i];
+        }
+        println("{all:2} ms in single draws");
+        for (n : 1..most) {
+            int best = 0;
+            for (i : 0..per.length - 1) if (per[i] > per[best]) best = i;
+            if (per[best] <= 0) break;
+            var s = steps[best];
+            int target = 0;
+            for (q : passes) if (best >= q.from && best <= q.to) target = q.target;
+            println("  {per[best]:3} ms  {dots[best] / max(1, weighings[best]):2} million points  {corners(s) / 3000:0} thousand triangles{s.op == 8 || s.op == 9 ? " " + (int) all_(s, s.op == 8 ? 3 : 4) + " times" : ""}  step {best} target {target} {s.mat >= 0 ? materials[s.mat] : ""} | {s.node >= 0 ? nodes[s.node].kind + " " + nodes[s.node].name : ""} | program {s.program} state {s.state}{s.glass ? " glass" : ""}");
+            per[best] = 0;
+        }
+    }
+    // ---- where the processor waits: its time for every single draw (test) ----
+    bool stalls; priv double[] waits = {}; priv int stallturns;
+    priv fun stalled(int number) {
+        while (waits.length < steps.length) waits.add(0);
+        double t = clock();
+        step(number);
+        waits[number] += clock() - t;
+    }
+    fun waited(int most, int turns) {
+        double all = 0;
+        int busy = 0;
+        for (w : waits) {
+            all += w;
+            if (w > 0) busy++;
+        }
+        println("{all * 1000 / turns:2} ms of the processor in {busy} draws");
+        for (n : 1..most) {
+            int best = 0;
+            for (i : 0..waits.length - 1) if (waits[i] > waits[best]) best = i;
+            if (waits[best] <= 0) break;
+            var s = steps[best];
+            int n0 = 0;
+            if (s.program > 0) unsafe { n0 = (int) this.all[s.at + 1]; }
+            println("  {waits[best] * 1000 / turns:3} ms  step {best} op {s.op} n {n0} {s.mat >= 0 ? materials[s.mat] : ""} | {s.node >= 0 ? nodes[s.node].kind + " " + nodes[s.node].name : ""} | program {s.program} state {s.state} vao {s.vao}{s.glass ? " glass" : ""}");
+            waits[best] = 0;
+        }
+    }
+    // A call that is no draw.
+    priv fun other(int number) {
+        var s = steps[number];
+        if (watch) check(s, number);
+        if (s.hidden) return;
+        unsafe {
+            if (s.op == 32) glGenerateTextureMipmap(textures[s.picture]);
+            else {
+                if (s.op == 26 || s.op == 28 || s.op == 36 || s.op == 37) apply(s.state);
+                one((u32) s.op, &all[s.at], s.n);
+            }
+        }
+    }
+    priv fun step(int number) {
+        var s = steps[number];
+        if (s.hidden) return;
+        if (s.program == 0) {
+            other(number);
+            return;
+        }
+        if (watch) check(s, number);
+        if (s.node >= 0 && !nodes[s.node].shown && !nodes[s.node].always) return;
+        unsafe {
+            if (s.live && !inside(cams[s.cam], nodes[s.node])) {
+                left++;
+                return;
+            }
+            apply(s.state);
+            var p = programs[s.program];
+            if (nowprogram != s.program) {
+                glUseProgram(p.id);
+                nowprogram = s.program;
+            }
+            if (p.values != s.values) {
+                var l = values[s.values];
+                var set = p.set;
+                for (i : 0..l.length - 1) {
+                    int v = l[i];
+                    if (v == set[i] || p.lived[i]) cont;
+                    set[i] = v;
+                    if (v < 0 || p.places[i] < 0) cont;
+                    value(p.places[i], &all[v]);
+                    if (i == p.view || i == p.projection || i == p.eye) p.cam = NONE;
+                }
+                p.values = s.values;
+            }
+            for (u : p.uses) if (u.seen != u.live.stamp) send(u);
+            if (s.over.length > 0) {
+                for (o : s.over) {
+                    p.set[o.index] = NONE;
+                    if (p.lived[o.index]) for (u : p.uses) if (u.first <= o.index && o.index < u.first + u.live.count) u.seen = -1;
+                    switch (o.comps) {
+                        case 1: glUniform1fv(o.place, 1, o.data);
+                        case 2: glUniform2fv(o.place, 1, o.data);
+                        case 3: glUniform3fv(o.place, 1, o.data);
+                        case 4: glUniform4fv(o.place, 1, o.data);
+                        case 9: glUniformMatrix3fv(o.place, 1, false, o.data);
+                        case 16: glUniformMatrix4fv(o.place, 1, false, o.data);
+                    }
+                }
+                p.values = NONE;
+            }
+            if (s.live) matrices(s, p);
+            for (i : 0..s.units.length - 1) {
+                int u = s.units[i];
+                if (pictures[u] == s.pictures[i]) cont;
+                pictures[u] = s.pictures[i];
+                glBindTextureUnit((u32) u, textures[s.pictures[i]]);
+            }
+            if (nowvao != s.vao) {
+                glBindVertexArray(vaos[s.vao]);
+                nowvao = s.vao;
+            }
+            one((u32) s.op, &all[s.at], s.n);
+        }
+    }
+    priv bool inside(Cam c, Node o) {
+        if (o.r < 0) return true;
+        var m = o.world;
+        var v = c.view;
+        double x = m[0] * o.x + m[4] * o.y + m[8] * o.z + m[12];
+        double y = m[1] * o.x + m[5] * o.y + m[9] * o.z + m[13];
+        double z = m[2] * o.x + m[6] * o.y + m[10] * o.z + m[14];
+        double big = max(m[0] * m[0] + m[1] * m[1] + m[2] * m[2], max(m[4] * m[4] + m[5] * m[5] + m[6] * m[6], m[8] * m[8] + m[9] * m[9] + m[10] * m[10]));
+        double r = o.r * sqrt(big);
+        double a = v[0] * x + v[4] * y + v[8] * z + v[12];
+        double b = v[1] * x + v[5] * y + v[9] * z + v[13];
+        double d = v[2] * x + v[6] * y + v[10] * z + v[14];
+        for (k : 0..3) if (c.sides[k * 4] * a + c.sides[k * 4 + 1] * b + c.sides[k * 4 + 2] * d + c.sides[k * 4 + 3] < -r) return false;
+        return true;
+    }
+    priv fun matrices(Step s, Program p) {
+        unsafe {
+            var c = cams[s.cam];
+            var m = nodes[s.node].world;
+            if (p.cam != s.cam || p.stamp != c.stamp) {
+                p.cam = s.cam;
+                p.stamp = c.stamp;
+                if (p.view >= 0 && p.places[p.view] >= 0) {
+                    for (i : 0..15) m4[i] = c.view[i];
+                    glUniformMatrix4fv(p.places[p.view], 1, false, m4);
+                    p.set[p.view] = NONE;
+                }
+                if (p.projection >= 0 && p.places[p.projection] >= 0) {
+                    for (i : 0..15) m4[i] = c.projection[i];
+                    glUniformMatrix4fv(p.places[p.projection], 1, false, m4);
+                    p.set[p.projection] = NONE;
+                }
+                if (p.eye >= 0 && p.places[p.eye] >= 0) {
+                    glUniform3f(p.places[p.eye], c.eye[0], c.eye[1], c.eye[2]);
+                    p.set[p.eye] = NONE;
+                }
+            }
+            if (p.model >= 0 && p.places[p.model] >= 0) {
+                for (i : 0..15) m4[i] = m[i];
+                glUniformMatrix4fv(p.places[p.model], 1, false, m4);
+                p.set[p.model] = NONE;
+            }
+            if (p.modelview >= 0 && p.places[p.modelview] >= 0 || p.normal >= 0 && p.places[p.normal] >= 0) {
+                product(c.view, m);
+                if (p.modelview >= 0 && p.places[p.modelview] >= 0) {
+                    glUniformMatrix4fv(p.places[p.modelview], 1, false, m4);
+                    p.set[p.modelview] = NONE;
+                }
+                if (p.normal >= 0 && p.places[p.normal] >= 0) {
+                    // the inverse of the upper 3 x 3, turned over
+                    double a = m4[0]; double b = m4[1]; double d = m4[2];
+                    double e = m4[4]; double g = m4[5]; double h = m4[6];
+                    double i = m4[8]; double j = m4[9]; double k = m4[10];
+                    double det = a * (g * k - h * j) - b * (e * k - h * i) + d * (e * j - g * i);
+                    double t = det == 0 ? 0 : 1 / det;
+                    m3[0] = ((g * k - h * j) * t);
+                    m3[1] = ((h * i - e * k) * t);
+                    m3[2] = ((e * j - g * i) * t);
+                    m3[3] = ((d * j - b * k) * t);
+                    m3[4] = ((a * k - d * i) * t);
+                    m3[5] = ((b * i - a * j) * t);
+                    m3[6] = ((b * h - d * g) * t);
+                    m3[7] = ((d * e - a * h) * t);
+                    m3[8] = ((a * g - b * e) * t);
+                    glUniformMatrix3fv(p.places[p.normal], 1, false, m3);
+                    p.set[p.normal] = NONE;
+                }
+            }
+        }
+    }
+}

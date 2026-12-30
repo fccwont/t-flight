@@ -1,0 +1,204 @@
+// Ground vehicles of FlightGear: fuel truck, stairs, loaders, bus, carts (assets/models/static/gse.bin, packed by tools/gltf/pack_gse.mjs).
+// Platforms and stairs are the same points with their moving parts set to the height. Port of sim/world/earth/fgse.js.
+// Front = -z, wheels on y = 0, metres.
+pack fields;
+pack files;
+pack fleet;
+pack json;
+pack mx;
+
+priv final double DECK = 0.62;              // height of the carts
+class Piece { String name; double z0; double z1; double sy; double sz; int points; int corners; long at; }
+class Size { double hx; double z0; double z1; double h; }
+priv class Copy { Piece p; double z; double y; Copy(Piece a, double b, double c) { p = a; z = b; y = c; } }
+
+// A point of a moving part (b = which one) with the platform at height h.
+priv fun lifted(Piece m, int sort, double h, double[] v, int b) {
+    switch (sort) {
+        // platform at 3 m when it is down; the crossed arms (7.36 m) turn about their middle and carry the box
+        case 1: {
+            double up = max(0, h - 3.0);
+            double s = min(0.95, up / 7.36);
+            double c = sqrt(1 - s * s);
+            double zc = 9.157 + m.sz;
+            if (b == 1) v[1] += up;
+            else if (b != 0) {
+                double k = b == 2 ? 1 : -1;
+                double dy = v[1] - 1.05;
+                double dz = v[2] - zc;
+                v[1] = 1.05 + up / 2 + dy * c - dz * s * k;
+                v[2] = zc + dz * c + dy * s * k;
+            }
+        }
+        // stairs, platform at 5 m: they tilt about their foot, the struts below get shorter
+        case 2: {
+            if (b == 0) return;
+            double t = mx.clamp((12 + m.sz - v[2]) / 6.5, 0, 1);
+            double top = 0.15 + 4.85 * t;
+            v[1] -= (5.0 - max(2.75, h)) * t * (b == 1 ? 1 : mx.clamp((v[1] - 1) / max(0.3, top - 1), 0, 1));
+        }
+        // belt, 0.9 m at the front end when it is down, turning about its rear end
+        case 3: {
+            if (b == 0) return;
+            double zp = m.z1 - 0.6;
+            double s = mx.clamp((h - 0.95) / (zp - m.z0), 0, 0.5646);
+            double c = sqrt(1 - s * s);
+            double dy = v[1] - 0.45;
+            double dz = v[2] - zp;
+            v[1] = 0.45 + dy * c - dz * s;
+            v[2] = zp + dz * c + dy * s;
+        }
+        // loader for containers: both decks are drawn at 3.1 m; the front one goes to the door, the other one stays at the carts
+        case 4: {
+            double d = max(0.95, h) - 3.1;
+            double r = DECK - 3.1;
+            if (b == 1) v[1] += d;
+            else if (b == 3) v[1] += r;
+            else if (b == 2) v[1] = 0.7 + (v[1] - 0.7) * max(0.12, 1 + d / 2.3);
+            else if (b == 4) v[1] = 0.35 + (v[1] - 0.35) * max(0.12, 1 + r / 2.6);
+            else if (b == 5 && d < 0) v[1] += d * 0.65;
+        }
+    }
+}
+
+class Stock {
+    bool good; priv Map<String, Piece> pieces = new Map(); priv u8* data; priv fleet.Fleet models; priv fields.Fields kinds; fields.Sheet sheet;
+    priv Map<String, Size> sizes = new Map(); priv Map<String, double> heights = new Map();
+    Stock(String root, fleet.Fleet f, fields.Fields k) {
+        models = f;
+        kinds = k;
+        String path = "{root}/assets/models/static/gse.bin";
+        if (!files.there(path) || !kinds.good()) return;
+        long n = files.size(path);
+        var file = new files.File(path);
+        unsafe {
+            data = alloc(n + 16);
+            file.read(data, n);
+            file.close();
+            long l = (long) ((u32*) data)[0];
+            u8* t = alloc(l + 1);
+            for (i : 0..l - 1) t[i] = data[4 + i];
+            t[l] = 0;
+            var j = json.parse("" + (String) t).get("models");
+            free(t);
+            for (name : j.names()) {
+                var m = j.get(name);
+                var p = new Piece();
+                p.name = name;
+                p.z0 = m.get("z").get(0).number();
+                p.z1 = m.get("z").get(1).number();
+                p.sy = m.get("sh").get(1).number();
+                p.sz = m.get("sh").get(2).number();
+                var q = m.get("lods").get(0);
+                p.points = q.get("nv").toint();
+                p.corners = q.get("ni").toint();
+                p.at = 4 + l + (long) q.get("off").number();
+                pieces[name] = p;
+            }
+        }
+        sheet = kinds.sheet("native/data/gse.jpg", false, true, false);
+        good = true;
+    }
+    // What a vehicle is put together from.
+    priv Copy[] parts(String key) {
+        Copy[] l = {};
+        switch (key) {
+            case "disp": l.add(new Copy(pieces["fuel"], 0, 0));
+            case "bagTrain": {
+                l.add(new Copy(pieces["bagTrac"], 0, 0));
+                for (k : 0..2) l.add(new Copy(pieces["bagCart"], 3.4 + k * 3.75, 0));
+            }
+            case "uldTrain": {
+                l.add(new Copy(pieces["bagTrac"], 0, 0));
+                for (k : 0..1) {
+                    l.add(new Copy(pieces["dolly"], 3.3 + k * 3.75, 0));
+                    l.add(new Copy(pieces["uld"], 3.3 + k * 3.75, DECK));
+                }
+            }
+            def: l.add(new Copy(pieces[key], 0, 0));
+        }
+        return l;
+    }
+    priv int sort(String name) { return name == "cater" ? 1 : name == "stairs" ? 2 : name == "belt" ? 3 : name == "kLoader" ? 4 : 0; }
+    // Writes its points in the layout of the textured parts (32 bytes each) when there is room for them; gives how much ground it covers.
+    priv Size shaped(String key, double h, float* out) {
+        var s = new Size();
+        s.z0 = 1e9;
+        s.z1 = -1e9;
+        double[] v = {0, 0, 0};
+        int n = 0;
+        unsafe {
+            i8* small = (i8*) out;
+            u16* half = (u16*) out;
+            for (c : parts(key)) {
+                var p = c.p;
+                int how = sort(p.name);
+                float* a = (float*) &data[p.at];
+                i8* b = (i8*) &data[p.at + (long) p.points * 12];
+                u16* t = (u16*) &data[p.at + (long) p.points * 16];
+                u8* bone = &data[p.at + (long) p.points * 20];
+                for (i : 0..p.points - 1) {
+                    for (k : 0..2) v[k] = a[i * 3 + k];
+                    if (how > 0 && bone[i] != 0) lifted(p, how, h, v, (int) bone[i]);
+                    v[1] += c.y;
+                    v[2] += c.z;
+                    s.hx = max(s.hx, abs(v[0]));
+                    s.z0 = min(s.z0, v[2]);
+                    s.z1 = max(s.z1, v[2]);
+                    s.h = max(s.h, v[1]);
+                    if (out == null) cont;
+                    for (k : 0..2) {
+                        out[n * 8 + k] = v[k];
+                        small[n * 32 + 12 + k] = b[i * 4 + k];
+                    }
+                    small[n * 32 + 15] = (i8) 0;
+                    out[n * 8 + 4] = t[i * 2] / 65535.0;
+                    out[n * 8 + 5] = t[i * 2 + 1] / 65535.0;
+                    for (k : 12..15) half[n * 16 + k] = (u16) 0x3C00;
+                    n++;
+                }
+            }
+        }
+        return s;
+    }
+    // Half its width, from where to where it goes and how high it is (any thread).
+    Size size(String key, double h = 0) {
+        String k = "{key}@{(int) mx.round(h * 10)}";
+        lock { if (sizes.has(k)) return sizes[k]; }
+        Size s = null;
+        unsafe { s = shaped(key, h, null); }
+        lock { sizes[k] = s; }
+        return s;
+    }
+    // The vehicle as a model of the fleet under this name, its platform at h; asked for again: only moved.
+    fun shape(String name, String key, double h) {
+        if (heights.has(name) && abs(heights[name] - h) < 0.01) return;
+        var l = parts(key);
+        int n = 0;
+        int m = 0;
+        for (c : l) {
+            n += c.p.points;
+            m += c.p.corners;
+        }
+        unsafe {
+            float* v = alloc((long) n * 8);
+            var s = shaped(key, h, v);
+            if (heights.has(name)) models.renew(name, v, n);
+            else {
+                u32* ix = alloc(m);
+                int at = 0;
+                int from = 0;
+                for (c : l) {
+                    u16* q = (u16*) &data[c.p.at + (long) c.p.points * 20 + (long) ((c.p.points + 3) / 4 * 4)];
+                    for (i : 0..c.p.corners - 1) ix[at + i] = (u32) q[i] + (u32) from;
+                    at += c.p.corners;
+                    from += c.p.points;
+                }
+                models.build(name, sheet, v, n, ix, m, {0, s.h / 2, (s.z0 + s.z1) / 2, mx.hypot3(s.hx, s.h / 2 + 2, (s.z1 - s.z0) / 2)}, 0.55, 0.05);
+                free(ix);
+            }
+            free(v);
+        }
+        heights[name] = h;
+    }
+}

@@ -1,0 +1,531 @@
+// The office of an aircraft whose cockpit comes from FlightGear: needles, drums and lamps follow the flight (parts.rpp, state.rpp), every
+// switch can be clicked, dragged or turned with the wheel, the displays are painted here. Port of sim/f22/jetpit.js. What is special about
+// an aircraft is in a class of its own (f15.rpp ...) that says where its values come from and draws its displays.
+pack canvas;
+pack craft;
+pack earth;
+pack frame;
+pack json;
+pack mouse;
+pack mx;
+pack numbers;
+pack opengl;
+pack parts;
+pack pilot;
+pack state;
+pack views;
+
+priv final double SHARP = 640;          // the longest side of a display's picture
+
+class Command { String what; String name; double f = 1; double step; bool steps; double lo; double hi; bool wrap; double[] values = {}; String script; }
+class Zone {
+    String key; int part; double[] box; String kind; int n; bool drag; String name; Command[][] commands = {};
+    String label; int says; String[] words = {}; int first; String before = ""; String after = ""; double factor = 1; int digits; int wide;
+    double[] mid = {0, 0, 0}; double[] size = {0, 0, 0}; int go = 1; double[] values = {};          // values = all positions of a switch with several fields
+}
+class Screen { String name; int number; double w; double h; double every; double day; double night; double last = -1e9; u32 target; }
+class Lamp { double[] p; double[] d = {}; double w; double[] c; double cone; double day; double night; String name; double v; }
+// The world seen from another place for a display (a camera under the nose); the game draws it into this picture of the recording when due.
+class Glance {
+    int picture = -1; bool due; double angle = 6; double[] at = {0, 0, 0}; double[] right = {1, 0, 0}; double[] up = {0, 1, 0}; double[] back = {0, 0, 1};
+    // From here to there, the top of the picture up.
+    fun aim(double[] from, double[] to, double degrees) {
+        angle = degrees;
+        double l = max(1e-6, mx.hypot3(to[0] - from[0], to[1] - from[1], to[2] - from[2]));
+        for (i : 0..2) {
+            at[i] = from[i];
+            back[i] = (from[i] - to[i]) / l;
+        }
+        double r = max(1e-6, mx.hypot2(back[0], back[2]));
+        right[0] = back[2] / r;
+        right[1] = 0;
+        right[2] = -back[0] / r;
+        up[0] = back[1] * right[2];
+        up[1] = back[2] * right[0] - back[0] * right[2];
+        up[2] = -back[1] * right[0];
+        due = picture >= 0;
+    }
+}
+priv class Later { double at; String name; double v; }
+
+abstract class Office {
+    state.Props props = new state.Props(); state.State c; parts.Parts rig; Zone[] zones = {}; Screen[] screens = {}; Lamp[] lamps = {};
+    frame.Frame f; frame.Thing t; pilot.Pilot p; canvas.Canvas x;
+    String hint = ""; bool taken; double sunshare = 0.35; double night; String[] order = {};    // order = what the game shall do (weapons, eject ...)
+    bool inside; earth.Geo geo; fun(double, double) -> double heights; Glance glance = new Glance();                  // the map under the aircraft
+    bool hudon = true; String hudstyle = "us"; double hudscale = 1; bool hudfpm; double hudlow;
+    priv double[] group = {0, 0, 0}; double reach = 1.7; priv double[] glowcolour = {1, 1, 1}; priv double glowday; priv double glownight;
+    priv frame.Live glow; priv frame.Live lamp; frame.Live lampplace; frame.Live lampcolour; frame.Live lampway; frame.Live lampcount;
+    priv Later[] later = {}; double now; bool shone; bool all = true;
+    priv Zone held; priv Zone over; priv double pulled; priv double moved; priv bool was;
+    double[] from = {0, 0, 0}; double[] way = {0, 0, 0};              // the ray of the mouse in the space of the cockpit
+
+    // ---- what an aircraft says about itself ----
+    abstract fun values();                                              // where its properties come from; before the parts are read
+    abstract fun draw(String name, canvas.Canvas x, double w, double h);
+    bool on(String name) { return true; }                               // is this display switched on?
+    bool hook(String name, double v, int dir) { return false; }         // a switch with a job; true = done, nothing to remember
+    fun nasal(String script, int dir) { }
+    fun tick(double dt) { }
+    double dimmer() { return 1; }                                       // of the lettering
+    double level(int i) { return lamps[i].name == "" ? 1.0 : c.get(lamps[i].name); }
+    String state(Zone z) { return ""; }                                 // what a switch says that is asked for by hand
+    fun act(Zone z, int dir) { }                                        // one without commands
+    fun drag(Zone z, double dx, double dy) { p.f.throttle = mx.clamp(p.f.throttle + (-dy + dx * 0.3) / 260, 0, 1); }
+    fun ready() { }                                                     // everything has been read
+    fun placed() { }                                                    // geo and heights are there, or new ones
+
+    // ---- reading ----
+    fun read(frame.Frame what, frame.Thing thing, String text, pilot.Pilot who, canvas.Canvas canvas) {
+        f = what;
+        t = thing;
+        p = who;
+        x = canvas;
+        c = props.c;
+        values();
+        rig = new parts.Parts(text, props);
+        var j = rig.about;
+        group = parts.numbersof(j.get("group"));
+        reach = j.get("reach").number();
+        var s = j.get("store");
+        for (i : 0..s.length() - 1) if (!c.store.has(s.get(i).get(0).text())) c.store[s.get(i).get(0).text()] = s.get(i).get(1).number();
+            else if (!props.islive(s.get(i).get(0).text())) c.store[s.get(i).get(0).text()] = s.get(i).get(1).number();
+        var z = j.get("zones");
+        for (i : 0..z.length() - 1) zones.add(zone(z.get(i)));
+        var l = j.get("lamps");
+        for (i : 0..l.length() - 1) {
+            var q = l.get(i);
+            var a = new Lamp();
+            a.p = parts.numbersof(q.get("p"));
+            double r = q.get("r").number();
+            a.w = 1 / (r * r);
+            a.c = parts.numbersof(q.get("c"));
+            a.cone = q.get("w").number();
+            if (a.cone != 0) {
+                a.d = parts.numbersof(q.get("d"));
+                double n = mx.hypot3(a.d[0], a.d[1], a.d[2]);
+                for (k : 0..2) a.d[k] /= n;
+            }
+            a.day = q.get("day").number();
+            a.night = q.get("night").number();
+            a.name = q.get("v").text();
+            lamps.add(a);
+        }
+        var g = j.get("glow");
+        glowcolour = parts.numbersof(g.get("c"));
+        glowday = g.get("day").number();
+        glownight = g.get("night").number();
+        sunshare = j.get("cab").get("sun").number();
+        if (!text.contains("\"hud\":0")) {
+            hudstyle = j.get("hud").get("style").text();
+            hudscale = j.get("hud").get("scale").number();
+            hudfpm = j.get("hud").get("fpm").number() != 0;
+            hudlow = j.get("hud").get("low").number();
+        }
+        for (r : t.screens) {
+            var q = j.get("screens").get(r.name);
+            var a = new Screen();
+            a.name = r.name;
+            a.number = screens.length;
+            a.w = q.has("w") ? q.get("w").number() : r.wide;
+            a.h = q.has("h") ? q.get("h").number() : r.high;
+            a.every = 1 / (q.has("hz") ? q.get("hz").number() : 10.0);
+            a.day = q.has("day") ? q.get("day").number() : 1.25;
+            a.night = q.has("night") ? q.get("night").number() : 0.55;
+            if (r.wide < a.w * 0.8) {                                   // (recorded in a small size)
+                double k = min(1.0, SHARP / max(a.w, a.h));
+                r.wide = (int) (a.w * k);
+                r.high = (int) (a.h * k);
+                f.enlarge(r.picture, r.wide, r.high);
+            }
+            unsafe { glCreateFramebuffers(1, &a.target); }
+            glNamedFramebufferTexture(a.target, GL_COLOR_ATTACHMENT0, f.textures[r.picture], 0);
+            u32 state = glCheckNamedFramebufferStatus(a.target, GL_FRAMEBUFFER);
+            if (state != GL_FRAMEBUFFER_COMPLETE) println("display {a.name}: cannot be painted ({state})");
+            screens.add(a);
+        }
+        glow = f.live("uFgGlow", 3, 1, "uCabUp");
+        lamp = f.live("uFgLamp", 1, 1, "uCabUp");
+        lampplace = f.live("uPL", 4, 8);
+        lampcolour = f.live("uPC", 3, 8);
+        lampway = f.live("uPD", 4, 8);
+        lampcount = f.live("uPN", 11);
+        ready();
+    }
+    priv Zone zone(json.Json j) {
+        var z = new Zone();
+        z.key = j.get("k").text();
+        z.part = j.get("p").toint();
+        z.box = parts.numbersof(j.get("b"));
+        z.kind = j.get("t").text();
+        z.n = j.get("n").toint();
+        z.drag = j.get("d").toint() == 1;
+        z.name = j.get("v").text();
+        if (j.has("u") && !j.get("u").get(0).isnull()) z.values = parts.numbersof(j.get("u"));      // (a knob that turns has none)
+        for (i : 0..2) {
+            z.size[i] = z.box[i + 3] - z.box[i];
+            z.mid[i] = (z.box[i + 3] + z.box[i]) / 2;
+        }
+        var l = j.get("c");
+        for (i : 0..l.length() - 1) {
+            Command[] list = {};
+            var m = l.get(i);
+            for (k : 0..m.length() - 1) {
+                var q = m.get(k);
+                var a = new Command();
+                a.what = q.get("c").text();
+                a.name = q.get("p").text();
+                a.f = q.get("f").number();
+                a.step = q.get("s").number();
+                a.steps = q.get("hs").toint() == 1;
+                a.lo = q.get("lo").number();
+                a.hi = q.get("hi").number();
+                a.wrap = q.get("w").toint() == 1;
+                a.values = parts.numbersof(q.get("l"));
+                a.script = q.get("x").text();
+                list.add(a);
+            }
+            z.commands.add(list);
+        }
+        var s = j.get("l");
+        z.label = s.get("n").text();
+        z.says = s.get("m").toint();
+        if (z.says == 1) {
+            var w = s.get("w");
+            for (i : 0..w.length() - 1) z.words.add(w.get(i).text());
+            z.first = s.get("o").toint();
+        } else if (z.says == 3) {
+            z.before = s.get("a").text();
+            z.after = s.get("b").text();
+            z.factor = s.get("f").number();
+            z.digits = s.get("d").toint();
+            z.wide = s.get("w").toint();
+        }
+        return z;
+    }
+
+    // ---- switches ----
+    double value(String name) { return props.value(name); }
+    fun store(String name, double v) { c.store[name] = v; }
+    fun flip(String name) { c.store[name] = c.get(name) != 0 ? 0 : 1; }
+    // This value a little later (buttons that spring back).
+    fun after(double seconds, String name, double v) {
+        var l = new Later();
+        l.at = now + seconds;
+        l.name = name;
+        l.v = v;
+        later.add(l);
+    }
+    fun set(String name, double v, int dir = 1) {
+        if (hook(name, v, dir)) return;
+        if (!props.islive(name)) store(name, v);
+    }
+    priv fun execute(Command b, int dir) {
+        switch (b.what) {
+            case "property-toggle": set(b.name, value(b.name) != 0 ? 0 : 1, dir);
+            case "property-assign": set(b.name, b.values.length > 0 ? b.values[0] : 0.0, dir);
+            case "property-cycle":
+                int i = b.values.indexof(value(b.name));
+                if (b.values.length > 0) set(b.name, b.values[(i + 1 + b.values.length) % b.values.length], dir);
+            case "property-adjust":
+                double v = value(b.name) + (b.steps ? b.step : b.f * dir);
+                if (b.wrap && b.hi < 1e29 && b.lo > -1e29) {
+                    double r = b.hi - b.lo;
+                    v = b.lo + ((v - b.lo) % r + r) % r;
+                }
+                set(b.name, min(max(floor(v * 1e6 + 0.5) / 1e6, b.lo), b.hi), dir);
+            case "nasal": nasal(b.script, dir);
+        }
+    }
+    // The next position of a switch, at the end of its travel back again.
+    priv fun choose(Zone z, int dir) {
+        if (z.values.length < 2) {
+            set(z.name, z.values[0], 1);
+            return;
+        }
+        double v = value(z.name);
+        int i = 0;
+        for (k : 1..z.values.length - 1) if (abs(z.values[k] - v) < abs(z.values[i] - v)) i = k;
+        if (dir > 0) {
+            if (i + z.go < 0 || i + z.go >= z.values.length) z.go = -z.go;
+            i += z.go;
+        } else i = max(0, i - 1);
+        set(z.name, z.values[i], dir);
+    }
+    // One notch; a click on a switch at the end of its travel takes it back.
+    fun step(Zone z, int dir, bool click = false) {
+        if (z.values.length > 0) {
+            choose(z, dir);
+            return;
+        }
+        if (z.commands.length == 0) {
+            act(z, dir);
+            return;
+        }
+        if (z.commands.length > 1) {
+            for (b : z.commands[dir > 0 ? 0 : 1]) execute(b, 1);
+            return;
+        }
+        if (z.kind == "adjust" && click && z.commands[0].length > 0) {
+            var b = z.commands[0][0];
+            double v = value(z.name);
+            int up = b.f < 0 ? -1 : 1;
+            if (z.n <= 2) dir = (v - b.lo) / (b.hi - b.lo) > 0.5 == up > 0 ? -1 : 1;
+            else if (!b.wrap) {
+                if (z.go * up > 0 && v >= b.hi - 1e-6 || z.go * up < 0 && v <= b.lo + 1e-6) z.go = -z.go;
+                dir = z.go;
+            }
+        }
+        for (b : z.commands[0]) execute(b, dir);
+    }
+    String label(Zone z) {
+        double v = z.name == "" ? 0.0 : value(z.name);
+        String s = "";
+        if (z.says == 1) {
+            int i = (int) floor(v - z.first + 0.5);
+            s = i >= 0 && i < z.words.length ? z.words[i] : numbers.fixed(v, 0);
+        } else if (z.says == 2) s = "%" + numbers.round(v * 100);
+        else if (z.says == 3) {
+            s = numbers.fixed(v * z.factor, z.digits);
+            while (s.length < z.wide) s = "0" + s;
+            s = z.before + s + z.after;
+        } else if (z.says >= 5) s = state(z);
+        return s == "" ? z.label : "{z.label}: {s}";
+    }
+
+    // ---- the mouse ----
+    fun ray(views.Views eye) {
+        double q = tan(eye.angle * mx.DEG / 2);
+        double w = opengl.width() * 1.0;
+        double h = opengl.height() * 1.0;
+        double px = (mouse.x / w * 2 - 1) * q * w / h;
+        double py = (1 - mouse.y / h * 2) * q;
+        var m = f.nodes[t.moving.cockpit].world;
+        double l = 0;
+        for (i : 0..2) {
+            double a = 0;
+            double b = 0;
+            for (k : 0..2) {
+                a += m[i * 4 + k] * (eye.at[k] - m[12 + k]);
+                b += m[i * 4 + k] * (eye.right[k] * px + eye.up[k] * py - eye.back[k]);
+            }
+            from[i] = a;
+            way[i] = b;
+            l += b * b;
+        }
+        l = sqrt(l);
+        for (i : 0..2) way[i] /= l;
+    }
+    // How far along the ray a box is, -1 = beside it.
+    priv double meets(double[] o, double[] d, double[] box) {
+        double a = 0;
+        double b = 1e9;
+        for (i : 0..2) {
+            if (abs(d[i]) < 1e-12) {
+                if (o[i] < box[i] || o[i] > box[i + 3]) return -1;
+                cont;
+            }
+            double t0 = (box[i] - o[i]) / d[i];
+            double t1 = (box[i + 3] - o[i]) / d[i];
+            a = max(a, min(t0, t1));
+            b = min(b, max(t0, t1));
+        }
+        return a > b ? -1 : a > 0 ? a : b;
+    }
+    // The switch under the mouse: of those that are about as far as the nearest one the one whose middle is hit best.
+    Zone find(views.Views eye) {
+        ray(eye);
+        Zone[] hit = {};
+        double[] far = {};
+        double[] off = {};
+        double nearest = 1e9;
+        double[] o = {0, 0, 0};
+        double[] d = {0, 0, 0};
+        for (z : zones) {
+            for (i : 0..2) {
+                o[i] = from[i];
+                d[i] = way[i];
+            }
+            if (z.part >= 0) {
+                var a = rig.parts[z.part];
+                if (!a.vis) cont;
+                var m = a.m;
+                for (i : 0..2) {
+                    o[i] = m[i * 4] * (from[0] - m[12]) + m[i * 4 + 1] * (from[1] - m[13]) + m[i * 4 + 2] * (from[2] - m[14]);
+                    d[i] = m[i * 4] * way[0] + m[i * 4 + 1] * way[1] + m[i * 4 + 2] * way[2];
+                }
+            }
+            double at = meets(o, d, z.box);
+            if (at < 0 || at > reach) cont;
+            double along = 0;
+            double all = 0;
+            for (i : 0..2) {
+                double k = z.mid[i] - o[i];
+                along += k * d[i];
+                all += k * k;
+            }
+            hit.add(z);
+            far.add(at);
+            off.add(sqrt(max(0.0, all - along * along)) / max(0.004, min(z.size[0], min(z.size[1], 1.0)) / 2));
+            nearest = min(nearest, at);
+        }
+        Zone best = null;
+        double least = 1e9;
+        for (i : 0..hit.length - 1) if (far[i] <= nearest + 0.05 && off[i] < least) {
+            least = off[i];
+            best = hit[i];
+        }
+        return best;
+    }
+    // Before the view looks at the mouse.
+    fun hands(views.Views eye, bool use) {
+        bool down = mouse.left;
+        if (!use || p.stickonmouse || t.moving.cockpit < 0) {
+            point(null);
+            taken = false;
+            held = null;
+            was = down;
+            return;
+        }
+        if (held != null) {
+            moved += abs(mouse.dx) + abs(mouse.dy);
+            if (held.drag) drag(held, mouse.dx, mouse.dy);
+            else {
+                pulled += mouse.dx - mouse.dy;
+                double most = held.n > 40 ? 5 : held.n > 8 ? 8 : 16;
+                while (abs(pulled) >= most) {
+                    int dir = pulled > 0 ? 1 : -1;
+                    pulled -= dir * most;
+                    step(held, dir);
+                }
+            }
+            hint = label(held);
+            if (!down) {
+                if (moved < 4 && !held.drag) {
+                    step(held, 1, true);
+                    p.clicked = "click";
+                }
+                held = null;
+                taken = false;
+            }
+            was = down;
+            return;
+        }
+        point(mouse.right || down && was ? null : find(eye));
+        if (over != null) {
+            double turned = mouse.wheel;
+            if ((over.kind == "adjust" || over.values.length > 1) && turned != 0) {
+                step(over, turned > 0 ? 1 : -1);
+                p.clicked = "click";
+                taken = true;
+            }
+            if (down && !was) {
+                taken = true;
+                if (over.drag || over.kind == "adjust" && over.n > 2) {
+                    held = over;
+                    pulled = 0;
+                    moved = 0;
+                } else {
+                    step(over, 1, true);
+                    p.clicked = "click";
+                }
+            }
+            hint = label(over);
+        }
+        if (!down && held == null && mouse.wheel == 0) taken = false;
+        was = down;
+    }
+    priv fun point(Zone z) {
+        if (over != z) {
+            if (over != null) rig.light(over.part, false);
+            if (z != null) rig.light(z.part, true);
+            over = z;
+        }
+        if (z == null) hint = "";
+    }
+
+    // ---- every picture ----
+    fun update(double dt, numbers.Numbers d, bool seen, bool within) {
+        inside = within;
+        now += dt;
+        props.tick(dt, p, d);
+        for (i : 0..later.length - 1) {
+            int k = later.length - 1 - i;
+            if (later[k].at > now) cont;
+            c.store[later[k].name] = later[k].v;
+            later.remove(k);
+        }
+        tick(dt);
+        double goal = c.night ? 1.0 : 0.0;
+        night += (goal - night) * (1 - mx.exp(-dt * 5));
+        if (!seen) return;
+        rig.update(dt);
+        rig.flush(f.textures[rig.bones + t.base], f.textures[rig.table + t.base]);
+        unsafe {
+            double k = (c.power ? 1 : 0) * dimmer() * (glowday + (glownight - glowday) * night);
+            for (i : 0..2) glow.data[i] = glowcolour[i] * k;
+            lamp.data[0] = 2.2 - 1.3 * night;
+        }
+        glow.stamp++;
+        lamp.stamp++;
+        for (i : 0..lamps.length - 1) {
+            var l = lamps[i];
+            double v = (c.power ? 1 : 0) * level(i) * (l.day + (l.night - l.day) * night);
+            l.v += (v - l.v) * (1 - mx.exp(-dt * 5));
+        }
+        displays(inside);
+    }
+    priv fun paint(Screen s) {
+        var r = t.screens[s.number];
+        x.open(s.target, r.wide, r.high, s.w, s.h);
+        if (c.power && on(s.name)) draw(s.name, x, s.w, s.h);
+        else x.clear(0xFF000000);
+        x.shut();
+        glGenerateTextureMipmap(f.textures[r.picture]);
+        s.last = now;
+    }
+    // One display after the other, the one that has waited longest first; the state of OpenGL has to be set anew afterwards.
+    priv fun displays(bool inside) {
+        if (all || c.power != shone) {
+            all = false;
+            shone = c.power;
+            for (s : screens) paint(s);
+            return;
+        }
+        if (!inside) return;
+        Screen best = null;
+        double most = 1;
+        for (s : screens) if ((now - s.last) / s.every >= most) {
+            most = (now - s.last) / s.every;
+            best = s;
+        }
+        if (best != null) paint(best);
+    }
+    // The small lamps of the cockpit in the space of the camera; after frame.move().
+    fun shine(frame.Cam cam) {
+        int n = 0;
+        var m = f.nodes[t.moving.cockpit].world;
+        var w = cam.view;
+        double[] q = {0, 0, 0};
+        unsafe {
+            for (l : lamps) {
+                if (l.v <= 1e-4 || n >= 8) cont;
+                for (i : 0..2) q[i] = m[i] * l.p[0] + m[4 + i] * l.p[1] + m[8 + i] * l.p[2] + m[12 + i];
+                for (i : 0..2) lampplace.data[n * 4 + i] = w[i] * q[0] + w[4 + i] * q[1] + w[8 + i] * q[2] + w[12 + i];
+                lampplace.data[n * 4 + 3] = l.w;
+                if (l.d.length == 3) {
+                    for (i : 0..2) q[i] = m[i] * l.d[0] + m[4 + i] * l.d[1] + m[8 + i] * l.d[2];
+                    for (i : 0..2) lampway.data[n * 4 + i] = w[i] * q[0] + w[4 + i] * q[1] + w[8 + i] * q[2];
+                }
+                lampway.data[n * 4 + 3] = l.cone;
+                for (i : 0..2) lampcolour.data[n * 3 + i] = l.c[i] * l.v;
+                n++;
+            }
+            ((int*) lampcount.data)[0] = n;
+        }
+        lampplace.stamp++;
+        lampway.stamp++;
+        lampcolour.stamp++;
+        lampcount.stamp++;
+    }
+}

@@ -1,0 +1,691 @@
+// The aircraft carrier CVN-78 (sim/f22/carrier.js): the ship on the open sea, its deck under the wheels, four catapults, three arresting wires,
+// the lens and the calls of the landing officer. It lies still with its bow turned so that the wind blows straight down the angled deck.
+// On the ship: bow = -z, starboard = +x, y 0 = the water. Models and the heights of the deck: tools/native/fly.mjs carrier.
+//   catapult   nose bar within 12 m of a shuttle, Enter = hook up, full throttle, Enter = salute; two seconds later the stroke
+//   landing    hook down (K); the end of the hook that crosses a wire close to the deck takes it and stops within 95 m
+pack combat;
+pack earth;
+pack fleet;
+pack flight;
+pack gz;
+pack kit;
+pack mx;
+pack numbers;
+pack paint;
+pack pilot;
+pack sound;
+
+final double ANGLED = 7.9;                          // the landing deck, degrees to port
+final double SLOPE = 3.5;                           // of the way down
+// the nose bar at the start of the stroke (x, z on the ship), direction (degrees from the bow, to starboard), metres: measured on the model
+final double[] TRACKS = {15.05, -60.5, -3.88, 92, -1.58, -59, -2.21, 92, -20.43, 34, -4.4, 100, -33.12, 49.5, 0, 100};
+final double[] PLACES = {15, 30, 0, 28, 14, -40, 28, 36, -40};                       // to park: x, z, heading from the bow
+priv final double[] SHIELDS = {18.7, -37.9, 13.4, 5.2, -4.6, -37.9, 10.8, 5.2, -20.1, 52.5, 11.8, 4.9, -33.1, 70.5, 9.8, 4.9};      // x, z of the hinge, width, length
+priv final double[] WIRES = {46, 58, 70};           // metres from the ramp along the landing deck
+priv final double RAMPX = 5.6; priv final double RAMPZ = 158;
+priv final double ENDSPEED = 160 / 1.94384;         // of the shuttle, m/s
+priv final double G = 9.81; priv final double KT = 1.94384;
+
+class Station { String code; String name; double lat; double lon; double heading; }
+priv Station[] made = {};
+// Open deep sea, more than 65 km from any coast.
+Station[] stations() {
+    if (made.length > 0) return made;
+    String[] codes = {"CVNM", "CVNB"};
+    String[] names = {"Doğu Akdeniz", "Karadeniz"};
+    double[] where = {36.0, 31.3, 270, 42.0, 30.6, 30};
+    for (i : 0..1) {
+        var s = new Station();
+        s.code = codes[i];
+        s.name = names[i];
+        s.lat = where[i * 3];
+        s.lon = where[i * 3 + 1];
+        s.heading = where[i * 3 + 2];
+        made.add(s);
+    }
+    return made;
+}
+Station station(String code) {
+    for (s : stations()) if (s.code == code) return s;
+    return null;
+}
+
+class Ship {
+    bool good; bool there; double x; double z; double heading; double deck = 19.5; String name = ""; String code = "";
+    int cat = -1; String phase = ""; bool held; double after = 1e9;         // the catapult (-1 = none): hold, salute, stroke; in a wire; seconds since the shot
+    // what the landing needs: needles -1 .. 1, the ball -1.2 .. 1.2, degrees right of the centre line, metres to the place where the wheels should touch
+    bool needles; double side; double slope; bool seen; double ball; double line; double touch; bool waveoff; String call = "";
+    numbers.Airport goal = new numbers.Airport(); numbers.Beacon beacon = new numbers.Beacon();
+    priv fleet.Fleet fleet; priv combat.Combat fight; priv pilot.Pilot p; priv sound.Sound sound;
+    priv gz.Unpacked map; priv i16* heights; priv int wide; priv int deep; priv double x0; priv double z0; priv double cell = 0.5;
+    priv double c = 1; priv double s; priv double dlx; priv double dlz; priv double rlx; priv double rlz;       // of the ship; of the landing deck on the ship: along it, to its right
+    priv double t; priv double dx; priv double dz; priv double sx; priv double sz; priv double stroke; priv double run; priv double endspeed;
+    priv double before = -1e9; int wire; bool stopped; priv double ran; priv double most; priv double t2; priv double caught; priv double sank; priv double off; priv double runout;
+    double[] tipat = {0, 0, 0}; priv double[] ends = {0, 0, 0, 0};          // tipat = the end of the hook on the map
+    priv String[] events = {}; priv double calltime; priv double nextcall; priv double time; priv double bolted = -1; priv double lastland = -1;
+    priv double[] r = {0, 0, 0}; priv double[] v = {0, 0, 0}; priv double[] spin = {0, 0, 0}; priv double[] b = {0, 0, 0};
+    priv bool taken; priv fleet.Plane body; priv fleet.Plane lens; priv fleet.Plane lit; priv fleet.Plane red; priv fleet.Plane[] cables = {}; priv fleet.Plane[] shuttles = {}; priv fleet.Plane[] shields = {};
+    priv double[] raised = {0, 0, 0, 0}; priv double[] slid = {0, 0, 0, 0}; priv int cellat = -9; priv bool flash; priv bool wasflash = true;
+
+    // ---- the deck at night ----
+    kit.Kind lamp; bool dark; priv kit.Draw glow;
+    // Edges and middle of the landing deck, lights down the stern below its middle, along the catapults, red on top of the island.
+    priv fun burn() {
+        double[] all = {};
+        fun(double, double, double, u32, double) add = (lx, y, lz, colour, wide1) -> {
+            double[] v = {lx, y, lz, (int) (colour >> 16 & 255) / 255.0, (int) (colour >> 8 & 255) / 255.0, (int) (colour & 255) / 255.0, wide1 * 0.3, 1.6, 0, 0, 0, 0, 0, 0};
+            for (k : 3..5) v[k] = v[k] * v[k];
+            for (q : v) all.add(q);
+        };
+        double y = deck + 0.15;
+        for (n : 0..18) {
+            double u = 4 + n * 12;
+            for (side1 : {-11.5, 11.5, 0.0}) {
+                double at = side1 == 0 ? u + 6 : u;
+                double lx = RAMPX + dlx * at + rlx * side1;
+                double lz = RAMPZ + dlz * at + rlz * side1;
+                if (under(lx, lz) > y - 1) add(lx, y, lz, (u32) (side1 == 0 ? 0xFFFFFF : 0xFFF2D8), side1 == 0 ? 0.7 : 0.9);
+            }
+        }
+        for (n : 1..7) add(RAMPX - dlx * 1.5, deck - n * 1.6, RAMPZ - dlz * 1.5 + 0.5, (u32) 0xFFB040, 1.0);
+        for (n : 0..3) {
+            double h = TRACKS[n * 4 + 2] * mx.DEG;
+            for (q : 0..(int) (TRACKS[n * 4 + 3] / 10)) add(TRACKS[n * 4] + sin(h) * q * 10, y, TRACKS[n * 4 + 1] - cos(h) * q * 10, (u32) 0x8FB4FF, 0.55);
+        }
+        int best = 0;
+        unsafe { for (i : 0..wide * deep - 1) if (heights[i] > heights[best]) best = i; }
+        unsafe { add(x0 + (best % wide + 0.5) * cell, heights[best] * 0.01 + 0.5, z0 + (best / wide + 0.5) * cell, (u32) 0xFF2010, 1.6); }
+        glow = lamp.lit(all, x, 0, z, 260);
+        lamp.turn(glow, -heading * mx.DEG);
+    }
+    Ship(pilot.Pilot who, fleet.Fleet models, combat.Combat war, sound.Sound noise, String root) {
+        p = who;
+        fleet = models;
+        fight = war;
+        sound = noise;
+        String path = "{root}/native/data/fly/cvn.map.gz";
+        if (!fileexists(path) || models != null && (!models.has("cvn") || !models.has("cvn_wire"))) return;      // (null: a test without pictures)
+        map = new gz.Unpacked(path);
+        unsafe {
+            u8* d = map.data;
+            int* n = (int*) (d + 8);
+            wide = n[0];
+            deep = n[1];
+            float* f = (float*) (d + 16);
+            x0 = f[0];
+            z0 = f[1];
+            cell = f[2];
+            deck = f[3];
+            heights = (i16*) (d + 32);
+        }
+        double a = ANGLED * mx.DEG;
+        dlx = -sin(a);
+        dlz = -cos(a);
+        rlx = cos(a);
+        rlz = -sin(a);
+        goal.code = "CVN";
+        goal.name = "CVN-78";
+        goal.kind = "carrier";
+        beacon.code = "CVN";
+        beacon.end = "ACLS";
+        good = true;
+    }
+
+    // ---- where it lies ----
+    fun place(earth.Geo geo, Station at) {
+        there = false;
+        clear();
+        if (!good || at == null) {
+            hide();
+            return;
+        }
+        for (id : {"cvn", "cvn_lens", "cvn_ball", "cvn_wave", "cvn_wire", "cvn_shuttle", "cvn_shield"}) if (fleet != null) fleet.ready(id);
+        var (a, b2) = geo.toxz(at.lat, at.lon);
+        x = a;
+        z = b2;
+        heading = at.heading;
+        name = at.name;
+        code = at.code;
+        c = cos(heading * mx.DEG);
+        s = sin(heading * mx.DEG);
+        var q = landing(WIRES[1] + 4, 0);
+        goal.x = q[0];
+        goal.z = q[1];
+        goal.lat = at.lat;
+        goal.lon = at.lon;
+        goal.height = deck;
+        beacon.course = q[2];
+        beacon.x = q[0];
+        beacon.z = q[1];
+        beacon.height = deck;
+        there = true;
+    }
+    // A new flight begins.
+    fun clear() {
+        cat = -1;
+        phase = "";
+        held = false;
+        before = -1e9;
+        events = {};
+        call = "";
+        after = 1e9;
+        bolted = -1;
+        waveoff = false;
+        seen = false;
+        needles = false;
+        lastland = -1;
+        nextcall = 0;
+        p.tied = false;
+        p.caught = false;
+        for (i : 0..3) slid[i] = 0;
+    }
+    double[] world(double lx, double lz) { return {x + lx * c - lz * s, z + lx * s + lz * c}; }
+    // A place on the landing deck: u metres from the ramp along it, w to the right of its middle; x, z, course.
+    double[] landing(double u, double w) {
+        var q = world(RAMPX + dlx * u + rlx * w, RAMPZ + dlz * u + rlz * w);
+        q.add((heading - ANGLED + 360) % 360);
+        return q;
+    }
+    // The other way round: metres along the landing deck and to its right.
+    double[] spot(double wx, double wz) {
+        uv(wx, wz);
+        return {along, aside};
+    }
+    priv double along; priv double aside;
+    priv fun uv(double wx, double wz) {
+        double ax = wx - x;
+        double az = wz - z;
+        double lx = ax * c + az * s - RAMPX;
+        double lz = -ax * s + az * c - RAMPZ;
+        along = lx * dlx + lz * dlz;
+        aside = lx * rlx + lz * rlz;
+    }
+    // Height of the ship here, -100 beside it.
+    priv double under(double lx, double lz) {
+        int i = (int) floor((lx - x0) / cell);
+        int j = (int) floor((lz - z0) / cell);
+        if (i < 0 || j < 0 || i >= wide || j >= deep) return -100;
+        unsafe { return heights[j * wide + i] * 0.01; }
+    }
+    // What the wheels stand on here for an aircraft at the height y, -1e9 = not the ship. They never climb the island or other things.
+    double over(double wx, double wz, double y) {
+        if (!there) return -1e9;
+        double ax = wx - x;
+        double az = wz - z;
+        if (abs(ax) > 230 || abs(az) > 230 || y < deck - 3) return -1e9;
+        double h = under(ax * c + az * s, -ax * s + az * c);
+        if (h < 3) return -1e9;
+        return h > deck + 0.8 ? deck : h;
+    }
+
+    // ---- starts: x, y, z, heading ----
+    double[] oncat(int i) {
+        var bar = p.s.bar;
+        double h = (heading + TRACKS[i * 4 + 2]) * mx.DEG;
+        var q = world(TRACKS[i * 4], TRACKS[i * 4 + 1]);
+        return {q[0] - (cos(h) * bar[0] - sin(h) * bar[2]), deck + p.s.restheight, q[1] - (sin(h) * bar[0] + cos(h) * bar[2]), (heading + TRACKS[i * 4 + 2] + 360) % 360};
+    }
+    double[] parked(int i) {
+        var q = world(PLACES[i * 3], PLACES[i * 3 + 1]);
+        return {q[0], deck + p.s.restheight, q[1], (heading + PLACES[i * 3 + 2] + 360) % 360};
+    }
+    // On the way down, so many metres from the second wire.
+    double[] incoming(double metres) {
+        var q = landing(WIRES[1] - metres, 0);
+        return {q[0], metres * tan(SLOPE * mx.DEG) + deck + 4, q[1], q[2]};
+    }
+
+    // ---- forces, before every step of the flight ----
+    priv fun pace(double[] at, double[] out) {
+        var f = p.f;
+        mx.turn(f.q, f.w[0], f.w[1], f.w[2], spin);
+        out[0] = f.vel[0] + spin[1] * at[2] - spin[2] * at[1];
+        out[1] = f.vel[1] + spin[2] * at[0] - spin[0] * at[2];
+        out[2] = f.vel[2] + spin[0] * at[1] - spin[1] * at[0];
+    }
+    priv fun push(double fx, double fy, double fz, double px, double py, double pz) {
+        var q = new flight.Push();
+        q.fx = fx;
+        q.fy = fy;
+        q.fz = fz;
+        q.x = px;
+        q.y = py;
+        q.z = pz;
+        p.f.pushes.add(q);
+    }
+    // The end of the hook on the aircraft: stowed under the tail, lowered behind it.
+    priv fun tip(double k) {
+        double k1 = mx.clamp(k, 0, 1);
+        double uy = p.s.hookat[1] - 0.12;
+        double uz = p.s.hookat[2] + p.s.hooklong;
+        b[0] = 0;
+        b[1] = uy + (p.s.hookdown[1] - uy) * k1;
+        b[2] = uz + (p.s.hookdown[2] - uz) * k1;
+    }
+    fun step(double dt) {
+        if (!there) return;
+        var f = p.f;
+        double m = p.s.mass + f.massdelta;
+        if (cat >= 0 && f.crashed == "") {
+            var bar = p.s.bar;
+            mx.turn(f.q, bar[0], bar[1], bar[2], r);
+            pace(r, v);
+            double ax = f.pos[0] + r[0] - sx;
+            double az = f.pos[2] + r[2] - sz;
+            double on = ax * dx + az * dz;
+            double lat = -ax * dz + az * dx;
+            double va = v[0] * dx + v[2] * dz;
+            double vl = -v[0] * dz + v[2] * dx;
+            double fl = (-lat * 40 - vl * 14) * m * 0.2;
+            double fa = 0;
+            if (phase != "stroke") {
+                // the holdback bar keeps the aircraft at the shuttle, also with full reheat
+                fa = (-on * 60 - va * 18) * m;
+                if (phase == "salute") {
+                    t += dt;
+                    if (t > 2.2) {
+                        phase = "stroke";
+                        t = 0;
+                        events.add("shot");
+                    }
+                }
+            } else {
+                t += dt;
+                double a = ENDSPEED * ENDSPEED / (2 * stroke);
+                run = min(stroke, 0.5 * a * t * t);
+                fa = mx.clamp(m * a + (run - on) * m * 60 + (min(ENDSPEED, a * t) - va) * m * 16, 0, m * 6 * G);
+                if (on >= stroke - 0.2 || t > 6) {
+                    endspeed = va;
+                    slid[cat] = stroke;
+                    cat = -1;
+                    phase = "";
+                    p.tied = false;
+                    events.add("end");
+                    return;
+                }
+            }
+            // the bar slopes down to the shuttle: part of the pull presses the nose down
+            push(dx * fa - dz * fl, -0.38 * abs(fa), dz * fa + dx * fl, bar[0], bar[1], bar[2]);
+        }
+        if (!p.s.hooked) return;
+        tip(p.hook);
+        mx.turn(f.q, b[0], b[1], b[2], r);
+        for (i : 0..2) tipat[i] = f.pos[i] + r[i];
+        uv(tipat[0], tipat[2]);
+        if (!held && p.hook > 0.9 && f.crashed == "" && before > -1e8) {
+            double fast = mx.hypot2(f.vel[0], f.vel[2]);
+            for (i : 0..2) {
+                double w = WIRES[i];
+                if (before >= w || along < w || abs(aside) >= 16 || tipat[1] >= deck + 0.45 || tipat[1] <= deck - 1.5 || fast <= 12) cont;
+                held = true;
+                p.caught = true;
+                wire = i;
+                ran = 0;
+                most = 0;
+                t2 = 0;
+                stopped = false;
+                caught = fast;
+                sank = f.vel[1];
+                off = aside;
+                events.add("trap");
+                break;
+            }
+        }
+        before = along;
+        if (!held) return;
+        t2 += dt;
+        pace(r, v);
+        double lx = dlx * c - dlz * s;
+        double lz = dlx * s + dlz * c;
+        double va = v[0] * lx + v[2] * lz;
+        ran = along - WIRES[wire];
+        most = max(most, ran);
+        // the cable pays out and brings the aircraft to a stop within 95 m, pulls it back a little and goes slack
+        double force = va > 0.3 ? m * va * va / (2 * max(2.0, 95 - ran)) + m * 0.8 : ran > most - 1.5 ? m * 0.25 : 0.0;
+        force = min(force, m * 5 * G);
+        if (p.hook < 0.5) {
+            held = false;
+            p.caught = false;
+            events.add("free");
+            return;
+        }
+        sheaves(wire);
+        double px = 0;
+        double pz = 0;
+        for (i : 0..1) {
+            double ax = ends[i * 2] - tipat[0];
+            double az = ends[i * 2 + 1] - tipat[2];
+            double l = max(0.01, mx.hypot2(ax, az));
+            px += ax / l;
+            pz += az / l;
+        }
+        double l = max(0.01, mx.hypot2(px, pz));
+        // the pull goes through the shank of the hook: its line passes between the end of the hook and its hinge
+        push(px / l * force, -force * 0.05, pz / l * force, 0, (p.s.hookat[1] + b[1]) / 2, b[2]);
+        if (!stopped && abs(va) < 0.6 && t2 > 1) {
+            stopped = true;
+            runout = ran;
+            events.add("stop");
+        }
+    }
+    // Where a wire comes out of the deck, left and right.
+    priv fun sheaves(int i) {
+        for (k : 0..1) {
+            var q = landing(WIRES[i], k == 0 ? -18.0 : 18.0);
+            ends[k * 2] = q[0];
+            ends[k * 2 + 1] = q[1];
+        }
+    }
+
+    // ---- Enter: hook up to the nearest catapult, then the salute ----
+    fun key() {
+        var f = p.f;
+        if (!there) {
+            p.say("Mancınık yalnızca uçak gemisinde", 2);
+            return;
+        }
+        if (p.s.bar.length < 3) {
+            p.say("{p.name} mancınıktan kalkamaz", 2);
+            return;
+        }
+        if (cat >= 0) {
+            if (phase == "hold") {
+                if (f.throttle < 0.7) {
+                    p.say("Önce R ile gazı sonuna kadar ver, sonra Enter (selam)", 3);
+                    return;
+                }
+                phase = "salute";
+                t = 0;
+                p.say("Selam verildi: 2 saniye içinde fırlatma\nLövyeyi serbest bırak", 3);
+            }
+            return;
+        }
+        if (!f.onground || over(f.pos[0], f.pos[2], f.pos[1]) < deck - 1) {
+            p.say("Mancınığa yalnızca güvertede bağlanılır", 2);
+            return;
+        }
+        var bar = p.s.bar;
+        mx.turn(f.q, bar[0], bar[1], bar[2], r);
+        int best = 0;
+        double least = 1e9;
+        for (i : 0..3) {
+            var q = world(TRACKS[i * 4], TRACKS[i * 4 + 1]);
+            double d = mx.hypot2(f.pos[0] + r[0] - q[0], f.pos[2] + r[2] - q[1]);
+            if (d >= least) cont;
+            least = d;
+            best = i;
+        }
+        if (least > 12) {
+            p.say("En yakın mancınığa {numbers.round(least)} m\nÖn tekeri mekiğin üstüne getir", 3);
+            return;
+        }
+        if (mx.hypot2(f.vel[0], f.vel[2]) > 3) {
+            p.say("Önce dur, sonra bağlan", 2);
+            return;
+        }
+        f.read(p.dials);
+        double h = heading + TRACKS[best * 4 + 2];
+        double turned = abs((p.dials.heading - h + 900) % 360 - 180);
+        if (turned > 20) {
+            p.say("Mancınık yönüne dön ({numbers.round(turned)}° fark)", 3);
+            return;
+        }
+        attach(best);
+        p.say("Mancınık {best + 1} bağlandı\nR ile tam gaz, sonra Enter (selam)", 6);
+        sound.thump(0.4);
+    }
+    fun attach(int i) {
+        double h = (heading + TRACKS[i * 4 + 2]) * mx.DEG;
+        var q = world(TRACKS[i * 4], TRACKS[i * 4 + 1]);
+        sx = q[0];
+        sz = q[1];
+        dx = sin(h);
+        dz = -cos(h);
+        stroke = TRACKS[i * 4 + 3];
+        cat = i;
+        phase = "hold";
+        t = 0;
+        run = 0;
+        p.tied = true;
+        p.f.parking = false;
+    }
+
+    // ---- once for every picture: things that are in the way, the landing aids, what is said ----
+    fun update(double dt) {
+        if (!there) return;
+        time += dt;
+        after += dt;
+        if (calltime > 0) {
+            calltime -= dt;
+            if (calltime <= 0) call = "";
+        }
+        if (dt > 0) hits();
+        aids();
+        if (dt > 0) talk();
+    }
+    priv fun hits() {
+        var f = p.f;
+        if (f.crashed != "" || abs(f.pos[0] - x) > 260 || abs(f.pos[2] - z) > 260 || f.pos[1] > deck + 60) return;
+        for (h : p.s.hull) {
+            mx.turn(f.q, h.x, h.y, h.z, r);
+            double wx = f.pos[0] + r[0] - x;
+            double wy = f.pos[1] + r[1];
+            double wz = f.pos[2] + r[2] - z;
+            double high = under(wx * c + wz * s, -wx * s + wz * c);
+            if (high < 3) cont;
+            bool tower = high > deck + 1 && wy < high - 0.2 && wy > deck - 0.5;
+            bool side = wy < deck - 1.2 && wy < high - 0.5 && wy > 0.5;
+            if (!tower && !side) cont;
+            double k = 0.5;
+            if (side || mx.hypot3(f.vel[0], f.vel[1], f.vel[2]) > 6) {
+                f.destroy(tower ? "Gemi üst yapısına çarptı" : "Gemi gövdesine çarptı");
+                k = side ? 0.05 : 0.2;
+            }
+            for (i : 0..2) f.vel[i] *= k;               // (slowly into something: it just stops)
+            if (f.crashed != "") return;
+        }
+    }
+    priv fun aids() {
+        var f = p.f;
+        double td = WIRES[1] + 4;
+        mx.turn(f.q, p.s.eye[0], p.s.eye[1], p.s.eye[2], r);
+        double ex = f.pos[0] + r[0];
+        double ey = f.pos[1] + r[1];
+        uv(ex, f.pos[2] + r[2]);
+        touch = td - along;
+        line = atan2(aside, max(touch, 30.0)) / mx.DEG;
+        needles = touch > 0 && touch < 18520;
+        seen = false;
+        if (!needles) return;
+        double up = atan2(ey - deck - 4.2, touch) / mx.DEG;         // (the hook flies this way, the eyes are that much higher)
+        side = -line / 3;
+        slope = (up - SLOPE) / 0.7;
+        seen = touch < 2963 && abs(line) < 12;
+        if (seen) ball = mx.clamp((up - SLOPE) / 0.75, -1.2, 1.2);
+    }
+    priv fun says(String what, double seconds) {
+        call = what;
+        calltime = seconds;
+    }
+    priv fun talk() {
+        var f = p.f;
+        for (e : events) {
+            if (e == "shot") {
+                if (sound != null) sound.catapult();
+                after = 0;
+                p.c.launch = 6;
+                p.say("FIRLATMA!", 1.5);
+            } else if (e == "end") p.say("Kalkış hızı {numbers.round(endspeed * KT)} kt\nTakımı topla (G)", 3);
+            else if (e == "trap") {
+                if (sound != null) sound.trap();
+                int down = numbers.round(-sank * 196.85);
+                String mark = wire == 1 && down < 900 && abs(off) < 3 ? "TEMİZ" : down > 1100 || abs(off) > 5 ? "NOT YOK" : "ORTA";
+                p.say("{wire + 1}. TEL · {mark}\n{numbers.round(caught * KT)} kt · {down} ft/dk · hiza {off >= 0 ? "sağ" : "sol"} {abs(off):1} m", 6);
+                f.throttle = min(f.throttle, pilot.MIL);
+                bolted = -1;
+            } else if (e == "stop") p.say("Durdun ({numbers.round(runout)} m)\nF ile gazı kes, K ile kancayı kaldır", 6);
+            else if (e == "free") p.say("Tel bırakıldı", 1.5);
+        }
+        events = {};
+        // down on the deck and no wire
+        if (f.landed && f.landedat != lastland) {
+            lastland = f.landedat;
+            if (!held && p.hook > 0.5 && over(f.pos[0], f.pos[2], f.pos[1]) > deck - 1 && mx.hypot2(f.vel[0], f.vel[2]) > 35 && after > 8) bolted = time;
+        }
+        if (bolted >= 0 && time - bolted > 0.6) {
+            if (!held && f.crashed == "") {
+                p.say("BOLTER! Tel tutmadı\nTam gaz, kalk ve tekrar dene", 3);
+                says("Bolter, bolter!", 2.5);
+            }
+            bolted = -1;
+        }
+        // the landing officer, within 1.2 nautical miles
+        if (seen && p.gear > 0.5 && !f.onground && f.crashed == "" && touch > 60 && touch < 2222 && time > nextcall) {
+            String w = "";
+            double fast = p.c.alpha - p.s.onspeed;
+            if (touch < 648 && (ball < -0.95 || abs(line) > 4.5)) {
+                w = "PAS GEÇ! PAS GEÇ!";
+                waveoff = true;
+            } else if (p.hookgoal < 0.5) w = "Kanca aşağıda değil!";
+            else if (ball < -0.55) w = "Güç! Alçaktasın";
+            else if (ball > 0.6) w = "Yüksektesin";
+            else if (line > 1.5) w = "Sola hizalan";
+            else if (line < -1.5) w = "Sağa hizalan";
+            else if (fast > 2.5) w = "Yavaşsın, gaz ver";
+            else if (fast < -2.5) w = "Hızlısın";
+            if (w != "") {
+                says(w, 1.6);
+                nextcall = time + 2.2;
+            }
+        }
+        if (f.onground || touch < 0 || touch > 2778) waveoff = false;
+    }
+    // Over the picture: what the landing officer says and what to do on the catapult.
+    fun draw(paint.Paint g, u32 where, int w, int h) {
+        if (!there) return;
+        String t1 = call == "" ? "" : "LSO: {call}";
+        u32 colour = (u32) (waveoff ? 0xFF4040FF : 0xFF50C8FF);
+        if (t1 == "" && phase == "hold") {
+            t1 = p.f.throttle < 0.7 ? "Mancınık {cat + 1} · R ile gazı sonuna kadar ver" : "Mancınık {cat + 1} · Enter ile selam ver";
+            colour = 0xFFE8E7E6;
+        }
+        if (t1 == "") return;
+        g.begin(where, w, h, false);
+        fight.fonts(h);
+        fight.say(g, fight.strong, t1, w / 2.0, h * 0.235, colour, paint.CENTER);
+        g.end();
+    }
+
+    // ---- the ship to look at ----
+    priv fun hide() {
+        if (glow != null) {
+            lamp.leave(glow);
+            glow = null;
+        }
+        if (!taken) return;
+        for (q : {body, lens, lit, red}) fleet.hide(q);
+        for (q : cables) fleet.hide(q);
+        for (q : shuttles) fleet.hide(q);
+        for (q : shields) fleet.hide(q);
+    }
+    // At a place of the ship, turned against the bow, tilted up at its front edge.
+    priv fun put(fleet.Plane q, double lx, double y, double lz, double turn, double wx, double wy, double wz, double tilt, bool near) {
+        double h = (heading + turn) * mx.DEG;
+        double ch = cos(h);
+        double sh = sin(h);
+        double ct = cos(tilt);
+        double st = sin(tilt);
+        fleet.pose(q, x + lx * c - lz * s, y, z + lx * s + lz * c, ch * wx, 0, sh * wx, sh * st * wy, ct * wy, -ch * st * wy, -sh * ct * wz, st * wz, ch * ct * wz, near);
+    }
+    priv fun cable(fleet.Plane q, double ax, double ay, double az, double bx, double by, double bz) {
+        double ux = bx - ax;
+        double uz = bz - az;
+        double l = max(0.01, mx.hypot2(ux, uz));
+        fleet.pose(q, ax, ay, az, ux, by - ay, uz, 0, 1, 0, -uz / l, 0, ux / l, false);
+    }
+    fun show(double dt, double[] eye) {
+        if (!there) return;
+        if (!taken) {
+            taken = true;
+            body = fleet.take("cvn");
+            lens = fleet.take("cvn_lens");
+            lit = fleet.take("cvn_ball");
+            red = fleet.take("cvn_wave");
+            for (i : 0..5) cables.add(fleet.take("cvn_wire"));
+            for (i : 0..3) {
+                shuttles.add(fleet.take("cvn_shuttle"));
+                shields.add(fleet.take("cvn_shield"));
+            }
+        }
+        double d = mx.hypot3(eye[0] - x, eye[1], eye[2] - z);
+        if (d > 80000 + eye[1] * 3) {                       // (from there on it is four pixels wide)
+            hide();
+            return;
+        }
+        put(body, 0, 0, 0, 0, 1, 1, 1, 0, d < 4000);
+        if (dark && glow == null && lamp != null) burn();
+        if (glow != null) lamp.show(glow, dark);
+        bool close = d < 2500;
+        for (i : 0..2) {
+            // the wire that holds an aircraft is pulled out to the end of its hook
+            sheaves(i);
+            bool out = held && wire == i && ran > 0.3;
+            double y = deck + 0.09;
+            var mid = landing(WIRES[i], 0);
+            double mx1 = out ? tipat[0] : mid[0];
+            double my1 = out ? max(deck + 0.05, tipat[1]) : y;
+            double mz1 = out ? tipat[2] : mid[1];
+            for (k : 0..1) {
+                if (close) cable(cables[i * 2 + k], ends[k * 2], y, ends[k * 2 + 1], mx1, my1, mz1);
+                else fleet.hide(cables[i * 2 + k]);
+            }
+        }
+        for (i : 0..3) {
+            bool mine = cat == i;
+            raised[i] = mx.approach(raised[i], mine ? 1 : 0, dt / 3);
+            slid[i] = mine ? run : mx.approach(slid[i], 0, dt * 12);
+            double h = TRACKS[i * 4 + 2] * mx.DEG;
+            if (close) {
+                put(shuttles[i], TRACKS[i * 4] + sin(h) * slid[i], deck, TRACKS[i * 4 + 1] - cos(h) * slid[i], TRACKS[i * 4 + 2], 1, 1, 1, 0, false);
+                double k = mx.smooth(0, 1, raised[i]);
+                put(shields[i], SHIELDS[i * 4], deck - 0.04, SHIELDS[i * 4 + 1], 0, SHIELDS[i * 4 + 2], 1, SHIELDS[i * 4 + 3], k * 52 * mx.DEG, k > 0.02);
+            } else {
+                fleet.hide(shuttles[i]);
+                fleet.hide(shields[i]);
+            }
+        }
+        // the lens at the port edge: which of its twelve cells is lit depends on the height of the one who looks
+        double lx = RAMPX + dlx * 78 - rlx * 31;
+        double lz = RAMPZ + dlz * 78 - rlz * 31;
+        if (d > 9000) {
+            for (q : {lens, lit, red}) fleet.hide(q);
+            return;
+        }
+        put(lens, lx, deck + 1.9, lz, -ANGLED, 1.6, 1.6, 1.6, 0, close);
+        uv(eye[0], eye[2]);
+        double far = WIRES[1] + 4 - along;
+        int now = -1;
+        if (far > 20 && far < 5556 && abs(atan2(aside, far)) < 0.35) {
+            double e = atan2(eye[1] - deck - 4.2, far) / mx.DEG;
+            now = (int) mx.clamp(floor(5.5 + (e - SLOPE) / 0.75 * 5.5 + 0.5), 0, 11);
+        }
+        if (now < 0) fleet.hide(lit);
+        else {
+            if (now != cellat) {
+                if (now < 2) fleet.tint(lit, 14, 0.9, 0.4);
+                else fleet.tint(lit, 14, 6, 0.6);
+            }
+            double y = deck + 1.9 + (-1.45 + now * 0.265) * 1.6;
+            double a = ANGLED * mx.DEG;
+            put(lit, lx + sin(a) * 1.02, y, lz + cos(a) * 1.02, -ANGLED, 1.6, 1.6, 1.6, 0, false);
+        }
+        cellat = now;
+        put(red, lx, deck + 1.9, lz, -ANGLED, 1.6, 1.6, 1.6, 0, false);
+        flash = waveoff && time * 3.3 % 2 < 1;
+        if (flash != wasflash) {
+            if (flash) fleet.tint(red, 14, 0.5, 0.3);
+            else fleet.tint(red, 0.02, 0.002, 0.002);
+        }
+        wasflash = flash;
+    }
+}

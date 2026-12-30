@@ -1,0 +1,775 @@
+// Where a flight begins: the airports by region on the left, the chosen one from above on the right. A click on the end of a runway or on
+// a parking place chooses it. The page of the browser game (sim/ui/aptpicker.js); data: native/data/fields/plans.txt (tools/native/fields.mjs),
+// parking places where the aircraft has room: native/data/fields/stands.txt (tools/native/stands.mjs).
+pack carrier;
+pack earth;
+pack font;
+pack forecast;
+pack jpeg;
+pack mouse;
+pack mx;
+pack navaid;
+pack opengl;
+pack paint;
+pack weather;
+
+priv final u32 BACK = 0xFF1A1817; priv final u32 PANEL = 0xFF1E1C1B; priv final u32 LINE = 0xFF44403E; priv final u32 ROW = 0xFF2F2B2A; priv final u32 OVER = 0xFF3A3634;
+priv final u32 TEXT = 0xFFE8E7E6; priv final u32 DIM = 0xFFA29D9A; priv final u32 ACCENT = 0xFFD18F3D; priv final u32 WHITE = 0xFFFFFFFF;
+priv final double DEGREE = 111194.926644;       // metres
+
+// What was chosen: place on the airport's own map in metres from its reference point. how: runway, stand, final (ready to land), air.
+// On a carrier (ship): cat, deck, final, final8, air, fight; spot = number of the catapult or parking place.
+class Start { String code; String name; double lat; double lon; double x; double z; double heading; String title = ""; String how = "runway"; bool ship; int spot; double[] size = {}; }      // size = half the width of the aircraft, its nose, its tail (metres from its middle)
+
+class Strip { String[] ends = {}; double x; double z; double heading; double length; double width; String surface; }
+class Stand { String name; double x; double z; double heading; String[] back = {}; }        // back: for each aircraft of the list how far its middle stays behind this point, "" = no room
+class Place { String code; String name; String city; String region; double height; double lat; double lon; Strip[] strips = {}; Stand[] stands = {}; bool ship; Stand[] every = {}; double[] spots = {}; }     // stands = those for the chosen aircraft; spots = all parking places there: x, z
+priv class Photo { String path; double x; double z; double w; double h; jpeg.Image image; bool read; u32 picture; }
+
+class Chooser {
+    Place[] places = {}; Place now; String end = ""; String stand = ""; String how = "runway"; bool off; String mission = "Savaş"; double shortest = 1500; bool ships; String plane = "f22";      // off = with everything switched off (only on the ground); plane = the aircraft of the last time
+    priv paint.Paint g; priv String root; priv String memory; priv double k; priv int high; priv String region = ""; priv double scrolled; priv bool held; priv double gx; priv double gy; priv bool clicked;
+    priv font.Font small; priv font.Font text; priv font.Font strong; priv font.Font head; priv font.Font plate;
+    priv Photo[] photos = {}; priv String shown = ""; priv Photo deck = new Photo();
+    priv String[] known = {}; priv String[] sizes = {};                         // the aircraft in the list of the parking places
+    weather.Weather today; forecast.Forecast sheet; bool asked;                 // hour and weather of the flight, their window, is it open
+
+    bool good() { return places.length > 0; }
+    Chooser(paint.Paint painter, String where) {
+        g = painter;
+        root = where;
+        sheet = new forecast.Forecast(painter);
+        memory = "{root}/native/data/cache/start.txt";
+        String plans = "{root}/native/data/fields/plans.txt";
+        String list = "{root}/native/data/fields/list.txt";
+        if (!fileexists(plans) || !fileexists(list)) return;
+        jpeg.start();
+        Map<String, double[]> at = new Map();
+        for (l : readfile(list).split("\n")) {
+            var w = l.trim().split(" ");
+            if (w.length > 4 && w[0] == "airport") at[w[1]] = {w[2].todouble(), w[3].todouble()};
+        }
+        // the carriers on the open sea: catapults 1 .. 4 as runway ends, parking places on the deck
+        if (fileexists("{root}/native/data/fly/cvn_top.png")) for (q : carrier.stations()) {
+            var a = new Place();
+            a.code = q.code;
+            a.name = "CVN-78, {q.name}";
+            a.city = q.name;
+            a.region = "Uçak gemisi";
+            a.height = 19.5;
+            a.lat = q.lat;
+            a.lon = q.lon;
+            a.ship = true;
+            for (i : 0..carrier.PLACES.length / 3 - 1) {
+                var t = new Stand();
+                t.name = "{i + 1}";
+                t.x = carrier.PLACES[i * 3];
+                t.z = carrier.PLACES[i * 3 + 1];
+                t.heading = carrier.PLACES[i * 3 + 2];
+                a.stands.add(t);
+            }
+            places.add(a);
+        }
+        Place p = null;
+        for (l : readfile(plans).split("\n")) {
+            var w = l.trim().split(";");
+            if (w[0] == "airport" && w.length > 5) {
+                p = new Place();
+                p.code = w[1];
+                p.name = w[2];
+                p.city = w[3];
+                p.region = w[4];
+                p.height = w[5].todouble();
+                if (!at.has(p.code)) cont;
+                p.lat = at[p.code][0];
+                p.lon = at[p.code][1];
+                places.add(p);
+            } else if (w[0] == "runway" && w.length > 8) {
+                var r = new Strip();
+                r.ends = {w[1], w[2]};
+                r.x = w[3].todouble();
+                r.z = w[4].todouble();
+                r.heading = w[5].todouble();
+                r.length = w[6].todouble();
+                r.width = w[7].todouble();
+                r.surface = w[8];
+                p.strips.add(r);
+            } else if (w[0] == "stand" && w.length > 5 && w[5] == "s") {
+                var s = new Stand();
+                s.name = w[1];
+                s.x = w[2].todouble();
+                s.z = w[3].todouble();
+                s.heading = w[4].todouble();
+                p.stands.add(s);
+            }
+        }
+        rooms();
+        ships = true;
+        // the choice of the last time, otherwise Atatürk
+        String[] last = {"LTBA", "17L", "", "runway"};
+        if (fileexists(memory)) last = readfile(memory).trim().split(";");
+        if (last.length > 4 && last[4] != "") plane = last[4];
+        if (!pick(last[0])) pick("LTBA");
+        if (last.length > 3) {
+            for (r : now.strips) for (e : r.ends) if (e == last[1] && usable(r)) end = e;
+            if (now.ship && last[1] != "" && "1234".contains(last[1])) end = last[1];
+            for (s : now.stands) if (s.name == last[2]) stand = s.name;
+            how = last[3];
+            off = how == "cold";
+            if (off) how = stand != "" ? "stand" : "runway";
+            if ((stand != "") != (how == "stand")) how = now.ship ? "cat" : "runway";
+            if (how != "stand") stand = "";
+        }
+    }
+    priv fun rooms() {
+        String list = "{root}/native/data/fields/stands.txt";
+        if (!fileexists(list)) return;
+        Map<String, Place> by = new Map();
+        for (p : places) if (!p.ship) {
+            by[p.code] = p;
+            p.stands = {};
+        }
+        Place p = null;
+        for (l : readfile(list).split("\n")) {
+            var w = l.trim().split(";");
+            if (w[0] == "aircraft") for (i : 1..w.length - 1) known.add(w[i]);
+            else if (w[0] == "sizes") for (i : 1..w.length - 1) sizes.add(w[i]);
+            else if (w[0] == "airport") p = by.getor(w[1], null);
+            else if (p == null) cont;
+            else if (w[0] == "places") for (i : 1..w.length - 1) p.spots.add(w[i].todouble());
+            else if (w[0] == "stand" && w.length > 5) {
+                var s = new Stand();
+                s.name = w[1];
+                s.x = w[2].todouble();
+                s.z = w[3].todouble();
+                s.heading = w[4].todouble();
+                for (i : 5..w.length - 1) s.back.add(w[i]);
+                p.every.add(s);
+            }
+        }
+    }
+    // The parking places where the chosen aircraft has room.
+    priv fun sift(Place p) {
+        if (p == null || p.every.length == 0) return;
+        int n = known.indexof(plane);
+        p.stands = {};
+        for (s : p.every) if (n < 0 || n < s.back.length && s.back[n] != "") p.stands.add(s);
+    }
+    // The aircraft needs this much runway, or has a hook for a carrier; what was chosen may not suit it now.
+    String extra = ""; String extrahow = "";            // one more way to start this aircraft: its button, its word
+    bool civil; bool grass;                             // a civil aircraft: other ways to start; it may use grass
+    priv bool ground() { return how == "stand" || how == "runway"; }
+    // On a parking place of this airport: the one chosen before, otherwise the first.
+    priv fun park() {
+        bool there = false;
+        for (t : now.stands) if (t.name == stand) there = true;
+        if (!there) stand = now.stands.length > 0 ? now.stands[0].name : "";
+        how = stand != "" ? "stand" : now.ship ? "cat" : "runway";
+    }
+    fun need(double metres, bool hook, bool liner = false, bool lawn = false) {
+        shortest = metres;
+        ships = hook;
+        civil = liner;
+        grass = lawn;
+        if (civil && {"fight", "aar", "tanker", "strike", "cat", "final8"}.indexof(how) >= 0) how = "runway";
+        if (!civil && (how == "ils" || how == "lesson")) how = "final";
+        if ((how == "aar" || how == "tanker") && how != extrahow) how = "runway";
+        if (now == null) return;
+        sift(now);
+        if (how == "stand") park();
+        if (now.ship) {
+            if (!ships) pick("LTBA");
+            return;
+        }
+        bool fits = stand != "";
+        for (r : now.strips) for (e : r.ends) if (e == end && usable(r)) fits = true;
+        if (!fits) pick(now.code);
+    }
+    fun enter() { held = true; }                    // (the button that led here is still down)
+    bool usable(Strip r) { return (r.surface != "grass" || grass) && r.length >= shortest; }
+    // An airport by its code; its longest runway is chosen.
+    bool pick(String code) {
+        for (p : places) {
+            if (p.code != code || p.ship && !ships) cont;
+            bool before = now != null && now.ship;
+            now = p;
+            sift(p);
+            region = p.region;
+            stand = "";
+            end = "";
+            if (p.ship) {
+                end = "1";
+                if (how == "stand") park();
+                else if (!before || how == "runway" || how == "aar") how = "cat";
+                return true;
+            }
+            if (how == "cat" || how == "final8") how = "runway";
+            double most = 0;
+            for (r : p.strips) {
+                if (!usable(r) || r.length <= most) cont;
+                most = r.length;
+                end = r.ends[0];
+            }
+            if (how == "stand") park();
+            return true;
+        }
+        return false;
+    }
+    // For --from=LTFM:34L, --from=LTFM:34L:final or --from=LTFM:P3 (third parking place)
+    fun ask(String what) {
+        var w = what.split(":");
+        if (!pick(w[0]) || w.length < 2) return;
+        for (r : now.strips) for (e : r.ends) if (e == w[1]) end = e;
+        if (now.ship && "1234".contains(w[1])) {
+            end = w[1];
+            how = "cat";
+        }
+        if (w[1].startswith("P") && w[1].length > 1) {
+            int n = w[1].substring(1, w[1].length).toint();
+            if (n >= 1 && n <= now.stands.length) {
+                stand = now.stands[n - 1].name;
+                how = "stand";
+            }
+        }
+        if (w.length > 2) {
+            off = w[2] == "cold";
+            if (!off) how = w[2];
+        }
+    }
+    Start choice() {
+        if (now == null) return null;
+        var s = new Start();
+        s.code = now.code;
+        s.name = now.name;
+        s.lat = now.lat;
+        s.lon = now.lon;
+        s.how = off && ground() ? "cold" : how;
+        s.ship = now.ship;
+        if (now.ship && stand == "") {
+            s.spot = end.toint() - 1;
+            s.title = how == "cat" ? "Mancınık {end}" : "";
+            return s;
+        }
+        for (t : now.stands) {
+            if (stand == "" || t.name != stand) cont;
+            // its nose wheel stops at this point, or further back when something is in its way
+            int n = known.indexof(plane);
+            double back = n >= 0 && n < t.back.length && t.back[n] != "" ? t.back[n].todouble() : 0;
+            s.x = t.x - sin(t.heading * mx.DEG) * back;
+            s.z = t.z + cos(t.heading * mx.DEG) * back;
+            s.heading = t.heading;
+            if (n >= 0 && n < sizes.length) for (v : sizes[n].split(":")) s.size.add(v.todouble());
+            s.title = "Park yeri {t.name}";
+            if (now.ship) s.spot = stand.toint() - 1;
+            return s;
+        }
+        for (r : now.strips) for (i : 0..1) {
+            if (r.ends[i] != end) cont;
+            double h = r.heading * mx.DEG;
+            double way = i == 0 ? 1.0 : -1.0;
+            double back = r.length / 2 - 30;
+            s.x = r.x - sin(h) * way * back;
+            s.z = r.z + cos(h) * way * back;
+            s.heading = (r.heading + (i == 0 ? 0.0 : 180.0)) % 360;
+            s.title = "Pist {end}";
+            return s;
+        }
+        return null;
+    }
+    fun keep() { writefile(memory, "{now.code};{end};{stand};{off && ground() ? "cold" : how};{plane}\n"); }
+
+    // ---- photos from above ----
+    priv fun gather() {
+        for (p : photos) unsafe { if (p.picture != 0) glDeleteTextures(1, &p.picture); }
+        shown = now.code;
+        Photo[] all = {};
+        photos = all;
+        if (now.ship) {
+            if (deck.read) return;
+            deck.read = true;
+            deck.image = jpeg.read("{root}/native/data/fly/cvn_top.png");
+            return;
+        }
+        double wide = DEGREE * cos(now.lat * mx.DEG);
+        double r = 0;
+        for (s : now.strips) r = max(r, mx.hypot2(s.x, s.z) + s.length / 2);
+        for (s : now.stands) r = max(r, mx.hypot2(s.x, s.z));
+        r = min(r + 1500, 9000.0);
+        int i0 = (int) floor((90 - now.lat - r / DEGREE) * 16);
+        int i1 = (int) floor((90 - now.lat + r / DEGREE) * 16);
+        int j0 = (int) floor((now.lon - r * 1.6 / wide) * 16);
+        int j1 = (int) floor((now.lon + r * 1.6 / wide) * 16);
+        for (i : i0..i1) for (j : j0..j1) {
+            var p = new Photo();
+            int la = 89 - i / 16;
+            int lo = j / 16;
+            p.path = "{root}/scenery/earth/{earth.tilename(la, lo)}/photo/d_{i % 16}_{j % 16}.jpg";
+            p.x = (j / 16.0 - now.lon) * wide;
+            p.z = -(90 - i / 16.0 - now.lat) * DEGREE;
+            p.w = wide / 16;
+            p.h = DEGREE / 16;
+            all.add(p);
+        }
+        photos = all;
+        // several at the same time
+        for (n : 0..2) {
+            int mine = n;
+            var w = new Thread(() -> look(all, mine));
+            w.start();
+        }
+    }
+    priv fun look(Photo[] all, int first) {
+        for (i : 0..all.length - 1) {
+            if (i % 3 != first) cont;
+            all[i].image = jpeg.read(all[i].path);
+            all[i].read = true;
+        }
+    }
+
+    // ---- drawing ----
+    priv int size(double px) { return (int) floor(px * k + 0.5); }
+    priv fun fonts(int h) {
+        k = mx.clamp(h / 900.0, 0.75, 3);
+        if (high == h) return;
+        high = h;
+        if (small != null) for (f : {small, text, strong, head, plate}) f.forget();
+        small = new font.Font("Segoe UI", size(12), 400);
+        text = new font.Font("Segoe UI", size(14), 400);
+        strong = new font.Font("Segoe UI", size(14), 600);
+        head = new font.Font("Segoe UI", size(24), 600);
+        plate = new font.Font("Bahnschrift", size(13), 600);
+    }
+    priv bool over(double x, double y, double w, double h) { return gx >= x && gx < x + w && gy >= y && gy < y + h; }
+    priv bool button(double x, double y, double w, double h, String name, bool strongly, bool on) {
+        bool o = over(x, y, w, h);
+        g.panel(x, y, w, h, 3 * k, (u32) (strongly ? o ? 0xFFE0A050 : ACCENT : on ? 0xFF59432C : o ? OVER : ROW), (u32) (on || strongly ? ACCENT : LINE));
+        g.write(strong, name, x + w / 2, y + h / 2 + 5 * k, WHITE, paint.CENTER);
+        return o && clicked;
+    }
+    // The whole page over the window. out = name of the button that leads back.
+    // Gives "" while somebody is choosing, "go" when the flight can begin, "back" for the way out.
+    String draw(u32 where, int w, int h, String out) {
+        fonts(h);
+        gx = mouse.x;
+        gy = mouse.y;
+        clicked = mouse.left && !held;
+        held = mouse.left;
+        if (shown != now.code) gather();
+        for (p : photos) take(p);
+        take(deck);
+        g.begin(where, w, h, false);
+        g.wipe(0.09, 0.094, 0.102, 1);
+        double m = 28 * k;
+        double lw = 320 * k;
+        double top = m + 44 * k;
+        double low = h - m;
+        g.write(head, "T-Flight", m, m + 24 * k, TEXT);
+        g.write(text, "Havalimanı ve kalkış yeri", m + head.wide("T-Flight") + 16 * k, m + 23 * k, DIM);
+        String said = "";
+        double px = m + lw + 16 * k;
+        double pw = w - m - px;
+        double ph = low - top - 78 * k;
+        // what lies under the open window does not feel the mouse
+        double sx = px + pw - forecast.WIDE * k - 12 * k;
+        double sy = top + 12 * k;
+        bool click = clicked;
+        bool covered = asked && (sheet.busy() || over(sx, sy, forecast.WIDE * k, forecast.HIGH * k));
+        if (covered) {
+            clicked = false;
+            gx = -1e6;
+        }
+        list(m, top, lw, ph);
+        if (now.ship) aboard(px, top, pw, ph);
+        else plan(px, top, pw, ph);
+        if (today != null) {
+            if (asked) sheet.draw(sx, sy, k, {small, text, strong}, covered && click, today);
+            if (button(w - m - (out == "" ? 0 : 122) * k - 300 * k, m - 4 * k, 300 * k, 34 * k, today.title(), false, asked)) asked = !asked;
+        }
+        sign(px + 12 * k, top + 12 * k);
+        if (bar(m, low - 44 * k, w - 2 * m)) said = "go";
+        if (out != "" && button(w - m - 110 * k, m - 4 * k, 110 * k, 34 * k, out, false, false)) said = "back";
+        g.end();
+        if (said == "go") {
+            keep();
+            remember();
+        }
+        return said;
+    }
+    // The name of the airport, on its picture.
+    priv fun sign(double x, double y) {
+        String about = "{now.code} · {now.city} · {(int) floor(now.height * 3.28084 + 0.5)} ft";
+        g.panel(x, y, max(strong.wide(now.name), small.wide(about)) + 24 * k, 46 * k, 3 * k, PANEL, LINE);
+        g.write(strong, now.name, x + 12 * k, y + 20 * k, TEXT);
+        g.write(small, about, x + 12 * k, y + 37 * k, DIM);
+    }
+    // The row below: where the flight begins, whether the engines run, and the button that begins it (true = pressed).
+    priv bool bar(double x, double y, double w) {
+        String[] names = {"Pistte", "İnişe hazır", "Havada", mission};
+        String[] hows = {"runway", "final", "air", "fight"};
+        if (civil) {
+            names = {"Pistte", "İnişe 3 mil", "İnişe 5 mil", "Havada"};
+            hows = {"runway", "final", "ils", "air"};
+            if (plane == "b737" && beamed(now.code, end)) {
+                names.add("İniş kursu");
+                hows.add("lesson");
+            } else if (how == "lesson") how = "ils";
+        } else if (now.ship) {
+            names = {"Mancınıkta", "İnişe 3 mil", "İnişe 8 mil", "Havada", mission};
+            hows = {"cat", "final", "final8", "air", "fight"};
+        } else if (extra != "") {
+            names.add(extra);
+            hows.add(extrahow);
+        }
+        if (now.stands.length > 0) {
+            names.insert(0, now.ship ? "Güvertede" : "Park yerinde");
+            hows.insert(0, "stand");
+        }
+        double high = 44 * k;
+        double go = 130 * k;
+        double pair = 118 * k;
+        double one = min(126 * k, (w - go - 2 * pair - 56 * k) / names.length);
+        String place = stand != "" ? "Park yeri {stand}" : end == "" ? "uygun pist yok" : now.ship ? "mancınık {end}" : "pist {end}";
+        g.write(small, "Başlangıç: {place}", x, y - 9 * k, DIM);
+        for (i : 0..names.length - 1) {
+            if (!button(x + one * i, y, one - 8 * k, high, names[i], false, how == hows[i])) cont;
+            if (hows[i] == "stand") park();
+            else {
+                how = hows[i];
+                stand = "";
+            }
+        }
+        double at = x + one * names.length + 20 * k;
+        bool dark = off && ground();
+        g.write(small, "Motorlar", at, y - 9 * k, DIM);
+        if (button(at, y, pair, high, "Çalışıyor", false, !dark)) off = false;
+        if (button(at + pair + 8 * k, y, pair, high, "Cold & dark", false, dark)) {
+            off = true;
+            if (!ground()) park();
+        }
+        return button(x + w - go, y, go, high, "Uç", true, false) && (end != "" || stand != "");
+    }
+    // Has this runway a landing beam?
+    priv bool beamed(String code, String name) {
+        if (navaid.stations.length == 0) navaid.read("{root}/native/data/navaids.txt");
+        for (s : navaid.stations) if (s.type == navaid.ILS && s.airport == code && s.runway == name) return true;
+        return false;
+    }
+    fun remember() { if (today != null) today.keep("{root}/native/data/cache/weather.txt"); }
+    // Only the window with hour and weather, over the picture of a flight; true = done.
+    bool foresee(u32 where, int w, int h) {
+        fonts(h);
+        gx = mouse.x;
+        gy = mouse.y;
+        clicked = mouse.left && !held;
+        held = mouse.left;
+        g.begin(where, w, h, false);
+        double x = w - (forecast.WIDE + 28) * k;
+        double y = 72 * k;
+        sheet.draw(x, y, k, {small, text, strong}, clicked, today);
+        bool done = button(x, y + (forecast.HIGH + 10) * k, forecast.WIDE * k, 40 * k, "Tamam", true, false);
+        g.end();
+        return done;
+    }
+    priv fun list(double x, double y, double w, double h) {
+        g.panel(x, y, w, h, 3 * k, PANEL, LINE);
+        double rh = 30 * k;
+        double all = 0;
+        String before = "";
+        for (p : places) {
+            if (p.ship && !ships) cont;
+            if (p.region != before) all += rh + 4 * k;
+            before = p.region;
+            if (p.region == region) all += rh;
+        }
+        if (over(x, y, w, h)) scrolled -= mouse.wheel * 60 * k;
+        scrolled = mx.clamp(scrolled, 0, max(0.0, all + 12 * k - h));
+        g.save();
+        g.start();
+        g.box(x + 1, y + 1, w - 2, h - 2);
+        g.clip();
+        double at = y + 6 * k - scrolled;
+        before = "";
+        for (p : places) {
+            if (p.ship && !ships) cont;
+            if (p.region != before) {
+                before = p.region;
+                int n = 0;
+                for (q : places) if (q.region == p.region) n++;
+                bool o = over(x + 6 * k, at, w - 12 * k, rh) && over(x, y, w, h);
+                g.panel(x + 6 * k, at, w - 12 * k, rh, 2 * k, (u32) (o ? OVER : ROW));
+                g.write(strong, p.region, x + 16 * k, at + 20 * k, TEXT);
+                g.write(small, "{n}", x + w - 16 * k, at + 19 * k, DIM, paint.RIGHT);
+                if (o && clicked) {
+                    region = region == p.region ? "" : p.region;
+                    clicked = false;
+                }
+                at += rh + 4 * k;
+            }
+            if (p.region != region) cont;
+            bool o = over(x + 6 * k, at, w - 12 * k, rh) && over(x, y, w, h);
+            if (p == now || o) g.panel(x + 6 * k, at, w - 12 * k, rh - 2 * k, 2 * k, (u32) (p == now ? 0xFF59432C : 0xFF2A2726));
+            g.write(text, p.name, x + 22 * k, at + 19 * k, p == now ? WHITE : TEXT);
+            g.write(small, p.code, x + w - 16 * k, at + 19 * k, DIM, paint.RIGHT);
+            if (o && clicked) pick(p.code);
+            at += rh;
+        }
+        g.restore();
+    }
+    priv fun take(Photo p) {
+        if (!p.read || p.image == null) return;
+        var i = p.image;
+        p.image = null;
+        if (i.there()) unsafe {
+            glCreateTextures(GL_TEXTURE_2D, 1, &p.picture);
+            glTextureStorage2D(p.picture, 6, GL_RGBA8, i.wide, i.high);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+            glTextureSubImage2D(p.picture, 0, 0, 0, i.wide, i.high, GL_BGRA, GL_UNSIGNED_BYTE, i.points);
+            glGenerateTextureMipmap(p.picture);
+            glTextureParameteri(p.picture, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+            glTextureParameteri(p.picture, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTextureParameteri(p.picture, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTextureParameteri(p.picture, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        }
+        i.drop();
+    }
+    // The deck of a carrier from above, bow to the right: its catapults and parking places.
+    priv fun aboard(double x, double y, double w, double h) {
+        g.panel(x, y, w, h, 3 * k, 0xFF4A3A26, LINE);
+        double u = min((w - 60 * k) / 340, (h - 60 * k) / 92);          // points a metre
+        double cx = x + w / 2;
+        double cy = y + h / 2;
+        // the picture has 0.2 m a point, the bow at its upper edge
+        if (deck.picture != 0) {
+            g.save();
+            g.shift(cx, cy);
+            g.turn(mx.PI / 2);
+            g.image(deck.picture, -45.09 * u, -166.9 * u, 90.2 * u, 333.8 * u);
+            g.restore();
+        }
+        bool inside = over(x, y, w, h);
+        String near = "";
+        String nearstand = "";
+        double least = 14 * k;
+        for (i : 0..3) {
+            double a = carrier.TRACKS[i * 4 + 2] * mx.DEG;
+            double sx = carrier.TRACKS[i * 4];
+            double sz = carrier.TRACKS[i * 4 + 1];
+            double l = carrier.TRACKS[i * 4 + 3];
+            double ax = cx - sz * u;
+            double ay = cy + sx * u;
+            double vx = cos(a) * l * u;
+            double vy = sin(a) * l * u;
+            double t = mx.clamp(((gx - ax) * vx + (gy - ay) * vy) / (vx * vx + vy * vy), 0, 1);
+            double d = mx.hypot2(gx - ax - vx * t, gy - ay - vy * t);
+            if (!inside || d >= least) cont;
+            least = d;
+            near = "{i + 1}";
+        }
+        for (t : now.stands) {
+            double d = mx.hypot2(gx - cx + t.z * u, gy - cy - t.x * u);
+            if (!inside || d >= least) cont;
+            least = d;
+            near = "";
+            nearstand = t.name;
+        }
+        if (clicked && near != "") {
+            end = near;
+            stand = "";
+            how = "cat";
+        }
+        if (clicked && nearstand != "") {
+            stand = nearstand;
+            how = "stand";
+        }
+        for (i : 0..3) {
+            double a = carrier.TRACKS[i * 4 + 2] * mx.DEG;
+            double l = carrier.TRACKS[i * 4 + 3] * u;
+            bool on = stand == "" && end == "{i + 1}" && how == "cat";
+            bool o = near == "{i + 1}";
+            g.save();
+            g.shift(cx - carrier.TRACKS[i * 4 + 1] * u, cy + carrier.TRACKS[i * 4] * u);
+            g.turn(a);
+            g.area = (u32) (on ? ACCENT : o ? 0xCCF0DCBE : 0x99B8E6F0);
+            g.fillbox(0, -1.6 * k, l - 9 * k, 3.2 * k);
+            g.start();
+            g.move(l - 11 * k, -6 * k);
+            g.line(l, 0);
+            g.line(l - 11 * k, 6 * k);
+            g.close();
+            g.fill();
+            g.restore();
+            double px = cx - carrier.TRACKS[i * 4 + 1] * u - 14 * k;
+            double py = cy + carrier.TRACKS[i * 4] * u;
+            g.panel(px - 11 * k, py - 10 * k, 22 * k, 20 * k, 2 * k, (u32) (on ? ACCENT : o ? WHITE : 0xD914120F));
+            g.write(plate, "{i + 1}", px, py + 5 * k, (u32) (o && !on ? 0xFF111111 : WHITE), paint.CENTER);
+        }
+        for (t : now.stands) {
+            bool on = t.name == stand;
+            double q = on || t.name == nearstand ? 1.6 * k : 1.25 * k;
+            g.save();
+            g.shift(cx - t.z * u, cy + t.x * u);
+            g.turn((t.heading + 90) * mx.DEG);
+            g.start();
+            g.move(0, -8 * q);
+            g.line(6 * q, 5 * q);
+            g.line(0, 2 * q);
+            g.line(-6 * q, 5 * q);
+            g.close();
+            g.area = on ? ACCENT : t.name == nearstand ? WHITE : 0xFF7AD2F0;
+            g.fill();
+            g.restore();
+        }
+        g.write(small, "Baş tarafı sağda. Mancınık: ön tekeri bağlı başlarsın, R ile tam gaz, Enter ile selam ver.", x + 14 * k, y + h - 14 * k, 0xFFD8D4D0);
+    }
+    priv double s; priv double ox; priv double oy;
+    priv fun corner(double x, double z, bool first) {
+        if (first) g.move(ox + x * s, oy + z * s);
+        else g.line(ox + x * s, oy + z * s);
+    }
+    priv fun plan(double x, double y, double w, double h) {
+        g.panel(x, y, w, h, 3 * k, BACK, LINE);
+        double x0 = 1e9;
+        double x1 = -1e9;
+        double z0 = 1e9;
+        double z1 = -1e9;
+        for (r : now.strips) {
+            double a = r.heading * mx.DEG;
+            double u = abs(sin(a)) * r.length / 2 + 60;
+            double v = abs(cos(a)) * r.length / 2 + 60;
+            x0 = min(x0, r.x - u);
+            x1 = max(x1, r.x + u);
+            z0 = min(z0, r.z - v);
+            z1 = max(z1, r.z + v);
+        }
+        for (t : now.stands) {
+            x0 = min(x0, t.x - 60);
+            x1 = max(x1, t.x + 60);
+            z0 = min(z0, t.z - 60);
+            z1 = max(z1, t.z + 60);
+        }
+        s = min((w - 90 * k) / max(300.0, x1 - x0), (h - 90 * k) / max(300.0, z1 - z0));
+        ox = x + w / 2 - (x0 + x1) / 2 * s;
+        oy = y + h / 2 - (z0 + z1) / 2 * s;
+        g.save();
+        g.start();
+        g.box(x + 1, y + 1, w - 2, h - 2);
+        g.clip();
+        for (p : photos) if (p.picture != 0) g.image(p.picture, ox + p.x * s, oy + p.z * s, p.w * s + 0.6, p.h * s + 0.6, 1 / 512.0, 1 / 512.0, 511 / 512.0, 511 / 512.0);
+        g.area = 0x4D000000;
+        g.fillbox(x, y, w, h);
+        bool inside = over(x, y, w, h);
+        // the nearest runway end or parking place under the mouse
+        String near = "";
+        String nearstand = "";
+        double least = 1e9;
+        for (r : now.strips) for (i : 0..1) {
+            if (!inside || !usable(r)) cont;
+            double a = r.heading * mx.DEG;
+            double way = i == 0 ? -1.0 : 1.0;
+            double ax = ox + (r.x + sin(a) * way * r.length / 2) * s;
+            double ay = oy + (r.z - cos(a) * way * r.length / 2) * s;
+            double vx = ox + r.x * s - ax;
+            double vy = oy + r.z * s - ay;
+            double t = mx.clamp(((gx - ax) * vx + (gy - ay) * vy) / (vx * vx + vy * vy), -0.12, 1);
+            double d = mx.hypot2(gx - ax - vx * t, gy - ay - vy * t) - r.width * s / 2;
+            if (d > 10 * k || d >= least) cont;
+            least = d;
+            near = r.ends[i];
+        }
+        for (t : now.stands) {
+            double d = mx.hypot2(gx - ox - t.x * s, gy - oy - t.z * s) - 5 * k;
+            if (!inside || d > 6 * k || d >= least) cont;
+            least = d;
+            near = "";
+            nearstand = t.name;
+        }
+        if (clicked && near != "") {
+            end = near;
+            stand = "";
+            if (how == "stand") how = "runway";
+        }
+        if (clicked && nearstand != "") {
+            stand = nearstand;
+            how = "stand";
+        }
+        for (r : now.strips) {
+            double a = r.heading * mx.DEG;
+            double dx = sin(a);
+            double dz = -cos(a);
+            double half = r.length / 2;
+            double b = max(r.width / 2, 2 * k / s);
+            g.start();
+            corner(r.x - dx * half + dz * b, r.z - dz * half - dx * b, true);
+            corner(r.x + dx * half + dz * b, r.z + dz * half - dx * b, false);
+            corner(r.x + dx * half - dz * b, r.z + dz * half + dx * b, false);
+            corner(r.x - dx * half - dz * b, r.z - dz * half + dx * b, false);
+            g.close();
+            g.area = (u32) (r.surface == "grass" ? 0xFF62A87F : 0xFF1C1915);
+            g.fill();
+            for (i : 0..1) {
+                bool on = stand == "" && r.ends[i] == end;
+                if (!on && r.ends[i] != near) cont;
+                double way = i == 0 ? 1.0 : -1.0;
+                // from this end to the middle, with a point in the direction of the take-off
+                double c = b + 1.5 * k / s;
+                double tip = max(9 * k / s, c * 1.8);
+                g.start();
+                corner(r.x - dx * way * half + dz * c, r.z - dz * way * half - dx * c, true);
+                corner(r.x - dx * way * tip + dz * c, r.z - dz * way * tip - dx * c, false);
+                corner(r.x - dx * way * tip + dz * c * 2.2, r.z - dz * way * tip - dx * c * 2.2, false);
+                corner(r.x + dx * way * tip, r.z + dz * way * tip, false);
+                corner(r.x - dx * way * tip - dz * c * 2.2, r.z - dz * way * tip + dx * c * 2.2, false);
+                corner(r.x - dx * way * tip - dz * c, r.z - dz * way * tip + dx * c, false);
+                corner(r.x - dx * way * half - dz * c, r.z - dz * way * half + dx * c, false);
+                g.close();
+                g.area = on ? ACCENT : 0xCCF0DCBE;
+                g.fill();
+            }
+        }
+        for (t : now.stands) {
+            bool on = t.name == stand;
+            double q = on || t.name == nearstand ? 1.35 * k : k;
+            g.save();
+            g.shift(ox + t.x * s, oy + t.z * s);
+            g.turn(t.heading * mx.DEG);
+            g.start();
+            g.move(0, -8 * q);
+            g.line(6 * q, 5 * q);
+            g.line(0, 2 * q);
+            g.line(-6 * q, 5 * q);
+            g.close();
+            g.area = on ? ACCENT : t.name == nearstand ? WHITE : 0xFF7AD2F0;
+            g.fill();
+            g.restore();
+        }
+        for (r : now.strips) for (i : 0..1) {
+            double a = r.heading * mx.DEG;
+            double way = i == 0 ? -1.0 : 1.0;
+            double out = r.length / 2 + 22 * k / s;
+            // left and right runways close to each other: their names step aside
+            String n = r.ends[i];
+            double side = (n.endswith("L") ? -1.0 : n.endswith("R") ? 1.0 : 0.0) * -way * (s * 200 < 40 ? 15 * k : 0) / s;
+            double cx = ox + (r.x + sin(a) * way * out + cos(a) * side) * s;
+            double cy = oy + (r.z - cos(a) * way * out + sin(a) * side) * s;
+            double pw = plate.wide(n) + 12 * k;
+            bool on = stand == "" && n == end;
+            g.panel(cx - pw / 2, cy - 10 * k, pw, 20 * k, 2 * k, (u32) (on ? ACCENT : n == near ? WHITE : 0xD914120F));
+            g.write(plate, n, cx, cy + 5 * k, (u32) (n == near && !on ? 0xFF111111 : usable(r) ? WHITE : 0x73FFFFFF), paint.CENTER);
+            if (inside && usable(r) && clicked && over(cx - pw / 2, cy - 10 * k, pw, 20 * k)) {
+                end = n;
+                stand = "";
+                if (how == "stand") how = "runway";
+            }
+        }
+        String label = nearstand != "" ? nearstand : stand;
+        for (t : now.stands) {
+            if (label == "" || t.name != label) cont;
+            String n = "Park yeri {t.name}";
+            double pw = small.wide(n) + 12 * k;
+            double cx = mx.clamp(ox + t.x * s, x + pw / 2 + 4, x + w - pw / 2 - 4);
+            g.panel(cx - pw / 2, oy + t.z * s - 32 * k, pw, 20 * k, 2 * k, 0xF014120F, LINE);
+            g.write(small, n, cx, oy + t.z * s - 18 * k, WHITE, paint.CENTER);
+        }
+        g.restore();
+    }
+}

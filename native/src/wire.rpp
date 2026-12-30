@@ -1,0 +1,222 @@
+// A WebSocket over plain TCP (RFC 6455, texts only) on a thread of its own; what comes in and what goes out waits in lists.
+extern "ws2_32" int WSAStartup(u16 version, void* about);
+extern "ws2_32" int WSAGetLastError();
+extern "ws2_32" u64 socket(int family, int kind, int protocol);
+extern "ws2_32" int connect(u64 s, void* to, int size);
+extern "ws2_32" int send(u64 s, void* from, int size, int flags);
+extern "ws2_32" int recv(u64 s, void* to, int size, int flags);
+extern "ws2_32" int closesocket(u64 s);
+extern "ws2_32" int setsockopt(u64 s, int level, int what, void* value, int size);
+extern "ws2_32" int ioctlsocket(u64 s, int what, u32* value);
+extern "ws2_32" u16 htons(u16 v);
+extern "ws2_32" u32 inet_addr(String address);
+extern "ws2_32" void* gethostbyname(String name);
+extern "ucrtbase" u64 strlen(String s);
+extern "ucrtbase" void* memmove(void* to, void* from, u64 n);
+
+final int MOST = 262144;                                                  // the longest message
+final int WAITS = 10035;                                                  // nothing there yet
+priv bool started = false;
+
+class Wire {
+    String host; int port; String path; bool open; bool over; bool ever;  // ever = it has been open
+    priv String[] got = {}; priv String[] out = {}; priv bool leave; priv u64 s; priv String word = "";
+
+    // ws://host:port/path
+    Wire(String address) {
+        String a = address.replace("ws://", "");
+        int slash = a.indexof("/");
+        path = slash < 0 ? "/" : a.substring(slash);
+        var h = (slash < 0 ? a : a.substring(0, slash)).split(":");
+        host = h[0];
+        port = h.length > 1 ? h[1].toint() : 80;
+        Thread t = new Thread(() -> work());
+        t.start();
+    }
+    fun say(String text) {
+        lock { out.add(text); }
+    }
+    // Everything that has come since the last time.
+    String[] news() {
+        String[] l = {};
+        if (got.length == 0) return l;
+        lock {
+            l = got;
+            got = {};
+        }
+        return l;
+    }
+    fun shut() { leave = true; }
+
+    priv fun work() {
+        try {
+            if (reach() && greet()) talk();
+        } catch (Exception e) { println("network: ", errormsg()); }
+        open = false;
+        over = true;
+        unsafe { if (s != 0) closesocket(s); }
+    }
+    priv bool reach() {
+        bool ok = false;
+        unsafe {
+            u8* about = (u8*) alloc(512);
+            if (!started) WSAStartup((u16) 0x0202, about);
+            started = true;
+            u32 where = inet_addr(host);
+            if (where == 0xFFFFFFFF) {
+                void* h = gethostbyname(host);                            // struct hostent: names, aliases, type, length, list of addresses
+                if (h != null) {
+                    u32*** list = (u32***) ((u8*) h + 24);
+                    if (*list != null && **list != null) where = ***list;
+                }
+            }
+            if (where != 0xFFFFFFFF) {
+                s = socket(2, 1, 6);
+                int yes = 1;
+                setsockopt(s, 6, 1, &yes, 4);                             // no waiting for more to send
+                for (i : 0..15) about[i] = 0;
+                u16* w = (u16*) about;
+                w[0] = 2;
+                w[1] = htons((u16) port);
+                u32* q = (u32*) about;
+                q[1] = where;
+                ok = connect(s, about, 16) == 0;
+            }
+            free(about);
+        }
+        return ok && !leave;
+    }
+    priv String key() {
+        String l = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        String k = "";
+        for (i : 0..20) k = k + l.charat(random(0, 63));
+        return k + "AQgw".charat(random(0, 3)) + "==";                    // 16 bytes in base 64
+    }
+    priv bool greet() {
+        put("GET " + path + " HTTP/1.1\r\nHost: " + host + ":{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: " + key() + "\r\nSec-WebSocket-Version: 13\r\n\r\n");
+        String head = "";
+        unsafe {
+            u8* c = (u8*) alloc(2);
+            c[1] = 0;
+            while (!leave && !head.endswith("\r\n\r\n") && head.length < 4000) {
+                if (recv(s, c, 1, 0) != 1) break;
+                head = head + fromcode((int) c[0]);
+            }
+            free(c);
+            u32 yes = 1;
+            ioctlsocket(s, -2147195266, &yes);                           // FIONBIO 0x8004667E: from now on nothing waits
+        }
+        open = head.startswith("HTTP/1.1 101");
+        ever = open;
+        return open;
+    }
+    priv fun put(String text) {
+        unsafe {
+            u8* p = (u8*) text;
+            push(p, (int) strlen(text));
+        }
+    }
+    priv bool push(u8* from, int size) {
+        int at = 0;
+        unsafe {
+            while (at < size && !leave) {
+                int n = send(s, from + at, size - at, 0);
+                if (n > 0) at += n;
+                else if (WSAGetLastError() == WAITS) sleep(3);
+                else return false;
+            }
+        }
+        return at == size;
+    }
+    // One frame, masked as the rule for clients says. kind 1 text, 8 end, 10 answer to a ping
+    priv bool frame(int kind, u8* data, int size) {
+        bool ok = false;
+        unsafe {
+            u8* b = (u8*) alloc(size + 16);
+            b[0] = (u8) (0x80 | kind);
+            int at = 2;
+            if (size < 126) b[1] = (u8) (0x80 | size);
+            else {
+                b[1] = (u8) (0x80 | 126);
+                b[2] = (u8) (size >> 8 & 255);
+                b[3] = (u8) (size & 255);
+                at = 4;
+            }
+            for (i : 0..3) b[at + i] = (u8) random(0, 255);
+            for (i : 0..size - 1) b[at + 4 + i] = (u8) (data[i] ^ b[at + (i & 3)]);
+            ok = push(b, at + 4 + size);
+            free(b);
+        }
+        return ok;
+    }
+    priv fun talk() {
+        unsafe {
+            u8* buf = (u8*) alloc(MOST + 65536);
+            u8* text = (u8*) alloc(MOST + 1);
+            int have = 0;
+            int long0 = 0;                                                // what of a message in pieces is there already
+            bool fine = true;
+            while (fine && !leave) {
+                int n = recv(s, buf + have, MOST + 65536 - have, 0);
+                if (n == 0) break;
+                if (n < 0 && WSAGetLastError() != WAITS) break;
+                if (n > 0) have += n;
+                int at = 0;
+                while (true) {
+                    if (have - at < 2) break;
+                    int kind = (int) buf[at] & 15;
+                    bool last = ((int) buf[at] & 128) != 0;
+                    int size = (int) buf[at + 1] & 127;
+                    int from = at + 2;
+                    if (size == 126) {
+                        if (have - at < 4) break;
+                        size = (int) buf[at + 2] << 8 | (int) buf[at + 3];
+                        from = at + 4;
+                    } else if (size == 127) {
+                        if (have - at < 10) break;
+                        size = (int) buf[at + 6] << 24 | (int) buf[at + 7] << 16 | (int) buf[at + 8] << 8 | (int) buf[at + 9];
+                        from = at + 10;
+                    }
+                    if (size < 0 || size > MOST || long0 + size > MOST) {
+                        fine = false;
+                        break;
+                    }
+                    if (have - from < size) break;
+                    if (kind == 8) {
+                        fine = false;
+                        break;
+                    }
+                    if (kind == 9) frame(10, buf + from, size);
+                    else if (kind <= 2) {
+                        memmove(text + long0, buf + from, (u64) size);
+                        long0 += size;
+                        if (last) {
+                            text[long0] = 0;
+                            String m = "" + (String) text;
+                            long0 = 0;
+                            lock { if (got.length < 5000) got.add(m); }
+                        }
+                    }
+                    at = from + size;
+                }
+                if (at > 0) {
+                    memmove(buf, buf + at, (u64) (have - at));
+                    have -= at;
+                }
+                String[] l = {};
+                if (out.length > 0) lock {
+                    l = out;
+                    out = {};
+                }
+                for (m : l) if (fine) fine = frame(1, (u8*) m, (int) strlen(m));
+                if (n <= 0 && l.length == 0) sleep(4);
+            }
+            if (fine || leave) {
+                u8* none = buf;
+                frame(8, none, 0);
+            }
+            free(buf);
+            free(text);
+        }
+    }
+}

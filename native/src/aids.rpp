@@ -1,0 +1,214 @@
+// The windows that help during a flight, put together: map, "Nereye?", autopilot and approach. What opens them (keys, the bar at the upper
+// edge), what they know of the flight, and what is chosen in them.
+pack assist;
+pack captain;
+pack chart;
+pack checks;
+pack earth;
+pack journey;
+pack lesson;
+pack mishap;
+pack mx;
+pack numbers;
+pack opengl;
+pack paint;
+pack pilot;
+pack prefs;
+pack ramp;
+pack spec;
+pack tug;
+pack windows;
+pack yard;
+
+class Aids {
+    windows.Desk desk; chart.Chart map; journey.Journey trip; assist.Assist helper; assist.Autopilot box; checks.Checks book;
+    yard.Board board; mishap.Report report; lesson.Lesson course; prefs.Wishes wishes;
+    fun(String) locate;                                         // the head turns to this switch
+    fun(String) order; fun() click;                             // what the game itself has to do; the sound of a key
+    fun(chart.Spot) aim;                                        // another destination
+    double low;                                                 // where the line with the destination ends (points of a window 900 high)
+    priv pilot.Pilot p; priv captain.Captain cap; priv double top;
+
+    Aids(paint.Paint g, earth.Earth land, String root, pilot.Pilot who, captain.Captain civil) {
+        p = who;
+        cap = civil;
+        desk = new windows.Desk(g);
+        map = new chart.Chart(land, root);
+        trip = new journey.Journey();
+        desk.all.add(map);
+        desk.all.add(trip);
+        map.pick = (x, z, r) -> trip.point(x, z, r);
+        trip.chosen = (s) -> chosen(s);
+        if (cap != null) {
+            helper = new assist.Assist(cap);
+            box = new assist.Autopilot(cap, helper);
+            box.click = () -> clicks();
+            desk.all.add(box);
+            cap.helper = (dt, hands) -> helper.step(dt, hands);
+            cap.release = () -> released();
+            report = new mishap.Report(cap.f, !cap.jetlike || cap.single || cap.twin, spec.yes(cap.s.raw, "taildragger"));
+            report.order = (what) -> { if (order != null) order(what); };
+            desk.all.add(report);
+        }
+        wishes = new prefs.Wishes(cap != null);
+        desk.all.add(wishes);
+        desk.commands.add(new windows.Command("Menü", "menu", "Esc"));
+        desk.commands.add(new windows.Command("", "", ""));
+        desk.commands.add(new windows.Command("Nereye?", "goto", "F6"));
+        desk.commands.add(new windows.Command("Otopilot", "ap", cap != null ? "O" : "Shift+O"));
+        desk.commands.add(new windows.Command("Harita", "map", cap != null ? "M" : "F9"));
+        desk.commands.add(new windows.Command("Kontrol listesi", "check", cap != null ? "K" : "Shift+C"));
+        desk.commands.add(new windows.Command("Görünüm", "view", "C"));
+        desk.commands.add(new windows.Command("", "", ""));
+        desk.commands.add(new windows.Command("Ayarlar", "wishes", ""));
+        desk.commands.add(new windows.Command("Tuşlar", "keys", "H"));
+        desk.commands.add(new windows.Command("Duraklat", "pause", "P"));
+        desk.below = (q) -> line(q);
+    }
+    priv fun clicks() { if (click != null) click(); }
+    // The check lists of this aircraft.
+    fun read(checks.Checks lists, String name) {
+        if (lists == null) return;
+        book = lists;
+        var w = new checks.Sheet(lists, name);
+        w.locate = (guide) -> { if (locate != null) locate(guide); };
+        w.click = () -> clicks();
+        desk.all.add(w);
+    }
+    // Who works at the aircraft on the ground.
+    fun serve(ramp.Services who, tug.Tug puller) {
+        board = new yard.Board(who, puller);
+        board.click = () -> clicks();
+        board.say = (text, t) -> p.say(text, t);
+        desk.all.add(board);
+        for (i : 0..desk.commands.length - 1) if (desk.commands[i].act == "view") {
+            desk.commands.insert(i, new windows.Command("Yer hizmetleri", "services", "Shift+G"));
+            break;
+        }
+    }
+    // The landing course of the 737.
+    fun teach(lesson.Lesson l) {
+        course = l;
+        l.click = () -> clicks();
+        l.locate = (guide) -> { if (locate != null) locate(guide); };
+        l.again = () -> { if (order != null) order("again"); };
+        desk.all.add(l);
+    }
+    // The switch that is wanted next, by the course or by the check list.
+    String guide() {
+        if (course != null && course.active) return course.guide();
+        return book == null ? "" : book.guide;
+    }
+    priv bool released() {
+        if (!helper.active) return false;
+        helper.stop("Yaklaşma asistanı kapatıldı");
+        return true;
+    }
+    priv fun chosen(chart.Spot s) {
+        map.goal = s;
+        if (aim != null) aim(s);
+        clicks();
+        if (s != null) p.say("Hedef: {s.name}\nYön ve mesafe ekranın üstünde yazıyor", 4);
+    }
+    // The map has got its airports (at the start and after a journey to another part of the country).
+    fun places(numbers.Airport[] ports) {
+        map.moveto1();
+        map.ports = ports;
+        trip.places(map.places, ports);
+        if (box != null) box.places(ports);
+    }
+    // A new flight.
+    fun fresh() {
+        if (helper != null) helper.stop();
+        if (report != null) report.fresh();
+        if (course != null) course.end();
+        if (cap == null && book != null) {
+            book.fresh();
+            desk.show("check", false);
+        }
+    }
+    bool typing() { return desk.typing(); }
+
+    // What the keys do; false = the letters go into a field of a window.
+    bool keys() {
+        if (desk.typing()) {
+            trip.look();
+            return false;
+        }
+        bool shift = opengl.key("shift");
+        bool ctrl = opengl.key("ctrl");
+        if (opengl.pressed("f6")) act("goto");
+        if (cap != null) {
+            if (opengl.pressed("m")) act("map");
+            if (opengl.pressed("o")) act("ap");
+            if (opengl.pressed("k") && book != null) act("check");
+            if (shift && opengl.pressed("g") && board != null) act("services");
+            if (shift && opengl.pressed("p") && board != null) act("tow");
+        } else {
+            if (opengl.pressed("f9") || ctrl && opengl.pressed("m")) act("map");
+            if (shift && opengl.pressed("c") && book != null) act("check");
+        }
+        return true;
+    }
+    fun act(String what) {
+        clicks();
+        switch (what) {
+            case "map": desk.toggle("map");
+            case "goto": desk.toggle("goto");
+            case "check": desk.toggle("check");
+            case "wishes": desk.toggle("wishes");
+            case "services": desk.toggle("services");
+            case "tow": board.tow();
+            case "ap": {
+                if (cap != null) desk.toggle("ap");
+                else p.act("ap");
+            }
+            def: if (order != null) order(what);
+        }
+    }
+    // For tests: window=map, tap=800/300, approach=LTFM/34L, land=LTFM/34L, goal=Dolmabahçe_Sarayı
+    bool test(String what) {
+        var w = what.split("=");
+        if (w.length < 2) return false;
+        switch (w[0]) {
+            case "window": desk.toggle(w[1]);
+            case "tap": desk.tap(w[1].split("/")[0].todouble(), w[1].split("/")[1].todouble());
+            case "approach": box.begin(w[1], false);
+            case "land": box.begin(w[1], true);
+            case "zoom": map.close(w[1].todouble());
+            case "list": book.active = w[1].toint();
+            case "service": board.order(w[1]);
+            case "student": course.student = true;
+            case "locate": if (locate != null) locate(w[1].replace("_", " "));
+            case "goal": for (s : trip.all) if (journey.fold(s.name).startswith(journey.fold(w[1].replace("_", " ")))) trip.choose(s);
+            def: return false;
+        }
+        return true;
+    }
+    // Every picture: where the own aircraft is.
+    fun update(double dt, numbers.Numbers d) {
+        var f = p.f;
+        if (book != null) book.update(dt, desk.isopen("check"));
+        if (course != null) course.update(dt);
+        if (report != null && report.update(dt)) desk.show("crash", true);
+        map.track(f.pos[0], f.pos[1], f.pos[2]);
+        map.heading = d.heading;
+        map.gs = d.gs;
+        map.altitude = d.altitude;
+        trip.pos = map.pos;
+        trip.heading = d.heading;
+        trip.gs = d.gs;
+        trip.ground = f.onground;
+        if (cap == null && trip.goal != null && trip.away() > 1500) p.ap.course = trip.bearing();
+    }
+    priv fun line(windows.Pane q) {
+        double high = trip.banner(q, desk.wide1, top);
+        low = high > 0 ? top + high : 0;
+    }
+    // Over the finished picture; from = where the line with the destination may begin.
+    fun draw(u32 target, int w, int h, double from) {
+        top = from;
+        desk.draw(target, w, h, target == 0);
+        if (desk.did != "") act(desk.did);
+    }
+}

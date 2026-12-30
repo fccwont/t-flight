@@ -1,0 +1,371 @@
+// Radio stations and the receivers of an aircraft: VOR, ILS with its glide path, DME, markers, NDB, nearest airport.
+// World: north is -z, east is +x, no magnetic variation.
+pack mx;
+pack say;
+
+final double FT = 3.28084;          // feet per metre
+final double NM = 1852;             // metres per nautical mile
+final double KT = 1.94384;          // knots per m/s
+
+final int VOR = 1;
+final int VORDME = 2;
+final int ILS = 3;
+final int LOC = 4;
+final int DME = 5;
+final int NDB = 6;
+final int OM = 7;
+final int MM = 8;
+final int IM = 9;
+String[] TYPES = {"", "VOR", "VORDME", "ILS", "LOC", "DME", "NDB", "OM", "MM", "IM"};
+final String[] WAY = {"FROM", "OFF", "TO"};
+
+class Station {
+    int type; String id = ""; String name = ""; double freq; double x; double z; double elev; double range;
+    double course; double gsangle = 3; bool path; double tx; double ty; double tz;      // path: it has a threshold (tx, ty, tz)
+    String airport = ""; String runway = "";
+    double lat; double lon; double tlat; double tlon;
+    double[] threshold() { return path ? {tx, ty, tz} : null; }
+}
+class Port { String id; String name; double x; double z; double elev; }
+
+double wrap180(double a) {
+    a = a + 180;
+    a = a - floor(a / 360) * 360 - 180;
+    return a == -180 ? 180 : a;
+}
+double wrap360(double a) {
+    double r = a - floor(a / 360) * 360;
+    return r >= 360 ? 0.0 : r;
+}
+// Direction in degrees from (x0, z0) to (x1, z1).
+double bearing(double x0, double z0, double x1, double z1) { return wrap360(atan2(x1 - x0, -(z1 - z0)) / mx.DEG); }
+double lag(double x, double target, double tau, double dt) { return tau <= 0 ? target : x + (target - x) * (1 - mx.exp(-dt / tau)); }
+
+double inhg(double feet) { return 29.92126 * pow(max(0.05, 1 - 6.87559e-6 * feet), 5.25588); }
+double altimeter(double p, double baro) { return 145442.16 * (1 - pow(p / baro, 0.190263)); }
+
+Station[] stations = {};
+Port[] ports = {};
+priv Station[] marks = {};
+priv bool marked = false;
+
+// native/data/navaids.txt (written by tools/native/navaids.sh): one station per line, fields split by a tab:
+// type, id, name, frequency, latitude, longitude, height, range, course, angle of the glide path, threshold (latitude, height, longitude or -), airport, runway
+fun read(String file) {
+    stations = {};
+    marks = {};
+    marked = false;
+    if (!fileexists(file)) return;
+    for (l : readfile(file).split("\n")) {
+        var w = l.trim().split("\t");
+        if (w.length < 14) cont;
+        var s = new Station();
+        s.type = max(0, TYPES.indexof(w[0]));
+        s.id = w[1];
+        s.name = w[2];
+        s.freq = w[3].todouble();
+        s.lat = w[4].todouble();
+        s.lon = w[5].todouble();
+        s.elev = w[6].todouble();
+        s.range = w[7].todouble();
+        s.course = w[8] == "-" ? 0.0 : w[8].todouble();
+        s.gsangle = w[9] == "-" ? 3.0 : w[9].todouble();
+        s.path = w[10] != "-";
+        if (s.path) {
+            s.tlat = w[10].todouble();
+            s.ty = w[11].todouble();
+            s.tlon = w[12].todouble();
+        }
+        s.airport = w[13];
+        if (w.length > 14) s.runway = w[14];
+        stations.add(s);
+    }
+}
+// Puts them on the map whose middle is (lat, lon); east and south = metres per degree.
+fun lay(double lat, double lon, double east, double south) {
+    marks = {};
+    marked = false;
+    for (s : stations) {
+        s.x = (s.lon - lon) * east;
+        s.z = -(s.lat - lat) * south;
+        if (!s.path) cont;
+        s.tx = (s.tlon - lon) * east;
+        s.tz = -(s.tlat - lat) * south;
+    }
+}
+
+// How far a station can be heard: its own range, at most the radio horizon.
+priv double reach(Station s, double[] pos) {
+    double h = max(0, (pos[1] - s.elev) * FT);
+    return min(s.range, 1.23 * (sqrt(h) + sqrt(20.0)) * NM);
+}
+priv bool heard(Station s, double[] pos) { return mx.hypot2(pos[0] - s.x, pos[2] - s.z) <= reach(s, pos); }
+
+Station tuned(double freq, double[] pos) {
+    Station best = null;
+    double far = 1e18;
+    for (s : stations) {
+        if (s.type < VOR || s.type > LOC || abs(s.freq - freq) >= 0.004) cont;
+        double d = mx.hypot2(pos[0] - s.x, pos[2] - s.z);
+        if (d < far && d <= reach(s, pos)) {
+            best = s;
+            far = d;
+        }
+    }
+    return best;
+}
+// The nearest station of these kinds, however far away.
+Station nearest(int[] kinds, double[] pos) {
+    Station best = null;
+    double far = 1e18;
+    for (s : stations) {
+        if (!kinds.has(s.type)) cont;
+        double d = mx.hypot2(pos[0] - s.x, pos[2] - s.z);
+        if (d < far) {
+            best = s;
+            far = d;
+        }
+    }
+    return best;
+}
+Port field(double x, double z) {
+    Port best = null;
+    double far = 1e18;
+    for (p : ports) {
+        double d = mx.hypot2(p.x - x, p.z - z);
+        if (d < far) {
+            best = p;
+            far = d;
+        }
+    }
+    return best;
+}
+
+// What one navigation receiver shows. cdi > 0: needle to the right = fly right. gs > 0: needle up = fly up.
+class Signal {
+    double freq; double standby; double obs; String ident = ""; String name = ""; int type; bool valid; bool loc; bool back;
+    double cdi; double raw; int to;             // to: 1 TO, -1 FROM, 0 OFF
+    bool gsvalid; double gs; double gsraw; double gsangle = 3; double gsheight; double gsalong;
+    double dme = -1; double radial; double distance = -1; double course = -1;       // -1 = nothing received
+    Station station;
+
+    fun listen(double f, double turned, double[] pos, bool powered) {
+        freq = f;
+        obs = turned;
+        ident = "";
+        name = "";
+        type = 0;
+        valid = false;
+        loc = false;
+        back = false;
+        cdi = 0;
+        raw = 0;
+        to = 0;
+        gsvalid = false;
+        gs = 0;
+        gsraw = 0;
+        gsheight = 0;
+        gsalong = 0;
+        dme = -1;
+        radial = 0;
+        distance = -1;
+        course = -1;
+        station = null;
+        if (!powered) return;
+        var s = tuned(f, pos);
+        range(s, pos);
+        if (s == null) return;
+        station = s;
+        ident = s.id;
+        name = s.name;
+        type = s.type;
+        radial = bearing(s.x, s.z, pos[0], pos[2]);
+        distance = mx.hypot2(pos[0] - s.x, pos[2] - s.z);
+        if (s.type == ILS || s.type == LOC) localizer(s, pos);
+        else omni(s, pos);
+    }
+    priv fun range(Station s, double[] pos) {
+        Station from = null;
+        if (s != null && s.type != VOR) from = s;
+        if (from == null) {
+            for (o : stations) {
+                if (o.type == DME && abs(o.freq - freq) < 0.004 && heard(o, pos)) {
+                    from = o;
+                    break;
+                }
+            }
+        }
+        if (from == null || !heard(from, pos)) return;
+        dme = mx.hypot3(pos[0] - from.x, pos[1] - from.elev - 5, pos[2] - from.z) / NM;
+    }
+    priv fun localizer(Station s, double[] pos) {
+        loc = true;
+        course = s.course;
+        double front = wrap180(radial - (s.course + 180));
+        bool ahead = abs(front) <= 90;
+        double dev = ahead ? front : wrap180(radial - s.course);
+        if (abs(dev) > 35 && distance > 2 * NM) return;             // outside the sector it covers
+        valid = true;
+        back = !ahead;
+        raw = ahead ? dev / 2.5 : -dev / 2.5;
+        cdi = mx.clamp(raw, -1, 1);
+        to = ahead ? 1 : -1;
+        if (!s.path || !ahead) return;
+        // the glide path antenna stands about 300 m behind the threshold
+        double c = s.course * mx.DEG;
+        double dx = pos[0] - (s.tx + sin(c) * 300);
+        double dz = pos[2] - (s.tz - cos(c) * 300);
+        double along = -(dx * sin(c) - dz * cos(c));
+        double theta = atan2(pos[1] - s.ty, max(1, along)) / mx.DEG;
+        double g = s.gsangle > 0 ? s.gsangle : 3.0;
+        gsangle = g;
+        if (along > 50 && along < 10 * NM && abs(dev) < 10 && theta > 0.3 * g && theta < 1.9 * g) {
+            gsvalid = true;
+            gsraw = (g - theta) / 0.7;
+            gs = mx.clamp(gsraw, -1, 1);
+            gsheight = along * (tan(theta * mx.DEG) - tan(g * mx.DEG));
+            gsalong = along;
+        }
+    }
+    priv fun omni(Station s, double[] pos) {
+        valid = true;
+        course = obs;
+        double d = wrap180(radial - obs);
+        bool over = distance < max(300, (pos[1] - s.elev) * 0.7);
+        if (abs(d) <= 90) {
+            to = -1;
+            raw = -d / 10;
+        } else {
+            to = 1;
+            raw = wrap180(radial - obs - 180) / 10;
+        }
+        if (abs(abs(d) - 90) < 2 || over) to = 0;
+        cdi = mx.clamp(raw, -1, 1);
+    }
+}
+
+// Marker beacons on the approach of every ILS: 4 miles, half a mile and 0.15 mile before the threshold.
+priv fun mark() {
+    marked = true;
+    marks = {};
+    for (s : stations) {
+        if (s.type != ILS || !s.path) cont;
+        double c = s.course * mx.DEG;
+        for (k : OM..IM) {
+            double d = (k == OM ? 4.0 : k == MM ? 0.5 : 0.15) * NM;
+            var m = new Station();
+            m.type = k;
+            m.x = s.tx - sin(c) * d;
+            m.z = s.tz + cos(c) * d;
+            m.elev = s.ty;
+            m.course = s.course;
+            marks.add(m);
+        }
+    }
+}
+// Which marker is right below: 1 outer, 2 middle, 4 inner (added up).
+int markers(double[] pos, bool powered) {
+    if (!powered) return 0;
+    if (!marked) mark();
+    int out = 0;
+    for (m : marks) {
+        double h = pos[1] - m.elev;
+        double dx = pos[0] - m.x;
+        double dz = pos[2] - m.z;
+        if (h < 0 || abs(dx) + abs(dz) > 20000) cont;
+        double c = m.course * mx.DEG;
+        double along = dx * sin(c) - dz * cos(c);
+        double cross = dx * cos(c) + dz * sin(c);
+        if (abs(along) >= 60 + h * 0.36 || abs(cross) >= 400 + h * 1.5) cont;
+        int bit = m.type == OM ? 1 : m.type == MM ? 2 : 4;
+        if (out / bit % 2 == 0) out += bit;
+    }
+    return out;
+}
+
+// The needle that points at a radio beacon.
+class Beacon {
+    bool valid; double brg; String ident = ""; double freq; double standby; double card; double distance;
+    fun listen(double khz, double[] pos, double heading, bool powered) {
+        freq = khz;
+        valid = false;
+        brg = 0;
+        ident = "";
+        distance = 0;
+        if (!powered) return;
+        Station best = null;
+        double far = 1e18;
+        for (s : stations) {
+            if (s.type != NDB || abs(s.freq - khz) > 0.6) cont;
+            double d = mx.hypot2(pos[0] - s.x, pos[2] - s.z);
+            if (d <= s.range && d < far) {
+                best = s;
+                far = d;
+            }
+        }
+        if (best == null) return;
+        valid = true;
+        ident = best.id;
+        brg = wrap360(bearing(pos[0], pos[2], best.x, best.z) - heading);
+        distance = far / NM;
+    }
+}
+// The nearest airport, as a satellite receiver shows it.
+class Near {
+    bool valid; String id = ""; String name = ""; double dist; double brg; double ete = -1;
+    // The time still to fly as [hours:]minutes:seconds.
+    String still() {
+        if (!valid || ete < 0) return "--:--";
+        int n = (int) mx.round(min(ete * 60, 359999.0));
+        String tail = say.padded("{(n / 60) % 60}", 2, "0") + ":" + say.padded("{n % 60}", 2, "0");
+        return n >= 3600 ? "{n / 3600}:" + tail : tail;
+    }
+    fun look(double[] pos, double knots, bool powered) {
+        valid = false;
+        id = "";
+        ete = -1;
+        if (!powered) return;
+        var p = field(pos[0], pos[2]);
+        if (p == null) return;
+        valid = true;
+        id = p.id;
+        name = p.name;
+        dist = mx.hypot2(p.x - pos[0], p.z - pos[2]) / NM;
+        brg = bearing(pos[0], pos[2], p.x, p.z);
+        if (knots > 5) ete = dist / knots * 60;
+    }
+}
+
+// --- frequencies ----------------------------------------------------------------------------------------------------
+final int COMBAND = 0;
+final int NAVBAND = 1;
+final int ADFBAND = 2;
+double low(int band) { return band == COMBAND ? 118.0 : band == NAVBAND ? 108.0 : 190.0; }
+double high(int band) { return band == COMBAND ? 136.975 : band == NAVBAND ? 117.95 : 1799.0; }
+double pace(int band) { return band == COMBAND ? 0.025 : band == NAVBAND ? 0.05 : 1.0; }
+double fit(int band, double v) {
+    double s = pace(band);
+    double digits = band == COMBAND ? 1000.0 : band == NAVBAND ? 100.0 : 1.0;
+    return floor(mx.clamp(floor(v / s + 0.5) * s, low(band), high(band)) * digits + 0.5) / digits;
+}
+// Turning a frequency knob: whole numbers and the part behind the point run round on their own.
+double dialled(int band, double v, double delta) {
+    double lo = floor(low(band));
+    if (band == ADFBAND) {
+        double span = high(band) - lo + 1;
+        double k = floor(v + delta + 0.5) - lo;
+        return lo + k - floor(k / span) * span;
+    }
+    double mhz = floor(v + 1e-6);
+    double khz = v - mhz;
+    if (abs(delta) >= 1) {
+        double span = floor(high(band)) - lo + 1;
+        double k = mhz + floor(delta + 0.5) - lo;
+        mhz = lo + k - floor(k / span) * span;
+    } else {
+        double steps = floor(1 / pace(band) + 0.5);
+        double k = floor(khz / pace(band) + 0.5) + mx.sign(delta) * max(1, floor(abs(delta) / pace(band) + 0.5));
+        khz = (k - floor(k / steps) * steps) * pace(band);
+    }
+    return fit(band, mhz + khz);
+}

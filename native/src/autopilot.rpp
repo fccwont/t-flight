@@ -1,0 +1,173 @@
+// The autopilot of every aircraft: with the stick it holds a height and a heading, the automatic throttle holds a speed. A pull at the
+// stick takes the one out, the throttle keys the other. Port of sim/f22/b2ap.js.
+pack flight;
+pack mx;
+pack numbers;
+
+class Autopilot {
+    bool on; bool at; double alt; double hdg; double spd;           // feet, degrees, knots
+    bool climbs; double climb;                                      // a chosen rate of climb, feet a minute
+    double bank = 25; bool soft; double slowest = 150; double fastest = 480;
+    double pitch; double roll;                                      // what it does with the stick
+    // What the windows of a panel show: set or empty. With the autopilot off they can be chosen beforehand, it then flies to them.
+    bool altset; bool hdgset; bool spdset; bool nav; double course = -1;       // course = to the next place of the plan, -1 = there is none
+    priv bool altwaits; priv bool hdgwaits; priv bool spdwaits;
+    priv double lever; priv flight.Flight f;
+
+    Autopilot(flight.Flight what) { f = what; }
+    fun reset() {
+        on = false;
+        at = false;
+        climbs = false;
+        nav = false;
+    }
+    fun engage(flight.Dials d) {
+        on = true;
+        climbs = false;
+        nav = false;
+        altset = true;
+        hdgset = true;
+        alt = floor(f.pos[1] * 3.28084 / 100 + 0.5) * 100;
+        hdg = floor(d.heading + 0.5) % 360;
+    }
+    fun hold(flight.Dials d) {
+        at = true;
+        spdset = true;
+        spd = mx.clamp(floor(d.ias / 5 + 0.5) * 5, slowest, fastest);
+        lever = f.throttle;
+    }
+    // The knobs of a panel; false = it is off.
+    bool height(double step) {
+        if (on) alt = mx.clamp(alt + step, 500, 50000);
+        return on;
+    }
+    bool heading(double step) {
+        if (on) hdg = (hdg + step + 360) % 360;
+        nav = false;
+        return on;
+    }
+    bool speed(double step) {
+        if (at) spd = mx.clamp(spd + step, slowest, fastest);
+        return at;
+    }
+    // Keys and knobs of a flight control panel; gives what is to be said about it. d = the instruments now, v = the step.
+    String panel(String what, double v, flight.Dials d) {
+        double feet = floor(f.pos[1] * 3.28084 / 100 + 0.5) * 100;
+        switch (what) {
+            case "alt":
+                alt = mx.clamp((altset ? alt : feet) + v, 500, 45000);
+                altset = true;
+                altwaits = !on;
+                return "ALT {alt:0} ft";
+            case "hdg":
+                hdg = (floor((hdgset ? hdg : d.heading) + 0.5) + v + 360) % 360;
+                hdgset = true;
+                hdgwaits = !on;
+                if (on) nav = false;
+                return "HDG " + numbers.three(hdg);
+            case "spd":
+                spd = mx.clamp((spdset ? spd : floor(d.ias / 5 + 0.5) * 5) + v, slowest, fastest);
+                spdset = true;
+                spdwaits = !at;
+                return "SPD {spd:0} kt";
+            case "vs":
+                climb = mx.clamp((climbs ? climb : 0.0) + v, -6000, 6000);
+                climbs = climb != 0;
+                return !climbs ? "V/S kapalı" : (climb > 0 ? "V/S +" : "V/S ") + numbers.round(climb) + " ft/dk";
+            case "bank":
+                bank = v;
+                return "Yatış sınırı {v:0}°";
+            case "ap":
+                if (on) {
+                    on = false;
+                    return "OTOPİLOT KAPALI";
+                }
+                if (f.onground) return "Otopilot yerde devreye girmez";
+                double a = alt;
+                double h = hdg;
+                bool c = climbs;
+                bool n = nav;
+                bool wa = altwaits;
+                bool wh = hdgwaits;
+                engage(d);
+                if (wa) {
+                    alt = a;
+                    climbs = c;
+                }
+                if (wh) hdg = h;
+                nav = n && course >= 0;
+                altwaits = false;
+                hdgwaits = false;
+                return "OTOPİLOT AÇIK · ALT {alt:0} ft · " + (nav ? "LNAV" : "HDG " + numbers.three(hdg));
+            case "at":
+                if (at) {
+                    at = false;
+                    return "OTOMATİK GAZ KAPALI";
+                }
+                if (f.onground) return "Otomatik gaz yerde devreye girmez";
+                double s = spd;
+                bool ws = spdwaits;
+                hold(d);
+                if (ws) spd = s;
+                spdwaits = false;
+                return "OTOMATİK GAZ AÇIK · {spd:0} kt";
+            case "atOff":
+                if (!at) return "";
+                at = false;
+                return "OTOMATİK GAZ KAPALI";
+            case "altHold":
+                alt = feet;
+                altset = true;
+                climbs = false;
+                altwaits = !on;
+                return "ALT HOLD {alt:0} ft";
+            case "hdgHold":
+                hdg = floor(d.heading + 0.5) % 360;
+                hdgset = true;
+                nav = false;
+                hdgwaits = !on;
+                return "HDG HOLD " + numbers.three(hdg);
+            case "spdHold":
+                if (!at && f.onground) return "Otomatik gaz yerde devreye girmez";
+                if (!at) hold(d);
+                spd = mx.clamp(floor(d.ias + 0.5), slowest, fastest);
+                return "SPD HOLD {spd:0} kt";
+            case "lnav":
+                if (course < 0) return "LNAV: gidilecek yer yok";
+                nav = true;
+                hdgwaits = false;
+                return on ? "LNAV: hedefe uçuyor" : "LNAV hazır, otopilotu aç";
+            case "vnav":
+                climbs = false;
+                return "VNAV: seçilen irtifaya serbest tırmanış / alçalış";
+            case "turb":
+                soft = !soft;
+                return soft ? "TURB AÇIK: yumuşak uçuş" : "TURB KAPALI";
+        }
+        return "";
+    }
+    // One step. Gives the throttle, -1 = it leaves that alone; d = the instruments as they are now.
+    double fly(flight.Dials d, double dt) {
+        if (on) {
+            double v = max(1.0, mx.hypot3(f.vel[0], f.vel[1], f.vel[2]));
+            double path = mx.asin(mx.clamp(f.vel[1] / v, -1, 1)) / mx.DEG;
+            if (nav && course >= 0) hdg = course;
+            double off = alt / 3.28084 - f.pos[1];
+            double most = soft ? 3 : 6;
+            double goal = mx.clamp(off / 40, -most, most);
+            if (climbs) {
+                double g = mx.clamp(mx.asin(mx.clamp(climb * 0.00508 / v, -0.3, 0.3)) / mx.DEG, -most * 1.5, most * 1.5);
+                if (off > 0 == climb > 0 && abs(goal) < abs(g)) climbs = false;         // the height is near: it levels off
+                else goal = g;
+            }
+            pitch = mx.clamp((goal - path) * 0.09 - f.w[0] * 0.6, -0.5, 0.5);
+            double lean = soft ? 15 : bank;
+            double turn = ((hdg - d.heading + 540) % 360 + 360) % 360 - 180;
+            roll = mx.clamp((mx.clamp(turn * 1.5, -lean, lean) - d.bank) * 0.03, -0.5, 0.5);
+        }
+        if (!at) return -1;
+        double e = spd - d.ias;
+        lever = mx.clamp(lever + e * 0.004 * dt, 0.05, 1);
+        return mx.clamp(lever + e * 0.03, 0, 1);
+    }
+}

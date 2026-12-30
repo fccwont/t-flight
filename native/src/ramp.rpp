@@ -1,0 +1,866 @@
+// Ground services for the player's aircraft: fuel truck, stairs and bus, catering, a loader with its carts. They wait on the apron near the
+// stand, drive round the nose to their door, work there and drive back; never two of them on crossing ways. Port of
+// sim/world/earth/services.js (without the garage of Esenboga and the passenger bridges). Where they can drive: solids.rpp. They come only to
+// parking places: on a runway, a taxiway or in front of a runway nobody comes.
+pack captain;
+pack fields;
+pack fleet;
+pack gse;
+pack marks;
+pack mx;
+pack numbers;
+pack routes;
+pack solids;
+
+priv final double FT = 3.28084;
+
+// The aircraft: doors as shares of its length from the nose, metres to the side (right > 0).
+class Shape {
+    double l; double span; double hw; double dw; double l1; double r1; double sill; double fc; double cs; double fuelk; double fuels; double ng; double[] engines = {}; bool wide; bool cargo; bool big;
+}
+priv Shape big(double l, double span, double hw, double dw, double l1, double r1, double sill, double fc, double cs, double fuelk, double fuels, double ng, double[] engines, bool wide, bool cargo = false) {
+    var s = new Shape();
+    s.l = l;
+    s.span = span;
+    s.hw = hw;
+    s.dw = dw;
+    s.l1 = l1 / l;
+    s.r1 = r1 / l;
+    s.sill = sill;
+    s.fc = fc / l;
+    s.cs = cs;
+    s.fuelk = fuelk;
+    s.fuels = fuels;
+    s.ng = ng;
+    s.engines = engines;
+    s.wide = wide;
+    s.cargo = cargo;
+    s.big = true;
+    return s;
+}
+priv Shape little(double l, double span, double hw, double fuelk, double fuels, double ng) {
+    var s = new Shape();
+    s.l = l;
+    s.span = span;
+    s.hw = hw;
+    s.fuelk = fuelk;
+    s.fuels = fuels;
+    s.ng = ng;
+    return s;
+}
+priv Shape shapeof(String id) {
+    switch (id) {
+        case "a320": return big(37.6, 34.1, 2, 1.9, 5, 5, 3.55, 8.152, 2.05, 0.3, 9.6, 0.135, {0.36, 5.75}, false);
+        case "b737": return big(39.5, 35.9, 1.9, 1.72, 5.68, 5.68, 2.9, 10.1, 1.85, 0.3, 10.2, 0.125, {0.36, 4.9}, false);
+        case "b77f": return big(64.45, 64.8, 3.1, 2.7, 7.13, 7.13, 4.98, 12.1, 2.75, 0.47, -13.5, 0.097, {0.38, 9.6}, true, true);
+        case "b779": return big(78.05, 71.9, 3.1, 2.7, 7.6, 7.6, 4.93, 12.5, 2.7, 0.44, -14.5, 0.086, {0.37, 9.6}, true);
+        case "b744": return big(70.9, 65.4, 3.25, 2.9, 9.17, 9.17, 4.77, 12.9, 2.8, 0.48, -15.8, 0.107, {0.38, 12, 0.47, 21.2}, true);
+        case "a380": return big(72.7, 79.8, 3.6, 2.95, 7.4, 7.4, 5.36, 12.5, 3.05, 0.51, -20.3, 0.084, {0.38, 15.6, 0.47, 25.7}, true);
+        case "concorde": return big(61.7, 25.6, 1.45, 1.05, 12.3, 11.65, 3.97, 16.66, 2.6, 0.42, 13, 0.29, {}, false);
+        case "an225": return big(84, 88.4, 3.6, 3.4, 14.3, 14.3, 4.4, 16.8, 2.4, 0.3, 18.5, 0.17, {0.37, 12}, true);
+        case "cap10": return little(7.16, 8.06, 0.53, 0.3, 3.2, 0.94);
+        case "ea300": return little(6.96, 8, 0.4, 0.3, 3.2, 0.94);
+        case "g115": return little(7.54, 10, 0.54, 0.33, 4.4, 0.12);
+        case "pa18": return little(6.88, 10.73, 0.42, 0.32, 4.4, 0.94);
+        case "sr22": return little(7.92, 11.68, 0.62, 0.33, 5, 0.12);
+        case "g120tp": return little(8.42, 10.31, 0.6, 0.36, 5.6, 0.17);
+        case "sf50": return little(9.4, 11.8, 0.85, 0.42, 7, 0.14);
+        case "c402": return little(11.1, 13.45, 0.8, 0.36, 8.2, 0.1);
+        case "b58": return little(9.09, 11.53, 0.55, 0.35, 6.4, 0.08);
+        case "b350": return little(14.22, 17.65, 0.75, 0.36, 6.2, 0.08);
+        case "lj35": return little(14.8, 12, 0.9, 0.35, 7.5, 0.17);
+    }
+    return little(8.3, 11, 0.7, 0.15, 6.5, 0.12);
+}
+
+// Where one stands and looks; sort = how it drives in: nose (front end at the aircraft), par (beside it).
+class Place { routes.Flat p; routes.Flat d; String sort = ""; double k; routes.Box box; double cost; double real; int hits; }
+class Sweep { int i; double at; routes.Box box; }
+// The aircraft on the ground: tip of the nose, forwards, to the right.
+class Frame {
+    routes.Flat n; routes.Flat f; routes.Flat r; double l;
+    routes.Flat at(double k, double side) { return n.go(f, -k * l).go(r, side); }
+}
+class Service {
+    String id; String name; String state = "idle"; double t; double time; bool holds; Vehicle[] all = {}; Vehicle[] working = {}; bool queued;     // idle coming work lower leaving
+    Service(String a, String b, double c, bool d) { id = a; name = b; time = c; holds = d; }
+}
+class Vehicle {
+    String key; String name; double low; double high; bool lifts; double h; bool shaped; Service of;
+    routes.Flat at = new routes.Flat(0, 0); routes.Flat front = new routes.Flat(0, -1); bool seen; String busy = ""; Place goal; Place home; fleet.Plane plane; bool moved;
+    routes.Stretch[] ways = {}; bool rides; int i; double s; double v; double pause; fun() done; Sweep[] sweep = {}; bool off; double look; double wait; Vehicle mate; routes.Box[] matesweep = {};
+    Vehicle(String a, double b = 0, double c = 0) {
+        key = a;
+        low = b;
+        high = c;
+        lifts = c > 0;
+    }
+    double height(double k) { return lifts ? mx.round((low + (high - low) * k) * 10) / 10 : 0; }
+}
+priv class Plan { Place[] homes = {}; Place tug; int hits; }
+
+class Services {
+    Service[] all = {}; Vehicle[] fleet1 = {}; double goal = -1; bool ready; Shape s; String id;
+    fun(String, double) say; fun(double, double) -> double ground; numbers.Airport[] ports = {};       // (the airports of the map, for their runways)
+    fun(double, double) -> bool parking; marks.Mark[] houses = {};         // is a parking place near this point? The models of the terminals
+    bool far1;                                                              // it stands somewhere else than on a parking place
+    priv numbers.Runway[] strips = {};
+    priv captain.Captain who; priv fleet.Fleet models; priv fields.Fields airports; priv gse.Stock stock; priv String root; priv bool painted;
+    priv double still; priv bool planned; priv bool thinking; priv bool thought; priv bool again; priv Frame here; priv routes.Flat at0; priv Place tug; priv Plan best; priv bool pictured;
+    priv solids.Solids o; priv routes.Box[] own = {}; priv routes.Box[] used = {}; priv routes.Box[] lanes = {}; priv Thread worker;
+
+    Services(String root1, String type, captain.Captain c, fleet.Fleet f, fields.Fields k) {
+        root = root1;
+        id = type;
+        who = c;
+        models = f;
+        airports = k;
+        s = shapeof(type);
+        var fuel = new Service("fuel", "Yakıt", 0, false);
+        fuel.all.add(new Vehicle(s.wide ? "disp" : "fuel"));
+        all.add(fuel);
+        if (s.big) {
+            var stairs = new Service("stairs", s.cargo ? "Merdiven" : "Merdiven ve otobüs", 0, true);
+            stairs.all.add(new Vehicle("stairs", min(2.4, s.sill), s.sill));
+            if (!s.cargo) stairs.all.add(new Vehicle("bus"));
+            var cater = new Service("cater", "İkram", 45, false);
+            cater.all.add(new Vehicle("cater", 0, s.sill));
+            var bags = new Service("bags", s.cargo ? "Kargo yükleme" : "Bagaj", 60, false);
+            bags.all.add(new Vehicle(s.wide ? "kLoader" : "belt", min(1.1, s.cs), s.cs));
+            bags.all.add(new Vehicle(s.wide ? "uldTrain" : "bagTrain"));
+            all.add(stairs);
+            all.add(cater);
+            all.add(bags);
+            // who has the right of way
+            fleet1 = {stairs.all[0], cater.all[0], bags.all[0], fuel.all[0], bags.all[1]};
+            if (!s.cargo) fleet1.add(stairs.all[1]);
+        } else fleet1 = {fuel.all[0]};
+        for (q : all) for (i : 0..q.all.length - 1) {
+            q.all[i].of = q;
+            q.all[i].name = "gse_{q.id}{i}";
+        }
+    }
+    Service of(String name) {
+        for (q : all) if (q.id == name) return q;
+        return null;
+    }
+    bool busy() {
+        for (q : all) if (q.state != "idle") return true;
+        return false;
+    }
+    Place tugplace() { return ready ? tug : null; }
+    fun reset() {
+        for (q : all) {
+            q.state = "idle";
+            q.queued = false;
+            q.t = 0;
+            for (v : q.all) {
+                v.rides = false;
+                v.busy = "";
+                v.seen = false;
+                if (v.plane != null) models.hide(v.plane);
+            }
+        }
+        ready = false;
+        again = false;
+        tug = null;
+        at0 = null;
+        still = 0;
+    }
+
+    // ---- the geometry of the aircraft and the vehicles ----
+    Frame frame() {
+        var f = new Frame();
+        double[] v = {0, 0, 0};
+        var q = who.f;
+        mx.turn(q.q, 0, 0, -1, v);
+        f.f = new routes.Flat(v[0], v[2]).unit();
+        f.r = f.f.right();
+        f.l = s.l;
+        var g = who.s.legs[0];
+        for (l : who.s.legs) if (l.steer) {
+            g = l;
+            break;
+        }
+        mx.turn(q.q, g.px, g.py, g.pz, v);
+        f.n = new routes.Flat(v[0] + q.pos[0], v[2] + q.pos[2]).go(f.f, s.ng * s.l);
+        return f;
+    }
+    priv routes.Box box(String key, double h, routes.Flat p, routes.Flat d, double pad) {
+        var z = stock.size(key, h);
+        double c = (z.z0 + z.z1) / 2;
+        return routes.along(p.x - d.x * c, p.z - d.z * c, d, z.hx + pad, (z.z1 - z.z0) / 2 + pad, z.h);
+    }
+    priv routes.Box around(Vehicle v, routes.Flat p, routes.Flat d, double pad = 0.1) { return box(v.key, v.height(v.h), p, d, pad); }
+    // Its own outline: 0 fuselage, 1 engines, 2 wings (free below them)
+    priv fun outline(Frame f) {
+        own = {};
+        if (!s.big) {
+            var p = f.at(0.5, 0);
+            own.add(routes.along(p.x, p.z, f.f, s.hw, s.l / 2));
+            return;
+        }
+        var m = f.at(0.5, 0);
+        own.add(routes.along(m.x, m.z, f.f, s.hw - 0.15, s.l / 2));
+        for (i : 0..s.engines.length / 2 - 1) for (sg : {-1.0, 1.0}) {
+            var p = f.at(s.engines[i * 2], s.engines[i * 2 + 1] * sg);
+            var b = routes.along(p.x, p.z, f.f, s.wide ? 1.9 : 1.2, s.wide ? 3.4 : 2.2);
+            b.sort = 1;
+            own.add(b);
+        }
+        double half = s.span / 2;
+        for (sg : {-1.0, 1.0}) for (k : 0..2) {
+            double s0 = s.hw + (half - s.hw) * k / 3;
+            double s1 = s.hw + (half - s.hw) * (k + 1) / 3;
+            double sm = (s0 + s1) / 2;
+            var p = f.at(0.445 + 0.125 * (sm / half), sm * sg);
+            var b = routes.along(p.x, p.z, f.f, (s1 - s0) / 2, s.l * (0.105 - 0.07 * sm / half));
+            b.sort = 2;
+            b.clear = s.wide ? 4.2 : 2.7;
+            own.add(b);
+        }
+    }
+    priv bool touches(routes.Box b, bool door) {
+        for (q : own) if (!(door && q.sort == 0) && !(q.clear > 0 && b.h < q.clear) && b.hits(q)) return true;
+        return false;
+    }
+    priv bool hitsany(routes.Box b, routes.Box[] l) {
+        for (q : l) if (b.hits(q)) return true;
+        return false;
+    }
+    // The first of these places that is free becomes its place at the aircraft.
+    priv fun put(Vehicle v, Place[] list, bool door) {
+        v.goal = null;
+        for (c : list) {
+            var b = box(v.key, v.height(1), c.p, c.d, 0.2);
+            if (hitsany(b, used) || touches(b, door) || !o.open(c.p.x, c.p.z) || !o.room(b)) cont;
+            c.box = b;
+            v.goal = c;
+            used.add(b);
+            return;
+        }
+    }
+    priv Place place(routes.Flat p, routes.Flat d, String sort, double k = 0) {
+        var q = new Place();
+        q.p = p;
+        q.d = d;
+        q.sort = sort;
+        q.k = k;
+        return q;
+    }
+    // Where every vehicle works (all together, so that nothing is in the way of another when they are called at once).
+    priv fun goals(Frame f) {
+        used = {};
+        var aft = f.f.back();
+        var port = f.r.back();
+        if (s.big) {
+            var st = of("stairs").all;
+            var ct = of("cater").all[0];
+            var ld = of("bags").all[0];
+            var tr = of("bags").all[1];
+            put(st[0], {place(f.at(s.l1, -(s.dw + 0.25)).go(f.r, stock.size("stairs", st[0].height(1)).z0), f.r, "nose")}, true);
+            Place[] l = {};
+            for (k : {s.r1, s.r1 + 0.02}) l.add(place(f.at(k, s.dw + 0.25).go(port, stock.size("cater", ct.height(1)).z0), port, "nose"));
+            put(ct, l, true);
+            l = {};
+            var z = stock.size(ld.key, ld.height(1));
+            for (k : {s.fc, s.fc + 0.02, s.fc + 0.045}) l.add(place(f.at(k, s.hw + 0.2).go(port, z.z0), port, "nose", k));
+            put(ld, l, true);
+            fuelplace(f, aft);
+            double side = s.hw + z.z1 - z.z0 + (s.wide ? 5.5 : 3.6);
+            double k0 = ld.goal != null ? ld.goal.k : s.fc;
+            double[] back = s.wide ? {10.5, 13, 8} : {3.8, 6, 9};
+            l = {};
+            for (e : {0.0, 3, 6, 10}) for (m : back) l.add(place(f.at(k0 + m / s.l, side + e), aft, "par"));
+            put(tr, l, false);
+            if (st.length > 1) {
+                double[] out = s.wide ? {19.0, 22, 25, 29} : {17.5, 20, 23, 26};
+                l = {};
+                for (e : out) for (k : {0.12, 0.2, 0.05}) l.add(place(f.at(k, -(s.hw + e)), aft, "par"));
+                put(st[1], l, false);
+            }
+            for (v : st) if (v.goal != null) v.goal.box.stays = true;
+        } else fuelplace(f, aft);
+    }
+    priv fun fuelplace(Frame f, routes.Flat aft) {
+        bool narrow = s.big && !s.wide && id != "concorde";
+        double k = narrow ? 0.395 : s.fuelk;
+        double side = narrow ? 16 : s.wide ? mx.sign(s.fuels) * max(abs(s.fuels), s.hw + 15.6) : s.fuels;
+        double sg = mx.sign(side);
+        Place[] l = {};
+        for (e : {0.0, 2, 4, 7, 10}) {
+            l.add(place(f.at(k, side + sg * e), aft, "par"));
+            l.add(place(f.at(k, -side - sg * e), aft, "par"));
+        }
+        put(of("fuel").all[0], l, false);
+    }
+
+    // ---- ways ----
+    priv double beside(Frame f, routes.Flat p) { return p.from(f.n).dot(f.r); }
+    priv double ahead(Frame f, routes.Flat p) { return p.from(f.n).dot(f.f); }
+    // From its waiting place to the aircraft.
+    priv routes.Stretch[] todoor(Frame f, routes.Flat from, routes.Flat dir, Place t) {
+        double side = beside(f, t.p) < 0 ? -1 : 1;
+        var out = side < 0 ? f.r.back() : f.r;
+        routes.Flat[] p = {};
+        if (t.sort == "nose") {
+            var pre = t.p.go(t.d, -9);
+            p = {pre.go(f.f, 4).go(t.d, -4), pre, t.p.go(t.d, -4.5), t.p};
+        } else p = {t.p.go(f.f, max(10, 6 - ahead(f, t.p))), t.p.go(f.f, 5), t.p};
+        // round the nose when it waits on the other side or behind it
+        routes.Flat[] points = {from};
+        bool other = (beside(f, from) < 0) != (side < 0);
+        if (other && ahead(f, from) < 22) {
+            points.add(f.n.go(f.f, 13).go(out, -9));
+            points.add(f.n.go(f.f, 14).go(out, 7));
+        } else if (ahead(f, from) < 0) points.add(f.n.go(f.f, 6).go(out, max(12, abs(beside(f, p[0])) + 3)));
+        for (q : p) points.add(q);
+        routes.Stretch[] l = {};
+        var first = points[1].from(from).unit();
+        if (dir.dot(first) < 0.5) {                             // turns round first: backs up with its front towards the way out
+            var b = from.go(first, -5).go(dir, -3);
+            l.add(routes.backwards(from, dir, b, first, 4, 4));
+            points[0] = b;
+        }
+        l.add(routes.through(points, 6));
+        return l;
+    }
+    priv routes.Stretch[] tohome(Frame f, Place t, routes.Flat home, routes.Flat look) {
+        double side = beside(f, t.p) < 0 ? -1 : 1;
+        double hs = beside(f, home) < 0 ? -1 : 1;
+        var out = side < 0 ? f.r.back() : f.r;
+        routes.Stretch[] l = {};
+        routes.Flat[] points = {};
+        if (t.sort == "nose") {
+            var a = t.p.go(t.d, -10).go(f.f, -2.5);
+            l.add(routes.backwards(t.p, t.d, a, f.f, 6, 3));
+            points = {a, a.go(f.f, 7)};
+        } else {
+            var hd = hs < 0 ? f.r.back() : f.r;
+            var b = t.p.go(f.f, max(14, 12 - ahead(f, t.p))).go(hd, -3);
+            l.add(routes.backwards(t.p, t.d, b, hd, 8, 4));
+            points = {b, b.go(hd, 5)};
+        }
+        if (hs != side && ahead(f, home) < 22) {
+            points.add(f.n.go(f.f, 14).go(out, 4));
+            points.add(f.n.go(f.f, 13).go(out, -10));
+        }
+        // stands there as before: straight in when that is possible, otherwise past the place and back into it
+        var way = home.from(points[points.length - 1]).unit();
+        if (way.dot(look) > 0.6) {
+            points.add(home.go(look, -5));
+            points.add(home);
+            l.add(routes.through(points, 6));
+        } else {
+            var w = look.right();
+            if (w.dot(way) < 0) w = w.back();
+            var e = home.go(look, 8).go(w, 7);
+            points.add(e.go(w, -6));
+            points.add(e);
+            l.add(routes.through(points, 6));
+            l.add(routes.backwards(e, w, home, look, 5, 5));
+        }
+        return l;
+    }
+    // A free waiting place near the stand whose way to the aircraft and back touches the least.
+    priv Place spot(Frame f, String key, double h, routes.Box[] taken, int side, double nearest, Place t) {
+        var z = stock.size(key, h);
+        Place best = null;
+        Place[] list = {};
+        double d = nearest;
+        while (d <= 125) {
+            for (an : -115..115 step 10) {
+                double a = an * mx.DEG;
+                var u = new routes.Flat(0, 0).go(f.f, cos(a)).go(f.r, sin(a));
+                var p = f.n.go(u, d);
+                if (abs(an) > 80 && abs(beside(f, p)) < s.span / 2 + 9) cont;
+                if (!o.open(p.x, p.z)) cont;
+                double first = d + (side != 0 && (an > 0 ? 1 : an < 0 ? -1 : 0) != side ? 14 : 0);
+                if (t == null && best != null && first >= best.cost) cont;
+                routes.Flat[] looks = {u.back(), u.right(), u.right().back()};
+                for (w : looks) {
+                    var b = box(key, h, p, w, 0.7);
+                    bool bad = false;
+                    for (i : -1..1) for (j : -1..1) if (!o.open(b.x + b.ax * b.hx * i + b.bx * b.hz * j, b.z + b.az * b.hx * i + b.bz * b.hz * j)) bad = true;
+                    if (bad || hitsany(b, taken) || hitsany(b, lanes) || !o.room(b)) cont;
+                    int hits = 0;
+                    var to = f.n.go(f.f, 13);
+                    double far = p.far(to);
+                    double q = z.z1 - z.z0;
+                    while (q < far) {
+                        var m = p.mix(to, q / far);
+                        if (!o.open(m.x, m.z)) hits += 2;
+                        q += 4;
+                    }
+                    var c = place(p, w, "");
+                    c.box = b;
+                    c.cost = first + hits * 25;
+                    if (t != null) list.add(c);
+                    if (best == null || c.cost < best.cost) best = c;
+                }
+            }
+            d += 9;
+        }
+        if (t == null || list.length == 0) return best;
+        // the best few: the real way there and back, and what it touches
+        list.sortby((x, y) -> x.cost < y.cost);
+        Place pick = null;
+        for (n : 0..min(90, list.length) - 1) {
+            var c = list[n];
+            if (pick != null && c.cost >= pick.real) break;
+            double most = pick != null ? pick.real : 1e9;
+            double sum = c.cost;
+            int home = 0;
+            var all1 = todoor(f, c.p, c.d, t);
+            for (g : tohome(f, t, c.p, c.d)) all1.add(g);
+            for (g : all1) {
+                if (sum >= most) break;
+                int st = (int) max(1, mx.round((key.contains("Train") ? 0.8 : 1.6) / (g.length / g.last())));
+                int i = 0;
+                while (i < g.last() && sum < most) {
+                    var a = g.points[i];
+                    if (!o.open(a.x, a.z)) sum += 60;
+                    var b = box(key, h, a, g.front(i), 0.45);
+                    bool wait = false;
+                    for (k : taken) if (!wait && k != t.box && !used.has(k) && b.hits(k)) wait = true;
+                    if (wait) {
+                        sum += 60;
+                        home += 1;
+                    }
+                    if (a.far(t.p) >= 4) {
+                        if (touches(b, false) || !o.room(b)) sum += 60;
+                        routes.Box on = null;
+                        for (k : used) if (on == null && k != t.box && b.hits(k)) on = k;
+                        if (on != null) sum += on.stays && !t.box.stays ? 40 : 8;
+                    }
+                    i += st;
+                }
+            }
+            if (sum < most) {
+                c.real = sum;
+                c.hits = home;
+                pick = c;
+            }
+        }
+        return pick;
+    }
+    priv fun strip(String key, double h, routes.Stretch g, double pad, int st) {
+        int i = 0;
+        while (i < g.last()) {
+            lanes.add(box(key, h, g.points[i], g.front(i), pad));
+            i += st;
+        }
+    }
+    priv Plan placed(Frame f, Vehicle[] order) {
+        var r = new Plan();
+        for (v : fleet1) r.homes.add(null);
+        routes.Box[] taken = used.copy();
+        lanes = {};
+        // the ground every vehicle needs to back away from the aircraft stays free
+        for (v : fleet1) if (v.goal != null) {
+            var g = tohome(f, v.goal, v.goal.p.go(f.f, 60), f.f)[0];
+            if (g.reverse) strip(v.key, v.height(0), g, 0.5, 3);
+        }
+        if (s.big) {
+            r.tug = spot(f, "tugTBL", 0, taken, 0, 34, null);
+            if (r.tug != null) taken.add(r.tug.box);
+        }
+        for (v : order) {
+            if (v.goal == null) cont;
+            var h = spot(f, v.key, v.height(0), taken, beside(f, v.goal.p) < 0 ? -1 : 1, 26, v.goal);
+            if (h == null) {
+                r.hits += 50;
+                cont;
+            }
+            r.homes[fleet1.indexof(v)] = h;
+            taken.add(h.box);
+            r.hits += h.hits;
+            for (g : todoor(f, h.p, h.d, v.goal)) strip(v.key, v.height(0), g, 0.5, v.key.contains("Train") ? 1 : 3);
+            for (g : tohome(f, v.goal, h.p, h.d)) strip(v.key, v.height(0), g, 0.5, v.key.contains("Train") ? 1 : 3);
+        }
+        return r;
+    }
+    // On a runway or right beside it: no vehicles there, they would block it.
+    bool runway(double x, double z) {
+        for (r : strips) {
+            double h = r.heading * mx.DEG;
+            double dx = x - r.x;
+            double dz = z - r.z;
+            if (abs(dx * sin(h) - dz * cos(h)) < r.length / 2 + 60 && abs(dx * cos(h) + dz * sin(h)) < r.width / 2 + 15) return true;
+        }
+        return false;
+    }
+    // On a thread: reads what stands around, then hands out the places.
+    priv fun think(Frame f) {
+        try {
+            if (!pictured) {
+                airports.pictures(stock.sheet);
+                pictured = true;
+            }
+            o = new solids.Solids(root, airports, houses, f.n.x, f.n.z);
+            if (o.good) {
+                var a = f.n.go(f.f, 11);
+                o.reach(a.x, a.z, (x, z) -> runway(x, z));
+                outline(f);
+                goals(f);
+                best = null;
+                int n = fleet1.length;
+                // when somebody's way ends up blocked: another order
+                for (k : {0, -1, n / 2, 1, n - 1}) {
+                    Vehicle[] order = {};
+                    for (i : 0..n - 1) order.add(fleet1[k < 0 ? n - 1 - i : (i + k) % n]);
+                    var p = placed(f, order);
+                    if (best == null || p.hits < best.hits) best = p;
+                    if (best.hits == 0) break;
+                }
+            }
+            o.drop();
+        } catch (Exception e) {
+            println("ramp: ", errormsg());
+            best = null;
+        }
+        thought = true;
+    }
+    priv fun settled() {
+        tug = best == null ? null : best.tug;
+        for (i : 0..fleet1.length - 1) {
+            var v = fleet1[i];
+            v.home = best == null ? null : best.homes[i];
+            v.seen = v.home != null;
+            v.h = 0;
+            if (!v.seen) {
+                if (v.plane != null) models.hide(v.plane);
+                cont;
+            }
+            stand(v, v.home);
+        }
+        ready = true;
+        for (q : all) if (q.queued) {
+            q.queued = false;
+            call(q.id);
+        }
+    }
+    priv fun stand(Vehicle v, Place p) {
+        v.at = p.p;
+        v.front = p.d;
+        v.moved = true;
+    }
+
+    // ---- driving ----
+    priv fun go(Vehicle v, routes.Stretch[] ways, fun() then) {
+        v.ways = ways;
+        v.rides = true;
+        v.i = 0;
+        v.s = 0;
+        v.v = 0;
+        v.pause = 0.5 + mx.chance();
+        v.done = then;
+        v.off = false;
+        v.look = 0;
+        v.wait = 0;
+        v.mate = null;
+        v.sweep = swept(v, ways);
+    }
+    // The ground it covers: a box every two metres.
+    priv Sweep[] swept(Vehicle v, routes.Stretch[] ways) {
+        Sweep[] l = {};
+        for (i : 0..ways.length - 1) {
+            var g = ways[i];
+            int st = (int) max(1, mx.round(2 * g.last() / g.length));
+            int k = 0;
+            while (k < g.last()) {
+                var q = new Sweep();
+                q.i = i;
+                q.at = k * g.length / g.last();
+                q.box = around(v, g.points[k], g.front(k), 0.35);
+                l.add(q);
+                k += st;
+            }
+        }
+        return l;
+    }
+    priv routes.Box[] ahead1(Vehicle v) {
+        routes.Box[] l = {};
+        for (q : v.sweep) if (q.i > v.i || q.i == v.i && q.at > v.s - 2) l.add(q.box);
+        return l;
+    }
+    priv bool blocks(Vehicle w, routes.Box[] mine) {
+        var b = around(w, w.at, w.front, 0);
+        for (q : mine) if (q.hits(b)) return true;
+        return false;
+    }
+    // Whom it has to wait for before it sets off, or null.
+    priv Vehicle blocker(Vehicle v) {
+        var mine = ahead1(v);
+        v.wait += 0.5;
+        // something stands in the way: until it has done its work; one that waits itself: 30 s at most
+        for (w : fleet1) if (w != v && w.seen && !(w.rides && w.off) && (v.wait < (w.busy != "" && !w.rides ? 240 : 30) || w.rides && w.wait < 30) && blocks(w, mine)) return w;
+        // the first of two sets off only when the second one can follow
+        if (v.mate != null && v.wait < 240) for (w : fleet1) if (w != v && w != v.mate && w.busy != "" && w.seen) {
+            if (!(w.rides && w.off) && blocks(w, v.matesweep)) return w;
+            if (w.busy == "in") for (q : v.matesweep) if (q.hits(w.goal.box)) return w;
+        }
+        for (w : fleet1) if (w != v && w.rides && w.off) {
+            if (blocks(w, {mine[0]})) return w;
+            for (b : ahead1(w)) for (q : mine) if (q.hits(b)) return w;
+        }
+        return null;
+    }
+    priv double left(Vehicle v) {
+        double t = 0;
+        if (!v.rides) return 0;
+        for (k : v.i..v.ways.length - 1) t += (v.ways[k].length - (k == v.i ? v.s : 0)) / (v.ways[k].fastest * 0.8) + 1;
+        return t;
+    }
+    priv fun drive(Vehicle v, double dt) {
+        if (!v.rides) return;
+        v.pause -= dt;
+        if (v.pause > 0) return;
+        if (!v.off) {
+            v.look -= dt;
+            if (v.look > 0) return;
+            v.look = 0.5;
+            if (blocker(v) != null) return;
+            v.off = true;
+        }
+        var g = v.ways[v.i];
+        double want = min(g.fastest, sqrt(1.8 * max(0, g.length - v.s)) + 0.2);
+        v.v += max(-2.5 * dt, min(1.3 * dt, want - v.v));
+        v.s = min(g.length, v.s + v.v * dt);
+        double k = v.s / g.length * g.last();
+        int n = min(g.last() - 1, (int) floor(k));
+        v.at = g.points[n].mix(g.points[n + 1], k - n);
+        var m = v.front.mix(g.front(n), min(1, dt * 6));
+        v.front = m.long1() < 0.01 ? g.front(n) : m.unit();
+        v.moved = true;
+        if (v.s < g.length - 1e-3) return;
+        v.i += 1;
+        v.s = 0;
+        v.v = 0;
+        v.pause = 0.6;
+        v.look = 0;
+        if (v.i < v.ways.length) return;
+        v.rides = false;
+        var then = v.done;
+        then();
+    }
+
+    // ---- what the pilot orders ----
+    double cap() { return who.sys.tanks.cap; }
+    double inside() { return who.sys.tanks.total(); }
+    String amount(double lbs) { return s.big || who.s.jet ? "{(int) mx.round(lbs * 0.045359) * 10} kg" : "{(int) mx.round(lbs / (who.jetlike ? 6.7 : 6.01) * 3.785)} L"; }
+    fun call(String name) {
+        var q = of(name);
+        if (q == null || q.state != "idle") return;
+        if (!who.f.onground || mx.hypot2(who.f.vel[0], who.f.vel[2]) > 0.5) {
+            say("Yer hizmetleri için uçak yerde ve durmuş olmalı", 2.5);
+            return;
+        }
+        if (!welcome()) {
+            say("Yer araçları yalnız park yerine gelir", 2.5);
+            return;
+        }
+        if (!ready) {
+            q.queued = true;
+            if (at0 != null && !thinking && !planned) again = true;
+            say("{q.name}: yer ekibi hazırlanıyor, hazır olunca gelecek", 2.5);
+            return;
+        }
+        if (at0.far(frame().n) > 3) {
+            if (busy()) {
+                say("Uçak yer değiştirdi, önce diğer araçlar ayrılsın", 3);
+                return;
+            }
+            again = true;
+            ready = false;
+            q.queued = true;
+            say("{q.name}: uçak yer değiştirdi, yer ekibi hazırlanınca gelecek", 3);
+            return;
+        }
+        q.working = {};
+        for (v : q.all) if (v.home != null && v.goal != null) q.working.add(v);
+        if (q.working.length == 0) {
+            say("{q.name}: burada araç için yer yok, başka bir park yerini dene", 3);
+            return;
+        }
+        if (name == "fuel" && goal < 0) goal = cap();
+        q.state = "coming";
+        comes(q, 0);
+        if (q.working.length > 1) {                              // one after the other: stairs, then the bus; loader, then the carts
+            var v = q.working[0];
+            v.mate = q.working[1];
+            v.matesweep = {};
+            for (w : swept(v.mate, todoor(here, v.mate.home.p, v.mate.home.d, v.mate.goal))) v.matesweep.add(w.box);
+        }
+        double t = 0;
+        for (v : q.working) t = max(t, left(v));
+        say("{q.name} geliyor, ~{(int) mx.round(t)} sn", 2.5);
+    }
+    priv fun comes(Service one, int which) {
+        var q = one;                                             // (the function below may use no parameter that has another one behind it)
+        int i = which;
+        var v = q.working[i];
+        v.busy = "in";
+        go(v, todoor(here, v.at, v.front, v.goal), () -> {
+            stand(v, v.goal);
+            if (i + 1 < q.working.length) comes(q, i + 1);
+            else {
+                q.state = "work";
+                q.t = 0;
+                say("{q.name}: yanaştı", 1.6);
+            }
+        });
+    }
+    fun dismiss(String name) {
+        var q = of(name);
+        if (q == null || q.state != "work") return;
+        q.state = "lower";
+        q.t = 0;
+    }
+    fun dismissall() { for (q : all) dismiss(q.id); }
+    priv fun leaves(Service one, int which) {
+        var q = one;
+        int i = which;
+        var v = q.working[i];
+        q.state = "leaving";
+        v.busy = "out";
+        go(v, tohome(here, v.goal, v.home.p, v.home.d), () -> {
+            v.busy = "";
+            stand(v, v.home);
+            bool all1 = true;
+            for (w : q.working) if (w.busy != "") all1 = false;
+            if (all1) q.state = "idle";
+            if (i > 0) leaves(q, i - 1);
+        });
+    }
+    // One line about each service: what it does now, and what a click would do ("" = nothing).
+    (String, String) about(Service q) {
+        String info = q.queued ? "Sırada, ekip hazırlanıyor" : far1 ? "Yalnız park yerinde" : "Bekliyor";
+        bool some = false;
+        for (v : q.all) if (v.home != null && v.goal != null) some = true;
+        if (q.state == "coming") {
+            double t = 0;
+            bool waits = false;
+            for (v : q.working) {
+                t = max(t, left(v));
+                if (v.rides && !v.off && v.wait > 2) waits = true;
+            }
+            info = waits ? "Yolun açılmasını bekliyor" : "Geliyor, ~{(int) ceil(t)} sn";
+        } else if (q.state == "work" && q.id == "fuel") info = "Dolduruyor: {amount(inside())} / {amount(goal)}";
+        else if (q.state == "work") info = q.holds ? "Kapıda" : "Çalışıyor, ~{(int) max(0, ceil(q.time - q.t))} sn";
+        else if (q.state != "idle") info = "Ayrılıyor";
+        else if (q.id == "fuel" && !q.queued) info = "Depoda {amount(inside())}";
+        else if (ready && !some) info = "Bu park yerinde yer yok";
+        return (info, q.state == "idle" ? "Çağır" : q.state == "work" ? "Gönder" : "");
+    }
+
+    // On a parking place, not on a runway or a taxiway?
+    priv bool welcome() {
+        var f = who.f;
+        var n = frame().n;
+        far1 = runway(f.pos[0], f.pos[2]) || parking != null && !parking(n.x, n.z) && !parking(f.pos[0], f.pos[2]);
+        return !far1;
+    }
+    priv double asked = 0;
+    fun update(double dt) {
+        var f = who.f;
+        double gs = mx.hypot2(f.vel[0], f.vel[2]);
+        still = f.onground && f.crashed == "" && gs < 0.3 && !f.towed ? still + dt : 0;
+        if (thinking) {
+            if (!thought) return;
+            worker.join();
+            thinking = false;
+            if (still > 0 && at0.far(frame().n) < 3) settled();
+            else at0 = null;
+            return;
+        }
+        bool built = false;
+        if (still > 1.2 && !busy() && (at0 == null || again || at0.far(new routes.Flat(f.pos[0], f.pos[2])) > 150)) {
+            for (q : airports.list) if (q.state == 3 && mx.hypot2(q.x - f.pos[0], q.z - f.pos[2]) < 7000) built = true;
+            asked -= dt;
+            if (built && asked <= 0) {                           // (nobody has moved meanwhile: once a second)
+                asked = 1;
+                strips = {};
+                for (a : ports) if (mx.hypot2(a.x - f.pos[0], a.z - f.pos[2]) < 9000) for (r : a.runways) strips.add(r);
+                built = welcome();
+            } else built = false;
+            if (built) {
+                if (stock == null) stock = new gse.Stock(root, models, airports);
+                if (!stock.good) return;
+                again = false;
+                ready = false;
+                here = frame();
+                at0 = here.n;
+                thinking = true;
+                thought = false;
+                var a = here;
+                worker = new Thread(() -> think(a));
+                worker.start();
+                return;
+            }
+        }
+        if (!ready) return;
+        // the aircraft leaves: everyone clears off; far away they are gone
+        if (gs > 0.8) for (q : all) if (q.state == "work") {
+            for (v : q.working) v.h = 0;
+            leaves(q, q.working.length - 1);
+        }
+        if (at0.far(new routes.Flat(f.pos[0], f.pos[2])) > 1500) {
+            reset();
+            return;
+        }
+        for (v : fleet1) drive(v, dt);
+        for (q : all) {
+            if (q.state == "idle") cont;
+            q.t += dt;
+            if (q.state == "work") {
+                double k = mx.smooth(0, 7, q.t);
+                for (v : q.working) if (v.lifts) v.h = k;
+                if (q.id == "fuel") {
+                    if (q.t < 4) cont;                          // (the hose first)
+                    double now = inside();
+                    if (now >= goal - cap() * 1e-3) {
+                        say("Yakıt tamam: {amount(now)}", 2.5);
+                        q.state = "lower";
+                        q.t = 0;
+                    } else who.sys.set("fuel.totalLbs", min(goal, now + cap() / 70 * dt));
+                } else if (!q.holds && q.t > q.time) {
+                    say("{q.name} tamam", 2);
+                    q.state = "lower";
+                    q.t = 0;
+                }
+            } else if (q.state == "lower") {
+                double k = 1 - mx.smooth(0, 5, q.t);
+                bool up = false;
+                for (v : q.working) if (v.lifts) {
+                    v.h = min(v.h, k);
+                    up = true;
+                }
+                if (!up || q.t > 5) leaves(q, q.working.length - 1);
+            }
+        }
+        shows();
+    }
+    priv fun shows() {
+        if (!painted) {
+            if (!pictured) return;
+            airports.paint(stock.sheet);
+            painted = true;
+        }
+        int made = 0;
+        for (v : fleet1) {
+            if (!v.seen) cont;
+            if (v.plane == null) {
+                if (made > 0) return;                            // (one for each picture)
+                stock.shape(v.name, v.key, v.height(v.h));
+                v.plane = models.take(v.name);
+                v.moved = true;
+                made += 1;
+            } else if (v.lifts) stock.shape(v.name, v.key, v.height(v.h));
+            if (!v.moved) cont;
+            v.moved = false;
+            var r = v.front.right();
+            models.pose(v.plane, v.at.x, ground(v.at.x, v.at.z), v.at.z, r.x, 0, r.z, 0, 1, 0, -v.front.x, 0, -v.front.z, true);
+        }
+    }
+}

@@ -1,0 +1,231 @@
+// Jet engines of the civil aircraft. `Turbine` is what the systems of an aircraft need to know about an engine; `Turbofan` is
+// a Garrett TFE731 whose numbers are stretched to the size of each engine: core speed n2 with starter, fuel, light-off and
+// governor, fan speed n1, temperature, fuel flow, oil and thrust reverser.
+pack mx;
+pack navaid;
+
+double lag(double x, double target, double tau, double dt) { return navaid.lag(x, target, tau, dt); }
+
+// The air around the aircraft and what the controls ask of one engine.
+class Demand {
+    double altft; double oat; double rho; double sigma; double tas; double mach; double delta; double theta; double lapse;
+    double deltat; double thetat; double qbar; double ias; bool onground;
+    double lever; double revcmd; bool deploy; bool fuel; bool fuellever; bool ign; bool ignpower; double starter; bool disabled;
+}
+
+abstract class Turbine {
+    double maxthrust; double ffscale = 1;
+    double n1; double n2; double itt; double oilpress; double oiltemp; double ff; double thrust; double gross;
+    bool lit; bool starter; bool ignon; double rev; String reason = ""; bool aborted;
+    double startt; double lightt;
+    abstract fun reset(bool running, double oat);
+    abstract fun steady(double lever, Demand c);
+    abstract fun update(double dt, Demand k);
+    // The start button. Pressed again while the starter turns it lets go. Says whether the starter took hold.
+    abstract bool press(bool can);
+    abstract bool running();
+    bool starting() { return starter || (lit && !running()); }
+}
+
+final double N1IDLE = 33;
+final double N2IDLE = 56;
+final double N1TO = 98.5;
+final double N2TO = 97;
+final double OILLOW = 25;
+
+double fanof(double n2) {
+    if (n2 <= N2IDLE) return N1IDLE * pow(max(0, n2) / N2IDLE, 1.6);
+    return N1IDLE + (N1TO - N1IDLE) * pow((n2 - N2IDLE) / (N2TO - N2IDLE), 1.15);
+}
+double coreof(double n1) {
+    if (n1 <= N1IDLE) return N2IDLE * pow(max(0, n1) / N1IDLE, 1 / 1.6);
+    return N2IDLE + (N2TO - N2IDLE) * pow((n1 - N1IDLE) / (N1TO - N1IDLE), 1 / 1.15);
+}
+double topfan(double altft) { return min(101.5, N1TO + 2 * mx.clamp(altft / 41000, 0, 1)); }
+double idlefan(bool onground, double altft) { return N1IDLE + (onground ? 0.0 : 12 * mx.clamp(altft / 41000, 0, 1.1)); }
+priv double steep(double altft) { return 2.6 + 2.4 * mx.clamp(altft / 41000, 0, 1.1); }
+// Share of the thrust full throttle gives at this height, for a fan speed, and the other way round.
+double share(double n1, double altft) { return pow(max(0, n1) / topfan(altft), steep(altft)); }
+double fanfor(double f, double altft) { return topfan(altft) * pow(mx.clamp(f, 0, 1.2), 1 / steep(altft)); }
+double fanat(double lever, bool onground, double altft) {
+    double lo = idlefan(onground, altft);
+    return lo + (topfan(altft) - lo) * mx.clamp(lever, 0, 1);
+}
+double leverfor(double n1, bool onground, double altft) {
+    double lo = idlefan(onground, altft);
+    return mx.clamp((n1 - lo) / (topfan(altft) - lo), 0, 1);
+}
+// Fuel flow in pounds an hour.
+double flow(double n1, double deltat, double thetat) {
+    double sl = n1 >= N1IDLE ? 250 + 1050 * pow(mx.clamp((n1 - N1IDLE) / (N1TO - N1IDLE), 0, 1.25), 1.7) : 250 * pow(max(0, n1) / N1IDLE, 0.8);
+    return sl * pow(max(1e-3, deltat * sqrt(thetat)), 0.63);
+}
+double heat(double n1, double oat, double altft) {
+    double x = max(0, (n1 - N1IDLE) / (N1TO - N1IDLE));
+    return 470 + 370 * pow(x, 1.5) + 0.9 * (oat - 15) + 60 * mx.clamp(altft / 41000, 0, 1.15);
+}
+
+class Turbofan extends Turbine {
+    Turbofan(double most, double scale) {
+        maxthrust = most;
+        ffscale = scale > 0 ? scale : most / 15570;
+        reset(false, 15);
+    }
+    fun reset(bool on, double oat) {
+        n1 = 0;
+        n2 = 0;
+        itt = oat;
+        oilpress = 0;
+        oiltemp = oat;
+        ff = 0;
+        thrust = 0;
+        gross = 0;
+        lit = false;
+        starter = false;
+        startt = 0;
+        lightt = 0;
+        rev = 0;
+        ignon = false;
+        reason = "";
+        aborted = false;
+        if (!on) return;
+        lit = true;
+        n2 = N2IDLE;
+        n1 = N1IDLE;
+        itt = heat(N1IDLE, oat, 0);
+        oilpress = oil();
+        oiltemp = 70;
+        ff = 250 * ffscale;
+    }
+    bool running() { return lit && n2 >= 40; }
+    bool starting() { return starter || (lit && n2 < N2IDLE - 2); }
+    bool press(bool can) {
+        if (starter) {
+            starter = false;
+            aborted = true;
+            return false;
+        }
+        if ((lit && n2 >= 45) || !can) return false;
+        starter = true;
+        startt = 0;
+        aborted = false;
+        return true;
+    }
+    priv double oil() { return n2 < 3 ? 0.0 : 2 + 44 * pow(n2 / N2TO, 0.7); }
+
+    fun steady(double lever, Demand c) {
+        lit = true;
+        starter = false;
+        n1 = fanat(lever, c.onground, c.altft);
+        n2 = coreof(n1);
+        itt = heat(n1, c.oat, c.altft);
+        oilpress = oil();
+        oiltemp = 60 + 30 * (n1 / 100);
+        ff = flow(n1, c.deltat, c.thetat) * ffscale;
+        gross = maxthrust * share(n1, c.altft) * c.lapse;
+        thrust = gross;
+        rev = 0;
+    }
+
+    fun update(double dt, Demand k) {
+        if (starter) {
+            startt += dt;
+            if (k.starter <= 0.05) starter = false;                         // no current: the relay drops out
+            else if (lit && n2 >= 50) starter = false;                      // speed switch
+            else if (startt > 60 && !lit) {
+                starter = false;
+                aborted = true;
+            } else if (startt > 90) starter = false;
+        }
+        bool spark = (starter && k.ignpower) || k.ign;
+        ignon = spark;
+        if (k.disabled) {
+            if (lit) reason = "damage";
+            lit = false;
+            lightt = 0;
+        } else if (lit) {
+            if (!k.fuel) {
+                lit = false;
+                reason = k.fuellever ? "starved" : "cutoff";
+            } else if (n2 < 8) {
+                lit = false;
+                reason = "hung";
+            }
+        } else if (k.fuel && spark && n2 >= 10) {
+            lightt += dt;
+            if (lightt >= 2) {
+                lit = true;
+                lightt = 0;
+                reason = "";
+            }
+        } else lightt = 0;
+
+        double sp = starter ? mx.clamp(k.starter, 0, 1.15) : 0.0;
+        double lo = idlefan(k.onground, k.altft);
+        if (lit) {
+            double want = rev > 0.95 && k.deploy ? lo + (90 - lo) * mx.clamp(k.revcmd, 0, 1) : rev > 0.02 ? lo : fanat(k.lever, k.onground, k.altft);
+            double dot = mx.clamp(coreof(want) - n2, -8, 4 + 0.15 * max(0, n2 - N2IDLE));
+            if (n2 < N2IDLE) dot = min(dot, 1.5 * sp + 0.05 * (n2 - 21) + 0.012 * k.ias);       // below about 22 % it cannot run up on its own
+            n2 = max(0, n2 + dot * dt);
+        } else {
+            double goal = max(mx.clamp(0.06 * k.ias, 0, 28), 24 * min(1, sp));
+            if (n2 < goal) n2 = mx.approach(n2, goal, (goal - n2) / 5 * dt + 1e-4);
+            else n2 = mx.approach(n2, goal, (0.11 * (n2 - goal) + 0.25) * dt);
+        }
+        double fan = max(fanof(n2), lit ? 0.0 : mx.clamp(0.1 * k.ias, 0, 35));
+        n1 = lag(n1, fan, fan > n1 ? 0.6 : lit ? 0.8 : 2.0, dt);
+        rev = mx.approach(rev, k.deploy ? 1.0 : 0.0, dt / (k.deploy ? 1.2 : 1.6));
+
+        if (lit) {
+            double goal = 0;
+            if (n2 < N2IDLE - 1) {
+                double s = mx.clamp((n2 - 15) / (N2IDLE - 15), 0, 1);
+                goal = 780 - (780 - heat(N1IDLE, k.oat, k.altft)) * pow(s, 0.7);
+            } else goal = heat(n1, k.oat, k.altft);
+            itt = lag(itt, goal, goal > itt ? 1.2 : 2.5, dt);
+        } else itt = lag(itt, k.oat, n2 > 10 ? 8.0 : 45.0, dt);
+
+        double burn = 0;
+        if (lit) {
+            burn = flow(n1, k.deltat, k.thetat) * ffscale;
+            if (n2 < N2IDLE) burn = max(burn, (60 + 2.5 * n2) * ffscale);
+        } else if (lightt > 0) burn = 70 * ffscale;
+        ff = lag(ff, burn, 0.6, dt);
+
+        oilpress = lag(oilpress, oil(), 1.2, dt);
+        double warm = lit ? 55 + 0.3 * k.oat + 35 * (n1 / 100) : k.oat + max(0, oiltemp - k.oat) * 0.999;
+        oiltemp = lag(oiltemp, warm, warm > oiltemp ? 150.0 : 600.0, dt);
+
+        gross = lit ? maxthrust * share(n1, k.altft) * k.lapse : 0.0;
+        double t = lit ? gross * (1 - rev) - 0.52 * gross * rev : -0.06 * k.qbar * mx.clamp(1 - n1 / 60, 0.3, 1);
+        thrust = lag(thrust, t, 0.25, dt);
+    }
+}
+
+// Where the systems expect a second engine but the aircraft has only one: it shows what the first one does, without fuel and starter.
+class Mirror extends Turbine {
+    priv Turbine main;
+    Mirror(Turbine first) {
+        main = first;
+        maxthrust = first.maxthrust;
+        copy();
+    }
+    fun copy() {
+        n1 = main.n1;
+        n2 = main.n2;
+        itt = main.itt;
+        oilpress = main.oilpress;
+        oiltemp = main.oiltemp;
+        thrust = main.thrust;
+        gross = main.gross;
+        lit = main.lit;
+        rev = main.rev;
+        reason = main.reason;
+    }
+    fun reset(bool on, double oat) { copy(); }
+    fun steady(double lever, Demand c) { copy(); }
+    fun update(double dt, Demand k) { copy(); }
+    bool press(bool can) { return false; }
+    bool running() { return main.running(); }
+    bool starting() { return main.starting(); }
+}

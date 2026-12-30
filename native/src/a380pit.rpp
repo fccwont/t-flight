@@ -1,0 +1,674 @@
+// The flight deck of the A380-800: the FlyByWire A380X model (xpit.rpp) with the A380 systems (a380deck.rpp) and displays
+// (a380displays.rpp, a380xdisplays.rpp). Every pushbutton and knob is tied to the switch its twin in the FlightGear deck had
+// (a380table.rpp); own additions: guards that are opened first, standby pumps, ADIRS knobs, brightness knobs, master warning, chronometer.
+// Port of sim/aircraft/a380/{a380xDeck,a380xCockpit,a380xLook,a380xDisplays}.js.
+pack basics;
+pack a380cockpit;
+pack a380deck;
+pack a380table;
+pack a380xdisplays;
+pack cab;
+pack captain;
+pack cockpit;
+pack frame;
+pack json;
+pack kap;
+pack lists;
+pack match;
+pack mx;
+pack parts;
+pack say;
+pack spec;
+pack switches;
+pack systems;
+pack turbine;
+pack web;
+pack xpit;
+
+priv class Mark { String name; String prop; String kind; }
+priv class Turn { String name; String prop; double off; double on; }
+
+class Deck extends a380deck.A380Deck {
+    bool[] stby = {true, true, true, true}; bool probe; double[] ir = {1.0, 1, 1}; String seenw = ""; String seenc = ""; double chronom; double chronot;
+
+    Deck(a380cockpit.A380Cockpit cp) {
+        super(cp);
+        extras(systems.HOW[cp.sys.mode]);
+    }
+    priv fun extras(String mode) {
+        bool on = mode != "cold";
+        stby = {on, on, on, on};
+        probe = false;
+        ir = {1.0, 1, 1};
+        seenw = "";
+        seenc = "";
+        chronom = 0;
+        chronot = 0;
+    }
+    fun reset(String mode = "cold") {
+        super.reset(mode);
+        extras(mode);
+    }
+    // Small displays hang on the batteries, the large ones as on the FlightGear deck.
+    bool duOn(String n) { return match.test("^(bat|rtpi|clock|rmp1|isis)", n) ? cp.r.powered : super.duOn(n); }
+    // A running standby pump feeds the engine as well.
+    String[][] cas(systems.Readings r) {
+        String[][] all = {};
+        for (m : super.cas(r)) {
+            var k = match.find("^FUEL FEED TK (\\d) PUMPS OFF", m[0]);
+            if (k == null || !stby[k[1].toint() - 1]) all.add(m);
+        }
+        return all;
+    }
+    fun update(double dt, systems.Readings r) {
+        super.update(dt, r);
+        if (dt <= 0) return;
+        for (i : 0..2) if (ir[i] == 0) {
+            s.irs[i] = 0;
+            s.irsT[i] = 0;
+        }
+        if (probe && r.powered && !sys.st.pitotheat) sys.set("pitotHeat", true);
+        if (chronom == 1) chronot += dt;
+    }
+}
+
+class Pit extends cab.Face {
+    a380cockpit.A380Cockpit pit; Deck deck; a380xdisplays.A380XDisplays pages = new a380xdisplays.A380XDisplays(); captain.Captain who;
+    priv Map<String, bool> open = new Map(); priv Mark[] marks = {}; priv Turn[] turns = {}; priv Map<String, bool> taken = new Map(); priv String warn = ""; priv String caut = "";
+    priv double now; priv double lampsat = -1; priv double casat = -1; priv Map<String, double> eased = new Map(); priv double pace; priv bool lettered; priv bool testing;
+    Map<String, double> bright = lists.mapped({"pfdL", "ndL", "mfdL", "pfdR", "ndR", "mfdR", "ewd", "sd"}, {1.0, 1, 1, 1, 1, 1, 1, 1});
+    Map<String, double> knobs = lists.mapped({"integ", "main", "ped", "amb"}, {0.8, 0.5, 0.5, 0.2});
+
+    Pit(captain.Captain flyer) {
+        who = flyer;
+        pit = new a380cockpit.A380Cockpit(who.outside, who.sys, who.f, who.world);
+        cp = pit;
+        common = new basics.Basics(pit);
+        deck = new Deck(pit);
+        deck.each = {0.0, 0, 0, 0};
+        pit.deck = deck;
+        pit.dk = null;
+        pit.db = deck;
+        pages.ctl = pit;
+        pages.cp = pit;
+        pages.pit = pit;
+        pages.fm = who.f;
+        pages.sys = who.sys;
+        pages.world = who.world;
+        who.automatic = () -> pit.at.on;
+        who.sys.after = (dt, y) -> each(y);
+    }
+    // Two engines hang on each side of the systems: what every single one gives (the outer ones have no reversers).
+    priv fun each(systems.Systems y) {
+        for (k : 0..3) {
+            var e = deck.eng[k];
+            var se = y.eng[k / 2];
+            double n = who.f.crashed != "" ? 0.0 : se.thrust * e.f;
+            if (n < 0 && (k == 0 || k == 3)) n = 0;
+            who.f.jetthrust[k] = n;
+            deck.each[k] = se.n1 * e.f;
+        }
+    }
+    priv String on(bool x) { return x ? "ON" : "OFF"; }
+
+    // ---- places to click ----
+    // The recorded place of a part becomes this control.
+    priv cockpit.Control hit(String name, cockpit.Control c, bool follows = false) {
+        for (i : 0..zones.length() - 1) {
+            var z = zones.get(i);
+            if (z.get("n").text() != name || taken.has("" + i)) cont;
+            taken["" + i] = true;
+            c.put(parts.numbersof(z.get("m")));
+            pit.hits.add(c);
+            if (follows) body.ride(name, c);
+            return c;
+        }
+        return null;
+    }
+    priv cockpit.Control screen(String label, cockpit.Control c) {
+        for (i : 0..zones.length() - 1) {
+            var z = zones.get(i);
+            if (z.get("n").text() != "" || taken.has("" + i) || !z.get("l").text().startswith(label)) cont;
+            taken["" + i] = true;
+            c.put(parts.numbersof(z.get("m")));
+            pit.hits.add(c);
+            return c;
+        }
+        return null;
+    }
+    // The button goes down when it is clicked.
+    priv cockpit.Control pressed(String name, cockpit.Control c) {
+        var was = c.does().click;
+        c.does().click = (at, e) -> {
+            body.press(name);
+            if (was != null) was(at, e);
+        };
+        return c;
+    }
+    priv fun own(String name, fun() -> String label, fun() act, String guide = null, bool follows = false) {
+        var c = new cockpit.Control(label, {guide}, null, (at, e) -> {
+            act();
+            pit.click();
+        });
+        hit(name, name.startswith("PUSH_") ? pressed(name, c) : c, follows);
+    }
+    priv fun knob(String name, fun() -> String label, fun(double) turn, bool follows = false, String guide = null) {
+        hit(name, new cockpit.Control(label, {guide}, "ew-resize", (at, e) -> {
+            turn(e.shift ? -1 : 1);
+            pit.click();
+        }, (d, e) -> turn(d > 0 ? 1 : -1)), follows);
+    }
+    // Under a cover: the first click opens it.
+    priv cockpit.Control guarded(String name, cockpit.Control c, Map<String, String> covers) {
+        String g = covers.getor(name, "");
+        if (g == "" || !body.has(g)) return c;
+        open[g] = false;
+        var said = c.does().label;
+        var was = c.does().click;
+        c.does().label = () -> open[g] ? said() + " · Shift+tık: kapağı kapat" : said() + " — kapaklı (tık: kapağı aç)";
+        c.does().click = (at, e) -> {
+            if (!open[g] || e.shift) {
+                open[g] = !open[g];
+                body.pose(g, open[g] ? 1 : 0);
+                pit.click();
+            } else was(at, e);
+        };
+        c.does().wheel = null;
+        return c;
+    }
+    priv cockpit.Control made(String obj, String prop, String script = "") {
+        var g = new cockpit.Group();
+        g.inst = "a380x";
+        g.obj = obj;
+        if (prop != "" || script != "") {
+            var b = new cockpit.Binding();
+            b.cmd = prop != "" ? "property-toggle" : "nasal";
+            b.p = prop;
+            b.script = script;
+            var a = new cockpit.Act();
+            a.nr = 0;
+            a.b.add(b);
+            g.acts.add(a);
+        }
+        return deck.ctl(g);
+    }
+    priv String[][] rows(String text) {
+        String[][] all = {};
+        for (l : text.split("\n")) if (l.trim() != "") all.add(l.split("|"));
+        return all;
+    }
+
+    fun ready() {
+        deck.feed();
+        var s = deck.s;
+        var c = who.f;
+        Map<String, String> covers = new Map();
+        for (q : rows(a380table.GUARD)) covers[q[0]] = q[1];
+        for (q : rows(a380table.MAP)) {
+            String name = q[0];
+            var ctl = made(q[1], q[2]);
+            if (ctl == null) cont;
+            if (name.startswith("PUSH_")) pressed(name, ctl);
+            if (match.test("^KNOB_FCU_(SPEED|HDG|ALT|UPDN)$", name)) pressed("PUSH_" + name, ctl);
+            hit(name, guarded(name, ctl, covers), name.startswith("SWITCH_OVHD"));
+            if (q[3] != "") {
+                var m = new Mark();
+                m.name = name;
+                m.prop = q[2];
+                m.kind = q[3];
+                marks.add(m);
+            }
+            if (q[4] != "") {
+                var a = new Turn();
+                a.name = name;
+                a.prop = q[2];
+                a.off = q[4].todouble();
+                a.on = q[5].todouble();
+                turns.add(a);
+            }
+        }
+        // ECAM control panel
+        for (q : rows(a380table.SDP)) {
+            String k = q[0];
+            String page = q[2];
+            String shown = k == "ELAC" ? "EL/AC" : k == "ELDC" ? "EL/DC" : k == "FCTL" ? "F/CTL" : k;
+            var ctl = made(q[1], "", "ecam.sd.load(\"" + q[3] + "\")");
+            if (ctl == null) cont;
+            ctl.does().label = () -> "ECP: " + shown + (pit.sdPage == page ? " (açık)" : "");
+            ctl.does().wheel = null;
+            hit("PUSH_ECAM_" + k, pressed("PUSH_ECAM_" + k, ctl));
+        }
+        for (q : rows(a380table.ECP)) {
+            var ctl = made(q[1], "", q[2]);
+            if (ctl == null) cont;
+            ctl.does().wheel = null;
+            hit("PUSH_ECAM_" + q[0], pressed("PUSH_ECAM_" + q[0], ctl));
+        }
+        own("PUSH_ECAM_TOCONF", () -> "ECP: T.O CONFIG (kalkış ayarı denetimi)", () -> {
+            String[] bad = {};
+            var fn = c.s.flapnotches;
+            if (c.flaps < fn[1] - 0.005 || c.flaps > fn[3] + 0.01) bad.add("FLAPS");
+            if (c.parking) bad.add("PARK BRK");
+            if (c.speedbrake > 0.05) bad.add("SPD BRK");
+            for (e : deck.eng) if (!e.run && bad.indexof("ENG") < 0) bad.add("ENG");
+            deck.msg = bad.length > 0 ? "T.O CONFIG: " + bad.join(", ") : "T.O CONFIG NORMAL";
+        });
+        // ---- levers
+        for (i : {2, 1, 3, 4}) hit("LEVER_THROTTLE_" + i, new cockpit.Control(() -> "Thrust levers: " + deck.thrLimit() + (deck.thrLimit() == "MAN" ? " %" + say.whole(mx.round(deck.s.tla * 100)) : "") + " (A/THR " + (deck.athrActive() ? "ACTIVE" : pit.at.arm ? "ARMED" : "OFF") + ") — tık: sonraki kademe · Shift+tık: geri · tekerlek / sürükle",
+            {"Thrust levers", "TOGA", "Thrust CL"}, "ns-resize", (at, e) -> {
+                deck.stepTla(e.shift ? -1 : 1);
+                pit.click();
+            }, (d, e) -> { deck.setTla(deck.s.tla + d * 0.04); }, (dy, all) -> { deck.setTla(deck.s.tla - dy * 0.004); }), true);
+        for (i0 : {2, 3}) {
+            int i = i0;
+            own("LEVER_THROTTLE_" + i + "_REVERSE", () -> "Reverse kolu " + i + ": " + (deck.s.tla < -0.01 ? "AÇIK" : "KAPALI") + " (yalnız yerde)", () -> { deck.setTla(deck.s.tla < -0.01 ? a380deck.IDLE : a380deck.REV); }, null, true);
+        }
+        for (i : {1, 2}) own("ATHR_DISCONNECT_ENG" + i, () -> "A/THR ayırma düğmesi: " + (deck.athrActive() ? "ACTIVE" : pit.at.arm ? "ARMED" : "OFF"), () -> {
+            pit.at.arm = false;
+            pit.at.on = false;
+            deck.s.fcu.athr = false;
+        }, null, true);
+        hit("LEVER_FLAPS", new cockpit.Control(() -> "Flap kolu: " + c.s.flapnames[(int) pit.flapIdx()] + " — tık: aşağı · Shift+tık: yukarı", {"Flaps"}, "ns-resize", (at, e) -> {
+            deck.flaps(e.shift ? -1 : 1);
+            pit.click();
+        }, (d, e) -> deck.flaps(d > 0 ? -1 : 1)), true);
+        hit("LEVER_SPEEDBRAKE", new cockpit.Control(() -> "Speedbrake kolu: " + (pit.sbArmed && c.speedbrake <= 0.01 ? "ARMED" : c.speedbrake > 0.01 ? "%" + say.whole(mx.round(c.speedbrake * 100)) : "RET") + " — tık: ARM / ½ / FULL · Shift+tık: geri", {"Speedbrake"}, "ns-resize", (at, e) -> {
+            deck.speedbrake(e.shift ? -1 : 1);
+            pit.click();
+        }, (d, e) -> deck.speedbrake(d > 0 ? -1 : 1)), true);
+        own("LEVER_PARKINGBRAKE", () -> "Park freni: " + on(c.parking), () -> { c.parking = !c.parking; }, "Parking brake");
+        knob("SWITCH_TRIM_PITCH", () -> "Pitch trim: " + say.whole(mx.round(c.trim * 100)) + "% (tekerlek · tık: burun yukarı · Shift: aşağı)", (d) -> { c.trim = mx.clamp(c.trim + d * 0.02, -1, 1); });
+        knob("KNOB_RUDDERTRIM", () -> "Rudder trim: " + say.whole(mx.round(c.ruddertrim * 100)) + "% (tekerlek · tık: sağ · Shift: sol)", (d) -> { c.ruddertrim = mx.clamp(c.ruddertrim + d * 0.05, -1, 1); });
+        // ---- transponder
+        String[] modes = {"OFF", "STBY", "XPDR", "TA/RA"};
+        var x = pressed("PUSH_SURV_XPDR_TCAS_SYS1", new cockpit.Control(() -> "XPDR / TCAS: " + modes[who.sys.st.mode] + " · " + who.sys.st.code + " (tık: sonraki · Shift: geri)", {"Transponder mode"}, "ew-resize", (at, e) -> {
+            who.sys.st.mode = (int) mx.clamp(who.sys.st.mode + (e.shift ? -1 : 1), 0, 3);
+            pit.click();
+        }, (d, e) -> { who.sys.st.mode = (int) mx.clamp(who.sys.st.mode + (d > 0 ? 1 : -1), 0, 3); }));
+        hit("PUSH_SURV_XPDR_TCAS_SYS1", x);
+        // ---- standby fuel pumps, probe heat, ADIRS, pump disconnect
+        for (i0 : 0..3) {
+            int i = i0;
+            own("PUSH_OVHD_FUEL_FEEDTK" + (i + 1) + "_STBY", () -> "FEED TK " + (i + 1) + " STBY PUMP: " + on(deck.stby[i]), () -> { deck.stby[i] = !deck.stby[i]; });
+            String n = "PUSH_OVHD_HYD_ENG" + (i + 1) + "_AB";
+            hit(n, guarded(n, pressed(n, new cockpit.Control(() -> "ENG " + (i + 1) + " PUMP DISC: " + (deck.s.hydDisc[i] ? "DISC" : "NORM"), null, null, (at, e) -> {
+                deck.s.hydDisc[i] = !deck.s.hydDisc[i];
+                pit.click();
+            })), covers));
+        }
+        own("PUSH_OVHD_PROBESWINDOW", () -> "PROBE / WINDOW HEAT: " + (deck.probe ? "ON" : "AUTO"), () -> { deck.probe = !deck.probe; });
+        String[] irmodes = {"OFF", "NAV", "ATT"};
+        for (i0 : 0..2) {
+            int i = i0;
+            hit("KNOB_OVHD_ADIRS_" + (i + 1), new cockpit.Control(() -> "ADIRS IR " + (i + 1) + ": " + irmodes[(int) deck.ir[i]] + (deck.ir[i] == 0 ? "" : deck.s.irs[i] == 2 ? " · hizalı" : " · hizalanıyor"), null, "ew-resize", (at, e) -> {
+                deck.ir[i] = e.shift ? max(0.0, deck.ir[i] - 1) : (deck.ir[i] + 1) % 3;
+                pit.click();
+            }, (d, e) -> { deck.ir[i] = mx.clamp(deck.ir[i] + (d > 0 ? 1 : -1), 0, 2); }));
+        }
+        // ---- glareshield
+        String[] watch = {"başlat", "durdur", "sıfırla"};
+        fun() next = () -> {
+            deck.chronom = (deck.chronom + 1) % 3;
+            if (deck.chronom == 0) deck.chronot = 0;
+        };
+        for (i0 : 0..1) {
+            int i = i0;
+            String k = i == 0 ? "CS" : "FO";
+            own("PUSH_GLARESHIELD_" + k + "_MASTERWARN", () -> "MASTER WARN" + (warn != "" ? ": " + warn : "") + " (tık: onayla)", () -> { deck.seenw = warn; });
+            own("PUSH_GLARESHIELD_" + k + "_MASTERCAUT", () -> "MASTER CAUT" + (caut != "" ? ": " + caut : "") + " (tık: onayla)", () -> { deck.seenc = caut; });
+            own("PUSH_GLARESHIELD_" + k + "_CHRONO", () -> "CHRONO: " + watch[(int) deck.chronom] + " (panel saatinde)", next);
+            for (v0 : {1, -1}) {
+                int v = v0;
+                String what = v > 0 ? "VOR" : "ADF";
+                own("PUSH_EFIS_" + k + "_" + what, () -> what + " iğnesi" + (i == 1 ? " (yardımcı)" : "") + ": " + on(deck.s.efis[i].lh == v), () -> { deck.s.efis[i].lh = deck.s.efis[i].lh == v ? 0.0 : (double) v; });
+            }
+            hit(i == 0 ? "HANDLE_LEFT_YOKE" : "HANDLE_RIGHT_YOKE", new cockpit.Control(() -> "Burun tekerleği kolu (yerde rudder ile döner)"));
+            hit(i == 0 ? "YOKE_LEFT_DUMMY" : "YOKE_RIGHT_DUMMY", new cockpit.Control(() -> "Sidestick (kumandanla hareket eder)"));
+        }
+        own("PUSH_CHRONO_CHR", () -> "Panel saati CHR: " + watch[(int) deck.chronom], next);
+        own("PUSH_CHRONO_RST", () -> "Panel saati RST: kronometreyi sıfırla", () -> {
+            deck.chronom = 0;
+            deck.chronot = 0;
+        });
+        // ---- brightness of the displays, light
+        for (q : rows(a380table.DU)) {
+            dimmed(q[0], q[1], q[2], bright);
+            dimmed(q[0] + "_SMALL_AXIS", q[1], q[2], bright);
+        }
+        for (q : rows(a380table.LAMPS)) dimmed(q[0], q[1], q[2], knobs);
+        // ---- displays
+        screen("ISIS", new cockpit.Control(() -> "ISIS (yedek gösterge) — tık: BARO STD / QNH", null, null, (at, e) -> {
+            who.sys.press("altimeter.std");
+            pit.click();
+        }));
+        screen("ECAM SD", new cockpit.Control(() -> "ECAM SD: " + pit.sdPage.toupper() + " (tık: sonraki sayfa)", {"ECAM SD"}, null, (at, e) -> {
+            deck.nasal("ecam.recall()");
+            pit.click();
+        }));
+        for (i : 0..1) screen("MFD", new cockpit.Control(() -> "MFD: " + (pit.mfdPage == "chkl" ? "C/L" : "FMS") + " (tık: F-PLN / C/L)", null, null, (at, e) -> {
+            pit.mfdPage = pit.mfdPage == "chkl" ? "fpln" : "chkl";
+            pit.click();
+        }));
+        // ---- everything else can be pressed and says that it does nothing
+        for (i : 0..zones.length() - 1) {
+            if (taken.has("" + i)) cont;
+            var z = zones.get(i);
+            if (z.get("c").text() != "help") {
+                println("A380: nobody takes {z.get("n").text()}");
+                cont;
+            }
+            String said = z.get("l").text();
+            String name = z.get("n").text();
+            var k = new cockpit.Control(() -> said, null, "help");
+            if (name.startswith("PUSH_")) k.does().click = (at, e) -> {
+                body.press(name);
+                pit.click();
+            };
+            k.put(parts.numbersof(z.get("m")));
+            pit.hits.add(k);
+        }
+        start();
+    }
+    priv fun dimmed(String part, String key, String name, Map<String, double> m) {
+        if (!body.has(part)) return;
+        hit(part, new cockpit.Control(() -> name + ": %" + say.whole(mx.round(m[key] * 100)) + " (tekerlek)", null, "ew-resize", (at, e) -> {
+            m[key] = e.shift ? 0.0 : m[key] > 0.95 ? 0.3 : 1.0;
+            pit.click();
+        }, (d, e) -> { m[key] = mx.clamp(mx.round((m[key] + (d > 0 ? 0.1 : -0.1)) * 10) / 10, 0, 1); }));
+    }
+    fun start() {
+        pit.mcp.hdg = who.sys.st.hdgbug;
+        pit.mcp.alt = who.sys.st.altgoal != 0 ? who.sys.st.altgoal : 10000.0;
+        deck.setAb(0);
+    }
+    String told() {
+        String said = deck.msg;
+        deck.msg = "";
+        return said;
+    }
+
+    // ---- every picture ----
+    priv double ease(String key, double goal, double speed) {
+        double v = eased.getor(key, goal);
+        v += mx.clamp(goal - v, -speed * pace, speed * pace);
+        eased[key] = v;
+        return v;
+    }
+    priv double part(double x) { return (x % 1 + 1) % 1; }
+    // Levers, knobs, sticks and pedals.
+    priv fun levers() {
+        var s = deck.s;
+        var c = who.f;
+        var mcp = pit.mcp;
+        double[] at = {a380deck.REV, a380deck.IDLE, a380deck.CL, a380deck.FLX, a380deck.TOGA};
+        double[] to = {0, 0, 0.6, 0.8, 1};
+        double k = 0;
+        for (i : 1..4) if (s.tla <= at[i] || i == 4) {
+            k = to[i - 1] + (to[i] - to[i - 1]) * mx.clamp((s.tla - at[i - 1]) / (at[i] - at[i - 1]), 0, 1);
+            break;
+        }
+        for (i : 1..4) body.pose("throttle_lever_" + i, k);
+        for (i : 2..3) body.pose("LEVER_THROTTLE_" + i + "_REVERSE", mx.clamp(-s.tla / 0.25, 0, 1));
+        body.pose("flaps_lever", pit.flapIdx() / max(1, c.s.flapnotches.length - 1));
+        double sb = mx.clamp(c.speedbrake, 0, 1);
+        body.pose("lever_speed_brake", sb > 0.01 ? 0.42 + 0.58 * sb : pit.sbArmed ? 0.0 : 0.25);
+        body.pose("lever_landing_gear", ease("gear", c.gear >= 0.5 ? 1 : 0, 3));
+        body.pose("lever_parking_brake", ease("pb", c.parking ? 1 : 0, 4));
+        for (i : 0..3) body.pose("SWITCH_ENGINES_ENG" + (i + 1), ease("m" + i, s.master[i] ? 1 : 0, 5));
+        body.pose("KNOB_ENGINES_MODE", (s.ign + 1) / 2);
+        body.pose("KNOB_SWITCHING_BRK", s.abSet / 5);
+        body.pose("KNOB_FCU_SPEED", part(mcp.spd / 24));
+        body.pose("KNOB_FCU_HDG", part(mcp.hdg / 24));
+        body.pose("KNOB_FCU_ALT", part(-mcp.alt / 2400));
+        body.pose("KNOB_FCU_UPDN", part(mcp.vs / 2400));
+        body.pose("KNOB_FCU_SELECTOR_ALT", s.fcu.altStep == 100 ? 0 : 1);
+        for (i : 0..1) {
+            String q = i == 0 ? "CS" : "FO";
+            body.pose("KNOB_EFIS_" + q + "_RANGE", (a380deck.RANGES.indexof(pit.ndRange[i]) + 1) / 9.0);
+            body.pose("KNOB_EFIS_" + q + "_ROSE", pit.ndMode[i] / 4);
+            body.pose("KNOB_EFIS_" + q + "_BARO1", part(-who.sys.st.baro / 0.24));
+            body.pose("KNOB_EFIS_" + q + "_BARO2", s.efis[i].hpa ? 1 : 0);
+        }
+        for (i : 0..2) body.pose("KNOB_OVHD_ADIRS_" + (i + 1), deck.ir[i] / 2);
+        double rud = mx.clamp(c.rudder, -1, 1);
+        for (i : 1..2) {
+            body.pose("yoke_lever_stick" + i + "_l_r", 0.5 + 0.5 * mx.clamp(c.roll, -1, 1));
+            body.pose("yoke_lever_stick_fore" + i + "_aft", 0.5 + 0.5 * mx.clamp(c.pitch, -1, 1));
+        }
+        body.pose("pedals_lever_l_r", 0.5 + 0.42 * rud);
+        body.pose("pedals_lever2_l_r", 0.5 + 0.42 * rud);
+        double br = mx.clamp(c.brake, 0, 1);
+        body.pose("HANDLING_RudderPedals_brake_l", br);
+        body.pose("HANDLING_RudderPedals_brake_r", br);
+        double st = c.onground ? mx.clamp(c.steer / 1.2, -1, 1) : 0.0;
+        body.pose("HANDLE_LEFT_YOKE", 0.5 + 0.5 * st);
+        body.pose("HANDLE_RIGHT_YOKE", 0.5 + 0.5 * st);
+        body.pose("SWITCH_TRIM_PITCH", 0.5);
+        body.pose("KNOB_RUDDERTRIM", 0.5);
+        for (a : turns) body.pose(a.name, pit.tree.get(a.prop) > 0 ? a.on : a.off);
+        for (q : rows(a380table.DU)) body.pose(q[0], bright[q[1]]);
+        for (q : rows(a380table.LAMPS)) body.pose(q[0], knobs[q[1]]);
+    }
+    priv fun lamp(String n, bool on) { body.lamp(n, lettered && on || testing ? 1 : 0); }
+    priv fun lamps() {
+        var s = deck.s;
+        var ap = who.sys.ap;
+        var r = pit.r;
+        lettered = r.powered;
+        testing = lettered && s.lt.getor("annlt", false);
+        for (m : marks) {
+            bool v = pit.tree.get(m.prop) > 0;
+            if (m.kind == "bar") lamp(m.name, v);
+            else lamp(m.name + "_SEQ2", m.kind == "off" ? !v : v);
+        }
+        for (k : 0..3) {
+            var e = deck.eng[k];
+            int i = k + 1;
+            lamp("PUSH_OVHD_ELEC_EXTPWR" + (i > 1 ? "" + i : "") + "_SEQ1", deck.extAvail() && !s.el.getor("external_" + i, false));
+            lamp("PUSH_OVHD_ELEC_GEN" + i + "_SEQ1", s.el.getor("engine_" + i, false) && !deck.genOn(k));
+            lamp("PUSH_OVHD_FUEL_XFEED" + (i > 1 ? "" + i : "") + "_SEQ1", s.xfeed[k]);
+            lamp("PUSH_OVHD_FUEL_FEEDTK" + i + "_STBY_SEQ2", !deck.stby[k]);
+            lamp("PUSH_OVHD_HYD_ENG" + i + "PUMP_SEQ1", s.hyd[k][0] && !e.run);
+            lamp("PUSH_OVHD_HYD_ENG" + i + "PUMPB_SEQ1", s.hyd[k][1] && !e.run);
+            lamp("PUSH_OVHD_HYD_ENG" + i + "_AB_SEQ2", s.hydDisc[k]);
+            lamp("PUSH_ENGINES_" + i + "_SEQ2", s.master[k] && !e.run && !e.starting);
+        }
+        lamp("PUSH_OVHD_APU_START_SEQ1", s.apu >= 1);
+        lamp("PUSH_OVHD_APU_START_SEQ2", s.apuStart);
+        lamp("PUSH_OVHD_PROBESWINDOW_SEQ2", deck.probe);
+        for (i : 0..2) lamp("PUSH_OVHD_ADIRS_IR" + (i + 1) + "_SEQ2", deck.ir[i] == 0);
+        lamp("PUSH_OVHD_JETTISON_ACTIVE_SEQ1", s.jett.getor("active", false));
+        // landing gear: green = down and locked, red = on its way
+        double g = who.f.gearpos;
+        for (i : 1..3) {
+            lamp("PUSH_AUTOBKR_LDGGEAR_" + i + "_SEQ2", g > 0.99);
+            lamp("PUSH_AUTOBKR_LDGGEAR_" + i + "_SEQ1", g > 0.01 && g < 0.99);
+        }
+        lamp("PUSH_RTO_ARM_SEQ2", s.rto);
+        lamp("PUSH_FCU_AP1", s.fcu.ap1 && ap.on);
+        lamp("PUSH_FCU_AP2", s.fcu.ap2 && ap.on);
+        lamp("PUSH_FCU_ATHR", pit.at.arm);
+        lamp("PUSH_FCU_FD", pit.fd[0]);
+        lamp("PUSH_FCU_LOC", ap.armside != kap.NONE || ap.lateral == kap.NAV || ap.lateral == kap.APR);
+        lamp("PUSH_FCU_APPR", ap.armgs || ap.vertical == kap.GS);
+        lamp("PUSH_FCU_ALT", ap.on && ap.vertical == kap.ALT);
+        for (n : {"TRUEMAG", "SPDMACH", "HDGTRK", "METER"}) lamp("PUSH_FCU_" + n, false);
+        String[] roses = {"LS", "VOR", "NAV", "ARC", "PLAN"};
+        for (i : 0..1) {
+            String k = i == 0 ? "CS" : "FO";
+            for (n : {"PFD", "RECONF", "BLANK"}) lamp("PUSH_EFIS_" + k + "_" + n, false);
+            for (v : a380deck.RANGES) lamp("EFIS_" + k + "_RANGE_" + say.whole(v) + "_SEQ1", pit.ndRange[i] == v);
+            lamp("EFIS_" + k + "_RANGE_ZOOM_SEQ1", false);
+            for (n : 0..4) lamp("EFIS_" + k + "_ROSE_" + roses[n] + "_SEQ1", pit.ndMode[i] == n);
+            lamp("PUSH_EFIS_" + k + "_VOR", s.efis[i].lh == 1);
+            lamp("PUSH_EFIS_" + k + "_ADF", s.efis[i].lh == -1);
+        }
+        for (q : rows(a380table.SDP)) lamp("PUSH_ECAM_" + q[0] + "_SEQ2", pit.sdPage == q[2]);
+        lamp("PUSH_SURV_XPDR_TCAS_SYS1_SEQ1", who.sys.st.mode >= 2);
+        lamp("PUSH_SURV_TCAS_TAONLY_SEQ1", false);
+        // master warning (it flashes) and caution, until they are seen to
+        if (casat < 0 || now - casat > 0.4) {
+            casat = now;
+            String[] w = {};
+            String[] a = {};
+            if (lettered) for (m : deck.cas(r)) {
+                if (m[1] == "w") w.add(m[0]);
+                if (m[1] == "c") a.add(m[0]);
+            }
+            warn = w.join(", ");
+            caut = a.join(", ");
+            if (warn == "") deck.seenw = "";
+            if (caut == "") deck.seenc = "";
+        }
+        for (k : {"CS", "FO"}) {
+            lamp("PUSH_GLARESHIELD_" + k + "_MASTERWARN_SEQ1", warn != "" && warn != deck.seenw && now % 0.7 < 0.42);
+            lamp("PUSH_GLARESHIELD_" + k + "_MASTERCAUT_SEQ1", caut != "" && caut != deck.seenc);
+        }
+        // the printed lettering
+        double dark = pit.nightK;
+        body.lettering((lettered ? 1 : 0) * knobs["integ"] * (0.12 + 0.88 * dark) * 1.1 / (1.6 - 0.9 * dark));
+    }
+    fun tick(double dt) {
+        now += dt;
+        pace = dt;
+        pages.t += dt;
+        levers();
+        if (lampsat < 0 || now - lampsat > 0.066) {
+            lampsat = now;
+            lamps();
+        }
+        body.tick(dt);
+    }
+
+    // ---- displays ----
+    bool lit(String name) { return name.startswith("baro") ? pit.r.powered && deck.bat() : pit.r.powered && pit.duOn(name); }
+    // The artificial horizons in turn, one more every time, the small ones seldom.
+    String[] due(String[] all, int n) {
+        if (rest.length + small.length == 0) for (k : all) if (match.test("^(fcu|baro|isis2|rmp|oit|bat|rtpi|clock)", k)) small.add(k);
+            else if (!k.startswith("pfd")) rest.add(k);
+        String[] out = {n % 2 == 0 ? "pfdL" : "pfdR"};
+        if (rest.length > 0) out.add(rest[n % rest.length]);
+        if (n % 3 == 0 && small.length > 0) out.add(small[n / 3 % small.length]);
+        return out;
+    }
+    priv String[] rest = {}; priv String[] small = {};
+    fun paint(String name, web.Web g, double w, double h) {
+        var r = pit.r;
+        double k = w / 512;
+        double H = h / k;
+        if (name.startswith("fcu") || name.startswith("baro")) g.clear(0xFF0C0E0D);
+        g.scale(k, k);
+        g.base(web.MIDDLE);
+        if (match.test("^(baro|isis2|rmp|oit|bat|rtpi)", name)) g.side(web.CENTER);
+        switch (name) {
+            case "pfdL": pages.pfdA(g, r, false, H);
+            case "pfdR": pages.pfdA(g, r, true, H);
+            case "ndL": {
+                pages.nd(g, r, false);
+                pages.vd(g, r, H);
+            }
+            case "ndR": {
+                pages.nd(g, r, true);
+                pages.vd(g, r, H);
+            }
+            case "ewd": pages.ewd(g, r, H);
+            case "sd": pages.sd(g, r, H);
+            case "mfdL": pages.mfdA(g, r, H, false);
+            case "mfdR": pages.mfdA(g, r, H, true);
+            case "isis": pages.isis(g, r, H);
+            case "isis2": pages.hdg(g, r, H);
+            case "clock": watch(g, H);
+            case "fcuSpd": pages.fcuWin(g, name, H);
+            case "fcuHdg": pages.fcuWin(g, name, H);
+            case "fcuAlt": pages.fcuWin(g, name, H);
+            case "fcuVs": pages.fcuWin(g, name, H);
+            case "baroL": pages.baro(g, 0, H);
+            case "baroR": pages.baro(g, 1, H);
+            case "rmp1": radio(g, H);
+            case "rmp2": radio(g, H);
+            case "rmp3": radio(g, H);
+            case "oitL": takeoff(g, H);
+            case "oitR": takeoff(g, H);
+            case "bat": {
+                g.paint(a380xdisplays.GREEN);
+                g.css(letters(H * 0.8, true));
+                g.say(say.fixed(r.volts, 1), 130, H * 0.54);
+                g.say(say.fixed(r.volts, 1), 382, H * 0.54);
+            }
+            case "rtpi": {
+                double t = who.f.ruddertrim * 20;
+                g.paint(a380xdisplays.GREEN);
+                g.css(letters(H * 0.72, true));
+                g.say((abs(t) < 0.05 ? "" : t < 0 ? "L " : "R ") + say.fixed(abs(t), 1), 256, H * 0.54);
+            }
+        }
+    }
+    priv String letters(double size, bool thick = false) { return (thick ? "bold " : "") + say.num(size) + "px \"Arial Narrow\", Arial, sans-serif"; }
+    priv fun watch(web.Web g, double H) {
+        if (deck.chronom == 0) {
+            pages.clock00(g, pit.r, H);
+            return;
+        }
+        g.side(web.CENTER);
+        g.paint(a380xdisplays.GREEN);
+        g.css(letters(120));
+        double t = deck.chronot;
+        g.say(say.padded(say.whole(floor(t / 60) % 100), 2, "0") + ":" + say.padded(say.whole(floor(t) % 60), 2, "0"), 256, H * 0.42);
+        g.css(letters(54));
+        g.say("CHR", 256, H * 0.8);
+    }
+    priv fun radio(web.Web g, double H) {
+        var st = who.sys.st;
+        double h = (H - 34) / 3;
+        g.paint(a380xdisplays.GREY);
+        g.css(letters(26));
+        g.say("ACTIVE", 250, 18);
+        g.say("STBY", 430, 18);
+        for (k : 0..2) {
+            double y = 34 + h * (k + 0.5);
+            double active = k == 0 ? st.com1.active : st.com2.active;
+            double standby = k == 0 ? st.com1.standby : st.com2.standby;
+            g.side(web.LEFT);
+            g.paint(a380xdisplays.WHITE);
+            g.css(letters(34));
+            g.say("VHF" + (k + 1), 14, y);
+            g.side(web.CENTER);
+            g.paint(k < 2 ? a380xdisplays.GREEN : a380xdisplays.GREY);
+            g.css(letters(52, true));
+            g.say(k < 2 ? say.fixed(active, 3) : "DATA", 250, y);
+            g.paint(k < 2 ? a380xdisplays.CYAN : a380xdisplays.GREY);
+            g.css(letters(42));
+            g.say(k < 2 ? say.fixed(standby, 3) : "---", 430, y);
+        }
+    }
+    // Take-off numbers on the terminal at the side.
+    priv fun takeoff(web.Web g, double H) {
+        var r = pit.r;
+        var q = who.f.s;
+        g.paint(0xFF1C1510);
+        g.area(0, 0, 512, H);
+        g.paint(0xFF3F3022);
+        g.area(0, 0, 512, 44);
+        g.side(web.LEFT);
+        g.paint(a380xdisplays.WHITE);
+        g.css(letters(26, true));
+        g.say("OIS   T.O PERFORMANCE", 16, 23);
+        String[] what = {"V1", "VR", "V2", "FLAPS", "FOB", "GW", "EXT PWR"};
+        double vr = spec.speed(q, "vr");
+        double v1 = spec.speed(q, "v1");
+        String[] value = {speed(mx.some(v1) ? v1 : vr), speed(vr), speed(spec.speed(q, "v2")), q.flapnames[(int) pit.flapIdx()], say.fixed(r.totalfuel * 0.45359 / 1000, 1) + " T", say.fixed((q.mass + who.f.massdelta) / 1000, 1) + " T", deck.extAvail() ? "AVAIL" : "---"};
+        double y = 78;
+        for (i : 0..6) {
+            g.side(web.LEFT);
+            g.paint(a380xdisplays.GREY);
+            g.css(letters(24));
+            g.say(what[i], 24, y);
+            g.side(web.RIGHT);
+            g.paint(i == 3 || i == 6 ? a380xdisplays.CYAN : a380xdisplays.GREEN);
+            g.css(letters(28, true));
+            g.say(value[i], 488, y);
+            y += (H - 100) / 7;
+        }
+    }
+    priv String speed(double v) { return mx.some(v) && v > 0 ? say.whole(mx.round(v)) + " KT" : "---"; }
+}

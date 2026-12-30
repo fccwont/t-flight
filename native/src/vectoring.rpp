@@ -1,0 +1,68 @@
+// The nozzles of the Su-35 swing in planes that are canted 32 degrees outwards. Up and down together they are the job of the flight control
+// system (fcs.rpp); here they go against each other and turn the aircraft around its nose. Port of vectoring() in sim/f22/su35aircraft.js.
+pack flight;
+pack mx;
+pack spec;
+
+final double CANT = 32;
+final double MOST = 15;                                 // degrees
+final double[] SIDE = {-1.277, 1.263};                  // where they are, left and right of the middle
+
+class Vectoring {
+    double d;                                           // degrees: left nozzle up and out, right one down and in = nose and roll to the left
+    priv flight.Flight f; priv spec.Spec s; priv double roll; priv double yaw;
+
+    Vectoring(flight.Flight what, spec.Spec about) {
+        f = what;
+        s = about;
+    }
+    fun reset() { d = 0; }
+    // Before the flight model takes its step: what the stick and the pedals ask for themselves (-1 .. 1).
+    fun begin(double dt, double stick, double pedals) {
+        roll = f.roll;
+        yaw = f.yaw;
+        double left = f.jetthrust.length > 0 ? f.jetthrust[0] : 0.0;
+        double right = f.jetthrust.length > 1 ? f.jetthrust[1] : 0.0;
+        if (left + right <= 8000 || f.onground) d -= d * min(1.0, dt * 6);
+        else {
+            double v = mx.hypot3(f.vel[0], f.vel[1], f.vel[2]);
+            double press = 0.5 * flight.airdensity(f.pos[1]) * v * v;
+            double k = 1 - 0.8 * mx.smooth(9000, 30000, press);
+            double a = mx.smooth(17, 28, f.alpha / mx.DEG);
+            double feet = mx.clamp(pedals, -1, 1);
+            // slow and steep the nozzles follow the pilot: they ask for a rate (pedals 29 degrees a second, stick 20)
+            double steep = -((feet * 0.5 + mx.clamp(stick, -1, 1) * 0.35 + f.w[1]) * 30);
+            double fast = -f.yaw * 13 - f.roll * (5 + 5 * a);
+            double want = mx.clamp(fast * (1 - a) + steep * a, -MOST, MOST) * k;
+            d += mx.clamp(want - d, -70 * dt, 70 * dt);
+            // a pedal held down there turns the nose out of the flight path: the rudders go with it
+            double b = a * mx.smooth(0.15, 0.6, abs(pedals));
+            if (b > 0) {
+                f.yaw = yaw * (1 - b * 0.8) + feet * b * 0.8;
+                f.roll = roll * (1 - b * 0.3) + feet * 0.2 * b;
+            }
+        }
+        if (abs(d) < 0.02 || left + right < 1) return;
+        double q = sin(d * mx.DEG);
+        double S = sin(CANT * mx.DEG);
+        double K = cos(CANT * mx.DEG);
+        push(left * q * S, -left * q * K, SIDE[0]);
+        push(right * q * S, right * q * K, SIDE[1]);
+    }
+    // After it: the stick is again where the flight control system had it.
+    fun end() {
+        f.roll = roll;
+        f.yaw = yaw;
+    }
+    priv double[] force = {0, 0, 0};
+    priv fun push(double x, double y, double side) {
+        mx.turn(f.q, x, y, 0, force);
+        var p = new flight.Push();
+        p.fx = force[0];
+        p.fy = force[1];
+        p.fz = force[2];
+        p.x = side;
+        p.z = s.tvcarm;
+        f.pushes.add(p);
+    }
+}

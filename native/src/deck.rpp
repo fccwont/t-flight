@@ -1,0 +1,823 @@
+// The flight deck of a transport (C-17, A400M): a ready model whose parts are numbered. Every point of it knows its part; the matrices of
+// the parts lie in one small picture, the brightness of the lamps in another. Parts, switches, displays and lamps were written down by
+// tools/native/capture.js (deckOf). Port of sim/f22/{xdeck,xlamps}.js and sim/aircraft/a380/a380xPit.js; what is special about an
+// aircraft is in a class of its own (c17.rpp, a400.rpp).
+//   space of the model: metres, x left, y up, z forward; of the aircraft: (-x, y, -z) + off
+pack canvas;
+pack frame;
+pack json;
+pack mouse;
+pack mx;
+pack numbers;
+pack office;
+pack parts;
+pack pilot;
+pack views;
+
+priv class Track { int motion; int kind; double[] t = {}; double[] v = {}; }       // kind 0 = turn, 1 = place, 2 = size
+class Piece {
+    String name = ""; int parent; double[] pre = {}; double[] back = {}; double[] now = new double[16]; double[] at = {}; double[] turn = {}; double[] size = {};
+    priv Track[] tracks = {}; bool due = true; bool moved;
+}
+class Motion { String name; int[] pieces = {}; double now = -9; double x; double goal; double speed; bool going; double pressed = -1; double amp = 1; }
+priv class Call { String what; String word = ""; double v; bool given; }
+priv class Change { String path; double from; double to; }
+priv class Go { int motion; double to; double speed; }
+class Effect { priv Call[] calls = {}; priv Change[] sets = {}; priv Go[] goes = {}; int[] presses = {}; }
+class Grip {
+    String name = ""; String label = ""; String on = ""; String off = ""; String kind = ""; bool tall; double notch; double first; bool guard;
+    double[] mid = {0, 0, 0}; double[] axes = {1, 0, 0, 0, 1, 0, 0, 0, 1}; double[] size = {1, 1, 1}; int piece = -1; double[] own = {};      // own = middle on the part it rides on
+    Effect up; Effect down; Effect big; Effect fresh; Effect tap;       // turned on, back, far on; on from zero; a click on a lever
+    double[] points = {}; double[] uv = {}; int[] corners = {}; double u; double v;     // the face of a display and where the mouse meets it
+}
+class Job {
+    String name; String part = ""; int node; int picture; int wide; int high; double w; double h; double x0; double y0; double every = 1; double last = -1e9; double wait; u32 target; bool clear; bool turned;
+    priv frame.Step[] steps = {}; double light = -1;
+}
+priv class Rider { int node; int piece; }
+priv final double SHARP = 900;          // the longest side of a display's picture
+class Stuff { String name; bool lamps; bool picture; double[] colour = {}; double level = -1; priv frame.Step[] steps = {}; }
+
+abstract class Deck extends office.Office {
+    Piece[] pieces = {}; Motion[] motions = {}; Grip[] grips = {}; Job[] jobs = {}; Stuff[] stuff = {}; Map<String, int> named = new Map(); String[] legends = {}; String[] kinds = {};
+    double[] off = {0, 0, 0}; views.Views eye;
+    priv Map<String, int> motionof = new Map(); priv Map<String, int> legendof = new Map(); priv Rider[] riders = {}; priv String[] lampkinds = {};
+    priv float* table; priv float* light; priv int high; priv u32 tablepicture; priv u32 lightpicture; priv bool any = true; priv bool lit = true;
+    priv Grip aimed; priv Grip grip; priv double drawn; priv double way2; priv int side = 1; priv bool before; priv double lampsat = -1; priv double[] m1 = new double[16]; priv double[] m2 = new double[16];
+    priv double[] q0 = {0, 0, 0, 1}; priv double[] q1 = {0, 0, 0, 1}; priv double[] q2 = {0, 0, 0, 1}; priv double[] p0 = {0, 0, 0}; priv double[] s0 = {1, 1, 1};
+
+    // ---- what an aircraft says about itself ----
+    fun values() { }
+    fun draw(String name, canvas.Canvas x, double w, double h) { }
+    abstract fun page(Job j);                                           // paints one display; x is open
+    abstract fun poses(double dt);                                      // hands, levers and needles
+    abstract fun signals();                                             // lamps, some times a second
+    abstract fun brightness();                                          // of materials, lamps and displays, when something changed
+    fun prepare(Job j) { }                                              // units and pace of a display
+    bool special(Grip g, int dir, bool far) { return false; }           // a switch with a job of its own; true = done
+    fun touch(String name, double u, double v) { }                      // a click on a display
+    String says(Grip g) { return ""; }                                  // a label of its own
+
+    // ---- reading ----
+    fun read(frame.Frame what, frame.Thing thing, String text, pilot.Pilot who, canvas.Canvas canvas) {
+        f = what;
+        t = thing;
+        p = who;
+        x = canvas;
+        c = props.c;
+        values();
+        var j = json.parse(text);
+        off = parts.numbersof(j.get("off"));
+        if (j.has("eye")) for (i : 0..2) p.s.eye[i] = j.get("eye").get(i).number();          // (the seat of this deck, not that of the aircraft's file)
+        reach = j.get("reach").number();
+        sunshare = max(0.0, j.get("cab").number());
+        var l = j.get("parts");
+        for (i : 0..l.length() - 1) pieces.add(piece(l.get(i), i));
+        l = j.get("go");
+        for (i : 0..l.length() - 1) {
+            var o = motions[motion(l.get(i).get(0).text())];
+            o.now = l.get(i).get(1).number();
+            o.x = o.now;
+            o.goal = o.now;
+        }
+        l = j.get("amp");
+        for (i : 0..l.length() - 1) motions[motion(l.get(i).get(0).text())].amp = l.get(i).get(1).number();
+        l = j.get("values");
+        for (i : 0..l.length() - 1) c.store[l.get(i).get(0).text()] = l.get(i).get(1).number();
+        // lamps of the lettering
+        l = j.get("legends");
+        for (i : 0..l.length() - 1) {
+            String n = l.get(i).get(0).text();
+            legends.add(n);
+            kinds.add(l.get(i).get(1).text());
+            if (!legendof.has(n)) legendof[n] = i;
+        }
+        high = j.get("high").toint();
+        tablepicture = f.textures[j.get("table").toint() + t.base];
+        lightpicture = f.textures[j.get("lamptable").toint() + t.base];
+        l = j.get("start");
+        unsafe {
+            table = alloc(pieces.length * 12);
+            for (i : 0..pieces.length - 1) for (k : {0, 5, 10}) table[i * 12 + k] = 1;
+            light = alloc(64 * high * 4);
+            for (i : 0..min(l.length(), 64 * high * 4) - 1) light[i] = l.get(i).number();
+        }
+        l = j.get("follow");
+        for (i : 0..l.length() - 1) {
+            var r = new Rider();
+            r.node = l.get(i).get(0).toint() + t.first;
+            r.piece = l.get(i).get(1).toint();
+            riders.add(r);
+        }
+        l = j.get("zones");
+        for (i : 0..l.length() - 1) grips.add(gripof(l.get(i)));
+        l = j.get("jobs");
+        for (i : 0..l.length() - 1) jobs.add(job(l.get(i)));
+        l = j.get("mats");
+        for (i : 0..l.length() - 1) {
+            var q = l.get(i);
+            var a = new Stuff();
+            a.name = q.get("m").text();
+            a.lamps = q.get("l").toint() == 1;
+            a.picture = q.get("x").toint() == 1;
+            a.colour = parts.numbersof(q.get("e"));
+            if (a.colour.length != 3 || !a.picture && !a.lamps) cont;
+            int node = q.get("i").toint() + t.first;
+            for (s : f.steps) if (s.node == node && s.program > 0 && f.programs[s.program].index.has("emissive")) a.steps.add(s);
+            stuff.add(a);
+        }
+        l = j.get("lamps");
+        for (i : 0..l.length() - 1) {
+            var q = l.get(i);
+            var a = new office.Lamp();
+            var at = parts.numbersof(q.get("p"));
+            a.name = q.get("k").text();
+            a.p = {off[0] - at[0], off[1] + at[1], off[2] - at[2]};
+            a.w = q.get("w").number();
+            a.c = parts.numbersof(q.get("c"));
+            a.cone = q.get("n").number();
+            var d = parts.numbersof(q.get("d"));
+            if (d.length == 3) a.d = {-d[0], d[1], -d[2]};
+            lamps.add(a);
+        }
+        lampplace = f.live("uPL", 4, 8);
+        lampcolour = f.live("uPC", 3, 8);
+        lampway = f.live("uPD", 4, 8);
+        lampcount = f.live("uPN", 11);
+        ready();
+        println("deck: {pieces.length} parts, {motions.length} motions, {grips.length} switches, {jobs.length} displays, {legends.length} lamps");
+    }
+    priv double[] inverse(double[] m) {
+        double a = m[5] * m[10] - m[9] * m[6];
+        double b = m[9] * m[2] - m[1] * m[10];
+        double e = m[1] * m[6] - m[5] * m[2];
+        double k = 1 / (m[0] * a + m[4] * b + m[8] * e);
+        double[] o = {
+            a * k, b * k, e * k, 0,
+            (m[8] * m[6] - m[4] * m[10]) * k, (m[0] * m[10] - m[8] * m[2]) * k, (m[4] * m[2] - m[0] * m[6]) * k, 0,
+            (m[4] * m[9] - m[8] * m[5]) * k, (m[8] * m[1] - m[0] * m[9]) * k, (m[0] * m[5] - m[4] * m[1]) * k, 0,
+            0, 0, 0, 1
+        };
+        for (i : 0..2) o[12 + i] = -(o[i] * m[12] + o[4 + i] * m[13] + o[8 + i] * m[14]);
+        return o;
+    }
+    // Number of a movement; new ones are added (the model may lack one that is asked for).
+    int motion(String name) {
+        int i = motionof.getor(name, -1);
+        if (i >= 0) return i;
+        var o = new Motion();
+        o.name = name;
+        motions.add(o);
+        motionof[name] = motions.length - 1;
+        return motions.length - 1;
+    }
+    priv Piece piece(json.Json q, int number) {
+        var a = new Piece();
+        a.name = q.get("n").text();
+        if (number == 0) return a;
+        if (!named.has(a.name)) named[a.name] = number;
+        a.parent = q.get("p").toint();
+        a.pre = parts.numbersof(q.get("e"));
+        a.at = parts.numbersof(q.get("t"));
+        a.turn = parts.numbersof(q.get("r"));
+        a.size = parts.numbersof(q.get("c"));
+        var rest = parts.numbersof(q.get("w"));
+        a.back = inverse(rest);
+        a.now = rest;
+        var k = q.get("k");
+        for (i : 0..k.length() - 1) {
+            int m = motion(k.get(i).get("a").text());
+            motions[m].pieces.add(number);
+            var l = k.get(i).get("l");
+            for (n : 0..l.length() - 1) {
+                var o = new Track();
+                String kind = l.get(n).get("k").text();
+                o.motion = m;
+                o.kind = kind == "r" ? 0 : kind == "t" ? 1 : 2;
+                o.t = parts.numbersof(l.get(n).get("t"));
+                o.v = parts.numbersof(l.get(n).get("v"));
+                a.tracks.add(o);
+            }
+        }
+        var w = q.get("x");
+        for (i : 0..w.length() - 1) motions[motion(w.get(i).get(0).text())].now = w.get(i).get(1).number();
+        return a;
+    }
+    priv Effect effect(json.Json q) {
+        if (q.isnull()) return null;
+        var e = new Effect();
+        var l = q.get("c");
+        for (i : 0..l.length() - 1) {
+            var a = new Call();
+            var w = l.get(i);
+            a.what = w.get(0).text();
+            for (k : 1..w.length() - 1) if (w.get(k).kind == 3) a.word = w.get(k).text();
+                else if (w.get(k).kind == 2) {
+                    a.v = w.get(k).number();
+                    a.given = true;
+                }
+            e.calls.add(a);
+        }
+        l = q.get("s");
+        for (i : 0..l.length() - 1) {
+            var a = new Change();
+            a.path = l.get(i).get(0).text();
+            a.from = l.get(i).get(1).number();
+            a.to = l.get(i).get(2).number();
+            e.sets.add(a);
+        }
+        l = q.get("t");
+        for (i : 0..l.length() - 1) {
+            var a = new Go();
+            a.motion = motion(l.get(i).get(0).text());
+            a.to = l.get(i).get(1).number();
+            a.speed = l.get(i).get(2).number();
+            e.goes.add(a);
+        }
+        l = q.get("p");
+        for (i : 0..l.length() - 1) e.presses.add(motion(l.get(i).text()));
+        return e;
+    }
+    priv Grip gripof(json.Json q) {
+        var g = new Grip();
+        g.name = q.get("n").text();
+        g.label = q.get("l").text();
+        g.kind = q.get("k").text();
+        if (g.kind == "screen") {
+            var face = q.get("q");
+            var pts = parts.numbersof(face.get("p"));
+            for (i : 0..pts.length / 3 - 1) {
+                g.points.add(off[0] - pts[i * 3]);
+                g.points.add(off[1] + pts[i * 3 + 1]);
+                g.points.add(off[2] - pts[i * 3 + 2]);
+            }
+            g.uv = parts.numbersof(face.get("u"));
+            for (v : parts.numbersof(face.get("i"))) g.corners.add((int) v);
+            return g;
+        }
+        g.tall = q.get("a").toint() == 1;
+        g.notch = q.get("x").number();
+        g.first = q.get("f").number();
+        g.guard = q.get("g").toint() == 1;
+        g.on = q.get("y").isnull() ? g.label : q.get("y").text();
+        g.off = q.get("z").isnull() ? g.label : q.get("z").text();
+        var m = parts.numbersof(q.get("m"));
+        for (i : 0..2) {
+            g.mid[i] = m[i];
+            g.size[i] = m[7 + i];
+        }
+        axesof(m[3], m[4], m[5], m[6], g.axes);
+        g.piece = q.get("o").toint();
+        if (g.piece >= 0) {
+            g.own = parts.numbersof(q.get("c"));
+            g.size = parts.numbersof(q.get("s"));
+        }
+        g.up = effect(q.get("d"));
+        g.down = effect(q.get("e"));
+        g.big = effect(q.get("h"));
+        g.fresh = effect(q.get("w"));
+        g.tap = effect(q.get("i"));
+        return g;
+    }
+    priv fun axesof(double x, double y, double z, double w, double[] o) {
+        o[0] = 1 - 2 * (y * y + z * z);
+        o[1] = 2 * (x * y + z * w);
+        o[2] = 2 * (x * z - y * w);
+        o[3] = 2 * (x * y - z * w);
+        o[4] = 1 - 2 * (x * x + z * z);
+        o[5] = 2 * (y * z + x * w);
+        o[6] = 2 * (x * z + y * w);
+        o[7] = 2 * (y * z - x * w);
+        o[8] = 1 - 2 * (x * x + y * y);
+    }
+    priv Job job(json.Json q) {
+        var a = new Job();
+        a.name = q.get("n").text();
+        a.part = q.get("f").text();
+        a.node = q.get("i").toint() + t.first;
+        a.picture = q.get("t").toint() + t.base;
+        a.wide = q.get("w").toint();
+        a.high = q.get("h").toint();
+        a.w = a.wide;
+        a.h = a.high;
+        a.x0 = q.get("x0").number();
+        a.y0 = q.get("y0").number();
+        var b = parts.numbersof(q.get("b"));
+        if (a.part != "" && b.length == 4) {
+            a.w = (b[2] - b[0]) * 1024;
+            a.h = (b[3] - b[1]) * 1024;
+        }
+        prepare(a);
+        if (f.texw[a.picture] < a.wide) {                                   // (recorded in a small size)
+            double k = min(1.0, SHARP / max(a.wide, a.high));
+            a.wide = (int) (a.wide * k);
+            a.high = (int) (a.high * k);
+            f.enlarge(a.picture, a.wide, a.high);
+        } else {
+            a.wide = f.texw[a.picture];
+            a.high = f.texh[a.picture];
+        }
+        for (s : f.steps) if (s.node == a.node && s.program > 0 && f.programs[s.program].index.has("diffuse")) a.steps.add(s);
+        unsafe { glCreateFramebuffers(1, &a.target); }
+        glNamedFramebufferTexture(a.target, GL_COLOR_ATTACHMENT0, f.textures[a.picture], 0);
+        u32 state = glCheckNamedFramebufferStatus(a.target, GL_FRAMEBUFFER);
+        if (state != GL_FRAMEBUFFER_COMPLETE) println("display {a.name}: cannot be painted ({state})");
+        return a;
+    }
+
+    // ---- parts ----
+    fun posed(int i, double k) {
+        var o = motions[i];
+        if (abs(o.now - k) <= 1e-4) return;
+        o.now = k;
+        for (n : o.pieces) pieces[n].due = true;
+        any = true;
+    }
+    fun pose(String name, double k) {
+        int i = motionof.getor(name, -1);
+        if (i >= 0) posed(i, k);
+    }
+    // Towards k (0 .. 1 of its travel), at most `speed` a second.
+    fun to(String name, double k, double speed = 5) { go(motion(name), k, speed); }
+    priv fun go(int i, double k, double speed) {
+        var o = motions[i];
+        if (!o.going && o.now < -8) o.now = k;
+        if (!o.going) o.x = o.now;
+        o.goal = k;
+        o.speed = speed;
+        o.going = true;
+        posed(i, o.x);
+    }
+    fun press(int i) { motions[i].pressed = now; }
+    priv fun animate(double dt) {
+        for (i : 0..motions.length - 1) {
+            var o = motions[i];
+            if (o.going) {
+                double m = o.speed * dt;
+                o.x = abs(o.goal - o.x) <= m ? o.goal : o.x + (o.goal > o.x ? m : -m);
+                posed(i, o.x);
+                if (o.x == o.goal) o.going = false;
+            }
+            if (o.pressed < 0) cont;
+            double x = (now - o.pressed) * 1000;
+            if (x > 260) {
+                posed(i, 0);
+                o.pressed = -1;
+            } else posed(i, o.amp * (x < 60 ? x / 60 : x < 130 ? 1.0 : max(0.0, 1 - (x - 130) / 80)));
+        }
+        flush();
+    }
+    // Several movements of one part add up as offsets from its rest.
+    priv fun local(Piece a, double[] out) {
+        for (i : 0..2) {
+            p0[i] = a.at[i];
+            s0[i] = a.size[i];
+        }
+        for (i : 0..3) q0[i] = a.turn[i];
+        for (o : a.tracks) {
+            double k = motions[o.motion].now;
+            if (k < -8) cont;
+            int n = o.t.length;
+            double x = o.t[0] + (o.t[n - 1] - o.t[0]) * mx.clamp(k, 0, 1);
+            int i = 0;
+            while (i < n - 2 && x > o.t[i + 1]) i++;
+            double w = 0;
+            if (n > 1) {
+                double d = o.t[i + 1] - o.t[i];
+                w = mx.clamp((x - o.t[i]) / (d == 0 ? 1.0 : d), 0, 1);
+            }
+            int wide = o.kind == 0 ? 4 : 3;
+            int from = i * wide;
+            int next = min(n - 1, i + 1) * wide;
+            if (o.kind == 0) {
+                double same = 0;
+                for (c : 0..3) same += o.v[from + c] * o.v[next + c];
+                double turned = same < 0 ? -1.0 : 1.0;
+                same = min(1.0, abs(same));
+                double u = 1 - w;
+                double z = w;
+                if (same < 0.9995) {
+                    double angle = mx.acos(same);
+                    double s = sin(angle);
+                    u = sin((1 - w) * angle) / s;
+                    z = sin(w * angle) / s;
+                }
+                for (c : 0..3) q1[c] = o.v[from + c] * u + o.v[next + c] * z * turned;
+                double len = sqrt(q1[0] * q1[0] + q1[1] * q1[1] + q1[2] * q1[2] + q1[3] * q1[3]);
+                for (c : 0..3) q1[c] /= len;
+                // now * rest', then on top of what is there
+                times(q1, {-a.turn[0], -a.turn[1], -a.turn[2], a.turn[3]}, q2);
+                times(q2, q0, q1);
+                for (c : 0..3) q0[c] = q1[c];
+            } else for (c : 0..2) {
+                double v = o.v[from + c] + (o.v[next + c] - o.v[from + c]) * w;
+                if (o.kind == 1) p0[c] += v - a.at[c];
+                else s0[c] = v;
+            }
+        }
+        double x = q0[0];
+        double y = q0[1];
+        double z = q0[2];
+        double w = q0[3];
+        out[0] = (1 - 2 * (y * y + z * z)) * s0[0];
+        out[1] = 2 * (x * y + z * w) * s0[0];
+        out[2] = 2 * (x * z - y * w) * s0[0];
+        out[3] = 0;
+        out[4] = 2 * (x * y - z * w) * s0[1];
+        out[5] = (1 - 2 * (x * x + z * z)) * s0[1];
+        out[6] = 2 * (y * z + x * w) * s0[1];
+        out[7] = 0;
+        out[8] = 2 * (x * z + y * w) * s0[2];
+        out[9] = 2 * (y * z - x * w) * s0[2];
+        out[10] = (1 - 2 * (x * x + y * y)) * s0[2];
+        out[11] = 0;
+        for (i : 0..2) out[12 + i] = p0[i];
+        out[15] = 1;
+    }
+    priv fun times(double[] a, double[] b, double[] o) {
+        o[0] = a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1];
+        o[1] = a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0];
+        o[2] = a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3];
+        o[3] = a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2];
+    }
+    priv fun multiply(double[] a, double[] b, double[] o) {
+        for (c : 0..3) for (r : 0..3) o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+    }
+    // Works out what has moved (parents come before their children), then all that rides on it.
+    priv fun flush() {
+        if (any) {
+            any = false;
+            for (i : 1..pieces.length - 1) {
+                var a = pieces[i];
+                bool with = a.parent > 0 && pieces[a.parent].moved;
+                a.moved = a.due || with;
+                if (!a.moved) cont;
+                a.due = false;
+                local(a, m1);
+                if (a.parent > 0) {
+                    multiply(pieces[a.parent].now, a.pre, m2);
+                    multiply(m2, m1, a.now);
+                } else multiply(a.pre, m1, a.now);
+                multiply(a.now, a.back, m1);
+                unsafe { for (r : 0..2) for (k : 0..3) table[i * 12 + r * 4 + k] = m1[k * 4 + r]; }
+            }
+            glTextureSubImage2D(tablepicture, 0, 0, 0, 3, pieces.length, GL_RGBA, GL_FLOAT, table);
+            for (r : riders) {
+                var a = pieces[r.piece];
+                if (!a.moved) cont;
+                var n = f.nodes[r.node];
+                multiply(a.now, a.back, n.own);
+                n.moved = true;
+            }
+            for (g : grips) {
+                if (g.piece < 0 || !pieces[g.piece].moved) cont;
+                var m = pieces[g.piece].now;
+                for (k : 0..2) {
+                    double v = m[k] * g.own[0] + m[4 + k] * g.own[1] + m[8 + k] * g.own[2] + m[12 + k];
+                    double turned = k == 1 ? 1.0 : -1.0;
+                    g.mid[k] = turned * v + off[k];
+                    for (a : 0..2) {
+                        double l = sqrt(m[a * 4] * m[a * 4] + m[a * 4 + 1] * m[a * 4 + 1] + m[a * 4 + 2] * m[a * 4 + 2]);
+                        g.axes[a * 3 + k] = turned * m[a * 4 + k] / max(l, 1e-9);
+                    }
+                }
+            }
+        }
+        if (lit) {
+            lit = false;
+            glTextureSubImage2D(lightpicture, 0, 0, 0, 64, high, GL_RGBA, GL_FLOAT, light);
+        }
+    }
+    // A lamp by its name, 1 = as bright as it gets.
+    fun lampon(String name, double v) {
+        int i = legendof.getor(name, -1);
+        if (i >= 0) lampof(i, v);
+    }
+    fun lampof(int i, double v) {
+        unsafe {
+            if (abs(light[i * 4] - v) <= 0.004) return;
+            light[i * 4] = v;
+        }
+        lit = true;
+    }
+
+    // ---- switches ----
+    double get(String path) { return c.get(path); }
+    bool sw(String path) { return c.get(path) != 0; }
+    fun put(String path, double v) { c.store[path] = v; }
+    bool dimmer(String path) { return path.startswith("kn.") || path.startswith("fl.") || path.startswith("scr.") || path.startswith("knobLt."); }
+    priv fun execute(Call q, int way) {
+        double v = q.v * way;
+        switch (q.what) {
+            case "afcs":
+                String text = p.ap.panel(q.word, v, p.dials);
+                if (text != "") p.say(text, q.word.length == 3 || q.word == "vs" ? 0.9 : 2.2);
+            case "say": p.say(q.word, 1.2);
+            case "parking": p.act("park");
+            case "landLight": p.act("landing");
+            case "engineSw": p.act("engine{(int) q.v}");
+            case "throttle": p.f.throttle = mx.clamp(p.f.throttle + v, 0, 1);
+            case "flap": p.flaps((int) v);
+            case "trim": p.trim = mx.clamp(p.trim + v * 0.02, -1, 1);
+            case "flares": order.add("cm");
+            case "release": order.add("fire");
+            def: p.act(q.what);
+        }
+    }
+    // A click on something that is pushed or thrown.
+    fun click(Grip g) {
+        if (special(g, 1, false)) return;
+        var e = g.up;
+        if (e == null) return;
+        for (i : e.presses) press(i);
+        bool has = e.sets.length > 0;
+        double v = 0;
+        if (has) {
+            var s = e.sets[0];
+            double old = c.get(s.path);
+            v = old > 0.99 ? 0 : min(1.0, old + abs(s.to - s.from));
+            put(s.path, v);
+        }
+        // the end of the travel is not always 1: what the first click did, and what the second one did after it
+        for (o : e.goes) {
+            double goal = !has || v > 0.99 ? o.to : v;
+            if (has && v == 0 && g.down != null) for (b : g.down.goes) if (b.motion == o.motion) goal = b.to;
+            go(o.motion, goal, o.speed);
+        }
+        if (!has || v > 0) for (q : e.calls) if (!g.name.contains("FIRE") || p.e.e[(int) q.v].state != 0) execute(q, 1);
+    }
+    // One notch of a knob or a lever; far = a click on its left or right half.
+    fun turn(Grip g, int dir, bool far) {
+        if (special(g, dir, far)) return;
+        var e = far ? g.big : dir > 0 ? g.up : g.down;
+        if (e == null) e = g.up;
+        if (e == null) return;
+        Change s = null;
+        for (o : {g.up, g.down, g.big, g.fresh}) if (s == null && o != null && o.sets.length > 0) s = o.sets[0];
+        if (s != null) {
+            double v = mx.clamp(c.get(s.path) + dir * (dimmer(s.path) ? 0.1 : abs(s.to - s.from)), 0, 1);
+            if (dimmer(s.path)) v = floor(v * 10 + 0.5) / 10;
+            put(s.path, v);
+            for (o : e.goes) go(o.motion, v, o.speed);
+        } else for (o : e.goes) go(o.motion, o.to, o.speed);
+        for (q : e.calls) execute(q, far && dir < 0 ? -1 : 1);
+    }
+    String label(Grip g) {
+        String own = says(g);
+        if (own != "") return own;
+        if (g.label.startswith("Gaz kolları: %")) return "Gaz kolları: %{numbers.round(p.f.throttle * 100)} — sürükle (R / F)";
+        if (g.kind == "turn" && g.label.contains(": %")) for (o : {g.up, g.down, g.big}) if (o != null && o.sets.length > 0) return g.label.substring(0, g.label.indexof(": %")) + ": %" + numbers.round(c.get(o.sets[0].path) * 100);
+        if (g.on != g.off && g.up != null && g.up.sets.length > 0) return c.get(g.up.sets[0].path) != 0 ? g.on : g.off;
+        return g.label;
+    }
+
+    // ---- the mouse ----
+    // Where the ray enters the box of a switch, metres; -1 = beside it.
+    priv double enters(Grip g) {
+        double a = -1e9;
+        double b = 1e9;
+        for (i : 0..2) {
+            double o = 0;
+            double d = 0;
+            for (k : 0..2) {
+                o += (from[k] - g.mid[k]) * g.axes[i * 3 + k];
+                d += way[k] * g.axes[i * 3 + k];
+            }
+            double h = g.size[i] / 2;
+            if (abs(d) < 1e-9) {
+                if (abs(o) > h) return -1;
+                cont;
+            }
+            double t0 = (-h - o) / d;
+            double t1 = (h - o) / d;
+            a = max(a, min(t0, t1));
+            b = min(b, max(t0, t1));
+        }
+        return a > b || a < 0 ? -1 : a;
+    }
+    // The same for the face of a display; notes the place on it.
+    priv double faces(Grip g) {
+        double best = -1;
+        for (i : 0..g.corners.length / 3 - 1) {
+            int a = g.corners[i * 3] * 3;
+            int b = g.corners[i * 3 + 1] * 3;
+            int e = g.corners[i * 3 + 2] * 3;
+            double ux = g.points[b] - g.points[a];
+            double uy = g.points[b + 1] - g.points[a + 1];
+            double uz = g.points[b + 2] - g.points[a + 2];
+            double vx = g.points[e] - g.points[a];
+            double vy = g.points[e + 1] - g.points[a + 1];
+            double vz = g.points[e + 2] - g.points[a + 2];
+            double hx = way[1] * vz - way[2] * vy;
+            double hy = way[2] * vx - way[0] * vz;
+            double hz = way[0] * vy - way[1] * vx;
+            double d = ux * hx + uy * hy + uz * hz;
+            if (abs(d) < 1e-12) cont;
+            double sx = from[0] - g.points[a];
+            double sy = from[1] - g.points[a + 1];
+            double sz = from[2] - g.points[a + 2];
+            double u = (sx * hx + sy * hy + sz * hz) / d;
+            if (u < 0 || u > 1) cont;
+            double qx = sy * uz - sz * uy;
+            double qy = sz * ux - sx * uz;
+            double qz = sx * uy - sy * ux;
+            double v = (way[0] * qx + way[1] * qy + way[2] * qz) / d;
+            if (v < 0 || u + v > 1) cont;
+            double l = (vx * qx + vy * qy + vz * qz) / d;
+            if (l <= 0 || best >= 0 && l >= best) cont;
+            best = l;
+            a = a / 3 * 2;
+            b = b / 3 * 2;
+            e = e / 3 * 2;
+            g.u = g.uv[a] * (1 - u - v) + g.uv[b] * u + g.uv[e] * v;
+            g.v = g.uv[a + 1] * (1 - u - v) + g.uv[b + 1] * u + g.uv[e + 1] * v;
+        }
+        return best;
+    }
+    // The boxes reach into the panel, so the ray often meets the one of a neighbour first: of those close behind each other the one that
+    // is aimed at best, measured in the space of the box.
+    Grip meets(views.Views what) {
+        ray(what);
+        Grip[] hit = {};
+        double[] far = {};
+        Grip best = null;
+        double nearest = 1e9;
+        for (g : grips) {
+            double l = g.kind == "screen" ? faces(g) : enters(g);
+            if (l < 0) cont;
+            hit.add(g);
+            far.add(l);
+            if (l < nearest) {
+                nearest = l;
+                best = g;
+            }
+        }
+        if (nearest > reach) return null;
+        double least = 1e9;
+        double[] o = {0, 0, 0};
+        double[] d = {0, 0, 0};
+        for (i : 0..hit.length - 1) {
+            var g = hit[i];
+            if (far[i] > nearest + 0.045 || g.kind == "screen") cont;
+            for (k : 0..2) {
+                o[k] = 0;
+                d[k] = 0;
+                for (n : 0..2) {
+                    o[k] += (from[n] - g.mid[n]) * g.axes[k * 3 + n] / g.size[k];
+                    d[k] += way[n] * g.axes[k * 3 + n] / g.size[k];
+                }
+            }
+            var z = g.size;
+            int k = z[0] <= z[1] && z[0] <= z[2] ? 0 : z[1] <= z[2] ? 1 : 2;
+            double other = 9;
+            for (n : 0..2) if (n != k) other = min(other, z[n]);
+            bool flat = z[k] < 0.6 * other;             // a push button: where the ray meets its face; a knob: how close it passes
+            double l = 0;
+            if (flat && abs(d[k]) > 1e-6) l = ((o[k] > 0 ? 0.5 : -0.5) - o[k]) / d[k];
+            else l = -(o[0] * d[0] + o[1] * d[1] + o[2] * d[2]) / (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            double s = 0;
+            for (n : 0..2) if (!(flat && n == k)) s += (o[n] + d[n] * l) * (o[n] + d[n] * l);
+            s = sqrt(s) + (far[i] - nearest) * 7 - (g.guard ? (c.get(g.name) == 0 ? 0.45 : 0.0) : g.first);
+            if (s >= least) cont;
+            least = s;
+            best = g;
+        }
+        return best;
+    }
+    fun hands(views.Views what, bool use) {
+        eye = what;
+        bool down = mouse.left;
+        if (!use || p.stickonmouse || t.moving.cockpit < 0) {
+            hint = "";
+            taken = false;
+            grip = null;
+            before = down;
+            return;
+        }
+        if (grip != null) {
+            way2 += abs(mouse.dx) + abs(mouse.dy);
+            if (grip.kind == "drag") {
+                if (mouse.dy != 0) p.f.throttle = mx.clamp(p.f.throttle - mouse.dy * 0.004, 0, 1);
+            } else {
+                drawn += grip.tall ? mouse.dy : mouse.dx - mouse.dy;
+                double most = grip.notch > 0 ? grip.notch : grip.kind == "step" ? 34.0 : 7.0;
+                while (abs(drawn) >= most) {
+                    int dir = drawn > 0 ? 1 : -1;
+                    drawn -= dir * most;
+                    turn(grip, dir, false);
+                }
+            }
+            hint = label(grip);
+            if (!down) {
+                if (way2 < 4 && grip.kind != "drag") {
+                    if (grip.kind == "turn") turn(grip, side, true);
+                    else if (grip.tap != null) for (q : grip.tap.calls) execute(q, 1);
+                    p.clicked = "click";
+                }
+                grip = null;
+                taken = false;
+            }
+            before = down;
+            return;
+        }
+        Grip g = mouse.right || down && before ? null : meets(what);
+        if (g != null) {
+            if (mouse.wheel != 0 && g.kind == "turn") {
+                turn(g, mouse.wheel > 0 ? 1 : -1, false);
+                p.clicked = "click";
+                taken = true;
+            }
+            if (down && !before) {
+                taken = true;
+                if (g.kind == "screen") touch(g.name, g.u, g.v);
+                else if (g.kind == "act") click(g);
+                else {
+                    grip = g;
+                    drawn = 0;
+                    way2 = 0;
+                    // (the boxes are turned like the model: x to the left)
+                    double l = enters(g);
+                    double x = 0;
+                    for (k : 0..2) x += (from[k] + way[k] * l - g.mid[k]) * g.axes[k];
+                    side = x > 0 ? -1 : 1;
+                }
+                if (grip == null) p.clicked = "click";
+            }
+            hint = label(g);
+        } else hint = "";
+        if (!down && grip == null && mouse.wheel == 0) taken = false;
+        before = down;
+    }
+
+    // ---- every picture ----
+    fun more(double dt) { }                                             // values of its own, also when the deck is not seen
+    fun update(double dt, numbers.Numbers d, bool seen, bool within) {
+        inside = within;
+        now += dt;
+        props.tick(dt, p, d);
+        night += ((c.night ? 1.0 : 0.0) - night) * (1 - mx.exp(-dt * 5));
+        more(dt);
+        if (!seen) return;
+        poses(dt);
+        if (now - lampsat > 0.07 || now < lampsat || lampsat < 0) {
+            lampsat = now;
+            signals();
+            brightness();
+        }
+        animate(dt);
+        displays();
+    }
+    fun level(Stuff a, double v) {
+        if (abs(a.level - v) < 0.002) return;
+        a.level = v;
+        for (s : a.steps) f.set(s, "emissive", {a.colour[0] * v, a.colour[1] * v, a.colour[2] * v});
+    }
+    fun shows(Job a, double v) {
+        if (abs(a.light - v) < 0.002) return;
+        a.light = v;
+        for (s : a.steps) f.set(s, "diffuse", {v, v, v});
+    }
+    priv fun paint(Job a) {
+        x.open(a.target, a.wide, a.high, a.w, a.h, a.turned);
+        if (c.power) page(a);
+        else if (a.clear) x.wipe();
+        else x.clear(0xFF010101);
+        x.shut();
+        glGenerateTextureMipmap(f.textures[a.picture]);
+        a.last = now;
+    }
+    // Is this display in the picture? (seen from the pilot's eyes, with some room around)
+    priv bool sight(Job a) {
+        if (eye == null) return true;
+        var n = f.nodes[a.node];
+        var m = n.world;
+        double r = max(0.05, n.r);
+        double[] v = {0, 0, 0};
+        for (i : 0..2) v[i] = m[i] * n.x + m[4 + i] * n.y + m[8 + i] * n.z + m[12 + i] - eye.at[i];
+        double l = max(0.01, mx.hypot3(v[0], v[1], v[2]));
+        double ahead = -(v[0] * eye.back[0] + v[1] * eye.back[1] + v[2] * eye.back[2]) / l;
+        return mx.acos(mx.clamp(ahead, -1, 1)) < eye.angle * mx.DEG * 1.05 + mx.asin(min(1.0, r / l));
+    }
+    // One display a picture: the one that has waited longest of those in sight.
+    priv fun displays() {
+        if (all || c.power != shone) {
+            all = false;
+            shone = c.power;
+            for (a : jobs) paint(a);
+            return;
+        }
+        if (!inside || !c.power) return;
+        Job best = null;
+        double most = 1;
+        for (a : jobs) {
+            double w = (now - a.last) / max(0.01, a.every);
+            if (w >= most && sight(a)) {
+                most = w;
+                best = a;
+            }
+        }
+        if (best != null) paint(best);
+    }
+    // This display at the next picture.
+    fun soon(String name) { for (a : jobs) if (a.name == name) a.last = -1e6; }
+}

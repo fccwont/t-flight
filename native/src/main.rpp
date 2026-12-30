@@ -1,0 +1,12 @@
+pack engine;
+pack fcs;
+pack flight;
+pack spec;
+
+fun main() {
+    var s = spec.load(readfile("../data/aircraft/f22.json"));
+    var f = new flight.Flight(s);
+    var c = new fcs.Control(f);
+    var e = new engine.Engines(f);
+    println(f.pos[0], " ", c.nz, " ", e.fuel);
+}

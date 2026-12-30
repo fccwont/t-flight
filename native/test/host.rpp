@@ -1,0 +1,234 @@
+// Lets native/test/parity.mjs fly the native physics in Node, next to the original. Functions named js… get their real
+// body there.
+pack engine;
+pack fcs;
+pack flight;
+pack spec;
+
+flight.Flight f;
+flight.Dials dials = new flight.Dials();
+fcs.Control c;
+engine.Engines e;
+
+double jsground(double x, double z, int what) { return 0; }
+double jsrough(double x, double z) { return 0; }
+
+fun make(String text) {
+    f = new flight.Flight(spec.load(text));
+    f.ground = (x, z, g) -> {
+        g.height = jsground(x, z, 0);
+        g.water = jsground(x, z, 1) != 0;
+        g.grass = jsground(x, z, 2) != 0;
+        g.kind = (int) jsground(x, z, 3);
+    };
+}
+fun roughen(bool on) {
+    if (on) f.rough = (x, z, g) -> jsrough(x, z);
+    else f.rough = null;
+}
+fun start(double x, double y, double z, double heading, double speed, bool ground, double nose, double path) {
+    f.reset(x, y, z, heading, speed, ground, nose, path);
+}
+fun stick(double pitch, double roll, double yaw, double throttle, double trim, double flaps) {
+    f.pitch = pitch;
+    f.roll = roll;
+    f.yaw = yaw;
+    f.throttle = throttle;
+    f.trim = trim;
+    f.flaps = flaps;
+}
+fun handles(double gear, double speedbrake, double brake, double left, double right, bool parking, double ail, double rud) {
+    f.gear = gear;
+    f.speedbrake = speedbrake;
+    f.brake = brake;
+    f.brakeleft = left;
+    f.brakeright = right;
+    f.parking = parking;
+    f.ailerontrim = ail;
+    f.ruddertrim = rud;
+}
+fun weather(double x, double y, double z, double wet, bool gusty, double gx, double gy, double gz) {
+    f.wind = {x, y, z};
+    f.wet = wet;
+    f.gusty = gusty;
+    f.gust = {gx, gy, gz};
+}
+fun piston(double power, bool running, double starter) {
+    f.enginepower = power;
+    f.enginerunning = running;
+    f.startertorque = starter;
+}
+fun jet(bool given, int i, double thrust) {
+    f.enginesgiven = given;
+    if (given) f.jetthrust[i] = thrust;
+}
+fun shaft(double power, double rpm) {
+    f.shaft = true;
+    f.shaftpower = power;
+    f.shaftrpm = rpm;
+}
+fun extras(double mass, double cda, bool hydraulics, bool flapmotor, double mx, double my, double mz) {
+    f.massdelta = mass;
+    f.extracda = cda;
+    f.hydraulics = hydraulics;
+    f.flapmotor = flapmotor;
+    f.extramoment = {mx, my, mz};
+}
+fun push(double fx, double fy, double fz, double x, double y, double z) {
+    f.pushes = {};
+    if (fx == 0 && fy == 0 && fz == 0) return;
+    var p = new flight.Push();
+    p.fx = fx;
+    p.fy = fy;
+    p.fz = fz;
+    p.x = x;
+    p.y = y;
+    p.z = z;
+    f.pushes.add(p);
+}
+fun tow(bool on, double steer, double speed) {
+    f.towed = on;
+    f.towsteer = steer;
+    f.towspeed = speed;
+}
+fun rip(int part) { f.detach(part, 1); }
+fun go(double dt) { f.advance(dt); }
+
+int shown = 0;
+double look(int what, int i) {
+    switch (what) {
+        case 0: return f.pos[i];
+        case 1: return f.vel[i];
+        case 2: return f.w[i];
+        case 3: return f.q[i];
+        case 4: return f.accel[i];
+        case 5:
+            switch (i) {
+                case 0: return f.flap;
+                case 1: return f.elevator;
+                case 2: return f.aileron;
+                case 3: return f.rudder;
+                case 4: return f.gearpos;
+                case 5: return f.brakepos;
+                case 6: return f.power;
+                case 7: return f.rpm;
+                case 8: return f.propangle;
+                case 9: return f.thrust;
+                case 10: return f.mach;
+                case 11: return f.alpha;
+                case 12: return f.time;
+                case 13: return f.fuselage;
+                case 14: return f.onground ? 1 : 0;
+                case 15: return f.wow ? 1 : 0;
+                case 16: return f.atrest ? 1 : 0;
+                case 17: return f.sunk ? 1 : 0;
+                case 18: return f.scraping ? 1 : 0;
+                case 19: return f.destroyed ? 1 : 0;
+                case 20: return f.prop;
+                case 21: return f.engine;
+                case 22: return f.touching;
+                case 23: return f.events.length;
+                case 24: return f.landed ? f.sink : -1000;
+                case 25: return f.landed ? f.landedat : -1000;
+            }
+            return 0;
+        case 6: return f.state[i];
+        case 7:
+            var g = f.s.legs[i / 8];
+            switch (i % 8) {
+                case 0: return g.compression;
+                case 1: return g.load;
+                case 2: return g.omega;
+                case 3: return g.spin;
+                case 4: return g.slip;
+                case 5: return g.air;
+                case 6: return g.loadf;
+                case 7: return g.contact ? 1 : 0;
+            }
+            return 0;
+        case 8:
+            var a = f.s.surfaces[i / 4];
+            switch (i % 4) {
+                case 0: return a.alpha;
+                case 1: return a.cl;
+                case 2: return a.stalled;
+                case 3: return a.stallnow;
+            }
+            return 0;
+        case 9: return f.s.floats[i].flooded;
+        case 10:
+            f.read(dials);
+            switch (i) {
+                case 0: return dials.ias;
+                case 1: return dials.gs;
+                case 2: return dials.altitude;
+                case 3: return dials.vsi;
+                case 4: return dials.pitch;
+                case 5: return dials.bank;
+                case 6: return dials.heading;
+                case 7: return dials.turnrate;
+                case 8: return dials.slip;
+                case 9: return dials.alpha;
+                case 10: return dials.stall ? 1 : 0;
+                case 11: return dials.rpm;
+                case 12: return dials.gload;
+            }
+            return 0;
+        case 11:
+            var e = f.events[i / 4];
+            switch (i % 4) {
+                case 0: return e.what;
+                case 1: return e.part;
+                case 2: return e.severity;
+                case 3: return e.y;
+            }
+            return 0;
+    }
+    return 0;
+}
+String why() { return f.crashed; }
+
+// the military aircraft: control laws and engines on top
+fun crew(bool running, double fuel) {
+    c = new fcs.Control(f);
+    e = new engine.Engines(f);
+    e.reset(running, fuel);
+}
+fun split(int i, double v) { e.e[i].split = v; }
+fun autostart() { e.toggle(); }
+fun shot() { c.launch = 2.5; }
+fun duty(double dt, double pitch, double roll, double yaw, double trim, bool geardown, double throttle) {
+    f.throttle = throttle;
+    e.advance(dt, throttle, f.mach, flight.airdensity(f.pos[1]), flight.airtemp(f.pos[1]));
+    c.advance(dt, pitch, roll, yaw, trim, geardown);
+    f.advance(dt);
+}
+double lookcrew(int i) {
+    switch (i) {
+        case 0: return c.nz;
+        case 1: return c.nzcmd;
+        case 2: return c.tvc;
+        case 3: return c.outpitch;
+        case 4: return c.outroll;
+        case 5: return c.outyaw;
+        case 6: return c.limiting ? 1 : 0;
+        case 7: return c.alpha;
+        case 8: return c.beta;
+        case 9: return c.qbar;
+        case 10: return e.fuel;
+        case 11: return e.flow;
+        case 12: return e.nozzle;
+        case 13: return e.ftit;
+        case 14: return e.oil;
+        case 15: return e.ab;
+        case 16: return e.apu;
+        case 17: return e.auto ? 1 : 0;
+        case 18: return e.thrust;
+        case 19: return e.lit ? 1 : 0;
+    }
+    if (i < 40) return e.e[i - 20].n2;
+    if (i < 60) return e.e[i - 40].thrust;
+    return e.e[i - 60].state;
+}
+
+fun main() { }

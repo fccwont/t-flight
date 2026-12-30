@@ -1,0 +1,180 @@
+// The mouse in the cockpit: what it points at, clicks on switches, keys and displays, levers that are dragged. The places come from the
+// recording of the aircraft (tools/native/capture.js). Port of the click part of sim/f22/{cockpit,f22xpit}.js.
+pack craft;
+pack frame;
+pack mouse;
+pack mx;
+pack numbers;
+pack opengl;
+pack panels;
+pack pilot;
+pack views;
+
+// What a place does: switch = a name for act(), display and key = a page, pad = control panel under the glass.
+priv class Point { frame.Zone zone; String act = ""; int display = -1; String side = ""; int slot; }
+
+class Hands {
+    String hint = "";                           // what is under the mouse
+    bool taken;                                 // the button was pressed on something: the view stays where it is
+    priv Point[] points = {}; priv Point held;
+    priv frame.Frame f; priv frame.Thing part; priv pilot.Pilot p; priv panels.Panels shown; priv craft.Craft seen; priv numbers.Numbers d;
+    priv bool was; priv int over = -1; priv double u; priv double v;
+    priv double[] from = {0, 0, 0}; priv double[] way = {0, 0, 0};
+
+    Hands(frame.Frame what, frame.Thing thing, pilot.Pilot who, panels.Panels pages, craft.Craft looks, numbers.Numbers values) {
+        f = what;
+        part = thing;
+        p = who;
+        shown = pages;
+        seen = looks;
+        d = values;
+        for (z : part.zones) {
+            var q = new Point();
+            q.zone = z;
+            points.add(q);
+            if (z.what == "throttle") q.act = "throttle";
+            else if (z.what != "") {
+                q.act = "display";
+                q.display = shown.find(z.what);
+            } else if (z.label == "Üst ekran tuşu") {
+                q.act = "turn";
+                q.display = shown.find(z.at[0] < 0 ? "ufdL" : "ufdR");
+            } else if (z.label.startswith("ICP ")) q.act = "pad";
+            else if (z.label == "Ekran tuşu") q.act = "key";
+            else q.act = switchname(z.label);
+        }
+        for (q : points) if (q.act == "key") beside(q);
+    }
+    priv String switchname(String label) {
+        String[] names = {"İniş takımı|gear", "Park|park", "MASTER|arm", "İniş farı|landing", "BATT|battery", "APU|apu", "Sol motor|engine0", "Sağ motor|engine1", "Dış|lights", "Kol uçuşu|lights", "Panel|panel", "Ekran parlaklığı|bright", "Ekran: gündüz|day", "Fırlatma|eject"};
+        for (n : names) {
+            var w = n.split("|");
+            if (label.startswith(w[0])) return w[1];
+        }
+        return "none";
+    }
+    // Which display a key belongs to, on which side and at which place along it.
+    priv fun beside(Point k) {
+        double best = 1e9;
+        for (q : points) {
+            if (q.act != "display") cont;
+            var z = q.zone;
+            double x = (k.zone.at[0] - z.at[0]) / z.size[0];            // -0.5 .. 0.5 on the glass
+            double y = (z.at[1] - k.zone.at[1]) / z.size[1];
+            double off = max(abs(x), abs(y));
+            if (off >= best) cont;
+            best = off;
+            k.display = q.display;
+            k.side = abs(x) > abs(y) ? x > 0 ? "R" : "L" : y > 0 ? "B" : "T";
+            k.slot = (int) mx.clamp(floor(((abs(x) > abs(y) ? y : x) + 0.5) * 5), 0, 4);
+        }
+    }
+    // The place that the ray of the mouse meets first; u, v = where on a display.
+    priv int find(views.Views eye) {
+        double t = tan(eye.angle * mx.DEG / 2);
+        double w = opengl.width() * 1.0;
+        double h = opengl.height() * 1.0;
+        double px = (mouse.x / w * 2 - 1) * t * w / h;
+        double py = (1 - mouse.y / h * 2) * t;
+        var m = f.nodes[part.moving.cockpit].world;
+        for (i : 0..2) {
+            double a = 0;
+            double b = 0;
+            for (k : 0..2) {
+                a += m[i * 4 + k] * (eye.at[k] - m[12 + k]);
+                b += m[i * 4 + k] * (eye.right[k] * px + eye.up[k] * py - eye.back[k]);
+            }
+            from[i] = a;
+            way[i] = b;
+        }
+        int hit = -1;
+        double nearest = 1e9;
+        for (n : 0..points.length - 1) {
+            var q = points[n];
+            var z = q.zone;
+            double at = 0;
+            if (q.act == "display") {
+                // the glass leans back: its plane goes through the upper far and the lower near edge of the box around it
+                double ny = z.size[2];
+                double nz = z.size[1];
+                double fall = way[1] * ny + way[2] * nz;
+                if (abs(fall) < 1e-9) cont;
+                at = ((z.at[1] - from[1]) * ny + (z.at[2] - from[2]) * nz) / fall;
+                if (at <= 0 || at >= nearest) cont;
+                double x = (from[0] + way[0] * at - z.at[0]) / z.size[0] + 0.5;
+                double y = (z.at[1] - from[1] - way[1] * at) / z.size[1] + 0.5;
+                if (x < 0 || x > 1 || y < 0 || y > 1) cont;
+                u = x;
+                v = y;
+            } else {
+                double a = 0;
+                double b = 1e9;
+                for (i : 0..2) {
+                    double lo = z.at[i] - z.size[i] / 2;
+                    double hi = z.at[i] + z.size[i] / 2;
+                    if (abs(way[i]) < 1e-12) {
+                        if (from[i] < lo || from[i] > hi) b = -1;
+                        cont;
+                    }
+                    double t0 = (lo - from[i]) / way[i];
+                    double t1 = (hi - from[i]) / way[i];
+                    a = max(a, min(t0, t1));
+                    b = min(b, max(t0, t1));
+                }
+                if (a > b || a >= nearest) cont;
+                at = a;
+            }
+            nearest = at;
+            hit = n;
+        }
+        return hit;
+    }
+    // Before the view looks at the mouse. Gives nothing to do while the mouse is the stick or the menu is open.
+    fun update(views.Views eye, bool on) {
+        bool down = mouse.left;
+        if (!on || p.stickonmouse || part.moving.cockpit < 0) {
+            hint = "";
+            taken = false;
+            held = null;
+            was = down;
+            return;
+        }
+        if (held != null) {
+            if (held.act == "throttle") p.f.throttle = mx.clamp(p.f.throttle - mouse.dy * 0.004, 0, 1);
+            if (!down) {
+                held = null;
+                taken = false;
+            }
+            was = down;
+            return;
+        }
+        int now = mouse.right || down && was ? -1 : find(eye);
+        hint = now >= 0 ? points[now].zone.label : "";
+        if (down && !was && now >= 0) {
+            held = points[now];
+            taken = true;
+            press(held);
+        }
+        if (!down) taken = false;
+        was = down;
+    }
+    priv fun press(Point q) {
+        p.clicked = "click";
+        String a = q.act;
+        if (a == "display") shown.touch(q.display, u, v);
+        else if (a == "turn") shown.turn(q.display);
+        else if (a == "key") shown.press(shown.panels[q.display].screen.name, q.side, q.slot);
+        else if (a == "pad") {
+            String key = q.zone.label.substring(4, q.zone.label.length);
+            if (key == "AP") p.act("ap");
+            else shown.icp(key);
+        } else if (a == "arm") d.armed = !d.armed;
+        else if (a == "panel") {
+            double x = seen.panel;
+            seen.panel = x < 0.34 ? 0.35 : x < 0.69 ? 0.7 : x < 0.99 ? 1.0 : 0.0;
+        } else if (a == "bright") seen.screens = seen.screens > 0.9 ? 0.75 : seen.screens > 0.6 ? 0.5 : 1.0;
+        else if (a == "day") seen.day = !seen.day;
+        else if (a == "eject" || a == "none") p.say("{q.zone.label}: henüz bağlı değil", 1.5);
+        else if (a != "throttle") p.act(a);
+    }
+}

@@ -1,0 +1,88 @@
+// Boeing 777-9 flight deck: the FlightGear 777X deck by Franck VMD (GPL-2.0, github.com/franck-vmd/Boeing-777-Flightgear,
+// Models/CockpitX/flightdeck-X9.xml) converted by tools/gltf/pack_b779pit.mjs -> assets/models/b779_pit.glb.
+// Pit frame = the exterior's frame (pit = (FG y, FG z, FG x), the FG -28.8 m cockpit offset kept by the converter):
+//   body = pit + (0, -CGZ, -CGX)  (real size: the FG deck sits in the FG nose exactly as in FlightGear).
+// Eyes: FG view 0 (x -0.57, y 0.80, z -29.75), 7 cm forward (MSFS-like ~0.85 m to the PFD).
+// The cockpit logic is the 737's (B737FgCockpit -> B737Cockpit: MCP targets, A/T SPD / THR REF, FLCH / V/S / ALT /
+// HDG / LNAV-to-destination / LOC / APP on the shared autopilot, autobrake, speedbrake arming) plus the 777 systems of
+// b779Deck.js; FG animation groups (switch bats, knobs, levers, covers, MCP / transponder LCD windows, yokes,
+// pedals, standby instruments, HUD combiners) run through the Concorde FG machinery (fgProps.js + ConcordeCockpit
+// pivot chains / batched live parts), every FG pick is a hit zone (b779Deck.bind). Live canvases (b779Displays.js)
+// on the FG display faces: 2 PFD, 2 ND, upper EICAS, lower MFD, ISFD, 3 CDU, 2 HUD.
+pack b737fgcockpit;
+pack b779deck;
+pack flight;
+pack kap;
+pack mx;
+pack outer;
+pack say;
+pack systems;
+
+// pit frame
+final double DEG = mx.PI / 180;
+
+class B779Cockpit extends b737fgcockpit.B737FgCockpit {
+    b779deck.B779Deck dk; double[] ndMode; double[] mins; bool[] atArm;
+    double gearUpT = mx.NIL; double nT; double bankSw;
+    String mfdPage = "";
+    bool apDiscBar; bool hdgHold;
+
+    B779Cockpit(outer.Craft ac, systems.Systems sys, flight.Flight fm, outer.World world) {
+        super(ac, sys, fm, world);
+        mfdPage = "eng";
+        ndMode = {2.0, 2};
+        mins = {200.0, 200};
+        atArm = {false, false};
+        mcp.spd = 160;
+        toFlaps = 15;
+    }
+
+    // (the 737's property feed is replaced by b779Deck.feed; only the panel light hook stays)
+    fun feed() { tree.add("sim/model/lights/panel", m -> panelLight); }
+    double flapIdx() {
+        var N = fm.s.flapnotches;
+        double f = fm.flaps;
+        double sum = 0;
+        for (i : 0..N.length - 1) {
+            var n = N[i];
+            sum = abs(n - f) < abs(N[(int) sum] - f) ? i : sum;
+        }
+        return sum;
+    }
+    bool hudOn(bool fo) {
+        var P = tree;
+        fun(double) -> bool T = v -> v == 1 || v > 0;
+        return T(P.get(fo ? "controls/switches/hudR" : "controls/switches/hudL")) && !T(P.get(fo ? "controls/switches/hud-flipR" : "controls/switches/hud-flipL"));
+    }
+    String thrRefMode() { return fm.onground ? "TO" : r.vsi > 500 ? "CLB" : "CRZ"; }
+    double thrRef() { return fm.onground ? 98.5 : r.vsi > 500 ? 96.0 : 92.0; }
+    String abName() { return deck.abName(); }
+
+    // FMA columns (777): [A/T, roll, pitch, AFDS status, roll armed, pitch armed]
+    String[] fma() {
+        var ap = sys.ap;
+        String atTxt = !at.arm ? "" : !at.on ? "" : at.mode == "N1" ? "THR REF" : at.mode == "RETARD" ? "IDLE" : "SPD";
+        String roll = "";
+        String pitch = "";
+        String armR = "";
+        String armP = "";
+        if (ap.on || fd[0]) {
+            roll = deck.rollMode();
+            pitch = deck.pitchMode();
+            if (pitch == "FLCH SPD") pitch = "FLCH SPD";
+            if (ap.armside != kap.NONE) armR = "LOC";
+            if (ap.armgs) armP = "G/S";
+        }
+        return {atTxt, roll, pitch, ap.on ? "A/P" : fd[0] ? "FLT DIR" : "", armR, armP};
+    }
+    fun update(double dt, systems.Readings r, bool inside) {
+        deck.update(dt, r);
+        // night factor on wall-clock time (the sim may be paused: dt 0), set at once the first time
+        double now = say.ms();
+        double rdt = min(0.5, (now - nT) / 1000);
+        double tgt = world.night ? 1.0 : 0.0;
+        nT = now;
+        nightK = nightK + mx.sign(tgt - nightK) * min(abs(tgt - nightK), rdt * 0.5);
+        super.update(dt, r, inside);
+    }
+}

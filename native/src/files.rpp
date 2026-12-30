@@ -1,0 +1,63 @@
+// Large files, read piece by piece into plain memory (os.readbytes keeps a whole file in a list).
+extern "ucrtbase" void* fopen(String path, String mode);
+extern "ucrtbase" u64 fread(void* to, u64 size, u64 n, void* file);
+extern "ucrtbase" u64 fwrite(void* from, u64 size, u64 n, void* file);
+extern "ucrtbase" int _fseeki64(void* file, long offset, int from);
+extern "ucrtbase" long _ftelli64(void* file);
+extern "ucrtbase" int fclose(void* file);
+extern "kernel32" int MultiByteToWideChar(u32 page, u32 how, String text, int n, u16* to, int most);
+extern "kernel32" long CreateFileW(u16* name, u32 access, u32 share, void* safety, u32 how, u32 flags, long like);
+extern "kernel32" long CreateFileMappingW(long file, void* safety, u32 protect, u32 high, u32 low, u16* name);
+extern "kernel32" void* MapViewOfFile(long map, u32 access, u32 high, u32 low, u64 n);
+
+bool there(String path) {
+    unsafe {
+        void* f = fopen(path, "rb");
+        if (f == null) return false;
+        fclose(f);
+        return true;
+    }
+}
+// Bytes in a file.
+long size(String path) {
+    unsafe {
+        void* f = fopen(path, "rb");
+        if (f == null) throw new Exception("cannot open {path}");
+        _fseeki64(f, 0, 2);
+        long n = _ftelli64(f);
+        fclose(f);
+        return n;
+    }
+}
+
+// A whole file as memory: the computer reads the parts that are looked at and may forget them again (null = not possible).
+void* mapped(String path) {
+    unsafe {
+        u16* name = alloc(1024);
+        MultiByteToWideChar(65001, 0, path, -1, name, 1024);
+        long f = CreateFileW(name, (u32) 0x80000000, 1, null, 3, 0, 0);
+        free(name);
+        if (f == -1) return null;
+        long m = CreateFileMappingW(f, null, 2, 0, 0, null);
+        return m == 0 ? null : MapViewOfFile(m, 4, 0, 0, 0);
+    }
+}
+
+class File {
+    priv void* handle;
+    File(String path, String mode = "rb") {
+        unsafe { handle = fopen(path, mode); }
+        if (!there()) throw new Exception("cannot open {path}");
+    }
+    bool there() { unsafe { return handle != null; } }
+    // Reads n bytes, false at the end of the file.
+    bool read(void* to, long n) { unsafe { return n == 0 || fread(to, 1, (u64) n, handle) == (u64) n; } }
+    fun write(void* from, long n) { unsafe { fwrite(from, 1, (u64) n, handle); } }
+    fun skip(long n) { unsafe { _fseeki64(handle, n, 1); } }
+    fun close() {
+        unsafe {
+            if (handle != null) fclose(handle);
+            handle = null;
+        }
+    }
+}

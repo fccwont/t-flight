@@ -1,0 +1,266 @@
+// Aircraft flown by others (opponents, later traffic and other players) and their missiles: simple models with few draws.
+//   native/data/paints/mates.txt: model;paint;picture,... the pictures of a model in another paint (tools/native/matecoats.mjs)
+//   native/data/fly/<id>.gz  parts as in native/data/fields (tools/native/fly.mjs), nose to -z; list.txt: model <id> <picture:repeated:plain ...>
+pack fields;
+pack frame;
+pack gz;
+pack kit;
+pack mx;
+pack opengl;
+
+class Model { String file = ""; String[] ways = {}; String id; fields.Part[] parts = {}; fields.Sheet[] sheets = {}; u32 buffer; bool there; bool failed; bool asked; bool here; int painted; gz.Unpacked data; double[] ball = {0, 0, 0, 0}; }
+class Plane { Model model; kit.Draw[] draws = {}; }
+
+class Fleet {
+    priv frame.Frame f; priv fields.Fields kinds; priv String folder; priv Map<String, Model> models = new Map();
+    priv Map<String, String> coats = new Map(); priv Map<String, double[]> boxes = new Map(); priv Model[] wanted = {}; priv bool busy;
+    Fleet(frame.Frame scene, fields.Fields airports, String root) {
+        f = scene;
+        kinds = airports;
+        folder = "{root}/native/data/fly";
+        if (!fileexists("{folder}/list.txt")) return;
+        for (l : readfile("{folder}/list.txt").split("\n")) {
+            var w = l.trim().split(" ");
+            if (w.length == 8 && w[0] == "box") {
+                double[] b = {};
+                for (i : 2..7) b.add(w[i].todouble());
+                boxes[w[1]] = b;
+            }
+            if (w.length < 2 || w[0] != "model") cont;
+            var m = new Model();
+            m.id = w[1];
+            for (i : 2..w.length - 1) {
+                var e = w[i].split(":");
+                m.sheets.add(kinds.sheet("native/data/fly/{e[0]}", false, e[2] == "0", e[1] == "1"));
+                m.ways.add(e[1] + e[2]);
+            }
+            models[m.id] = m;
+        }
+        String more = "{root}/native/data/paints/mates.txt";
+        if (fileexists(more)) for (l : readfile(more).split("\n")) {
+            var w = l.trim().split(";");
+            if (w.length == 3 && models.has(w[0])) coats[w[0] + "#" + w[1]] = w[2];
+        }
+    }
+    // The model in this paint: its name, or that of the plain one when there is no such paint. It has points of its own.
+    String worn(String id, String coat) {
+        String name = id + "#" + coat;
+        if (models.has(name)) return name;
+        if (!coats.has(name) || !models.has(id)) return id;
+        var plain = models[id];
+        var w = coats[name].split(",");
+        if (w.length != plain.sheets.length) return id;
+        var m = new Model();
+        m.id = name;
+        m.file = id;
+        for (i : 0..w.length - 1) m.sheets.add(kinds.sheet("native/data/paints/mates/{w[i]}", false, plain.ways[i].endswith("0"), plain.ways[i].startswith("1")));
+        m.ways = plain.ways;
+        models[name] = m;
+        if (boxes.has(id)) boxes[name] = boxes[id];
+        return name;
+    }
+    bool has(String id) { return models.has(id); }
+    // Reads a model now (a few megabytes); before the flight, so that nobody waits later.
+    fun ready(String id) {
+        if (!models.has(id)) return;
+        var m = models[id];
+        if (m.there || m.failed) return;
+        while (m.asked && !m.here && !m.failed) sleep(5);             // (a thread is reading it)
+        if (!m.here) read(m);
+        for (s : m.sheets) kinds.paint(s);
+        finish(m);
+    }
+    // From the disk, on any thread.
+    priv fun read(Model m) {
+        for (s : m.sheets) kinds.pictures(s);
+        m.data = new gz.Unpacked("{folder}/{m.file == "" ? m.id : m.file}.gz");
+        m.parts = kinds.partsof(m.data, m.sheets);
+        m.here = true;
+    }
+    // To the graphics card, on the main one.
+    priv fun finish(Model m) {
+        var e = m.data;
+        unsafe {
+            glCreateBuffers(1, &m.buffer);
+            glNamedBufferStorage(m.buffer, e.size, e.data, 0);
+        }
+        e.drop();
+        m.data = null;
+        double[] lo = {1e9, 1e9, 1e9};
+        double[] hi = {-1e9, -1e9, -1e9};
+        for (p : m.parts) for (k : 0..2) {
+            lo[k] = min(lo[k], p.ball[k] - p.ball[3]);
+            hi[k] = max(hi[k], p.ball[k] + p.ball[3]);
+        }
+        for (k : 0..2) m.ball[k] = (lo[k] + hi[k]) / 2;
+        m.ball[3] = mx.hypot3(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2;
+        m.there = m.parts.length > 0;
+        m.failed = !m.there;
+    }
+    // The same without anybody waiting: read by a thread, one model after the other; step() brings one picture at a time to the graphics card.
+    fun soon(String id) {
+        if (!models.has(id)) return;
+        var m = models[id];
+        if (m.there || m.failed || m.asked) return;
+        m.asked = true;
+        bool running = false;
+        lock {
+            wanted.add(m);
+            running = busy;
+            busy = true;
+        }
+        if (running) return;
+        Thread t = new Thread(() -> work());
+        t.start();
+    }
+    priv fun work() {
+        int i = 0;
+        while (true) {
+            Model m = null;
+            lock {
+                for (x : wanted) if (m == null && !x.here && !x.failed) m = x;
+                if (m == null) busy = false;
+            }
+            if (m == null) return;
+            try {
+                read(m);
+            } catch (Exception e) {
+                println("fleet: ", m.id, " ", errormsg());
+                m.failed = true;
+            }
+        }
+    }
+    // Once for every picture.
+    fun step() {
+        if (wanted.length == 0) return;
+        for (m : wanted) {
+            if (!m.here || m.there) cont;
+            if (m.painted < m.sheets.length) {
+                kinds.paint(m.sheets[m.painted]);
+                m.painted += 1;
+            } else finish(m);
+            return;
+        }
+        lock { for (i : wanted.length - 1..0 step -1) if (wanted[i].there || wanted[i].failed) wanted.remove(i); }
+    }
+    // Is there nothing to wait for any more?
+    bool arrived(String id) { return !models.has(id) || models[id].there || models[id].failed; }
+    // From where to where it goes (three numbers each); empty = not known.
+    double[] box(String id) { return boxes.has(id) ? boxes[id] : {}; }
+    Plane take(String id) {
+        ready(id);
+        var p = new Plane();
+        if (!models.has(id) || !models[id].there) return p;
+        p.model = models[id];
+        for (m : p.model.parts) {
+            var k = m.sort.kind;
+            var d = k.take();
+            k.borrow(d, p.model.buffer);
+            kinds.layout(k, d, m.sort.lay, m.at, p.model.buffer);
+            k.indexed(d, p.model.buffer);
+            k.call(d, (int) (m.at + m.points * kinds.widthof(m.sort.lay)), m.indices);
+            k.put(d, 0, 0, 0, 1, p.model.ball[0], p.model.ball[1], p.model.ball[2], p.model.ball[3]);
+            kinds.dress(m.sort, d);
+            if (m.rough >= 0) {
+                f.set(f.steps[d.main], "roughness", {m.rough});
+                f.set(f.steps[d.main], "metalness", {m.metal});
+            }
+            if (m.sheet != null) f.paint(f.steps[d.main], "map", m.sheet.number);
+            f.unset(f.steps[d.main], "diffuse");                        // (it may have been a burnt out one)
+            f.set(f.steps[d.main], "receiveShadow", {1});               // (what these draws are copied from took none)
+            p.draws.add(d);
+        }
+        return p;
+    }
+    // Where it is: place, its axes to the right, up and back. near = close enough for a shadow.
+    fun pose(Plane p, double x, double y, double z, double rx, double ry, double rz, double ux, double uy, double uz, double bx, double by, double bz, bool near = false, double size = 1) {
+        for (i : 0..p.draws.length - 1) {
+            var d = p.draws[i];
+            var o = f.nodes[d.node];
+            var m = o.own;
+            m[0] = rx * size;
+            m[1] = ry * size;
+            m[2] = rz * size;
+            m[4] = ux * size;
+            m[5] = uy * size;
+            m[6] = uz * size;
+            m[8] = bx * size;
+            m[9] = by * size;
+            m[10] = bz * size;
+            m[12] = x;
+            m[13] = y;
+            m[14] = z;
+            o.moved = true;
+            o.visible = true;
+            p.model.parts[i].sort.kind.shadows(d, near, near);
+        }
+    }
+    fun hide(Plane p) { for (d : p.draws) f.nodes[d.node].visible = false; }
+    // All its colours times this one (burnt out: nearly black).
+    fun tint(Plane p, double r, double g, double b) { for (d : p.draws) f.set(f.steps[d.main], "diffuse", {r, g, b}); }
+    // A model made while the game runs: n points in the layout of the textured parts (32 bytes each) and the corners of its triangles;
+    // the picture must be on the graphics card already. renew() writes the points again when it has changed its shape.
+    fun build(String id, fields.Sheet s, void* points, int n, void* corners, int count, double[] ball, double rough, double metal) {
+        var p = kinds.part(16, s, n, count);
+        if (p == null || models.has(id)) return;
+        var m = new Model();
+        m.id = id;
+        m.sheets.add(s);
+        p.rough = rough;
+        p.metal = metal;
+        long bytes = (long) n * 32;
+        unsafe {
+            glCreateBuffers(1, &m.buffer);
+            glNamedBufferStorage(m.buffer, bytes + (long) count * 4, null, GL_DYNAMIC_STORAGE_BIT);
+            glNamedBufferSubData(m.buffer, 0, bytes, points);
+            glNamedBufferSubData(m.buffer, bytes, (long) count * 4, corners);
+        }
+        for (i : 0..3) {
+            p.ball[i] = ball[i];
+            m.ball[i] = ball[i];
+        }
+        m.parts.add(p);
+        m.here = true;
+        m.there = true;
+        models[id] = m;
+    }
+    fun renew(String id, void* points, int n) { unsafe { glNamedBufferSubData(models[id].buffer, 0, (long) n * 32, points); } }
+    // The same model under another name, every point lifted by what the function says for its place (concrete that follows the ground).
+    fun mould(String id, String name, fun(double, double) -> double up) {
+        ready(id);
+        if (!models.has(id) || !models[id].there) return;
+        if (models.has(name)) unsafe { glDeleteBuffers(1, &models[name].buffer); }
+        var o = models[id];
+        var m = new Model();
+        m.id = name;
+        m.sheets = o.sheets;
+        var e = new gz.Unpacked("{folder}/{id}.gz");
+        m.parts = kinds.partsof(e, m.sheets);
+        double lo = 1e9;
+        double hi = -1e9;
+        unsafe {
+            for (p : m.parts) {
+                int wide = kinds.widthof(p.sort.lay);
+                for (i : 0..p.points - 1) {
+                    float* v = (float*) (e.data + p.at + (long) i * wide);
+                    double y = v[1] + up(v[0], v[2]);
+                    v[1] = y;
+                    lo = min(lo, y);
+                    hi = max(hi, y);
+                }
+            }
+            glCreateBuffers(1, &m.buffer);
+            glNamedBufferStorage(m.buffer, e.size, e.data, 0);
+        }
+        e.drop();
+        for (i : 0..2) m.ball[i] = o.ball[i];
+        m.ball[1] = (lo + hi) / 2;
+        m.ball[3] = mx.hypot2(o.ball[3], (hi - lo) / 2);
+        m.there = true;
+        models[name] = m;
+    }
+    fun leave(Plane p) {
+        for (i : 0..p.draws.length - 1) p.model.parts[i].sort.kind.leave(p.draws[i]);
+        p.draws = {};
+    }
+}

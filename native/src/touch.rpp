@@ -1,0 +1,54 @@
+// Keys that a glass display draws itself: a spot on the picture with what happens there (touch controllers of the Vision
+// Jet) and the keys beside a picture, whose texts change with the page (Cirrus, Grob 120).
+
+class Spot {
+    double x; double y; double w; double h; String name; fun() act;             // place in parts of the picture (0 … 1, y down)
+    Spot(double x, double y, double w, double h, String name, fun() act) {
+        this.x = x;
+        this.y = y;
+        this.w = w;
+        this.h = h;
+        this.name = name;
+        this.act = act;
+    }
+    bool holds(double u, double v) { return u >= x && u <= x + w && v >= y && v <= y + h; }
+}
+
+class Soft {
+    String name = ""; fun() -> bool lit; fun() act;
+    Soft(String name = "", fun() act = null, fun() -> bool lit = null) {
+        this.name = name;
+        this.act = act;
+        this.lit = lit;
+    }
+    bool on() { return lit != null && lit(); }
+    bool there() { return name != ""; }
+}
+
+// Whose turn is it to be painted? Every picture has its own time between two paintings; the one that is latest comes first.
+class Turns {
+    String[] names = {}; double[] every = {}; double[] last = {}; double t;
+    fun has(String name, double seconds) {
+        names.add(name);
+        every.add(seconds);
+        last.add(-9);
+    }
+    fun now(String name) { for (i : 0..names.length - 1) if (names[i] == name) last[i] = -9; }
+    fun step(double dt) { t += dt; }
+    String[] next() {
+        int best = -1;
+        double late = 0;
+        for (i : 0..names.length - 1) {
+            double o = (t - last[i]) / every[i];
+            if (o > 1 && o > late) {
+                late = o;
+                best = i;
+            }
+        }
+        String[] l = {};
+        if (best < 0) return l;
+        last[best] = t;
+        l.add(names[best]);
+        return l;
+    }
+}

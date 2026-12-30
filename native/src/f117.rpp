@@ -1,0 +1,642 @@
+// F-117A Nighthawk: the office after the drawings of the flight manual. The outside moves by the recording; the pages of the displays are in
+// f117pages.rpp. The display in the middle shows a real infrared-like picture of the world from under the nose. Port of sim/f22/f117office.js.
+pack canvas;
+pack engine;
+pack f117pages;
+pack frame;
+pack mx;
+pack numbers;
+pack office;
+pack relief;
+pack state;
+
+priv final String[] CAUTIONS = {"lgen", "rgen", "lamad", "ramad", "lfuel", "rfuel", "bingo", "lfpr", "rfpr", "lpit", "rpit", "cunlk", "hyd1", "hyd2", "ins", "iff", "bay", "batt", "lbld", "rbld", "oxy", "cab", "skid", "spd", "loil", "roil"};
+priv final String[] TEXTS = {"L GEN", "R GEN", "L AMAD", "R AMAD", "L FUEL LOW", "R FUEL LOW", "BINGO", "L FUEL PRESS", "R FUEL PRESS", "L PITOT", "R PITOT", "CANOPY", "HYD 1", "HYD 2", "INS", "IFF", "BAY DOOR", "BATT ONLY", "L BLEED", "R BLEED", "OXY", "CABIN ALT", "ANTI SKID", "SPEED BRAKE", "L OIL", "R OIL"};
+priv final String[] NUMBERS = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "CLR", "0", "ENTR"};
+priv final String[] UP = {"konum", "yukarı", "iz ve sapma", "yer hızı ve rüzgâr", "ara nokta yönü", "kuzey düzeltmesi"};
+priv final String[] DOWN = {"hedef uzaklığı", "aşağı", "yön ayarı", "konum güncelleme", "MARK: noktayı işaretle", "doğu düzeltmesi"};
+priv final int[] ILS = {1, 1, 0, 3, 0};
+
+priv double yes(bool b) { return b ? 1.0 : 0.0; }
+priv String what(String page) {
+    switch (page) {
+        case "HSD": return "seyrüsefer";
+        case "MAP": return "harita";
+        case "STAT": return "sistem durumu";
+        case "SMD": return "silah yuvaları";
+        case "DFRM": return "yakıt ve menzil";
+    }
+    return "uçuş verileri";
+}
+// One digit of a counter, k = its place from the right; another one that rolls over at the end.
+priv double digit(double n, int k) {
+    double unit = 1;
+    for (i : 1..k) unit *= 10;
+    return floor(max(0.0, n) / unit + 1e-6) % 10;
+}
+priv double roll(double n, double unit, double from) { return floor(n / unit) % 10 + mx.clamp((n % unit - from) / (unit - from), 0, 1); }
+
+class Pit extends office.Office {
+    priv f117pages.Pages book; priv double[] irq = {0, 0};
+    priv double handle = 1; priv double needle; priv double apgone = -99; priv double atgone = -99; priv double tested = -99; priv double aligned = -99; priv bool apwas; priv bool baywas;
+    priv String[] lit = {}; priv bool seen = true; priv bool[] bottles = {false, false, false};
+    priv frame.Step[] ir = {}; priv double looked = -99;
+
+    priv double n(String name) { return c.get("f117/n/" + name); }
+    priv bool sw(String name) { return c.sw("f117/sw/" + name); }
+    priv bool run(int i) { return c.engstates[i] == engine.RUN; }
+    priv double height() { return c.alt + (n("baro") - 29.92) * 1000; }
+    priv double cabin() {
+        if (c.canopy > 0.02 || n("ecsmode") == 0 || c.alt < 8000) return c.alt;
+        return 8000 + max(0.0, c.alt - 23000) * 0.35;
+    }
+    priv bool fire() {
+        for (w : c.warn) if (w.contains("FIRE")) return true;
+        return false;
+    }
+    priv bool open() { return p.canopygoal > 0.5; }
+
+    // ---- needles, counters, lamps ----
+    priv double needles(String k) {
+        switch (k) {
+            case "trP": return mx.clamp(p.trim, -1, 1);
+            case "trY": return n("yawtrim") * 2 - 1;
+            case "radalt": return mx.clamp(c.agl, 0, 5600);
+            case "turn": return mx.clamp(c.turn / 3, -1, 1);
+            case "slip": return c.ball;
+            case "aoa": return mx.clamp(c.alpha, 0, 35);
+            case "beta": return mx.clamp(c.slip, -15, 15);
+            case "off": return c.power ? 0 : 1;
+            case "vvi": return mx.clamp(c.vs, -6000, 6000);
+            case "ias": return c.ias;
+            case "alt": return (height() % 1000 + 1000) % 1000;
+            case "crs": return book.chosen() - c.hdg;
+            case "brg": return needle;
+            case "bug": return book.bug - c.hdg;
+            case "cdi": return book.deviation();
+            case "clh": return c.clock / 120 % 360;
+            case "clm": return c.clock / 10 % 360;
+            case "cls": return floor(c.clock % 60) * 6;
+            case "g": return c.nz;
+            case "gmax": return c.gmax;
+            case "gmin": return c.gmin;
+            case "hyd1": return book.hydraulics(0);
+            case "hyd2": return book.hydraulics(1);
+            case "oxy": return 4.2;
+            case "fuel": return c.power ? c.fuel / 1000 : 0;
+            case "cabalt": return mx.clamp(cabin() / 1000, 0, 50);
+            case "sync": return mx.clamp(c.turn / 6, -1, 1);
+            case "oxyp": return sw("oxsup") ? 2.6 : 0;
+            case "gearh": return handle;
+            case "thr": return c.throttle;
+            case "in": return yes(inside);
+            case "can":
+                double t = mx.clamp(c.canopy, 0, 1);
+                return t * t * (3 - 2 * t) * 42;
+            case "dh": return c.get("f117/i/dh");
+        }
+        return 0;
+    }
+    priv double drums(String k) {
+        int i = k.charat(k.length - 1).toint();
+        switch (k.substring(0, k.length - 1)) {
+            case "ra": return digit(floor(mx.clamp(c.agl, 0, 5000) / 10 + 0.5) * 10, 3 - i);
+            case "al":
+                double a = max(0.0, height());
+                return i == 0 ? roll(a, 10000, 9980) : i == 1 ? roll(a, 1000, 980) : roll(a, 100, 80);
+            case "ba": return digit(floor(n("baro") * 100 + 0.5), 3 - i);
+            case "hr": return digit(min(999.0, floor((c.on ? c.dist : 0.0) + 0.5)), 2 - i);
+            case "hc": return digit(floor(book.chosen() + 0.5), 2 - i);
+            case "ft": return digit(floor(c.fuel / 100 + 0.5), 2 - i);
+            case "fl": return digit(floor(c.fuel / 200 + 0.5), 1 - i);
+            case "fr": return digit(floor(c.fuel / 200 + 0.5), 1 - i);
+            case "tc": return digit(n("tc1") * 10 + n("tc2"), 2 - i);
+            case "il": return ILS[i];
+            case "uc": return digit(n("uhfch"), 1 - i);
+            case "uf": return (i > 0 ? n("uhf{i}") : 2 + floor(n("uhf0") + 0.5)) % 10;
+        }
+        return 0;
+    }
+    priv bool caution(String k) {
+        switch (k) {
+            case "lgen": return !run(0) || !sw("genl");
+            case "rgen": return !run(1) || !sw("genr");
+            case "lamad": return !run(0);
+            case "ramad": return !run(1);
+            case "lfuel": return c.fuel < 3300;
+            case "rfuel": return c.fuel < 3300;
+            case "bingo": return c.fuel < n("bingo") * 10000;
+            case "lfpr": return !run(0);
+            case "rfpr": return !run(1);
+            case "lpit": return !sw("aipit");
+            case "rpit": return !sw("aipit");
+            case "cunlk": return c.canopy > 0.02 || open();
+            case "hyd1": return book.hydraulics(0) < 1500;
+            case "hyd2": return book.hydraulics(1) < 1500;
+            case "ins": return n("ins") == 0;
+            case "iff": return n("iffmaster") == 0;
+            case "bay": return c.bay > 0.05;
+            case "batt": return c.battery && !run(0) && !run(1);
+            case "lbld": return !sw("bleedl");
+            case "rbld": return !sw("bleedr");
+            case "oxy": return !sw("oxsup");
+            case "cab": return cabin() > 13000;
+            case "skid": return !sw("skid");
+            case "spd": return c.sb > 0.05 && !c.wow;
+            case "loil": return c.oil[0] < 14;
+            case "roil": return c.oil[1] < 14;
+            case "nws": return c.wow && c.tas < 30 && (run(0) || run(1));
+            case "park": return c.parking;
+            case "apu": return c.apu != engine.OFF;
+            case "chute": return c.wow && c.sb > 0.5;
+        }
+        return false;
+    }
+    priv bool lamp(String k) {
+        if (k.startswith("an_")) return caution(k.substring(3, k.length));
+        double side = n("baysel");
+        switch (k) {
+            case "bayLO": return c.bay > 0.98 && side != 2 && side != 4;
+            case "bayRO": return c.bay > 0.98 && side != 1 && side != 3;
+            case "bayLD": return c.bay > 0.02 && c.bay < 0.98;
+            case "bayRD": return c.bay > 0.02 && c.bay < 0.98;
+            case "ralow": return c.agl < c.get("f117/i/dh") && !c.wow;
+            case "caution": return c.master;
+            case "ils": return n("navsel") == 2;
+            case "hook": return c.hook > 0.02 || c.hookhandle;
+            case "cunsafe": return c.canopy > 0.001 || open();
+            case "wiper": return c.get("f117/sw/aiwip") == 2;
+            case "apdisc": return c.t < apgone;
+            case "atdisc": return c.t < atgone;
+            case "aproll": return c.ap;
+            case "appitch": return c.ap;
+            case "fireL": return fire();
+            case "fireR": return fire();
+            case "btlL": return bottles[0];
+            case "btlR": return bottles[1];
+            case "btlA": return bottles[2];
+            case "aropen": return n("arfuel") > 0;
+            case "gearL": return c.gear > 0.98;
+            case "gearN": return c.gear > 0.98;
+            case "gearR": return c.gear > 0.98;
+            case "ebrk": return c.sw("f117/k/ebrk");
+            case "handle": return c.gear > 0.02 && c.gear < 0.98;
+            case "inert": return !sw("inert");
+            case "epurun": return sw("auxgen");
+            case "engstart":
+                for (i : 0..1) if (c.engstates[i] == engine.LIGHT || c.engstates[i] == engine.CRANK) return true;
+                return false;
+            case "rcdron": return sw("rrdr");
+            case "batlow": return c.battery && !c.gen;
+            case "cdal": return n("ins") > 0 && c.t - aligned < 20;
+            case "flir0": return n("flir") > 0;
+            case "dlir0": return n("dlir") > 0;
+            case "oxyflow": return sw("oxsup") && sin(c.t * 1.6) > 0.1;
+            case "iffr": return n("iffmaster") > 1 && floor(c.t * 0.7) % 9 == 0;
+            case "cool1": return run(0) || run(1);
+            case "cool2": return run(0) || run(1);
+        }
+        return false;
+    }
+    priv double shine(String k) {
+        if (!c.power) return 0;
+        if (c.t - tested < 2.2 || n("mtest") == 1) return 1;
+        return yes(lamp(k));
+    }
+
+    fun values() {
+        book = new f117pages.Pages(x, c, p);
+        var a = props;
+        a.on("f117/sw/bat", c -> yes(c.battery));
+        a.on("f117/sw/apu", c -> yes(c.apu != engine.OFF));
+        a.on("f117/sw/batt", c -> yes(c.apu != engine.OFF));
+        a.on("f117/sw/engL", c -> yes(c.engstates[0] != engine.OFF));
+        a.on("f117/sw/engR", c -> yes(c.engstates[1] != engine.OFF));
+        a.on("f117/sw/canopy", c -> yes(open()));
+        a.on("f117/sw/ltnav", c -> c.lights ? c.store.getor("f117/navl", 2.0) : 1.0);
+        a.on("f117/sw/ltanti", c -> yes(c.lights && c.store.getor("f117/anti", 1.0) != 0));
+        a.on("f117/sw/ldg", c -> c.landlight ? 2.0 : c.sw("f117/taxi") ? 0.0 : 1.0);
+        a.on("f117/sw/apap", c -> yes(c.ap));
+        a.on("f117/sw/apat", c -> yes(c.at));
+        a.all("f117/i/", (c, k) -> needles(k));
+        a.all("f117/d/", (c, k) -> drums(k));
+        a.all("f117/lamp/", (c, k) -> shine(k));
+    }
+    fun ready() {
+        for (r : t.screens) if (r.name == "irads") for (l : t.looks) for (i : l.main) if (f.steps[i].node == r.node) {
+            ir.add(f.steps[i]);
+            if (l.name == "inside") glance.picture = f.sheet(f.steps[i], "tMap");       // (from outside it is one grey point)
+        }
+    }
+    fun placed() {
+        book.geo = geo;
+        book.land = new relief.Relief(heights);
+    }
+
+    // ---- displays ----
+    bool on(String name) {
+        switch (name) {
+            case "irads": return sw("irpwr");
+            case "cmdiL": return n("Lmode") > 0;
+            case "cmdiR": return n("Rmode") > 0;
+            case "cdu": return n("ins") > 0;
+        }
+        return true;
+    }
+    fun draw(String name, canvas.Canvas x, double w, double h) {
+        switch (name) {
+            case "irads": book.signs(w, h, sw("irpol"));
+            case "cmdiL": book.large(w, h, book.left);
+            case "cmdiR": book.large(w, h, book.right);
+            case "dep": book.entry(w, h);
+            case "eng": book.engines(w, h);
+            case "cdu": book.keyboard(w, h);
+        }
+    }
+    priv fun again() { for (s : screens) s.last = -1e9; }
+    priv fun note(String t) {
+        book.say(t);
+        again();
+    }
+    double dimmer() { return 0.05 + 0.95 * n("ltinst"); }
+    double level(int i) { return n("ltflood"); }
+
+    // ---- keys ----
+    priv fun tocourse() {
+        if (!c.on) return;
+        book.course = c.brg;
+        note("CRS " + numbers.three(c.brg) + "°");
+    }
+    // What a key on the frame of a display does (edge t, b, l, r and number); go = do it.
+    priv String frames(String k, bool go) {
+        var s = k.charat(0) + "" == "L" ? book.left : book.right;
+        String e = k.charat(1) + "";
+        int i = k.charat(2).toint();
+        if (e == "b") {
+            String q = i == 1 && s.page == "HSD" ? "VSD" : f117pages.PAGES[i - 1];
+            if (go) s.page = q;
+            return "{what(q)} sayfası ({q})";
+        }
+        bool chart = s.page == "MAP";
+        if (chart || s.page == "HSD") {
+            if (e == "r" && i == 1 || chart && e == "t" && i == 2) {
+                if (go) s.rng = (s.rng + 1) % f117pages.RANGES.length;
+                return "daha geniş ölçek";
+            }
+            if (e == "r" && i == 2) {
+                if (go) s.rng = max(0, s.rng - 1);
+                return "daha yakın ölçek";
+            }
+        }
+        if (s.page == "HSD" && e == "t" && i == 1) {
+            if (go) tocourse();
+            return "MARK: rota düğmesini hedefe çevir";
+        }
+        if (s.page == "HSD" && e == "t" && i == 2) {
+            if (go) flip("f117/sw/irpwr");
+            return "SNSR: IRADS görüntüsünü aç / kapat";
+        }
+        if (s.page == "SMD" && e == "r" && i == 1) {
+            if (go) set("f117/sw/marm", sw("marm") ? 0 : 1);
+            return "MASTER ARM";
+        }
+        if (s.page == "SMD" && e == "l" && i == 1) {
+            if (go) p.act("bay");
+            return "silah yuvalarını aç / kapat";
+        }
+        return "boş tuş";
+    }
+    // The data entry panel under the glareshield.
+    priv String entry(String k, bool go) {
+        switch (k) {
+            case "SPD":
+                if (go) p.act("at");
+                return "hedef hız: otomatik gaz";
+            case "TOT":
+                if (go) note(c.on ? "TTG {numbers.round(c.dist / max(60.0, c.tas) * 60)} MIN" : "NO STEERPOINT");
+                return "hedefe varış süresi";
+            case "SNAV":
+                if (go) {
+                    store("f117/n/navsel", 1);
+                    note("NAV: INS");
+                }
+                return "HSI yön kaynağı: INS";
+            case "EDIT":
+                if (go) book.edit = !book.edit;
+                return "veri girişi";
+            case "TRK SEL":
+                if (go) tocourse();
+                return "rota düğmesini hedefe çevir";
+            case "MAP DP":
+                if (go) book.left.page = "MAP";
+                return "sol ekranda harita";
+            case "RCRD":
+                if (go) flip("f117/sw/rrdr");
+                return "kayıt cihazı";
+            case "ALT":
+                if (go) p.act("ap");
+                return "irtifa tutma: otopilot";
+            case "ILS":
+                if (go) {
+                    store("f117/n/navsel", 2);
+                    note("NAV: ILS");
+                }
+                return "HSI yön kaynağı: ILS";
+            case "ATK":
+                if (go) {
+                    book.left.page = "SMD";
+                    book.right.page = "VSD";
+                    store("f117/sw/irpwr", 1);
+                    note("ATTACK");
+                }
+                return "taarruz ekranları";
+            case "STR":
+                if (go) {
+                    book.bug = c.brg;
+                    if (p.ap.on) p.ap.hdg = floor(c.brg + 0.5) % 360;
+                    note("HDG " + numbers.three(c.brg) + "°");
+                }
+                return "yön işaretini hedefe çevir";
+            case "TM SRCH":
+                if (go) flip("f117/sw/irpwr");
+                return "IRADS görüntüsü";
+        }
+        if (go) p.act("ap");                    // VNAV, HNAV
+        return "otopilot";
+    }
+    priv String named(String k) { return k.charat(3) + "" == "t" ? f117pages.UPPER[k.charat(4).toint() - 1] : f117pages.LOWER[k.charat(4).toint() - 1]; }
+    // The keyboard for the navigation on the right console: a course with ENTR.
+    priv fun type(String k) {
+        if (k == "ENTR") {
+            if (book.typed != "") {
+                double v = book.typed.todouble();
+                if (v <= 360) {
+                    book.course = v % 360;
+                    note("CRS " + numbers.three(v % 360) + "°");
+                } else note("INVALID");
+            }
+            book.typed = "";
+        } else if (k == "CLR") book.typed = "";
+        else if (book.typed.length < 5) book.typed = book.typed + k;
+    }
+    priv fun silence() { seen = true; }
+    priv fun burning(int i) {
+        tested = c.t;
+        if (fire()) bottles[i] = true;
+    }
+    priv fun press(String k) {
+        if (k.length == 3 && (k.startswith("L") || k.startswith("R"))) {
+            frames(k, true);
+            again();
+            return;
+        }
+        if (k.length == 5 && k.startswith("dep")) {
+            entry(named(k), true);
+            again();
+            return;
+        }
+        if (k.startswith("cdk")) {
+            type(NUMBERS[k.charat(3).toint() * 3 + k.charat(4).toint()]);
+            again();
+            return;
+        }
+        switch (k) {
+            case "cdb4": note("MARK");
+            case "cdb2": tocourse();
+            case "caution": silence();
+            case "lreset": silence();
+            case "rreset": silence();
+            case "faultrst": silence();
+            case "fcsreset":
+                silence();
+                p.say("FCS RESET");
+            case "apdisc":
+                if (p.ap.on) p.act("ap");
+            case "atdisc":
+                if (p.ap.at) p.act("at");
+                atgone = c.t + 3;
+            case "aproll": p.act("ap");
+            case "appitch": p.act("ap");
+            case "fireL": burning(0);
+            case "fireR": burning(1);
+            case "fireA": burning(2);
+            case "irstat": flip("f117/sw/irpol");
+            case "hook": p.act("hook");
+            case "chute": p.act("slow");
+            case "hyd": p.act("slow");
+            case "greset":
+                c.gmax = c.nz;
+                c.gmin = c.nz;
+            case "hatu": p.trim = mx.clamp(p.trim - 0.02, -1, 1);
+            case "hatd": p.trim = mx.clamp(p.trim + 0.02, -1, 1);
+            case "hatl": store("f117/n/yawtrim", mx.clamp(n("yawtrim") - 0.05, 0, 1));
+            case "hatr": store("f117/n/yawtrim", mx.clamp(n("yawtrim") + 0.05, 0, 1));
+            case "emgear":
+                if (p.gear < 0.5) p.act("gear");
+            case "gear": p.act("gear");
+            case "uhfload": p.say("UHF kanal {numbers.round(n("uhfch"))}");
+        }
+    }
+
+    // ---- switches ----
+    bool hook(String name, double v, int dir) {
+        if (name.startswith("f117/k/")) {
+            String k = name.substring(7, name.length);
+            store(name, v);
+            if (v == 0) return true;
+            after(k == "chute" || k == "hyd" || k == "emgear" || k == "pedadj" || k == "ebrk" ? 0.7 : 0.17, name, 0);
+            press(k);
+            return true;
+        }
+        int way = dir > 0 ? 1 : -1;
+        switch (name) {
+            case "f117/i/dh": store(name, v);
+            case "f117/sw/bat": p.act("battery");
+            case "f117/sw/apu": p.act("apu");
+            case "f117/sw/batt": p.act("apu");
+            case "f117/sw/engL": p.act("engine0");
+            case "f117/sw/engR": p.act("engine1");
+            case "f117/sw/startL":
+                store(name, v);
+                if (v != 0) p.act("engine0");
+                after(0.17, name, 0);
+            case "f117/sw/startR":
+                store(name, v);
+                if (v != 0) p.act("engine1");
+                after(0.17, name, 0);
+            case "f117/sw/canopy": p.act("canopy");
+            case "f117/sw/marm":
+                store(name, v);
+                c.arm = v != 0;
+                p.say("MASTER ARM " + (v != 0 ? "ARM" : "SAFE"), 1);
+            case "f117/n/baysel":
+                double now = n("baysel");
+                if (v > now) v = now != 0 ? 0 : 1;
+                store(name, v);
+                if (v != 0 != p.baygoal > 0.5) p.act("bay");
+                baywas = p.baygoal > 0.5;
+            case "f117/sw/ldg":
+                store("f117/taxi", v == 0 ? 1 : 0);
+                if (v == 2 != p.landinglight) p.act("landing");
+            case "f117/sw/ltnav":
+                if (v != 1) store("f117/navl", v);
+                if (v != 1 != p.lights) p.act("lights");
+            case "f117/sw/ltanti":
+                store("f117/anti", v);
+                if (v != 0 && !p.lights) p.act("lights");
+            case "f117/sw/apap": p.act("ap");
+            case "f117/sw/apat": p.act("at");
+            case "f117/n/hdg": bugged(name, v, way);
+            case "f117/n/hsihdg": bugged(name, v, way);
+            case "f117/n/crs": coursed(name, v, way);
+            case "f117/n/hsicrs": coursed(name, v, way);
+            case "f117/n/ins":
+                aligned = c.t;
+                store(name, v);
+            case "f117/sw/seat":
+                store(name, v);
+                after(0.17, name, 1);
+            def: return false;
+        }
+        return true;
+    }
+    priv fun bugged(String name, double v, int way) {
+        store(name, v);
+        book.bug = (floor(book.bug + 0.5) + way + 360) % 360;
+        if (p.ap.on) p.ap.hdg = book.bug;
+    }
+    priv fun coursed(String name, double v, int way) {
+        store(name, v);
+        book.course = (floor(book.chosen() + 0.5) + way + 360) % 360;
+    }
+    // The hat and the red button on the stick.
+    fun act(office.Zone z, int dir) {
+        if (z.label.startswith("Yunuslama")) p.trim = mx.clamp(p.trim + (dir > 0 ? 0.02 : -0.02), -1, 1);
+        else if (z.label.startswith("Bomba")) order.add("fire");
+    }
+    String state(office.Zone z) {
+        if (z.drag) return "%{numbers.round(c.throttle * 100)}";
+        if (!z.name.startswith("f117/")) return "";
+        double v = value(z.name);
+        int i = numbers.round(v);
+        String k = z.name.substring(7, z.name.length);
+        if (z.name.startswith("f117/k/")) {
+            if (k.length == 3) return frames(k, false);
+            if (k.startswith("dep")) return entry(named(k), false);
+            if (k.startswith("cdk")) return NUMBERS[k.charat(3).toint() * 3 + k.charat(4).toint()];
+            if (k.startswith("cda")) return UP[k.charat(3).toint()];
+            if (k.startswith("cdb")) return DOWN[k.charat(3).toint()];
+            return "";
+        }
+        String[] l = {};
+        switch (k) {
+            case "Lmode": l = {"KAPALI", "GECE", "OTOMATİK", "GÜNDÜZ", "EO"};
+            case "Rmode": l = {"KAPALI", "GECE", "OTOMATİK", "GÜNDÜZ", "EO"};
+            case "navsel": l = {"TACAN", "INS", "ILS"};
+            case "hudsym": l = {"OTO", "GÜNDÜZ", "GECE", "KAPALI", "TEST"};
+            case "fuelsel": l = {"ÖN GÖVDE", "KANATLAR", "BESLEME", "ARKA GÖVDE", "TEST"};
+            case "arfuel": l = {"KAPALI", "DOLDUR", "DIŞ TANK"};
+            case "stasel": l = {"SOL", "İKİSİ", "SAĞ"};
+            case "ins": l = {"OFF", "STBY", "NORM", "SH", "NAV", "ATT", "TEST", "CAL"};
+            case "iffcode": l = {"ZERO", "A", "B", "HOLD"};
+            case "iffmaster": l = {"OFF", "STBY", "LOW", "NORM", "EMER"};
+            case "tcmode": l = {"OFF", "REC", "T/R", "A/A REC", "A/A T/R"};
+            case "ilspwr": l = {"KAPALI", "AÇIK"};
+            case "temp": l = {"ELLE SICAK", "ELLE SOĞUK", "ELLE", "OTO SOĞUK", "OTOMATİK"};
+            case "ecsmode": l = {"KAPALI", "HAVA GİRİŞİ", "NORMAL", "EN ÇOK"};
+            case "mtest": l = {"KAPALI", "LAMBALAR", "YANGIN", "APU", "KANAL", "BUZ", "BURUN", "UYARI"};
+            case "uhfmode": l = {"OFF", "MAIN", "BOTH", "ADF"};
+            case "uhfsel": l = {"MNL", "PRESET", "GRD"};
+            case "hdg": return numbers.three(book.bug) + "°";
+            case "hsihdg": return numbers.three(book.bug) + "°";
+            case "crs": return numbers.three(book.chosen()) + "°";
+            case "hsicrs": return numbers.three(book.chosen()) + "°";
+            case "baysel": return v != 0 ? "AÇIK" : "KAPALI";
+            case "yawtrim": return numbers.fixed((v - 0.5) * 2, 1);
+            case "tc1": return "{numbers.round(n("tc1") * 10 + n("tc2"))}";
+            case "tc2": return "{numbers.round(n("tc1") * 10 + n("tc2"))}";
+        }
+        return i >= 0 && i < l.length ? l[i] : "";
+    }
+
+    fun tick(double dt) {
+        double k = 1 - mx.exp(-dt * 6);
+        handle += (c.gearhandle - handle) * k;
+        if (apwas && !c.ap) {
+            apgone = c.t + 5;
+            atgone = c.t + 5;
+        }
+        apwas = c.ap;
+        if (c.ap) book.bug = c.aphdg;
+        double b = c.on ? state.rel(c.brg - c.hdg) : needle;
+        needle += state.rel(b - needle) * k;
+        // the M key and the selector stay together
+        bool bays = p.baygoal > 0.5;
+        if (bays != baywas) {
+            store("f117/n/baysel", bays ? 1 : 0);
+            baywas = bays;
+        }
+        String[] now = {};
+        String[] said = {};
+        if (c.power) for (i : 0..CAUTIONS.length - 1) if (caution(CAUTIONS[i])) {
+            now.add(CAUTIONS[i]);
+            said.add(TEXTS[i]);
+        }
+        for (q : now) if (lit.indexof(q) < 0) seen = false;
+        lit = now;
+        book.faults = said;
+        c.master = now.length > 0 && !seen && c.t * 2.5 % 1 < 0.6 || fire();
+        hudon = n("hudbrt") > 0 && n("hudsym") != 3;
+        for (s : screens) {
+            if (!s.name.startswith("cmdi")) cont;
+            double v = n(s.name == "cmdiL" ? "Lmode" : "Rmode");
+            s.day = v == 1 ? 0.35 : 1.3;
+            s.night = v == 3 ? 1.0 : 0.42;
+        }
+        camera();
+    }
+    // The infrared camera under the nose: at the place where a bomb would fall now, else ahead and down.
+    priv fun camera() {
+        for (s : ir) {
+            f.set(s, "uBlack", {yes(sw("irpol"))});
+            f.set(s, "uTime", {c.t % 100});
+            f.set(s, "uGain", {0.35 + 0.65 * n("irbrt")});
+            f.set(s, "uCon", {n("ircon")});
+            f.set(s, "uLit", {1.1 - 0.6 * night});
+        }
+        if (ir.length == 0 || !c.power || !sw("irpwr") || !inside || c.t - looked < 0.15) return;
+        looked = c.t;
+        double[] o = {0, 0, 0};
+        double[] fwd = {0, 0, 0};
+        double[] to = {0, 0, 0};
+        mx.turn(p.f.q, 0, -0.8, -6.8, o);
+        mx.turn(p.f.q, 0, 0, -1, fwd);
+        for (i : 0..2) o[i] += p.f.pos[i];
+        book.tracks = c.impact.length == 3;
+        if (book.tracks) for (i : 0..2) to[i] = c.impact[i];
+        else if (c.wow) {
+            to[0] = o[0] + fwd[0] * 2500;
+            to[1] = o[1] - 0.02 * 2500;
+            to[2] = o[2] + fwd[2] * 2500;
+        } else {
+            double a = atan2(fwd[0], -fwd[2]);
+            to[0] = o[0] + sin(a) * cos(0.4) * 4000;
+            to[1] = o[1] - sin(0.4) * 4000;
+            to[2] = o[2] - cos(a) * cos(0.4) * 4000;
+        }
+        double[] d = {to[0] - o[0], to[1] - o[1], to[2] - o[2]};
+        book.range = max(1.0, mx.hypot3(d[0], d[1], d[2]));
+        // the direction as the aircraft sees it
+        double[] ax = {0, 0, 0};
+        double[] l = {0, 0, 0};
+        for (i : 0..2) {
+            mx.turn(p.f.q, i == 0 ? 1 : 0, i == 1 ? 1 : 0, i == 2 ? 1 : 0, ax);
+            l[i] = (ax[0] * d[0] + ax[1] * d[1] + ax[2] * d[2]) / book.range;
+        }
+        book.azimuth = floor(atan2(l[0], -l[2]) / mx.DEG + 0.5);
+        book.elevation = floor(mx.asin(mx.clamp(l[1], -1, 1)) / mx.DEG + 0.5);
+        book.down = l[1] < -0.7;
+        book.sees = c.wow ? 14 : mx.clamp(2 * atan2(160, max(book.range, 200.0)) / mx.DEG, 1.5, 14);
+        glance.aim(o, to, book.sees);
+    }
+}

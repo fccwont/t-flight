@@ -1,0 +1,657 @@
+// The cabin of the CAP 10 C (FlightGear's CAP 10 with its own switches, radios and lamps). Port of sim/aircraft/cap10/cap10Cockpit.js,
+// cap10Props.js and cap10Screens.js.
+pack captain;
+pack cockpit;
+pack lighter;
+pack mx;
+pack satnav;
+pack say;
+pack small;
+pack systems;
+pack web;
+
+final String[] FUSES = {"alternator", "battery", "flaps", "warning", "gauges", "fuel", "stall", "com1", "gps", "xpdr", "audio", "horizon", "starter", "landing", "trim", "pitot", "strobe", "avionics", "pump", "nav", "panel", "smoke", "fan", "exciter"};
+final String[] FUSENAMES = {"ALTERNATOR", "BATTERY", "FLAPS", "WARN LT", "ENG INSTR", "FUEL QTY", "STALL", "COM 1", "GPS", "XPDR", "AUDIO", "HORIZON", "STARTER", "LDG LIGHT", "TRIM", "PITOT", "STROBE", "AVIONIC", "EL. PUMP", "NAV LTS", "PANEL LT", "SMOKE", "RADIO FAN", "EXCITER"};
+final String[] SWITCHES = {"battery", "alternator", "turnBank", "horizon", "dirGyro", "nav", "landing", "strobe", "pitot", "pump", "avionics", "motors", "smoke"};
+final String[] PATHS = {"electrical.battery", "electrical.gen1", "turnBank", "horizon", "dirGyro", "lights.nav", "lights.landing", "lights.strobe", "pitotHeat", "engine.pump", "electrical.avionics", "acro", "smoke"};
+final String[] ROCKERS = {"Turn and bank", "Horizon", "Directional", "Nav lights", "Landing light", "Strobes", "Pitot heat", "Fuel pump", "Avionics"};
+final String[] ROCKED = {"TURN & BANK (dönüş göstergesi)", "HORIZON (suni ufuk)", "DIRECTIONAL (yön cayrosu)", "POSITION LIGHTS", "LANDING LIGHT", "STROBE LIGHTS", "PITOT HEAT", "ELECTRIC PUMP (yakıt pompası)", "AVIONIC (telsizler)"};
+final String[] MAGS = {"0 (kapalı)", "1", "2", "1+2 (ikisi)"};
+final String[] TANKS = {"KAPALI (FERMÉ)", "ÖN (AVANT 72 L)", "ARKA (ARRIÈRE 78 L)"};
+final String[] LEDS = {"crew", "lo", "hi", "pilot", "pa", "spkr", "com1_2", "com3mic", "com2mic", "com1mic", "adf", "dme", "nav2", "nav1", "mkr", "com1", "com2", "com3"};
+final String[] AUDIO = {"mkr", "com1", "com2", "com3", "nav1", "nav2", "dme", "adf", "com1mic", "com2mic", "com3mic", "com1_2", "spkr", "pa", "pilot", "crew"};
+final String[] AUDIONAMES = {"MKR (marker sesi)", "COM1 dinle", "COM2 dinle", "COM3 dinle", "NAV1 dinle", "NAV2 dinle", "DME dinle", "ADF dinle", "COM1 MIC (gönderme)", "COM2 MIC", "COM3 MIC", "COM 1/2 bölünmüş", "SPKR (hoparlör)", "PA", "PILOT ayrılmış", "CREW ortak"};
+final String[] PAGES = {"NAV", "HARİTA", "KONUM", "EN YAKIN"};
+final double[] MILES = {2, 5, 10, 20, 50};
+final u32 AMBER = 0xFF52BFFF;
+final u32 DARK = 0xFF3086B9;
+final u32 NIGHT = 0xFF03080B;
+double steered(double a) { return ((a + 180) % 360 + 360) % 360 - 180; }
+String sign(double v) { return (v < 0 ? "-" : "+") + say.fixed(abs(v), 1); }
+
+// Slanted seven-segment figures; gives how wide they are. dim = colour of the strokes that are off (0 = not drawn).
+double figures(web.Web g, String text, double from, double y, double h, u32 colour, u32 dim, bool only = false) {
+    double w = h * 0.5;
+    double gap = h * 0.27;
+    double t = h * 0.115;
+    double x = from;
+    final double[][] ends = {{0, 0, 1, 0}, {1, 0, 1, 1}, {1, 1, 1, 2}, {0, 2, 1, 2}, {0, 1, 0, 2}, {0, 0, 0, 1}, {0, 1, 1, 1}};
+    for (i : 0..text.length - 1) {
+        String c = text.charat(i);
+        if (c == "." || c == ":") {
+            g.paint(colour);
+            if (!only) {
+                if (c == ".") g.area(x - gap * 0.62, y + 1.97 * h / 2 - t * 0.5, t, t);
+                else for (v : {0.6, 1.4}) g.area(x - gap * 0.62, y + v * h / 2 - t * 0.5, t, t);
+            }
+            if (c == ":") x += gap * 0.3;
+            cont;
+        }
+        String lit = lighter.strokes(c);
+        g.width(t);
+        if (!only) for (pass : 0..1) {
+            if (pass == 0 && dim == 0) cont;
+            g.pen(pass == 0 ? dim : colour);
+            for (k : 0..6) {
+                if (pass == 1 && !lit.contains("abcdefg".charat(k))) cont;
+                var e = ends[k];
+                double x0 = x + e[0] * w + (1 - e[1] / 2) * h * 0.1;
+                double x1 = x + e[2] * w + (1 - e[3] / 2) * h * 0.1;
+                double y0 = y + e[1] * h / 2;
+                double y1 = y + e[3] * h / 2;
+                double l = mx.hypot2(x1 - x0, y1 - y0);
+                double ux = (x1 - x0) / l * t * 0.62;
+                double uy = (y1 - y0) / l * t * 0.62;
+                g.begin();
+                g.moveto(x0 + ux, y0 + uy);
+                g.lineto(x1 - ux, y1 - uy);
+                g.stroke();
+            }
+        }
+        x += w + gap;
+    }
+    return x - from;
+}
+
+priv class Lamp { int n; double[] colour = {1, 1, 1}; double gain = 1; fun() -> bool on; double v; }
+
+class Pit extends lighter.Lighter {
+    small.Cap plane; satnav.Satnav gps; int range = 2; bool powered0 = true; double drawn = 1;
+    Map<String, double> knobs = new Map(); Map<String, double> springs = new Map(); Map<String, bool> audio = new Map(); double[] volume = {0.6, 0.6, 0.5};    // COM, pilot, passenger
+    bool caged; bool heated; double talking; double tested; double cranked; double turnrun; double gyrorun; double gyro; double gyroerror; bool ran; double side = 1; double hours = 412.6; bool begun;
+    Lamp[] lamps3 = {}; String comwords = ""; String accwords = ""; String chrwords = ""; double[] strip = {0, 0, 0, 0, 0, 0};
+
+    Pit(captain.Captain flyer) {
+        super(flyer);
+        strict = true;
+        finest = 720;
+        plane = (small.Cap) sys;
+        gps = new satnav.Satnav(fm, world, 12);
+        for (k : {"com1", "com1mic", "hi", "crew"}) audio[k] = true;
+    }
+
+    // ---- what is powered ----
+    priv bool comon() { return sys.avionics && plane.cb("com1") && volume[0] > 0.02; }
+    priv bool gpson() { return sys.avionics && plane.cb("gps") && powered0; }
+    priv bool audioon() { return sys.avionics && plane.cb("audio") && volume[1] > 0.02; }
+    priv bool led(String k) { return k == "lo" ? !audio.getor("hi", false) : audio.getor(k, false); }
+    priv double hour0(int k) { return k == 0 ? (hours * 10) % 10 : floor(hours / pow(10, k - 1)) % 10 + max(0.0, hour0(k - 1) - 9); }
+    priv bool gauged() { return sys.powered && plane.cb("gauges"); }
+
+    fun feed() {
+        P.add("cap10/canopy", (m) -> mx.smooth(0, 1, who.outside.door));
+        P.add("cap10/cb/(\\d+)", (m) -> at("cb" + m[1]));
+        P.add("cap10/sw/(\\w+)", (m) -> at("sw." + m[1]));
+        P.add("instrumentation/attitude-indicator/indicated-pitch-deg", (m) -> at("cage") > 0.5 ? 0.0 : mx.clamp(r.truepitch * plane.horizon - (1 - plane.horizon) * 12, -26, 26));
+        P.add("instrumentation/attitude-indicator/indicated-roll-deg", (m) -> at("cage") > 0.5 ? 0.0 : r.truebank * plane.horizon + (1 - plane.horizon) * 27);
+        P.add("instrumentation/attitude-indicator/caged", (m) -> at("cage"));
+        P.add("cap10/ballInv", (m) -> at("ballInv"));
+        P.add("fdm/jsbsim/accelerations/Nz", (m) -> at("g"));
+        P.add("cap10/g", (m) -> mx.clamp(at("g"), -5, 10));
+        P.add("cap10/dg/card", (m) -> -gyro);
+        P.add("cap10/dg/bug", (m) -> st.hdgbug - gyro);
+        P.add("cap10/dg/knobHdg", (m) -> st.hdgbug * 6);
+        P.add("cap10/dg/knobSet", (m) -> knobs.getor("dgSet", 0));
+        P.add("cap10/tb/needle", (m) -> at("turn") * 20);
+        P.add("cap10/tb/ball", (m) -> at("ball"));
+        P.add("cap10/gmax", (m) -> mx.clamp(r.gmax, 1, 10));
+        P.add("cap10/gmin", (m) -> mx.clamp(r.gmin, -5, 1));
+        // rpm and manifold pressure read directly, the two gauges of four need the bus and their breaker
+        P.add("engines/engine/mp-osi", (m) -> r.map);
+        P.add("fdm/jsbsim/propulsion/engine/fuel-flow-rate-gph", (m) -> r.fuelflow);
+        P.add("consumables/fuel/tank/level-gal_us-pos", (m) -> sys.powered && plane.cb("fuel") ? 17.3 * plane.litres(0) / 72 : 0.0);
+        P.add("consumables/fuel/tank\\[1\\]/level-gal_us-pos", (m) -> sys.powered && plane.cb("fuel") ? 17.3 * plane.litres(1) / 78 : 0.0);
+        P.add("cap10/volts", (m) -> gauged() ? r.volts : 0.0);
+        P.add("cap10/amps", (m) -> gauged() ? mx.clamp(r.amps, -60, 60) : 0.0);
+        P.add("cap10/oilpsi", (m) -> r.oilpressure);
+        P.add("cap10/oilt", (m) -> r.oiltempf);
+        P.add("cap10/egt", (m) -> r.egt);
+        P.add("cap10/cht", (m) -> r.cht);
+        P.add("cap10/hour/(\\d)", (m) -> hour0(lighter.ix(m)));
+        // radios and lamps
+        P.add("instrumentation/comm/volume", (m) -> volume[0]);
+        P.add("instrumentation/comm/power-btn", (m) -> flag(volume[0] > 0.02));
+        P.add("instrumentation/comm/frq-swap-btn", (m) -> flag(springs.getor("swap", 0) > 0));
+        P.add("cap10/gma/(\\w+)", (m) -> flag(audioon() && (tested > 0 || led(m[1]))));
+        P.add("cap10/knob/(\\w+)", (m) -> knobs.getor(m[1], 0));
+        // controls
+        P.add("controls/flight/elevator", (m) -> -lighter.unit1(pitch));
+        P.add("controls/flight/aileron", (m) -> lighter.unit1(roll));
+        P.add("surface-positions/rudder-pos-norm", (m) -> lighter.unit1(yaw));
+        P.add("controls/gear/brake-(left|right)", (m) -> lighter.part(at("brake")));
+        P.add("controls/engines/engine[n]/throttle", (m) -> at("thr"));
+        P.add("controls/engines/engine[n]/mixture", (m) -> at("mix"));
+        P.add("controls/gear/brake-parking", (m) -> at("park"));
+        P.add("controls/engines/engine[n]/magnetos-pos", (m) -> at("mag"));
+        P.add("controls/engines/engine[n]/starter_cmd-pos", (m) -> at("start"));
+        P.add("controls/fuel/selected-tank-pos", (m) -> at("sel"));
+        P.add("controls/lighting/instruments-norm", (m) -> st.panel * 0.2);
+        P.add("controls/flight/flaps-cmd-pos", (m) -> at("flapSw"));
+        P.add("controls/switches/ai-switch-pos", (m) -> at("sw.horizon"));
+        P.add("controls/lighting/nav-lights-pos", (m) -> at("sw.nav"));
+        P.add("controls/lighting/landing-lights-pos", (m) -> at("sw.landing"));
+        P.add("controls/lighting/strobe-lights-pos", (m) -> at("sw.strobe"));
+        P.add("controls/anti-ice/pitot-heat", (m) -> at("sw.pitot"));
+        P.add("controls/fuel/tank/boost-pump-pos", (m) -> at("sw.pump"));
+        P.add("controls/switches/avionic-switch-pos", (m) -> at("sw.avionics"));
+        P.add("controls/switches/hi-switch-pos", (m) -> at("sw.motors"));
+        P.add("controls/switches/smoke-pos", (m) -> at("sw.smoke"));
+    }
+    fun ready() {
+        super.ready();
+        gather("dials", 0.6, 0.55, 0.46);
+        // the lamps in the order in which the browser's class made them
+        lamp3(0xFFFFFF, 1, () -> strip[0] > 0);
+        for (i : 0..2) lamp3(0xFFFFFF, 1, () -> strip[5] > 0);
+        for (i : 1..4) {
+            int k = i;
+            lamp3(0xFFFFFF, 1, () -> strip[k] > 0);
+        }
+        lamp3(0xFFFFFF, 1, () -> r.stallwarning || strip[5] > 0);
+        lamp3(0xFFC040, 1.3, () -> sys.powered && plane.cb("trim") && abs(fm.trim) < 0.03 || strip[5] > 0);
+        lamp3(0x50FF70, 1.6, () -> sys.powered && abs(fm.flap - 0.375) < 0.03 || strip[5] > 0);
+        lamp3(0x50FF70, 1.6, () -> sys.powered && fm.flap > 0.97 || strip[5] > 0);
+        for (n : LEDS) {
+            String k = n;
+            lamp3(0x46FF6A, 1.1, () -> audioon() && (tested > 0 || led(k)));
+        }
+        for (i : 0..2) {
+            int bit = i;
+            lamp3(i == 0 ? 0x3A78FF : i == 1 ? 0xFFA020 : 0xFFFFFF, 1.5, () -> audioon() && (tested > 0 || (r.markers >> bit & 1) == 1));
+        }
+    }
+    priv fun lamp3(int rgb, double gain, fun() -> bool on) {
+        var l = new Lamp();
+        l.n = lamps3.length;
+        l.colour = lighter.glowof(rgb);
+        l.gain = gain;
+        l.on = on;
+        lamps3.add(l);
+    }
+
+    // ---- controls ----
+    priv fun press(String k, double seconds = 0.18) {
+        knobs[k] = 1;
+        springs[k] = seconds;
+    }
+    priv int tank() { return (int) mx.clamp(num("fuel.selector"), 0, 2); }
+    priv double part10(double v) { return mx.clamp(v, 0, 1); }
+    priv fun pull(String guide, String obj, String inst, fun() -> String label, fun() -> double get, fun(double) set, fun() click = null) {
+        along(add(guide, label, (e) -> {
+            if (click != null) click();
+            else set(part10(get() + (e.y > 0 ? 0.1 : -0.1)));
+        }, (s, far) -> { set(part10(get() + s * 0.05)); }, (dy) -> { set(part10(get() - dy / 220)); }, "ns-resize"), obj, null, inst);
+    }
+    priv fun dimmer(String guide, String name, fun() -> double get, fun(double) set) {
+        knob(guide, () -> name + " %" + say.whole(get() * 100), (s, far) -> { set(part10(get() + s * 0.1)); });
+    }
+    priv fun hear(String k) {
+        if (k.endswith("mic")) {                                          // one microphone at a time, its receiver always on
+            for (q : {"com1mic", "com2mic", "com3mic", "com1_2"}) audio[q] = false;
+            audio[k] = true;
+            audio[k.substring(0, 4)] = true;
+        } else audio[k] = !audio.getor(k, false);
+    }
+    priv String standby() { return say.fixed(st.com1.standby, 3); }
+    priv fun wholes(double d) {
+        double v = st.com1.standby;
+        double i = floor(v + 1e-6);
+        sys.set("com1.standby", 118 + (i - 118 + d + 19) % 19 + (v - i));
+    }
+    priv fun parts0(double d) {
+        double v = st.com1.standby;
+        double i = floor(v + 1e-6);
+        sys.set("com1.standby", i + (mx.round((v - i) / 0.025) + d + 40) % 40 * 0.025);
+    }
+    priv fun squawked(int i, double by) {
+        String s = say.padded(st.code, 4, "0");
+        String o = "";
+        for (k : 0..3) o = o + (k == i ? "{(int) ((s.charat(k).toint() + by + 8) % 8)}" : s.charat(k));
+        sys.set("xpdr.code", o);
+    }
+    priv String loads() { return "en çok " + say.fixed(r.gmax, 1) + " g, en az " + say.fixed(r.gmin, 1) + " g"; }
+    priv fun accelerometer(String k, String text, fun() act) {
+        add("Accelerometer " + k, () -> "İvmeölçer " + text + " · " + loads(), (e) -> {
+            press("acc" + k);
+            act();
+        });
+    }
+    priv fun chrono(String guide, String name, String k, fun() act) {
+        add("Chrono " + guide, () -> "Kronometre " + name, (e) -> {
+            press(k);
+            act();
+        });
+    }
+    // The keys of the GPS receiver.
+    priv fun keyed(String k) {
+        gps.look(r);
+        drawn = 1;
+        if (k == "NRST") {
+            gps.page = 3;
+            gps.row = 0;
+        } else if (k == "NAV") gps.page = gps.page == 0 ? 1 : 0;
+        else if (k == "WPT" || k == "RTE" || k == "MSG") gps.page = 2;
+        else if (k == "UP" || k == "DOWN") {
+            int way = k == "UP" ? -1 : 1;
+            if (gps.page == 3) gps.row = (int) mx.clamp(gps.row + way, 0, max(0, min(11, gps.near.length - 1)));
+            else range = (int) mx.clamp(range + way, 0, 4);
+        } else if (k == "DIR" || k == "ENT") {
+            int n = gps.page == 3 ? gps.row : 0;
+            if (n >= gps.near.length) return;
+            gps.target = gps.near[n].a;
+            gps.page = 0;
+        } else if (k == "CLR") {
+            gps.target = null;
+            gps.page = 0;
+        }
+    }
+    priv fun gpskey(String k, String text) { add("GPS " + k, () -> "GPS " + text, (e) -> { keyed(k); }); }
+
+    fun controls() {
+        add("Battery", () -> "MASTER · BATTERY " + lighter.onoff(st.battery), (e) -> {
+            sys.toggle("electrical.battery");
+            sys.set("electrical.bat2", st.battery);
+        });
+        toggle("electrical.gen1", "Alternator", "MASTER · ALTERNATOR");
+        for (n : 0..FUSES.length - 1) {
+            int i = n;
+            add("CB " + FUSENAMES[i], () -> "Sigorta " + FUSENAMES[i] + ": " + (plane.cb(FUSES[i]) ? "takılı" : "ÇEKİK"), (e) -> { sys.toggle("cb." + FUSES[i]); });
+        }
+        add("Parking brake", () -> "PARK FRENİ " + (fm.parking ? "ÇEKİLİ" : "bırakıldı"), (e) -> { fm.parking = !fm.parking; });
+        add("Cabin heat", () -> "CABIN HEAT " + (heated ? "AÇIK (çekili)" : "KAPALI"), (e) -> { heated = !heated; }, (s, far) -> { heated = s > 0; }, null, "ns-resize");
+        for (i : 0..8) toggle(PATHS[i + 2], ROCKERS[i], ROCKED[i]);
+        add("Aerobatics", () -> "TRIM / FLAPS motorları " + (on("acro") ? "KESİK (AEROBATICS)" : "ON"), (e) -> { sys.toggle("acro"); });
+        toggle("smoke", "Smoke", "SMOKE (duman)");
+        add("Flaps", () -> "FLAPS " + fm.s.flapnames[notch()] + (on("acro") ? " · motor AEROBATICS anahtarıyla kesik" : "") + " (üst yarı = yukarı, alt yarı = aşağı)", (e) -> { flap(e.y > 0 ? -1 : 1); }, (s, far) -> { flap(-s); }, null, "ns-resize");
+        dimmer("Panel lights", "PANEL LIGHT", () -> st.panel, (v) -> { sys.set("lights.panel", v); });
+        dimmer("Warning dimmer", "WARNING LIGHT parlaklığı", () -> num("warnDim"), (v) -> { sys.set("warnDim", v); });
+        // engine: the lever on the left and the plunger in the middle move together
+        pull("Throttle", "manettegaz", "_panel", () -> "GAZ %" + say.whole(fm.throttle * 100) + " (it = güç, sürükle / teker)", () -> fm.throttle, (v) -> { throttle(v); });
+        pull("Throttle lever", "throttle", "interior", () -> "GAZ kolu %" + say.whole(fm.throttle * 100) + " (sürükle / teker)", () -> fm.throttle, (v) -> { throttle(v); });
+        pull("Mixture", "manettemixture", "_panel", () -> "KARIŞIM %" + say.whole(st.mixture * 100) + " (tıkla: " + (st.mixture < 0.5 ? "zengin" : "kes, motor durur") + "; sürükle / teker: ayarla)", () -> st.mixture, (v) -> { sys.set("engine.mixture", v); }, () -> { sys.set("engine.mixture", st.mixture < 0.5 ? 1.0 : 0.0); });
+        add("Starter", () -> "DÉMARREUR: basınca motor tutana dek (en çok 4 sn) çevirir", (e) -> {
+            press("start", 0.35);
+            cranked = 0.35;
+            sys.press("engine1.start");
+        });
+        knob("Magnetos", () -> "MANYETO " + MAGS[(int) min(3, num("engine.magnetos"))] + " (sağ yarı = ileri)", (s, far) -> { sys.set("engine.magnetos", mx.clamp(min(3, num("engine.magnetos")) + s, 0, 3)); });
+        knob("Fuel selector", () -> "YAKIT SEÇİCİ " + TANKS[tank()] + " (sol yarı: kapalı → ön → arka, sağ yarı: geri)", (s, far) -> { sys.set("fuel.selector", mx.clamp(tank() - s, 0, 2)); });
+        // instruments
+        knob("Altimeter setting", () -> "Altimetre ayarı " + say.whole(st.baro * 33.8639) + " hPa · " + say.fixed(st.baro, 2) + " inHg", (s, far) -> {
+            knobs["baro"] = knobs.getor("baro", 0) + s * 12;
+            sys.set("altimeter.baro", st.baro + s * (far ? 0.1 : 0.01));
+        });
+        add("Attitude cage", () -> "Suni ufuk kilidi (CAGE) " + (caged ? "KİLİTLİ" : "serbest"), (e) -> { caged = !caged; });
+        knob("Heading bug", () -> "Baş işareti " + satnav.deg3(st.hdgbug) + "° (Shift: 10°)", (s, far) -> { bug(s, far); });
+        knob("Directional gyro", () -> "Yön cayrosu " + satnav.deg3(gyro) + "° · pusula " + satnav.deg3(r.compass) + "° (çevir: ayarla)", (s, far) -> {
+            gyroerror = steered(gyroerror + s * (far ? 10 : 1));
+            knobs["dgSet"] = knobs.getor("dgSet", 0) + s * 12;
+        });
+        add("G meter reset", () -> "İvmeölçer: " + loads() + " (bas: sıfırla)", (e) -> {
+            press("gReset");
+            sys.press("gmeter.reset");
+        });
+        accelerometer("clear", "CLEAR: en çok / en az g değerini sıfırla", () -> { sys.press("gmeter.reset"); });
+        accelerometer("plus", "+", () -> { sys.set("acc.page", 1.0); });
+        accelerometer("moins", "−", () -> { sys.set("acc.page", 0.0); });
+        accelerometer("enter", "ENTER", () -> { sys.set("acc.page", 0.0); });
+        accelerometer("flgt", "FLGT: uçuş sayfası", () -> { sys.set("acc.page", 0.0); });
+        accelerometer("club", "CLUB: uçuş saati ve sınırlar", () -> { sys.set("acc.page", 1.0); });
+        chrono("on-off", "ON / OFF", "chrOn", () -> { sys.toggle("chrono.on"); });
+        chrono("reset", "RESET", "chrRe", () -> { sys.press("chrono.reset"); });
+        chrono("start", "START", "chrSt", () -> { sys.press("chrono.start"); });
+        chrono("stop", "STOP", "chrSp", () -> { sys.press("chrono.stop"); });
+        add("Warning test", () -> "Uyarı lambaları TEST (basılı tut)", (e) -> {
+            knobs["test"] = 1;
+            sys.set("lampTest", true);
+        }, null, null, "pointer", () -> {
+            knobs["test"] = 0;
+            sys.set("lampTest", false);
+        });
+        // COM KY 97A
+        knob("COM1 MHz", () -> "COM1 bekleyen " + standby() + " (dış düğme: MHz)", (s, far) -> { wholes(s); });
+        knob("COM1 kHz", () -> "COM1 bekleyen " + standby() + " (iç düğme: kHz)", (s, far) -> { parts0(s); });
+        add("COM1 swap", () -> "COM1 etkin " + say.fixed(st.com1.active, 3) + " ⇄ bekleyen " + standby(), (e) -> {
+            springs["swap"] = 0.18;
+            sys.press("com1.swap");
+        });
+        knob("COM1 volume", () -> "COM1 ses %" + say.whole(volume[0] * 100) + (volume[0] > 0.02 ? "" : " (KAPALI)"), (s, far) -> { volume[0] = part10(volume[0] + s * 0.1); });
+        add("COM1 CHAN", () -> "CHAN: bekleyene 121,500 (acil durum) yaz", (e) -> { sys.set("com1.standby", 121.5); });
+        // transponder GTX 320A
+        for (n : 0..3) {
+            int i = n;
+            knob("XPDR {i + 1}", () -> "Transponder " + say.padded(st.code, 4, "0") + " ({i + 1}. hane)", (s, far) -> { squawked(i, s); });
+        }
+        knob("XPDR mode", () -> "Transponder " + r.xpdr, (s, far) -> { sys.adjust("xpdr.mode", s); });
+        add("IDENT", () -> "Transponder IDENT", (e) -> { sys.press("xpdr.ident"); });
+        // GPS 155XL
+        add("GPS power", () -> "GPS " + (powered0 ? "AÇIK" : "KAPALI"), (e) -> { powered0 = !powered0; });
+        knob("GPS page", () -> "GPS sayfası: " + PAGES[gps.page] + " (dış düğme)", (s, far) -> {
+            knobs["gpsBig"] = knobs.getor("gpsBig", 0) + s * 24;
+            gps.page = (int) (gps.page + s + 4) % 4;
+            drawn = 1;
+        });
+        knob("GPS list", () -> gps.page == 3 ? "GPS: listede satır (iç düğme)" : "GPS: harita ölçeği (iç düğme)", (s, far) -> {
+            knobs["gpsSmall"] = knobs.getor("gpsSmall", 0) + s * 24;
+            keyed(s > 0 ? "DOWN" : "UP");
+        });
+        gpskey("DOWN", "▽: listede aşağı / ölçek büyüt");
+        gpskey("UP", "△: listede yukarı / ölçek küçült");
+        gpskey("NRST", "NRST: en yakın meydanlar");
+        gpskey("RTE", "RTE: konum sayfası");
+        gpskey("WPT", "WPT: konum sayfası");
+        gpskey("NAV", "NAV: rota / harita");
+        gpskey("MSG", "MSG");
+        gpskey("DIR", "D→: seçili / en yakın meydana doğrudan");
+        gpskey("CLR", "CLR: hedefi sil");
+        gpskey("ENT", "ENT: seçili meydanı hedef yap");
+        gpskey("CRSR", "CRSR");
+        // audio panel GMA 340
+        for (n : 0..AUDIO.length - 1) {
+            int i = n;
+            add("Audio " + AUDIO[i], () -> "GMA 340 " + AUDIONAMES[i] + " " + lighter.onoff(led(AUDIO[i])), (e) -> { hear(AUDIO[i]); });
+        }
+        add("Marker sensitivity", () -> "Marker hassasiyeti " + (led("hi") ? "HI" : "LO"), (e) -> { audio["hi"] = !led("hi"); });
+        add("Audio test", () -> "GMA 340 TEST: bütün lambalar", (e) -> { tested = 1.6; });
+        for (n : 1..2) {
+            int i = n;
+            knob("Intercom " + (i == 1 ? "pilot" : "copilot"), () -> "İnterkom " + (i == 1 ? "Pilot" : "Yolcu") + " sesi %" + say.whole(volume[i] * 100) + (i == 1 && volume[i] <= 0.02 ? " (GMA 340 KAPALI)" : ""), (s, far) -> { volume[i] = part10(volume[i] + s * 0.1); });
+        }
+        // sticks: electric trim on the grip, transmit button on top; handle of the canopy
+        for (stick : {"mancheg", "manched"}) {
+            String n = stick == "mancheg" ? "" : " (right)";
+            along(add("Elevator trim" + n, () -> "Elektrikli trim %" + say.whole(fm.trim * 100) + (on("acro") ? " · motor AEROBATICS anahtarıyla kesik" : "") + " (üst yarı / teker yukarı = burun aşağı)", (e) -> { if (!on("acro")) trim(e.y > 0 ? -0.04 : 0.04); }, (s, far) -> { if (!on("acro")) trim(-s * 0.02); }, (dy) -> { if (!on("acro")) trim(dy / 300); }, "ns-resize"), stick, null, "handle");
+            along(add("PTT" + n, () -> "Telsiz konuşma düğmesi (PTT)", (e) -> { talking = 1; }, null, null, "pointer", () -> { talking = 0; }), stick, null, "handle");
+        }
+        along(add("Canopy", () -> "Kanopi " + (who.outside.doorgoal ? "AÇIK" : "KAPALI ve kilitli") + " (U; yalnız yerde)", (e) -> { message = who.outside.cargodoor(); }), "poignee-int", null, "interior");
+    }
+
+    // ---- every picture ----
+    priv double run(double was, bool wanted, double up, double down, double dt) {
+        double to = sys.powered && wanted ? 1 : 0;
+        return part10(was + mx.clamp(to - was, -dt / down, dt / up));
+    }
+    fun glide(double dt) {
+        if (!begun) {
+            begun = true;
+            gyrorun = flag(on("dirGyro"));
+            turnrun = gyrorun;
+        }
+        ease("brake", fm.brake, dt, 10);
+        ease("thr", fm.throttle, dt, 14);
+        ease("mix", st.mixture, dt, 10);
+        ease("park", flag(fm.parking), dt, 9);
+        ease("mag", min(3, num("engine.magnetos")), dt, 14);
+        ease("sel", tank(), dt, 8);
+        ease("cage", flag(caged), dt);
+        var n = fm.s.flapnotches;
+        ease("flapSw", fm.flaps > (n[1] + n[2]) / 2 ? 1.0 : fm.flaps > n[1] / 2 ? 0.0 : -1.0, dt, 14);
+        for (i : 0..SWITCHES.length - 1) ease("sw." + SWITCHES[i], flag(on(PATHS[i]) != (SWITCHES[i] == "motors")), dt, 20);
+        for (i : 0..FUSES.length - 1) ease("cb{i + 1}", plane.cb(FUSES[i]) ? 0.0 : 1.0, dt, 18);
+        for (k : springs) if (springs[k] > 0) {
+            springs[k] = springs[k] - dt;
+            if (springs[k] <= 0) knobs[k] = 0;
+        }
+        tested = max(0, tested - dt);
+        cranked = max(0, cranked - dt);
+        ease("start", cranked > 0 || r.starter[0] ? 1.0 : 0.0, dt, 25);
+        knobs["warn"] = num("warnDim");
+        knobs["volP"] = volume[1] * 270;
+        knobs["volC"] = volume[2] * 270;
+        knobs["gpsOn"] = powered0 ? 60 : 0;
+        knobs["heat"] = ease("heat", flag(heated), dt, 8);
+        // slip balls hang where the weight pulls; each lies at an end of its tube when the load has the other sign
+        double g = r.gload;
+        double lat = -r.slip;
+        if (abs(lat) > 0.02) side = mx.sign(lat);
+        double dir = atan2(lat, max(0.15, abs(g))) / mx.DEG;
+        ease("ball", g > -0.05 ? mx.clamp(dir, -4.5, 4.5) : 4.5 * side, dt, 7);
+        ease("ballInv", g < 0.05 ? mx.clamp(dir, -4.78, 4.78) : 4.78 * side, dt, 7);
+        ease("g", g, dt, 14);
+        // electric gyros: directional (its card stands while it is stopped) and turn-and-bank
+        gyrorun = run(gyrorun, on("dirGyro"), 9, 50, dt);
+        turnrun = run(turnrun, on("turnBank"), 5, 25, dt);
+        if (gyrorun > 0.35) {
+            double to = lighter.wrap(r.heading + gyroerror);
+            gyro = dt > 0 ? lighter.wrap(gyro + steered(to - gyro) * min(1.0, dt * 10)) : to;
+        } else {
+            if (gyrorun > 0) ran = true;
+            else if (!ran) gyro = lighter.wrap(r.heading + 14);
+            gyroerror = steered(gyro - r.heading);
+        }
+        ease("turn", mx.clamp(r.turnrate / 3, -1.6, 1.6) * turnrun, dt, 5);
+        if (r.running) hours += dt / 3600 * r.rpm / 2400;
+        double lit = sys.powered && plane.cb("panel") ? st.panel : 0;
+        lamp("cabinLight", 0.004 * night);
+        lamp("panelLight", lit * (0.05 + 0.75 * night));
+        burn("dials", lit * (0.03 + 0.42 * night));
+        burn("scr.comMat", comon() ? 1.5 - 0.95 * night : 0.0);
+        burn("scr.gpsMat", gpson() ? 1.05 - 0.6 * night : 0.0);
+        burn("scr.accMat", sys.powered ? night * 0.1 : 0.0);
+        burn("scr.chrMat", sys.powered && on("chrono.on") ? night * 0.1 : 0.0);
+        strip = plane.lamps();
+        double bright = (1.9 - 1.25 * night) * (0.25 + 0.75 * num("warnDim"));
+        for (l : lamps3) {
+            l.v += (flag(l.on()) - l.v) * min(1.0, dt * 18);
+            double k = l.v * bright * l.gain;
+            show("scr.lamps.{l.n}.o", k > 0.01);
+            if (k > 0.01) tint("scr.lamps.{l.n}.m", l.colour[0] * k, l.colour[1] * k, l.colour[2] * k);
+        }
+        drawn += dt;
+    }
+
+    // ---- displays ----
+    String sheet(String path) { return path == "scr.com.tex" ? "com" : path == "scr.gps.tex" ? "gps" : path == "scr.acc.tex" ? "acc" : path == "scr.chr.tex" ? "chr" : ""; }
+    bool lit(String name) { return true; }
+    priv String[] load() {
+        if (num("acc.page") > 0) return {"CLUB " + say.fixed(hours, 1) + "H", "LIM +6.0 -4.5"};
+        return {"FLGT  " + sign(mx.clamp(at("g"), -9.9, 9.9)) + "G", sign(r.gmax) + "    " + sign(r.gmin)};
+    }
+    priv String watch() {
+        double t = plane.chrono;
+        int s = (int) floor(t);
+        int h = s / 3600;
+        String m = say.padded("{s / 60 % 60}", 2, "0");
+        String c = say.padded("{s % 60}", 2, "0");
+        return h > 0 ? "{h}:" + m + ":" + c : say.padded("{s / 60}", 2, "0") + ":" + c + "." + (int) floor(t * 10) % 10;
+    }
+    String[] due(String[] all, int n) {
+        String a = !comon() ? "off" : freq("com1", false) + freq("com1", true) + talking;
+        if (a != comwords) {
+            comwords = a;
+            return {"com"};
+        }
+        if (gpson() && drawn > 0.33) {
+            drawn = 0;
+            return {"gps"};
+        }
+        if (n % 6 != 0) return {};
+        a = gauged() ? load().join("|") : "off";
+        if (a != accwords) {
+            accwords = a;
+            return {"acc"};
+        }
+        a = sys.powered && on("chrono.on") ? watch() : "off";
+        if (a != chrwords) {
+            chrwords = a;
+            return {"chr"};
+        }
+        return {};
+    }
+    priv fun put(web.Web g, String s, double x, double y, double size = 34, u32 colour = 0xFF52BFFF, int side = 0) {
+        g.css("600 " + say.whole(size) + "px Consolas");
+        g.paint(colour);
+        g.side(side);
+        g.say(s, x, y);
+    }
+    fun paint(String name, web.Web g, double w, double h) {
+        if (name == "com") {
+            g.paint(0xFF040508);
+            g.area(0, 0, w, h);
+            if (!comon()) return;
+            final u32 LIT = 0xFF267AFF;
+            figures(g, say.padded(say.fixed(st.com1.active, 2), 6), w * 0.035, h * 0.19, h * 0.62, LIT, 0);
+            figures(g, say.padded(say.fixed(st.com1.standby, 2), 6), w * 0.555, h * 0.19, h * 0.62, LIT, 0);
+            if (talking > 0) {
+                g.css("700 " + say.whole(h * 0.36) + "px Arial");
+                g.paint(LIT);
+                g.side(web.CENTER);
+                g.base(web.MIDDLE);
+                g.say("T", w * 0.5, h * 0.5);
+            }
+        } else if (name == "acc") {
+            bool on = gauged();
+            g.paint(on ? (u32) 0xFF569B8D : (u32) 0xFF4A7266);
+            g.area(0, 0, w, h);
+            if (!on) return;
+            var s = load();
+            g.css("700 " + say.whole(h * 0.4) + "px Consolas");
+            g.paint(0xFF0A1A15);
+            g.side(web.CENTER);
+            g.base(web.MIDDLE);
+            g.say(s[0], w / 2, h * 0.29);
+            g.say(s[1], w / 2, h * 0.75);
+        } else if (name == "chr") {
+            bool on = sys.powered && on("chrono.on");
+            g.paint(on ? (u32) 0xFF868F4F : (u32) 0xFF565A1F);
+            g.area(0, 0, w, h);
+            if (!on) return;
+            String s = watch();
+            double k = figures(g, s, 0, 0, h * 0.62, 0, 0, true);
+            figures(g, s, (w - k) / 2, h * 0.2, h * 0.62, 0xFF1E2108, web.rgba(8, 33, 30, 0.07));
+        } else if (name == "gps") navigator(g, w, h);
+    }
+    priv fun navigator(web.Web g, double w, double h) {
+        gps.look(r);
+        g.paint(NIGHT);
+        g.area(0, 0, w, h);
+        if (!gpson()) return;
+        g.base(web.MIDDLE);
+        double u = h / 236;
+        var to = gps.goal();
+        if (gps.page == 3) {
+            put(g, "NEAREST APT", 16, 24 * u, 30, DARK);
+            put(g, "BRG", 470, 24 * u, 30, DARK, web.RIGHT);
+            put(g, "DIS", w - 18, 24 * u, 30, DARK, web.RIGHT);
+            int from = (int) mx.clamp(gps.row - 1, 0, max(0, gps.near.length - 4));
+            for (i : 0..3) {
+                if (from + i >= gps.near.length) cont;
+                var p = gps.near[from + i];
+                double y = (68 + i * 46) * u;
+                bool chosen = from + i == gps.row;
+                if (chosen) {
+                    g.paint(AMBER);
+                    g.area(8, y - 21 * u, 250, 42 * u);
+                }
+                put(g, p.a.code, 18, y, 38, chosen ? NIGHT : AMBER);
+                put(g, satnav.deg3(p.brg) + "°", 470, y, 38, AMBER, web.RIGHT);
+                put(g, say.fixed(p.d, 1), w - 18, y, 38, AMBER, web.RIGHT);
+            }
+            if (gps.near.length == 0) put(g, "NO DATA", w / 2, h / 2, 38, AMBER, web.CENTER);
+        } else if (gps.page == 1) {                                        // map, track up
+            double R = MILES[range];
+            double cx = w * 0.62;
+            double cy = h * 0.72;
+            double k = h * 0.62 / R;
+            g.pen(DARK);
+            g.width(2);
+            g.begin();
+            g.ellipse(cx, cy, R * k, R * k, 0, 0, 7);
+            g.stroke();
+            g.save();
+            g.begin();
+            g.rect(250, 0, w - 250, h);
+            g.clip();
+            for (p : gps.near) {
+                double a = (p.brg - gps.trk) * mx.DEG;
+                double x = cx + sin(a) * p.d * k;
+                double y = cy - cos(a) * p.d * k;
+                if (x < 240 || x > w + 40 || y < -20 || y > h + 20) cont;
+                g.pen(AMBER);
+                g.width(3);
+                g.begin();
+                g.ellipse(x, y, 8, 8, 0, 0, 7);
+                g.stroke();
+                put(g, p.a.code, x + 14, y - 12, 26);
+                if (to != null && p.a == to.a) {
+                    g.begin();
+                    g.moveto(cx, cy);
+                    g.lineto(x, y);
+                    g.stroke();
+                }
+            }
+            g.restore();
+            g.paint(AMBER);
+            g.begin();
+            g.moveto(cx, cy - 16);
+            g.lineto(cx + 11, cy + 14);
+            g.lineto(cx, cy + 7);
+            g.lineto(cx - 11, cy + 14);
+            g.fill();
+            put(g, "MAP", 16, 24 * u, 30, DARK);
+            put(g, say.num(R) + "nm", 16, 72 * u, 36);
+            put(g, "TRK", 16, 116 * u, 28, DARK);
+            put(g, gps.track(), 232, 116 * u, 38, AMBER, web.RIGHT);
+            put(g, "GS", 16, 160 * u, 28, DARK);
+            put(g, say.whole(gps.gs) + "kt", 232, 160 * u, 38, AMBER, web.RIGHT);
+            if (to != null) {
+                put(g, to.a.code, 16, 206 * u, 34);
+                put(g, say.fixed(to.d, 1), 232, 206 * u, 38, AMBER, web.RIGHT);
+            }
+        } else if (gps.page == 2) {
+            var p = gps.near.length > 0 ? gps.near[0] : null;
+            put(g, "PRESENT POSITION", 16, 24 * u, 30, DARK);
+            line(g, "ALT", say.whole(fm.pos[1] * 3.28084) + "ft", 16, 74 * u, 40);
+            line(g, "GS", say.whole(gps.gs * 1.852) + "km/h", 16, 124 * u, 40);
+            line(g, "TRK", gps.track(), 16, 174 * u, 40);
+            line(g, "NEAR", p == null ? "---" : p.a.code, 372, 74 * u, 40);
+            line(g, "DIS", p == null ? "--" : say.fixed(p.d, 1), 372, 124 * u, 40);
+            line(g, "BRG", p == null ? "---" : satnav.deg3(p.brg) + "°", 372, 174 * u, 40);
+        } else if (to != null) {                                           // how far beside the course to the target
+            double y = 34 * u;
+            put(g, to.a.code, 16, y, 50);
+            put(g, "CDI", 250, y, 26, DARK);
+            g.pen(DARK);
+            g.width(3);
+            for (i : -5..5) {
+                double q = i != 0 ? 5 : 9;
+                g.begin();
+                g.ellipse(490 + i * 34, y, q, q, 0, 0, 7);
+                g.stroke();
+            }
+            double off = lighter.unit1(steered(to.brg - gps.trk) / 25);
+            g.paint(AMBER);
+            g.area(490 + off * 170 - 4, y - 24, 8, 48);
+            line(g, "DIS", gps.far(to) + "nm", 16, 96 * u, 42);
+            line(g, "BRG", satnav.deg3(to.brg) + "°", 16, 150 * u, 42);
+            line(g, "ETE", gps.ete(to), 16, 204 * u, 42);
+            line(g, "GS", say.whole(gps.gs) + "kt", 372, 96 * u, 42);
+            line(g, "TRK", gps.track(), 372, 150 * u, 42);
+            line(g, "ALT", say.whole(fm.pos[1] * 3.28084), 372, 204 * u, 42);
+        } else put(g, "NO DATA", w / 2, h / 2, 38, AMBER, web.CENTER);
+    }
+    priv fun line(web.Web g, String what, String v, double x, double y, double size) {
+        put(g, what, x, y, 30, DARK);
+        put(g, v, x + 330, y, size, AMBER, web.RIGHT);
+    }
+}

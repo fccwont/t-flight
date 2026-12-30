@@ -1,0 +1,53 @@
+Yapı;Bursa Yüzüncü Yıl Atatürk Stadyumu (Timsah Arena);40.2106692;29.0094647;0
+Yapı;Ayasofya;41.0085262;28.9800486;0
+Yapı;Sultanahmet Camii;41.0052524;28.9768783;0
+Yapı;Galata Kulesi;41.0256348;28.974213;0
+Yapı;Kız Kulesi;41.021059;29.00409;0
+Yapı;Anıtkabir;39.9252169;32.8373106;0
+Yapı;Bursa Ulu Cami;40.183922;29.0618821;0
+Yapı;Çamlıca Kulesi;41.0163726;29.0655405;0
+Yapı;Atakule;39.8861359;32.8561371;0
+Yapı;İzmir Saat Kulesi;38.4188851;27.1287187;0
+Şehir;İstanbul;41.01;28.96;1
+Şehir;Ankara;39.93;32.86;1
+Şehir;İzmir;38.42;27.14;1
+Şehir;Bursa;40.19;29.06;1
+Şehir;Antalya;36.89;30.70;1
+Şehir;Adana;36.99;35.33;1
+Şehir;Konya;37.87;32.49;1
+Şehir;Gaziantep;37.07;37.38;1
+Şehir;Diyarbakır;37.91;40.23;1
+Şehir;Kayseri;38.72;35.49;1
+Şehir;Eskişehir;39.77;30.52;1
+Şehir;Samsun;41.29;36.33;1
+Şehir;Trabzon;41.00;39.72;1
+Şehir;Erzurum;39.91;41.27;1
+Şehir;Van;38.50;43.38;1
+Şehir;Edirne;41.68;26.56;0
+Şehir;Çanakkale;40.15;26.41;0
+Şehir;Balıkesir;39.65;27.88;0
+Şehir;Denizli;37.78;29.09;0
+Şehir;Muğla;37.22;28.36;0
+Şehir;Isparta;37.76;30.55;0
+Şehir;Afyon;38.76;30.54;0
+Şehir;Kütahya;39.42;29.98;0
+Şehir;Zonguldak;41.45;31.79;0
+Şehir;Bolu;40.74;31.61;0
+Şehir;Kastamonu;41.38;33.78;0
+Şehir;Sinop;42.03;35.15;0
+Şehir;Çorum;40.55;34.95;0
+Şehir;Sivas;39.75;37.02;0
+Şehir;Nevşehir;38.62;34.71;0
+Şehir;Mersin;36.80;34.63;0
+Şehir;Hatay;36.20;36.16;0
+Şehir;Kahramanmaraş;37.58;36.93;0
+Şehir;Şanlıurfa;37.16;38.80;0
+Şehir;Malatya;38.35;38.31;0
+Şehir;Elazığ;38.67;39.22;0
+Şehir;Mardin;37.31;40.74;0
+Şehir;Batman;37.88;41.13;0
+Şehir;Rize;41.02;40.52;0
+Şehir;Artvin;41.18;41.82;0
+Şehir;Kars;40.60;43.10;0
+Şehir;Ağrı;39.72;43.05;0
+Şehir;Hakkari;37.57;43.74;0

@@ -1,0 +1,343 @@
+// The pilot's side of a flight in a military aircraft: keys and mouse become stick, pedals and levers, then the engines, the control
+// laws and the flight model run at 240 Hz. Port of the keyboard part, readControls and step of sim/f22/main.js.
+pack autopilot;
+pack chute;
+pack drogue;
+pack engine;
+pack fcs;
+pack flight;
+pack mouse;
+pack mx;
+pack opengl;
+pack prefs;
+pack spec;
+pack swing;
+pack vectoring;
+
+final double STEP = 1.0 / 240;
+final double MIL = 0.78;            // the lever stops here; pushed again it goes on into the afterburner
+
+class Pilot {
+    spec.Spec s;
+    flight.Flight f;
+    fcs.Control c;
+    engine.Engines e;
+    autopilot.Autopilot ap;
+    swing.Swing wing; chute.Chute sail; vectoring.Vectoring nozzles;       // only the F-14, the MiG-29 and the Su-35 have one
+    drogue.Drogue drag;                                                   // the F-117 and the SR-71
+    String name;
+    // levers and switches
+    double probe;                                   // the refuelling probe of the F-22
+    double gear = 1; double slow; double trim; double canopy; double canopygoal; double hook; double hookgoal; double bay; double baygoal;
+    bool lights = true; bool landinglight; bool stickonmouse; bool paused;
+    double pitch; double roll; double yaw;          // what the stick does now
+    double time; double[] wind = {0, 0, 0}; double windfrom = 40; double windspeed = 6;     // degrees, knots
+    String bayname = "Silah yuvası"; double fastest = 2.05; double slowest = 140;        // of this aircraft (jets.rpp)
+    // transports: a lever for the flaps (-1 = they come with the gear), one for the spoilers, reversers, the crew's door
+    bool hauls; double baytime = 2.6; double notch = -1; double reverse; double door;
+    String said = ""; double sayuntil;
+    fun(double) pull; bool tied; bool caught;       // forces of a carrier before every step; on its catapult; in its wire
+    fun(double) steer; bool steered; bool grabbed;  // the automatic landing, when it is on; the pilot has moved the stick
+    String clicked = "";                            // the sound of a switch is due
+    bool civil; String[] alerts = {};               // a civil aircraft: its own systems say what is wrong (captain.rpp)
+    priv double apitch; priv double aroll; priv double ayaw;
+    priv double rest; priv bool pastmil; priv double hold = -1;
+    priv double[] force = {0, 0, 0};
+    flight.Dials dials = new flight.Dials();
+
+    Pilot(spec.Spec what, String called) {
+        s = what;
+        name = called;
+        f = new flight.Flight(s);
+        c = new fcs.Control(f);
+        e = new engine.Engines(f);
+        ap = new autopilot.Autopilot(f);
+        if (s.id == "f14") wing = new swing.Swing(f, e);
+        if (s.id == "mig29") sail = new chute.Chute(f);
+        if (s.id == "f117" || s.id == "sr71") drag = new drogue.Drogue(f, s);
+        if (s.id == "su35") nozzles = new vectoring.Vectoring(f, s);
+    }
+    // On the ground with the engines running, or in the air with this speed (m/s).
+    fun begin(double x, double y, double z, double heading, double speed, bool ground, double fuel) {
+        f.reset(x, y, z, heading, speed, ground, ground ? 0 : 2, 0);
+        c.reset();
+        ap.reset();
+        e.reset(true, fuel);
+        if (wing != null) wing.reset();
+        if (sail != null) sail.reset();
+        if (drag != null) drag.reset();
+        if (nozzles != null) nozzles.reset();
+        gear = ground ? 1 : 0;
+        f.gear = gear;
+        f.gearpos = gear;
+        f.throttle = ground ? 0 : 0.6;
+        f.parking = ground;
+        slow = 0;
+        probe = 0;
+        notch = -1;
+        canopygoal = 0;
+        canopy = 0;
+        baygoal = 0;
+        bay = 0;
+        hookgoal = 0;
+        hook = 0;
+        lights = true;
+        landinglight = false;
+        reverse = 0;
+        trim = 0;
+        rest = 0;
+        hold = -1;
+    }
+    // The same with everything off.
+    fun dark() {
+        e.reset(false, e.fuel);
+        lights = false;
+        landinglight = false;
+        f.parking = true;
+    }
+    fun say(String text, double seconds = 1.2) {
+        said = text;
+        sayuntil = time + seconds;
+        clicked = "click";
+    }
+
+    // The flap lever: one notch on (1), back (-1), or the next one and after the last the first (0).
+    fun flaps(int dir) {
+        double[] all = {0, 0.5, 0.75, 1};
+        double now = notch >= 0 ? notch : f.flaps;
+        int i = -1;
+        if (dir < 0) {
+            i = 3;
+            while (i > 0 && all[i] > now - 0.01) i--;
+        } else {
+            for (k : 0..3) if (i < 0 && all[k] > now + 0.01) i = k;
+            if (i < 0) i = dir > 0 ? 3 : 0;
+        }
+        if (all[i] == notch) return;
+        notch = all[i];
+        String[] names = {"UP", "1/2", "3/4", "FULL"};
+        say("Flap {names[i]}", 1);
+    }
+    // Switches that a key and a click have in common.
+    fun act(String what) {
+        if (what == "gear") {
+            if (gear > 0 && (f.wow || f.onground)) say("Yerdeyken iniş takımı toplanamaz", 1.5);
+            else {
+                gear = 1 - gear;
+                say(gear > 0 ? "İniş takımı AŞAĞI" : "İniş takımı YUKARI");
+            }
+        } else if (what == "park") {
+            f.parking = !f.parking;
+            say(f.parking ? "Park freni ÇEKİLDİ" : "Park freni bırakıldı");
+        } else if (what == "landing") {
+            landinglight = !landinglight;
+            say(landinglight ? "İniş farı AÇIK" : "İniş farı KAPALI", 1);
+        } else if (what == "lights") {
+            lights = !lights;
+            say(lights ? "Dış ışıklar AÇIK" : "Dış ışıklar KAPALI", 1);
+        } else if (what == "hook") {
+            if (!s.hooked) say("{name}: kuyruk kancası yok", 1.5);
+            else {
+                hookgoal = 1 - hookgoal;
+                say(hookgoal > 0 ? "Kanca AŞAĞI" : "Kanca YUKARI");
+            }
+        } else if (what == "spoiler") {
+            slow = slow < 0.25 ? 0.5 : slow < 0.75 ? 1.0 : 0.0;
+            say(slow == 0 ? "Spoiler RET" : slow < 1 ? "Spoiler 1/2" : "Spoiler FULL", 1);
+        } else if (what == "slow") {
+            if (drag != null && slow == 0 && drag.locked(dials.ias)) {
+                say("Paraşüt 200 kt üstünde açılmaz", 1.5);
+                return;
+            }
+            slow = slow > 0 ? 0 : 1;
+            String t = drag != null ? drag.said(slow > 0, dials.ias) : "";
+            if (t != "") say(t, 1.5);
+            else if (sail != null && f.onground) say(slow > 0 ? "Fren paraşütü AÇIK" : "Fren paraşütü BIRAKILDI", 1);
+            else say(slow > 0 ? "Hava freni AÇIK" : "Hava freni KAPALI", 1);
+        } else if (what == "bay") {
+            baygoal = 1 - baygoal;
+            say("{bayname} " + (baygoal > 0 ? "AÇIK" : "KAPALI"));
+        } else if (what == "canopy") {
+            if (hauls) say("{name}: açılır kanopi yok, kargo rampası için M", 2);
+            else if (!f.onground && canopygoal == 0) say("Uçuşta kanopi açılmaz");
+            else {
+                canopygoal = 1 - canopygoal;
+                say(canopygoal > 0 ? "Kanopi AÇILIYOR" : "Kanopi KAPANIYOR");
+            }
+        } else if (what == "battery") say(e.setbattery(!e.battery), 1.5);
+        else if (what == "apu") say(e.toggleapu(), 1.5);
+        else if (what.startswith("engine")) say(e.toggleengine(what.charat(6).toint()), 1.5);
+        else if (what == "ap") {
+            if (ap.on) {
+                ap.reset();
+                say("Otopilot kapalı", 2);
+            } else if (f.onground) say("Otopilot yerde açılmaz, önce kalk", 2);
+            else {
+                ap.engage(dials);
+                if (!ap.at && gear < 0.5) ap.hold(dials);
+                say("Otopilot açık\n{ap.alt:0} ft yüksekliği ve yönü tutar. Lövyeye dokununca kapanır.", 4);
+            }
+        } else if (what == "at") {
+            if (ap.at) ap.at = false;
+            else if (!f.onground) ap.hold(dials);
+            say(ap.at ? "Otomatik gaz açık, {ap.spd:0} kt" : f.onground ? "Otomatik gaz yerde açılmaz" : "Otomatik gaz kapalı", 2);
+        }
+    }
+    // Keys that do something once.
+    fun keys() {
+        bool shift = opengl.key("shift");
+        bool ctrl = opengl.key("ctrl");
+        if (!shift && (opengl.pressed("r") || opengl.pressed("pageup") || opengl.pressed("f3"))) pastmil = !e.burner || f.throttle >= MIL - 0.002;
+        if (opengl.pressed("p")) paused = !paused;
+        if (wing != null && shift && opengl.pressed("w")) say(wing.key(), 1.5);
+        if (opengl.pressed("g")) act("gear");
+        if (opengl.pressed("n")) act("slow");
+        if (opengl.pressed("v") && !ctrl) act("park");
+        if (opengl.pressed("e") && (ctrl || shift)) {
+            bool empty = e.fuel <= 1;
+            bool starts = e.toggle();
+            say(starts ? "Otomatik marş: AKÜ → {e.starter} → motorlar sırayla" : empty ? "Yakıt yok" : "Motorlar KAPATILDI", 2.5);
+        }
+        if (opengl.pressed("o")) act(shift ? "ap" : "canopy");
+        if (opengl.pressed("k")) act("hook");
+        if (opengl.pressed("m") && !ctrl && !shift) act("bay");
+        if (opengl.pressed("l")) act(shift ? "landing" : "lights");
+        if (opengl.pressed("space")) {
+            stickonmouse = !stickonmouse;
+            say(stickonmouse ? "Fare lövye AÇIK" : "Fare lövye KAPALI", 1);
+        }
+        if (opengl.pressed("f1")) f.throttle = 0;
+        if (opengl.pressed("f4")) f.throttle = 1;
+        if (opengl.pressed("r") && shift) {
+            f.throttle = e.burner ? MIL : 1;
+            say("MIL", 0.8);
+        }
+    }
+    priv double axis(double now, bool less, bool more, double rate, double dt) {
+        bool shift = opengl.key("shift");
+        double goal = (more && !shift ? 1.0 : 0.0) - (less && !shift ? 1.0 : 0.0);
+        return mx.approach(now, goal, (goal != 0 ? rate : 5) * dt);
+    }
+    // Keys and mouse that are held.
+    priv fun hands(double dt) {
+        bool shift = opengl.key("shift");
+        bool ctrl = opengl.key("ctrl");
+        apitch = axis(apitch, opengl.key("w") || opengl.key("up"), opengl.key("s") || opengl.key("down"), 2.5, dt);
+        aroll = axis(aroll, opengl.key("a") || opengl.key("left"), opengl.key("d") || opengl.key("right"), 3, dt);
+        ayaw = axis(ayaw, opengl.key("q") || opengl.key("z"), opengl.key("e") && !ctrl || opengl.key("x"), 3, dt);
+        pitch = apitch;
+        roll = aroll;
+        yaw = ayaw;
+        if (stickonmouse) {
+            double r = min(opengl.width(), opengl.height()) * 0.3;
+            roll += mx.clamp((mouse.x - opengl.width() / 2.0) / r * prefs.yoke, -1, 1);
+            pitch += mx.clamp((mouse.y - opengl.height() / 2.0) / r * prefs.yoke, -1, 1);
+        }
+        double push = 0;
+        if (!shift && (opengl.key("r") || opengl.key("pageup") || opengl.key("f3"))) push++;
+        if (!shift && (opengl.key("f") || opengl.key("pagedown") || opengl.key("f2"))) push--;
+        if (push != 0) {
+            double t = mx.clamp(f.throttle + push * 0.42 * dt, 0, 1);
+            if (e.burner && push > 0 && f.throttle <= MIL && t > MIL && !pastmil) t = MIL;
+            f.throttle = t;
+            if (ap.at) act("at");
+        }
+        double turn = 0;
+        if (!shift && (opengl.key("t") || opengl.key("home"))) turn++;
+        if (opengl.key("y") || opengl.key("end")) turn--;
+        trim = mx.clamp(trim + turn * 0.25 * dt, -1, 1);
+        // on the ground the pedals hold the line when nobody touches them
+        bool feet = abs(yaw) > 0.05;
+        if (f.onground && f.crashed == "" && !feet && mx.hypot2(f.vel[0], f.vel[2]) > 1 && !tied && !caught) {
+            f.read(dials);
+            if (hold < 0) hold = dials.heading;
+            double off = (hold - dials.heading + 540) % 360 - 180;
+            yaw = mx.clamp(off * 0.2 + f.w[1] / mx.DEG * 0.3, -1, 1);
+        } else if (feet || !f.onground) hold = -1;
+        f.brake = opengl.key("b") && !ctrl ? 1 : 0;
+        pitch = mx.clamp(pitch, -1, 1);
+        roll = mx.clamp(roll, -1, 1);
+        yaw = mx.clamp(yaw, -1, 1);
+    }
+
+    // One picture further.
+    fun advance(double dt, bool hold) {
+        if (paused) return;
+        time += dt;
+        if (!hold) {
+            hands(dt);
+            if (steered && (abs(pitch) > 0.3 || abs(roll) > 0.3)) grabbed = true;
+            if (ap.on && (abs(pitch) > 0.3 || abs(roll) > 0.3)) {
+                ap.on = false;
+                say("Lövye hareketi: otopilot kapandı", 3);
+            }
+        }
+        if (ap.on && f.onground) ap.reset();
+        double blow = windspeed * 0.514444;
+        double gusts = 0.25 + windspeed * 0.02;
+        wind[0] = -sin(windfrom * mx.DEG) * blow + sin(time * 0.7) * gusts;
+        wind[1] = sin(time * 1.3 + 2) * gusts * 0.5;
+        wind[2] = cos(windfrom * mx.DEG) * blow + sin(time * 0.53 + 4) * gusts;
+        for (i : 0..2) f.wind[i] = wind[i];
+        f.gear = gear;
+        f.speedbrake = slow * (gear > 0 ? 43.0 / 60 : 1.0);
+        hook = mx.approach(hook, hookgoal, dt / (hookgoal > 0 ? 0.8 : 2.5));
+        canopy = mx.approach(canopy, canopygoal, dt / 6);
+        bay = mx.approach(bay, baygoal, dt / baytime);
+        if (hauls) {
+            double fast = mx.hypot2(f.vel[0], f.vel[2]);
+            bool back = f.onground && f.throttle < 0.05 && f.brakepos > 0.5 && fast > 8;
+            reverse += ((back ? 1.0 : 0.0) - reverse) * min(1.0, dt * 1.5);
+            bool still = f.onground && fast < 0.3 && e.n2() < 5;
+            door += ((still ? 1.0 : 0.0) - door) * min(1.0, dt * 0.5);
+        }
+        rest = min(rest + dt, 0.1);
+        double rho = flight.airdensity(f.pos[1]);
+        double kelvin = flight.airtemp(f.pos[1]);
+        if (sail != null) sail.look(dt);
+        if (drag != null) {
+            drag.look(dt);
+            if (slow > 0 && f.speedbrake == 0) slow = 0;        // it was shed
+        }
+        while (rest >= STEP) {
+            if (steer != null) steer(STEP);
+            if (ap.on || ap.at) {
+                f.read(dials);
+                double t = ap.fly(dials, STEP);
+                if (t >= 0) f.throttle = t;
+                if (ap.on) {
+                    pitch = ap.pitch;
+                    roll = ap.roll;
+                    yaw = 0;
+                }
+            }
+            e.advance(STEP, f.throttle, f.mach, rho, kelvin);
+            f.pushes = {};
+            if (pull != null) pull(STEP);
+            if (tied) {
+                pitch = min(pitch, 0.0);
+                f.brake = 0;
+            }
+            c.advance(STEP, pitch, roll, yaw, trim, gear > 0.5);
+            if (notch >= 0) f.flaps = notch;
+            if (c.tvc != 0 && e.thrust > 0) {
+                // turned nozzles: nose up presses the tail down
+                mx.turn(f.q, 0, -e.thrust * sin(c.tvc), 0, force);
+                var p = new flight.Push();
+                p.fx = force[0];
+                p.fy = force[1];
+                p.fz = force[2];
+                p.y = 0.1;
+                p.z = s.tvcarm;
+                f.pushes.add(p);
+            }
+            if (wing != null) wing.step(STEP);
+            if (sail != null) sail.step();
+            if (nozzles != null) nozzles.begin(STEP, roll, yaw);
+            f.advance(STEP);
+            if (nozzles != null) nozzles.end();
+            rest -= STEP;
+        }
+        f.read(dials);
+    }
+}

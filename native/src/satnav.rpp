@@ -1,0 +1,49 @@
+// What the small GPS receivers of the trainers know: the airports around, the one chosen, speed and track over the ground.
+pack flight;
+pack mx;
+pack numbers;
+pack outer;
+pack say;
+pack systems;
+
+class Place { numbers.Airport a; double d; double brg; }                  // nautical miles, degrees
+String deg3(double v) {
+    int d = (int) (mx.round(((v % 360) + 360) % 360));
+    return say.padded("{d == 0 ? 360 : d}", 3, "0");
+}
+class Satnav {
+    flight.Flight fm; outer.World world; int page; int row; int most; numbers.Airport target; Place[] near = {}; double gs; double trk; bool moves;
+    Satnav(flight.Flight what, outer.World where, int count) {
+        fm = what;
+        world = where;
+        most = count;
+    }
+    Place to(numbers.Airport a) {
+        var p = new Place();
+        double x = a.x - fm.pos[0];
+        double z = a.z - fm.pos[2];
+        p.a = a;
+        p.d = mx.hypot2(x, z) / 1852;
+        p.brg = (atan2(x, -z) / mx.DEG + 360) % 360;
+        return p;
+    }
+    fun look(systems.Readings r) {
+        Place[] l = {};
+        for (a : world.airports) l.add(to(a));
+        l.sortby((a, b) -> a.d < b.d);
+        near = {};
+        for (i : 0..min(most, l.length) - 1) near.add(l[i]);
+        gs = mx.hypot2(fm.vel[0], fm.vel[2]) * 1.94384;
+        moves = gs > 2;
+        trk = moves ? (atan2(fm.vel[0], -fm.vel[2]) / mx.DEG + 360) % 360 : r.trueheading;
+    }
+    // Where to: the chosen airport, otherwise the nearest one (null = none).
+    Place goal() { return target != null ? to(target) : near.length > 0 ? near[0] : null; }
+    String track() { return moves ? deg3(trk) + "°" : "---°"; }
+    String ete(Place p) {
+        if (gs <= 15) return "--:--";
+        double m = p.d / gs * 60;
+        return say.padded("{(int) floor(m / 60)}", 2, "0") + ":" + say.padded("{(int) floor(m % 60)}", 2, "0");
+    }
+    String far(Place p) { return p.d < 100 ? say.fixed(p.d, 1) : say.whole(p.d); }
+}

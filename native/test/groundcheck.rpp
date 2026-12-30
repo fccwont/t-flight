@@ -1,0 +1,45 @@
+// Writes heights and terrain pieces for native/test/ground.mjs:  groundcheck <scenery> <native/data/earth> <out> <lat> <lon> <tile lat> <tile lon>
+pack earth;
+pack files;
+pack ground;
+pack os;
+
+fun main() {
+    var w = os.args();
+    var world = new earth.Earth(w[0], w[1], w[3].todouble(), w[4].todouble());
+    earth.Tile t = null;
+    for (x : world.tiles) if (x.lat == w[5].toint() && x.lon == w[6].toint()) t = x;
+    double a = clock();
+    t.load(w[0], w[1]);
+    double loaded = clock() - a;
+    var out = new files.File(w[2], "wb");
+    unsafe {
+        out.write(t.height, (long) t.n * t.n * 4);
+        out.write(t.water, (long) t.cells * t.cells);
+        out.write(t.cover, (long) t.cells * t.cells * 4);
+        double* v = alloc(1);
+        for (i : 0..9999) {
+            v[0] = t.at(t.x0 + t.w * ((i * 7919) % 10007) / 10007.0, t.z0 + t.h * ((i * 104729) % 10009) / 10009.0);
+            out.write(v, 8);
+        }
+        var g = new ground.Ground(world);
+        int n = 0;
+        double b = clock();
+        for (l : 0..4) for (k : 0..4) {
+            var p = new ground.Piece();
+            p.tile = t;
+            p.level = l;
+            p.ix = (k * 5 + 3) % (1 << l);
+            p.iz = (k * 3 + 1) % (1 << l);
+            g.shape(p);
+            n++;
+            g.dump(out);
+            v[0] = p.off2;
+            out.write(v, 8);
+            v[0] = p.off4;
+            out.write(v, 8);
+        }
+        println("tile read in {loaded * 1000:0} ms, one piece made in {(clock() - b) * 1000 / n:2} ms (with writing)");
+    }
+    out.close();
+}

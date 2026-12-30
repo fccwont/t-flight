@@ -1,0 +1,127 @@
+// The automatic landing on the carrier over and over, without pictures (for tests): which wire holds, how hard it comes down.
+//   traps.exe [log]   log = one landing with every quarter of a second
+pack acls;
+pack carrier;
+pack earth;
+pack flight;
+pack mx;
+pack os;
+pack pilot;
+pack spec;
+
+class Result { int wire = -1; bool again; bool passed; String crashed = ""; double sink; double aside; double speed; double angle; double high; }
+
+priv Result trial(spec.Spec s, double metres, double knots, double load, double fps, bool loud) {
+    var out = new Result();
+    var p = new pilot.Pilot(s, s.id);
+    var geo = new earth.Geo(36, 31.25);
+    var ship = new carrier.Ship(p, null, null, null, ".");
+    var here = carrier.stations()[0];
+    ship.place(geo, here);
+    if (!ship.there) {
+        out.crashed = "no ship";
+        return out;
+    }
+    p.f.ground = (x, z, g) -> {
+        double hard = ship.over(x, z, p.f.pos[1]);
+        bool on = hard > -1e8;
+        g.height = on ? hard : 0.0;
+        g.water = !on;
+        g.grass = false;
+        g.kind = on ? flight.CONCRETE : flight.NONE;
+    };
+    p.f.rough = (x, z, g) -> 0;
+    p.pull = (dt) -> ship.step(dt);
+    var lander = new acls.Lander(ship, p);
+    lander.loud = loud;
+    p.steer = (dt) -> lander.fly(dt);
+    var q = ship.incoming(metres);
+    p.windfrom = q[3];
+    p.windspeed = knots;
+    double pace = (145 - knots) / 1.94384;
+    p.begin(q[0], q[1], q[2], q[3], pace, false, s.fuelref * load);
+    p.f.vel[1] = -pace * tan(2.8 * mx.DEG);
+    p.gear = 1;
+    p.f.gear = 1;
+    p.f.gearpos = 1;
+    p.hook = 1;
+    p.hookgoal = 1;
+    p.f.throttle = 0.5;
+    p.f.flaps = 1;
+    p.f.flap = 1;
+    double t = 0;
+    bool down = false;
+    while (t < metres / 35 + 30) {
+        double dt = 1 / fps;
+        double before = p.f.vel[1];
+        p.advance(dt, true);
+        ship.update(dt);
+        t += dt;
+        if (t < 0.3) cont;
+        if (!lander.active && t < 0.5) lander.key();
+        if (!down && p.f.onground) {
+            down = true;
+            var w = ship.spot(p.f.pos[0], p.f.pos[2]);
+            out.sink = -before;
+            out.aside = w[1];
+            out.speed = p.dials.ias;
+            out.angle = p.c.alpha;
+        }
+        if (p.f.crashed != "") {
+            out.crashed = p.f.crashed;
+            return out;
+        }
+        if (lander.phase == "goround") {
+            out.again = true;
+            out.passed = lander.note.startswith("Pas");
+            return out;
+        }
+        if (ship.held && ship.stopped) {
+            out.wire = ship.wire + 1;
+            return out;
+        }
+    }
+    out.crashed = "no end";
+    return out;
+}
+
+fun main() {
+    var w = os.args();
+    bool log = w.length == 1;
+    if (w.length > 3) {
+        acls.aim = w[0].todouble();
+        acls.stiff = w[1].todouble();
+        acls.lead = w[2].todouble();
+        acls.press = w[3].todouble();
+        if (w.length > 4) acls.early = w[4].todouble();
+    }
+    for (id : {"f22", "f14"}) {
+        var s = spec.load(readfile("native/data/aircraft/{id}.json"));
+        if (log) {
+            var r = trial(s, 2600, 22, 0.4, 60, true);
+            println("{id}: wire {r.wire} again {r.again} {r.crashed} sink {r.sink:2} aside {r.aside:1} speed {r.speed:0} angle {r.angle:1}");
+            cont;
+        }
+        int[] wires = {0, 0, 0, 0};
+        int again = 0;
+        int passed = 0;
+        int lost = 0;
+        double hard = 0;
+        double wide = 0;
+        for (k : {10, 16, 22, 28}) {
+            String line = "{id} wind {k}:";
+            for (m : {2600, 4200, 5556, 9000}) for (l : {25, 40, 60}) {
+                var r = trial(s, m, k, l / 100.0, 60, false);
+                if (r.wire > 0) wires[r.wire]++;
+                if (r.again) again++;
+                if (r.passed) passed++;
+                if (r.crashed != "") lost++;
+                hard = max(hard, r.sink);
+                wide = max(wide, abs(r.aside));
+                line = line + " " + (r.crashed != "" ? "[{r.crashed}]" : r.again ? "again" : "{r.wire}") + "({r.sink:1})";
+            }
+            if (w.length < 2) println(line);
+        }
+        println("{w.length > 3 ? w.join(" ") : ""} {id}: wires {wires[1]} {wires[2]} {wires[3]}, went round {again} (waved off {passed}), lost {lost}, hardest {hard:1} m/s, widest {wide:1} m");
+    }
+}

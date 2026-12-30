@@ -1,0 +1,274 @@
+// Engines of the military aircraft with their starting procedure: sim/f22/engine.js of the browser game. Battery ->
+// starter (APU) -> each engine is cranked to 22 %, lights, runs up to idle by itself. Throttle 0..1: idle, full dry
+// power at 0.78, afterburner from 0.80.
+pack flight;
+pack json;
+pack mx;
+pack spec;
+
+final double MIL = 0.78;
+final double BURNER = 0.8;
+priv final double STARTTIME = 8;
+priv final double CRANKED = 22;
+
+final int OFF = 0;
+final int CRANK = 1;
+final int LIGHT = 2;
+final int RUN = 3;
+final int READY = 2;        // the starter is on speed
+
+class One { double n2; int state; double thrust; double split; }
+
+class Engines {
+    flight.Flight f;
+    int n; One[] e = {};
+    bool burner; double sfc; double idle; double mil; double most; double t2limit; double lapse; String starter;
+    double[] ramdry = {}; double[] ramab = {};       // Mach, share, Mach, share …
+    int[] order = {};
+    bool battery; int apu; double aputime; bool auto;
+    double ab; bool lit; double nozzle; double ftit; double fuel; double flow; double thrust; double oil; double payload;
+    String[] events = {};
+
+    Engines(flight.Flight what) {
+        f = what;
+        var d = f.s.engine != null ? f.s.engine : json.parse("\{}");          // (civil aircraft have systems of their own, captain.rpp)
+        n = (int) spec.num(d, "count", 1);
+        burner = !(d.has("ab") && !spec.yes(d, "ab"));
+        sfc = spec.num(d, "sfc", 2.15e-5);
+        idle = spec.num(d, "idle", 0);
+        mil = spec.num(d, "mil", 0);
+        most = spec.num(d, "max", 0);
+        t2limit = spec.num(d, "t2Limit", 355);
+        lapse = spec.num(d, "lapse", 0.75);
+        starter = spec.word(d, "apuName", "APU");
+        table(d.get("ramDry"), ramdry);
+        table(d.get("ramAB"), ramab);
+        if (spec.given(d, "startOrder")) for (i : d.get("startOrder").items) order.add(i.toint());
+        else for (i : 0..n - 1) order.add(n - 1 - i);
+        for (i : 0..n - 1) e.add(new One());
+        reset(true, f.s.fuelref);
+    }
+    priv fun table(json.Json j, double[] to) {
+        if (j.isnull()) {
+            to.add(0);
+            to.add(1);
+            return;
+        }
+        for (p : j.items) {
+            to.add(p.get(0).number());
+            to.add(p.get(1).number());
+        }
+    }
+
+    fun reset(bool running, double kilos) {
+        for (x : e) {
+            x.n2 = running ? 70 : 0;
+            x.state = running ? RUN : OFF;
+            x.thrust = 0;
+            x.split = 0;
+        }
+        battery = running;
+        apu = OFF;
+        aputime = 0;
+        auto = false;
+        ab = 0;
+        lit = false;
+        nozzle = running ? 0.85 : 0;
+        ftit = running ? 520 : 20;
+        fuel = kilos;
+        flow = 0;
+        thrust = 0;
+        oil = running ? 40 : 0;
+        events = {};
+    }
+
+    double lever(int i, double throttle) { return mx.clamp(throttle + e[i].split, 0, 1); }
+    double n2() {
+        double sum = 0;
+        for (x : e) sum += x.n2;
+        return sum / n;
+    }
+    bool running() {
+        for (x : e) if (x.state == RUN) return true;
+        return false;
+    }
+    bool allrunning() {
+        for (x : e) if (x.state != RUN) return false;
+        return true;
+    }
+    bool generator() {
+        for (x : e) if (x.state == RUN && x.n2 > 60) return true;
+        return false;
+    }
+    bool powered() { return battery || generator(); }
+
+    // --- switches: what they answer is shown to the pilot ---
+    String setbattery(bool on) {
+        battery = on;
+        if (!on && !generator() && apu != OFF) apu = OFF;
+        return on ? "AKÜ AÇIK" : "AKÜ KAPALI";
+    }
+    String toggleapu() {
+        if (apu != OFF) {
+            apu = OFF;
+            return "{starter} KAPALI";
+        }
+        if (!powered()) return "{starter}: elektrik yok, önce AKÜ";
+        if (fuel <= 1) return "Yakıt yok";
+        apu = 1;
+        aputime = 0;
+        return "{starter} çalıştırılıyor…";
+    }
+    String name(int i) { return n == 2 ? (i == 0 ? "SOL MOTOR" : "SAĞ MOTOR") : "MOTOR {i + 1}"; }
+    String toggleengine(int i) {
+        if (i < 0 || i >= n) return "";
+        var x = e[i];
+        if (x.state != OFF) {
+            x.state = OFF;
+            return "{name(i)} KAPATILDI";
+        }
+        if (f.engine == flight.SEIZED || f.engine == flight.FIRE) return "{name(i)} arızalı";
+        if (!powered()) return "{name(i)}: elektrik yok, önce AKÜ";
+        if (apu != READY) return "{name(i)}: marş havası yok, önce {starter}";
+        if (fuel <= 1) return "Yakıt yok";
+        x.state = CRANK;
+        return "{name(i)} marş…";
+    }
+    // Everything by itself: battery, starter, engines in their order. A second time: all off. True = it is starting.
+    bool toggle() {
+        bool any = auto;
+        for (x : e) if (x.state != OFF) any = true;
+        if (any) {
+            shutdown();
+            return false;
+        }
+        if (fuel <= 1) return false;
+        auto = true;
+        battery = true;
+        if (apu == OFF) {
+            apu = 1;
+            aputime = 0;
+        }
+        return true;
+    }
+    fun shutdown() {
+        for (x : e) x.state = OFF;
+        apu = OFF;
+        auto = false;
+    }
+
+    priv double interpolate(double[] t, double x) {
+        if (x <= t[0]) return t[1];
+        for (i : 1..t.length / 2 - 1) {
+            if (x <= t[i * 2]) {
+                double x0 = t[i * 2 - 2];
+                double y0 = t[i * 2 - 1];
+                return y0 + ((t[i * 2 + 1] - y0) * (x - x0)) / (t[i * 2] - x0);
+            }
+        }
+        return t[t.length - 1];
+    }
+
+    fun advance(double dt, double throttle, double mach, double rho, double kelvin) {
+        if (f.engine == flight.SEIZED || f.engine == flight.FIRE || f.crashed != "" || fuel <= 0) shutdown();
+        if (apu == 1) {
+            aputime += dt;
+            if (!powered()) apu = OFF;
+            else if (aputime >= STARTTIME) {
+                apu = READY;
+                events.add("{starter} hazır");
+            }
+        }
+        if (auto && apu == READY) {
+            bool busy = false;
+            for (x : e) if (x.state == CRANK || (x.state == LIGHT && x.n2 < 35)) busy = true;
+            if (!busy) {
+                int next = -1;
+                for (i : order) if (next < 0 && e[i].state == OFF) next = i;
+                if (next >= 0) e[next].state = CRANK;
+                else if (allrunning()) {
+                    apu = OFF;
+                    auto = false;
+                }
+            }
+        }
+        double thr = mx.clamp(throttle, 0, 1);
+        double dry = burner ? min(thr, MIL) / MIL : thr;
+        double sigma = rho / 1.225;
+        double t2 = kelvin * (1 + 0.2 * mach * mach);
+        double hot = t2limit / t2;
+        double t2lim = t2 > t2limit ? hot * hot : 1;
+        double ramd = interpolate(ramdry, mach);
+        double rama = interpolate(ramab, mach);
+        double want = burner && thr > BURNER - 0.005 && running() && n2() > 96 ? (thr - BURNER) / (1 - BURNER) : -1;
+        if (want >= 0) {
+            if (!lit) {
+                lit = true;
+                ab = max(ab, 0.02);
+            }
+            ab += mx.clamp(want - ab, -2 * dt, 0.9 * dt);
+        } else {
+            ab = max(0, ab - 2.5 * dt);
+            if (ab <= 0) lit = false;
+        }
+        double total = 0;
+        double burnt = 0;
+        int burning = 0;
+        f.enginesgiven = true;
+        for (i : 0..n - 1) {
+            var x = e[i];
+            if (x.state == CRANK && apu != READY) x.state = OFF;
+            double target = 0;
+            double rate = 0;
+            double own = x.split != 0 ? (burner ? min(lever(i, thr), MIL) / MIL : lever(i, thr)) : dry;
+            if (x.state == RUN) {
+                target = 70 + 30 * pow(own, 0.9);
+                rate = target > x.n2 ? 4 + 9 * mx.clamp((x.n2 - 70) / 30, 0, 1) : 11;
+            } else if (x.state == CRANK) {
+                target = CRANKED + 3;
+                rate = 2.6;
+                if (x.n2 >= CRANKED) {
+                    x.state = LIGHT;
+                    events.add("{name(i)} ateşlendi");
+                }
+            } else if (x.state == LIGHT) {
+                target = 70;
+                rate = 4.2;
+                if (x.n2 >= 68) {
+                    x.state = RUN;
+                    events.add("{name(i)} rölantide");
+                }
+            } else {
+                target = mach > 0.05 ? min(15, 4 + mach * 12) : 0;
+                rate = 1.6;
+            }
+            x.n2 = mx.clamp(x.n2 + mx.clamp(target - x.n2, -rate * dt, rate * dt), 0, 101);
+            bool fire = x.state == RUN || x.state == LIGHT;
+            double core = fire ? mx.clamp((x.n2 - 60) / 40, 0, 1) : 0;
+            double tdry = 0;
+            if (fire && x.n2 > 60) tdry = (idle + (mil - idle) * (pow(core, 2.6) - pow(0.25, 2.6)) / (1 - pow(0.25, 2.6))) * pow(sigma, lapse) * ramd * t2lim;
+            double tab = 0;
+            if (lit && x.state == RUN) tab = (most - mil) * (0.12 + 0.88 * ab) * pow(sigma, 0.72) * rama * t2lim;
+            double ram = !fire ? -800 * sigma * mach * mach : 0;        // a dead engine brakes
+            x.thrust = max(tdry, 0) + tab + ram;
+            f.jetthrust[i] = x.thrust;
+            total += x.thrust;
+            if (fire) {
+                burnt += max(0.15, tdry * sfc) + tab * 5.5e-5;
+                burning++;
+            }
+        }
+        thrust = total;
+        flow = burnt + (apu != OFF ? 0.03 : 0);
+        fuel = max(0, fuel - flow * dt);
+        f.massdelta = fuel - f.s.fuelref + payload;
+        f.enginerunning = running();
+        double speed = n2();
+        nozzle += ((lit ? 0.35 + 0.65 * ab : speed < 80 ? 0.85 : 0.2) - nozzle) * min(1, dt * 2);
+        double heat = burning > 0 ? 480 + 320 * pow(mx.clamp((speed - 70) / 30, 0, 1), 1.5) + ab * 60 : 20 + speed * 6;
+        ftit += (heat - ftit) * min(1, dt * 0.8);
+        oil += ((burning > 0 ? 25 + speed * 0.25 : speed * 0.3) - oil) * min(1, dt);
+        f.rpm = speed * 27;
+        f.rpmgiven = true;
+    }
+}

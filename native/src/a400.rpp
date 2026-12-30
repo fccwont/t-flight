@@ -1,0 +1,391 @@
+// The flight deck of the A400M. The real one was derived from the A380's, so the model is the FlyByWire A380X deck (CC BY-NC 4.0,
+// FlyByWire Simulations; changed, not endorsed by them) with the A400M's own displays (a400pages.rpp), the controls of the airdrop and
+// two head-up displays that fold away. Port of sim/f22/a400xcockpit.js.
+pack a400pages;
+pack canvas;
+pack deck;
+pack engine;
+pack frame;
+pack mx;
+pack numbers;
+pack state;
+
+priv final String[] MODES = {"LS", "VOR", "NAV", "ARC", "PLAN"};
+priv final String[] WAYS = {"LS", "VOR", "NAV", "ARC", "PLAN"};
+// keys of the ECAM panel and the page of the lower display each of them calls
+priv final String[] KEYS = {"ENG", "APU", "BLEED", "COND", "PRESS", "DOOR", "ELAC", "ELDC", "FUEL", "WHEEL", "HYD", "FCTL", "CB", "STS"};
+priv final String[] CALLED = {"ENG", "APU", "BLEED", "COND", "PRESS", "DOOR", "ELEC", "ELEC", "FUEL", "WHEEL", "HYD", "FCTL", "CARGO", "CRZ"};
+// buttons that are in and dark in normal use and show OFF when they are out; the others show ON when pressed
+priv final String[] QUIET = {
+    "ELEC_GEN", "ELEC_APUGEN", "ELEC_BUSTIE", "ELEC_ACESS", "ELEC_GALY", "ELEC_PAX", "ELEC_ELMU", "ELEC_COMM", "ELEC_BATAPU", "HOTAIR", "FEEDTK", "FUEL_LMID", "FUEL_LINR", "FUEL_LOUTR",
+    "FUEL_RMID", "FUEL_RINR", "FUEL_ROUTR", "TRIMTK_L", "TRIMTK_R", "FLTCTL", "VENTILATION_COOLG", "VENTILATION_CABFANS", "VENTILATION_EXTRACT", "CARGOHOT", "OXYGEN_CREW", "CABAIR", "NSSAVNCS", "SVGEINT",
+    "1BLEED", "2BLEED", "3BLEED", "4BLEED", "PACK1", "PACK2", "ENG1PUMP", "ENG2PUMP", "ENG3PUMP", "ENG4PUMP"
+};
+priv bool quiet(String n) {
+    for (w : QUIET) if (n.contains(w)) return true;
+    return false;
+}
+// how bright the lettering of a material gets from behind
+priv double behind(String material) {
+    if (material == "A380X_COCKPIT_DECAL_EMIS") return 1;
+    if (material == "A380_COCKPIT_MIP03_4k") return 0.6;
+    for (w : {"MIP_KNOBS_02_4k", "MIP_KNOB01_4k", "PEDESTAL_KNOBS01_4k", "PEDESTAL_KNOBS02_4k", "PEDESTAL02_4k", "OVHD_KNOBS_EMMIS_4k"}) if (material == "A380_COCKPIT_" + w) return 0.9;
+    return 0;
+}
+
+priv class Button { String name; bool quiet; bool feed; }
+
+class Pit extends deck.Deck {
+    a400pages.Pages pages; Map<String, String> shown = new Map(); int[] arms = {};
+    priv Map<String, double> eased = new Map(); priv Button[] buttons = {}; priv String[] seen = {}; priv frame.Live fill;
+    priv double feet = 100; priv double test = -9; priv double dropped = -99; priv double trimmed = -9; priv int trimway = 1; priv double key = -1; priv double step;
+
+    fun ready() {
+        pages = new a400pages.Pages(x, c, p);
+        hudstyle = "";
+        shown["pfdL"] = "PFD";
+        shown["ndL"] = "ND";
+        shown["ewd"] = "EWD";
+        shown["ndR"] = "ND";
+        shown["pfdR"] = "PFD";
+        shown["sd"] = "SD";
+        shown["mfdL"] = "FMS";
+        shown["mfdR"] = "TAC";
+        for (n : c.store) if (n.startswith("PUSH_")) {
+            var b = new Button();
+            b.name = n;
+            b.quiet = quiet(n);
+            b.feed = n.contains("FUEL_XFEED");
+            buttons.add(b);
+        }
+        arms = {t.first + 279, t.first + 308};
+        fill = f.live("uFill", 3);
+    }
+    fun placed() { pages.ground = heights; }
+    priv int side(String name) { return name.endswith("R") ? 1 : 0; }
+    fun prepare(deck.Job j) {
+        String n = j.name;
+        j.w = n.startswith("pfd") ? a400pages.PFDWIDE : n.startswith("nd") || n.startswith("mfd") || n == "ewd" || n == "sd" ? 768.0 : 512.0;       // (comes before ready())
+        j.every = n == "isis2" ? 0.25 : n == "clock" ? 1.0 : n == "bat" || n == "rtpi" ? 4.0 : n.startswith("rmp") ? 6.0 : n == "efb" ? 0.5 : n == "efbR" ? 0.7 : n.startswith("oit") ? 3.0 : 0.12;
+        if (n == "hud2") {
+            j.w = 1000;
+            j.every = 0.1;
+            j.clear = true;
+            j.turned = true;
+        }
+        j.h = j.w * j.high / j.wide;
+    }
+    fun more(double dt) { pages.read(dt); }
+    fun page(deck.Job j) {
+        if (shown.has(j.name)) {
+            String n = shown[j.name];
+            pages.page(n, side(j.name));
+            j.every = n == "PFD" ? 0.06 : n == "ND" ? 0.12 : n == "EWD" ? 0.15 : n == "SD" ? 0.4 : n == "FMS" ? 0.8 : 0.3;
+        } else if (j.name == "hud2") pages.aux.glass();
+        else pages.small(j.name);
+    }
+
+    // ---- switches with a job of their own ----
+    priv fun pressed(deck.Grip g) { for (i : g.up.presses) press(i); }
+    bool special(deck.Grip g, int dir, bool far) {
+        String n = g.name;
+        int who = n.contains("_FO_") ? 1 : 0;
+        if (n.startswith("KNOB_EFIS_")) {
+            if (n.endswith("_RANGE")) pages.range[who] = min(max(pages.range[who] + dir, 0), a400pages.RANGES.length - 1);
+            else if (n.endswith("_ROSE")) pages.mode[who] = min(max(pages.mode[who] + dir, 0), 4);
+            else if (n.endswith("_BARO2")) pages.hpa[who] = !pages.hpa[who];
+            else return false;
+            soon(who == 1 ? "ndR" : "ndL");
+            return true;
+        }
+        if (n.startswith("PUSH_EFIS_")) {
+            bool navigation = true;
+            if (n.endswith("_TERR")) pages.terr[who] = !pages.terr[who];
+            else if (n.endswith("_ARPT")) pages.arpt[who] = !pages.arpt[who];
+            else if (n.endswith("_LS")) {
+                pages.ls[who] = !pages.ls[who];
+                navigation = false;
+            } else if (n.endswith("_VV")) {
+                pages.vv[who] = !pages.vv[who];
+                navigation = false;
+            } else return false;
+            pressed(g);
+            if (navigation) soon(who == 1 ? "ndR" : "ndL");
+            else soon(who == 1 ? "pfdR" : "pfdL");
+            return true;
+        }
+        if (n.startswith("PUSH_ECAM_")) {
+            String k = n.substring(10, n.length);
+            int i = KEYS.indexof(k);
+            if (i >= 0) {
+                pages.system = CALLED[i];
+                pages.auto = false;
+            } else if (k == "ALL") pages.next();
+            else if (k == "CLR_LH" || k == "CLR_RH" || k == "RCL" || k == "RCLLAST") {
+                pages.auto = true;
+                acknowledge();
+            } else return false;
+            pressed(g);
+            soon("sd");
+            return true;
+        }
+        if (n.startswith("PUSH_GLARESHIELD_") && n.contains("_MASTER")) {
+            pressed(g);
+            acknowledge();
+            return true;
+        }
+        switch (n) {
+            case "KNOB_FCU_SELECTOR_ALT":
+                feet = feet == 100 ? 1000 : 100;
+                return true;
+            case "KNOB_FCU_ALT":
+                p.say(p.ap.panel("alt", dir * feet, p.dials), 0.9);
+                return true;
+            case "PUSH_FCU_FD":
+                pressed(g);
+                pages.fd = !pages.fd;
+                return true;
+            case "SWITCH_TRIM_PITCH":
+                trimmed = now;
+                trimway = dir;
+            case "PUSH_OVHD_CARGOSMOKE_TEST": test = now + 3;
+            case "PUSH_OVHD_JETTISON_ACTIVE":
+                if (!sw("jArm")) return false;
+                pressed(g);
+                dropped = now;
+                order.add("fire");
+                return true;
+        }
+        return false;
+    }
+    priv fun acknowledge() {
+        seen = {};
+        for (w : pages.aux.warnings) seen.add(w);
+        for (w : pages.aux.cautions) seen.add(w);
+    }
+    String says(deck.Grip g) {
+        String n = g.name;
+        int who = n.contains("_FO_") ? 1 : 0;
+        if (n.startswith("KNOB_EFIS_")) {
+            if (n.endswith("_RANGE")) return "ND menzili: {numbers.round(a400pages.RANGES[pages.range[who]])} NM";
+            if (n.endswith("_ROSE")) return "ND modu: " + MODES[pages.mode[who]];
+            return "";
+        }
+        if (n.startswith("PUSH_EFIS_")) {
+            if (n.endswith("_TERR")) return "TERR: arazi " + (pages.terr[who] ? "AÇIK" : "KAPALI");
+            if (n.endswith("_ARPT")) return "ARPT: havaalanları " + (pages.arpt[who] ? "AÇIK" : "KAPALI");
+            if (n.endswith("_LS")) return "LS: ILS göstergesi " + (pages.ls[who] ? "AÇIK" : "KAPALI");
+            if (n.endswith("_VV")) return "VV: uçuş yolu işareti " + (pages.vv[who] ? "AÇIK" : "KAPALI");
+            return "";
+        }
+        switch (n) {
+            case "KNOB_FCU_ALT": return "İrtifa seç (ALT), adım {numbers.round(feet)} ft: sürükle ya da tekerlek";
+            case "KNOB_FCU_SELECTOR_ALT": return "İrtifa adımı: {numbers.round(feet)} ft";
+            case "PUSH_OVHD_ELEC_BAT1": return "BAT 1 (akü): " + (c.battery ? "AÇIK" : "KAPALI");
+            case "PUSH_OVHD_ELEC_BAT2": return "BAT 2 (akü): " + (c.battery ? "AÇIK" : "KAPALI");
+            case "PUSH_OVHD_ELEC_BATESS": return "BAT ESS (akü): " + (c.battery ? "AÇIK" : "KAPALI");
+            case "sd": return "SD: " + pages.system + " — tıkla = sonraki sistem sayfası";
+            case "efb": return "Harita: {numbers.round(pages.map)} NM (sağ yarı = yakınlaştır)";
+            case "efbR": return "Harita: {numbers.round(pages.map)} NM (sağ yarı = yakınlaştır)";
+        }
+        return "";
+    }
+    fun touch(String name, double u, double v) {
+        if (name == "isis") pages.hpa[2] = !pages.hpa[2];
+        else if (name.startswith("efb")) pages.map = mx.clamp(pages.map * (u > 0.5 ? 0.5 : 2.0), 10, 320);
+        else if (name.startswith("mfd")) shown[name] = shown[name] == "FMS" ? "TAC" : "FMS";
+        else if (shown.has(name)) pages.hit(shown[name], u, v, side(name));
+        soon(name);
+    }
+
+    // ---- every picture ----
+    priv double ease(String name, double v, double rate = 14) {
+        if (!eased.has(name)) eased[name] = v;
+        eased[name] = eased[name] + (v - eased[name]) * (1 - mx.exp(-step * rate));
+        return eased[name];
+    }
+    priv double part(double v) { return v - floor(v); }
+    fun poses(double dt) {
+        step = dt;
+        // hands and feet
+        double across = 0.5 + 0.5 * ease("r", mx.clamp(c.lean, -1, 1), 20);
+        double along = 0.5 + 0.5 * ease("p", mx.clamp(c.pull, -1, 1), 20);
+        for (i : 1..2) {
+            pose("yoke_lever_stick{i}_l_r", across);
+            pose("yoke_lever_stick_fore{i}_aft", along);
+        }
+        double y = 0.5 + 0.42 * ease("y", mx.clamp(c.feet, -1, 1));
+        pose("pedals_lever_l_r", y);
+        pose("pedals_lever2_l_r", y);
+        double toes = ease("b", mx.clamp(c.brake, 0, 1));
+        pose("HANDLING_RudderPedals_brake_l", toes);
+        pose("HANDLING_RudderPedals_brake_r", toes);
+        double tiller = 0.5 + 0.5 * ease("t", mx.clamp(p.f.steer * 1.4, -1, 1));
+        pose("HANDLE_LEFT_YOKE", tiller);
+        pose("HANDLE_RIGHT_YOKE", tiller);
+        // levers
+        for (i : 1..4) {
+            pose("throttle_lever_{i}", ease("th{i}", mx.clamp(c.throttle + p.e.e[i - 1].split, 0, 1), 18));
+            pose("SWITCH_ENGINES_ENG{i}", ease("m{i}", c.engstates[i - 1] == engine.OFF ? 0.0 : 1.0));
+        }
+        double back = ease("rv", mx.clamp(c.reverse, 0, 1));
+        pose("LEVER_THROTTLE_2_REVERSE", back);
+        pose("LEVER_THROTTLE_3_REVERSE", back);
+        pose("flaps_lever", ease("fl", mx.clamp(p.notch >= 0 ? p.notch : p.f.flaps, 0, 1), 9));
+        double sb = ease("sb", mx.clamp(p.slow, 0, 1), 10);
+        pose("lever_speed_brake", sb > 0.01 ? 0.42 + 0.58 * sb : 0.25);
+        pose("lever_parking_brake", ease("pb", c.parking ? 1.0 : 0.0, 8));
+        pose("lever_landing_gear", ease("g", c.gearhandle, 9));
+        pose("SWITCH_TRIM_PITCH", now - trimmed < 0.16 ? (trimway > 0 ? 1.0 : 0.0) : 0.5);
+        // glareshield
+        pose("KNOB_FCU_SPEED", part(c.apspd / 24));
+        pose("KNOB_FCU_HDG", part(c.aphdg / 24));
+        pose("KNOB_FCU_ALT", part(-c.apalt / 2400));
+        pose("KNOB_FCU_UPDN", part(c.apclimb / 2400));
+        pose("KNOB_FCU_SELECTOR_ALT", feet == 100 ? 0.0 : 1.0);
+        for (i : 0..1) {
+            String n = i == 0 ? "KNOB_EFIS_CS_" : "KNOB_EFIS_FO_";
+            pose(n + "RANGE", (pages.range[i] + 1) / 9.0);
+            pose(n + "ROSE", pages.mode[i] / 4.0);
+            pose(n + "BARO2", pages.hpa[i] ? 1.0 : 0.0);
+        }
+        // overhead
+        double lights = ease("nl", c.lights ? 1.0 : 0.0);
+        for (n : {"STROBE", "BEACON", "NAVLOGO", "WING", "LOGO"}) pose("SWITCH_OVHD_EXTLT_" + n, lights);
+        double lamp = ease("ll", c.landlight ? 1.0 : 0.0);
+        pose("SWITCH_OVHD_EXTLT_LANDL", 1 - lamp);
+        pose("SWITCH_OVHD_EXTLT_NOSE", 1 - lamp * 0.5);
+        pose("SWITCH_OVHD_EXTLT_RWY", lamp);
+        pose("SWITCH_DOOR_LOCK", ease("dl", p.baygoal > 0.5 ? 1.0 : 0.5));
+        // the head-up displays fold away under the ceiling
+        double h = ease("hud", sw("hud") ? 1.0 : 0.0, 5);
+        fold(arms[0], h);
+        fold(arms[1], ease("hudR", sw("hudR") ? 1.0 : 0.0, 5));
+        hudon = h <= 0.02;
+    }
+    priv double[] folded = {-1, -1};
+    priv fun fold(int node, double k) {
+        int i = arms.indexof(node);
+        if (abs(folded[i] - k) < 1e-4) return;
+        folded[i] = k;
+        var n = f.nodes[node];
+        double a = -1.5 * k;
+        n.own = {1, 0, 0, 0, 0, cos(a), sin(a), 0, 0, -sin(a), cos(a), 0, 0, 0, 0, 1};
+        n.moved = true;
+    }
+
+    // ---- lamps ----
+    priv bool testing;
+    priv fun lamp1(String name, bool v) { lampon(name, c.power && (v || testing) ? 1.0 : 0.0); }
+    priv bool fresh(String[] list) {
+        for (w : list) if (!seen.has(w)) return true;
+        return false;
+    }
+    fun signals() {
+        testing = now < test || get("SWITCH_OVHD_INTLT_ANNLT") < 0.3;
+        bool blink = now % 0.7 < 0.42;
+        var w = pages.aux.warnings;
+        var a = pages.aux.cautions;
+        for (i : 0..seen.length - 1) {
+            int k = seen.length - 1 - i;
+            if (!w.has(seen[k]) && !a.has(seen[k])) seen.remove(k);
+        }
+        bool any = pages.aux.anyup();
+        for (k : {"CS", "FO"}) {
+            lamp1("PUSH_GLARESHIELD_{k}_MASTERWARN_SEQ1", fresh(w) && blink);
+            lamp1("PUSH_GLARESHIELD_{k}_MASTERCAUT_SEQ1", fresh(a));
+        }
+        for (b : buttons) {
+            bool on = sw(b.name);
+            lamp1(b.name + "_SEQ2", b.quiet ? !on : on);
+            if (b.feed) lamp1(b.name + "_SEQ1", on);
+        }
+        for (i : 1..4) {
+            bool run = c.engstates[i - 1] == engine.RUN;
+            lamp1("PUSH_OVHD_ELEC_GEN{i}_SEQ1", sw("PUSH_OVHD_ELEC_GEN{i}") && !run);
+            lamp1("PUSH_OVHD_HYD_ENG{i}PUMP_SEQ1", sw("PUSH_OVHD_HYD_ENG{i}PUMP") && !run);
+            lamp1("PUSH_OVHD_HYD_ENG{i}PUMPB_SEQ1", sw("PUSH_OVHD_HYD_ENG{i}PUMPB") && !run);
+            lamp1("PUSH_OVHD_FUEL_FEEDTK{i}_MAIN_SEQ1", sw("PUSH_OVHD_FUEL_FEEDTK{i}_MAIN") && !any && c.apu != engine.READY);
+            lamp1("PUSH_ENGINES_{i}_SEQ2", c.engstates[i - 1] != engine.OFF && !run && blink);
+            lamp1("PUSH_ENGINES_{i}_SEQ1", i == 1 && w.has("ENGINE FIRE"));
+            String power = "PUSH_OVHD_ELEC_EXTPWR" + (i > 1 ? "{i}" : "");
+            lamp1(power + "_SEQ1", c.wow && c.parking && i < 3 && !sw(power));
+        }
+        for (n : {"BAT1", "BAT2", "BATESS"}) lamp1("PUSH_OVHD_ELEC_{n}_SEQ2", !c.battery);
+        lamp1("PUSH_OVHD_APU_MASTERSW_SEQ2", c.apu != engine.OFF);
+        lamp1("PUSH_OVHD_APU_START_SEQ2", c.apu != engine.OFF && c.apu != engine.READY);
+        lamp1("PUSH_OVHD_APU_START_SEQ1", c.apu == engine.READY);
+        for (i : 1..3) {
+            lamp1("PUSH_AUTOBKR_LDGGEAR_{i}_SEQ2", c.gear > 0.99);
+            lamp1("PUSH_AUTOBKR_LDGGEAR_{i}_SEQ1", c.gear > 0.01 && c.gear < 0.99);
+        }
+        lamp1("PUSH_CKPT_DOOR_SEQ1", c.bay > 0.02 && c.bay < 0.97 && blink);
+        lamp1("PUSH_CKPT_DOOR_SEQ2", c.bay >= 0.97);
+        lamp1("PUSH_OVHD_JETTISON_ARM_SEQ2", sw("jArm"));
+        lamp1("PUSH_OVHD_JETTISON_ACTIVE_SEQ1", now - dropped < 4);
+        // glareshield, EFIS panels, ECAM keys
+        lamp1("PUSH_FCU_AP1", c.ap);
+        lamp1("PUSH_FCU_AP2", false);
+        lamp1("PUSH_FCU_ATHR", c.at);
+        lamp1("PUSH_FCU_FD", pages.fd);
+        lamp1("PUSH_FCU_LOC", c.apnav);
+        lamp1("PUSH_FCU_APPR", false);
+        lamp1("PUSH_FCU_ALT", c.ap && !c.apclimbs && abs(c.apalt - c.alt) < 120);
+        for (i : 0..1) {
+            String k = i == 0 ? "CS" : "FO";
+            lamp1("PUSH_EFIS_{k}_TERR", pages.terr[i]);
+            lamp1("PUSH_EFIS_{k}_ARPT", pages.arpt[i]);
+            lamp1("PUSH_EFIS_{k}_LS", pages.ls[i]);
+            lamp1("PUSH_EFIS_{k}_VV", pages.vv[i]);
+            for (b : {"CSTR", "WPT", "VORD", "NDB", "WX", "TRAF", "TAXI", "VOR", "ADF"}) lamp1("PUSH_EFIS_{k}_{b}", sw("PUSH_EFIS_{k}_{b}"));
+            for (n : 0..a400pages.RANGES.length - 1) lamp1("EFIS_{k}_RANGE_" + numbers.round(a400pages.RANGES[n]) + "_SEQ1", n == pages.range[i]);
+            for (n : 0..4) lamp1("EFIS_{k}_ROSE_" + WAYS[n] + "_SEQ1", n == pages.mode[i]);
+        }
+        for (i : 0..KEYS.length - 1) lamp1("PUSH_ECAM_" + KEYS[i] + "_SEQ2", !pages.auto && pages.system == CALLED[i] && KEYS[i] != "ELDC");
+        lamp1("PUSH_SURV_XPDR_TCAS_SYS1_SEQ1", any);
+        lamp1("PUSH_SURV_WXR_TAWS_SYS1_SEQ1", any);
+    }
+
+    // ---- light: lettering from behind, lamps, floods, displays ----
+    fun brightness() {
+        double dk = night;
+        double on = c.power ? 1 : 0;
+        double storm = get("SWITCH_OVHD_INTLT_STORM") > 0.5 ? 1 : 0;
+        double integ0 = get("knobLt.integ");
+        double front = get("knobLt.main");
+        double console = get("knobLt.ped");
+        double around = get("knobLt.amb");
+        double sum = dk * 7 + on * 3 + storm * 5 + integ0 * 1.3 + front * 2.7 + console * 4.1 + around * 5.9;
+        for (i : 0..jobs.length - 1) sum += c.get("scr." + jobs[i].name) * (i + 21.3);
+        if (abs(sum - key) < 1e-6) return;
+        key = sum;
+        double integ = on * integ0 * (0.12 + 0.88 * dk) * 1.1;
+        double bright = 1.6 - 0.9 * dk;
+        for (a : stuff) {
+            if (!a.picture) cont;
+            if (a.name == "LIGHT_OVHD_CHECKED") level(a, on * (dk * (0.15 + around * 1.5) + storm));
+            else if (a.lamps || a.name.contains("PUSHBUTTON_DECAL") || a.name.contains("LOVIS")) level(a, bright);
+            else level(a, behind(a.name) * integ);
+        }
+        lampof(0, integ / bright);
+        double day = 2 * (1 - dk);
+        unsafe {
+            fill.data[0] = day * 1.04;
+            fill.data[1] = day;
+            fill.data[2] = day * 0.93;
+        }
+        fill.stamp++;
+        for (l : lamps) {
+            double g = l.name == "main" ? front * 0.16 : l.name == "ped" ? console * 0.55 : l.name == "ovhd" ? around * 0.55 : around * 0.25;
+            l.v = on * (g * dk + (l.name == "dome" ? storm * 1.1 : 0.0));
+        }
+        for (a : jobs) {
+            if (a.name == "hud2") {
+                shows(a, 1 - 0.55 * dk);
+                cont;
+            }
+            double own = c.store.getor("scr." + a.name, 1.0);
+            shows(a, own > 0 ? (1 - 0.35 * dk) * (0.06 + 0.94 * own * own) : 0.0);
+        }
+    }
+}

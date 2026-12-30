@@ -1,0 +1,140 @@
+// The land far away: a coarse sheet with a photo of the whole country for every tile whose terrain is not there (yet), up to 380 km.
+// Port of the backdrop in sim/f22/earthWorld.js. Heights: scenery/earth/overview.bin.gz, 128 numbers per degree.
+pack earth;
+pack files;
+pack frame;
+pack ground;
+pack gz;
+pack kit;
+pack mx;
+pack opengl;
+
+priv final int N = 32;                  // squares per side of a tile
+priv final int POINT = 24;              // bytes: place 12, direction 4, place in the photo 8
+priv final int WIDE = 2560; priv final int HIGH = 1024; priv final int PX = 128; priv final int LA1 = 43; priv final int LO0 = 25;
+priv final double REACH = 380000;
+
+priv class Sheet { kit.Draw draw; double y; double r; bool full; double part; double lowered = -1; }
+
+class Far {
+    priv earth.Earth earth; priv frame.Frame f; priv kit.Kind kind; priv u32 buffer; priv Sheet[] sheets = {};
+
+    bool good() { return kind != null; }
+    Far(frame.Frame scene, earth.Earth map) {
+        f = scene;
+        earth = map;
+        int root = f.find("earth-far");
+        var like = root < 0 ? null : f.below(f.mainpass, root);
+        String path = "{earth.scenery}/overview.bin.gz";
+        if (like == null || !files.there(path)) return;
+        kind = new kit.Kind(f, f.pattern(like), kit.INDEXED);
+        var o = new gz.Unpacked(path);
+        int each = (N + 1) * (N + 1);
+        int all = earth.tiles.length;
+        long room = (long) all * each * POINT;
+        double w = earth.geo.east / N;
+        double h = earth.geo.south / N;
+        unsafe {
+            i16* H = (i16*) o.data;
+            u8* b = alloc(room + N * N * 24);
+            double[] g = new double[each];
+            for (t : 0..all - 1) {
+                var tile = earth.tiles[t];
+                int r0 = (LA1 - tile.lat - 1) * PX;
+                int c0 = (tile.lon - LO0) * PX;
+                double lo = 1e9;
+                double hi = -1e9;
+                for (i : 0..N) for (j : 0..N) {
+                    double sum = 0;
+                    int n = 0;
+                    for (y : -1..0) for (x : -1..0) {
+                        int r = r0 + i * (PX / N) + y;
+                        int c = c0 + j * (PX / N) + x;
+                        if (r < 0 || c < 0 || r >= HIGH || c >= WIDE) cont;
+                        int v = H[r * WIDE + c];
+                        sum += v == -32768 ? -30 : max(v, -30);
+                        n++;
+                    }
+                    double v = n > 0 ? sum / n : -30.0;
+                    g[i * (N + 1) + j] = v;
+                    lo = min(lo, v);
+                    hi = max(hi, v);
+                }
+                u8* q = &b[(long) t * each * POINT];
+                for (i : 0..N) for (j : 0..N) {
+                    int k = i * (N + 1) + j;
+                    float* v = (float*) &q[k * POINT];
+                    v[0] = j * w;
+                    v[1] = g[k];
+                    v[2] = i * h;
+                    double nx = (g[i * (N + 1) + max(0, j - 1)] - g[i * (N + 1) + min(N, j + 1)]) / (w * (min(N, j + 1) - max(0, j - 1)));
+                    double nz = (g[max(0, i - 1) * (N + 1) + j] - g[min(N, i + 1) * (N + 1) + j]) / (h * (min(N, i + 1) - max(0, i - 1)));
+                    double l = 127 / sqrt(nx * nx + 1 + nz * nz);
+                    i8* d = (i8*) &q[k * POINT + 12];
+                    d[0] = (i8) (int) (nx * l);
+                    d[1] = (i8) (int) l;
+                    d[2] = (i8) (int) (nz * l);
+                    v[4] = (tile.lon + j * 1.0 / N - LO0) * PX / WIDE;
+                    v[5] = 1 - (LA1 - (tile.lat + 1) + i * 1.0 / N) * PX / HIGH;
+                }
+                var s = new Sheet();
+                s.y = (lo + hi) / 2;
+                s.r = mx.hypot3(earth.geo.east / 2, earth.geo.south / 2, (hi - lo) / 2);
+                sheets.add(s);
+            }
+            u32* ix = (u32*) &b[room];
+            int at = 0;
+            for (i : 0..N - 1) for (j : 0..N - 1) {
+                int a = i * (N + 1) + j;
+                for (k : {a, a + N + 1, a + 1, a + 1, a + N + 1, a + N + 2}) {
+                    ix[at] = (u32) k;
+                    at++;
+                }
+            }
+            glCreateBuffers(1, &buffer);
+            glNamedBufferStorage(buffer, room + N * N * 24, b, 0);
+            free(b);
+            o.drop();
+            for (t : 0..all - 1) {
+                var d = kind.take();
+                sheets[t].draw = d;
+                kind.borrow(d, buffer);
+                kind.stream(d, 0, (long) t * each * POINT, POINT);
+                kind.field(d, 0, kind.place("position"), 3, GL_FLOAT, false, 0);
+                kind.field(d, 0, kind.place("normal"), 3, GL_BYTE, true, 12);
+                kind.field(d, 0, kind.place("uv"), 2, GL_FLOAT, false, 16);
+                kind.indexed(d);
+                kind.call(d, (int) room, N * N * 6);
+            }
+        }
+    }
+    // shown = the pieces of terrain in the picture (ground.rpp). A sheet goes when they cover its whole tile; until then it lies below
+    // them, a little wider, so that no sea shows at its edges.
+    fun update(double[] eye, ground.Ground land) {
+        for (s : sheets) s.part = 0;
+        for (i : 0..sheets.length - 1) {
+            var t = earth.tiles[i];
+            sheets[i].part = t.loaded && t.seen ? land.there(t) : 0.0;
+        }
+        for (i : 0..sheets.length - 1) {
+            var s = sheets[i];
+            var t = earth.tiles[i];
+            s.full = s.part > 0 && (s.full || s.part > 0.9999);
+            double low = s.part > 0 ? 1 : 0;
+            if (s.lowered != low) {
+                s.lowered = low;
+                double k = low * 0.02;
+                kind.put(s.draw, t.x0 - k * t.w, low * -250, t.z0 - k * t.h, 1 + 2 * k, t.w / 2, s.y, t.h / 2, s.r);
+                f.nodes[s.draw.node].own[10] = 1 + 2 * k;
+            }
+            kind.show(s.draw, !s.full && t.away(eye[0], eye[2]) < REACH);
+        }
+    }
+    // The map has got another middle.
+    fun move() {
+        for (s : sheets) {
+            s.lowered = -1;
+            s.full = false;
+        }
+    }
+}

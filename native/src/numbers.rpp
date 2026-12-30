@@ -1,0 +1,216 @@
+// All that the displays, the head-up display and the messages show, read from the flight once for every picture.
+pack earth;
+pack engine;
+pack fcs;
+pack flight;
+pack mx;
+pack pilot;
+
+final double NM = 1852;
+final double POUNDS = 2.20462;
+
+class Runway { double lat; double lon; double x; double z; double heading; double length; double width; String surface; String low; String high; }
+// A place of the flight plan; the end of a runway with its landing course (height in metres).
+class Point { String name; double x; double z; }
+class Beacon { String code; String end; double course; double x; double z; double height; }
+class Airport { String code; String name; String kind; double lat; double lon; double x; double z; double height; Runway[] runways = {}; }
+
+// Reads native/data/airports.txt (tools/native/airports.mjs); places in metres of this map.
+Airport[] airports(String path, earth.Geo geo) {
+    Airport[] all = {};
+    if (!fileexists(path)) return all;
+    for (l : readfile(path).split("\n")) {
+        var w = l.trim().split(";");
+        if (w.length < 7) cont;
+        var a = new Airport();
+        a.code = w[0];
+        a.name = w[1];
+        a.kind = w[2];
+        a.lat = w[3].todouble();
+        a.lon = w[4].todouble();
+        a.height = w[5].todouble() * 0.3048;
+        var (x, z) = geo.toxz(a.lat, a.lon);
+        a.x = x;
+        a.z = z;
+        for (t : w[6].split("|")) {
+            var c = t.split(",");
+            if (c.length < 8) cont;
+            var r = new Runway();
+            r.lat = c[0].todouble();
+            r.lon = c[1].todouble();
+            r.heading = c[2].todouble();
+            r.length = c[3].todouble();
+            r.width = c[4].todouble();
+            r.surface = c[5];
+            r.low = c[6];
+            r.high = c[7];
+            var (rx, rz) = geo.toxz(r.lat, r.lon);
+            r.x = rx;
+            r.z = rz;
+            a.runways.add(r);
+        }
+        all.add(a);
+    }
+    return all;
+}
+
+class Numbers {
+    // flight: knots, feet, feet per minute, degrees
+    double cas; double mach; double altitude; double radio; double vs; double heading; double pitch; double bank; double gs; double alpha;
+    double nz = 1; double maxg = 1; bool ground; bool limiting; double tvc; double onspeed = 13;
+    double x; double z; double[] speed = {0, 0, 0}; double[] air = {0, 0, 0};      // speed over the ground; speed through the air, seen from the aircraft
+    // engines
+    int engines; double[] n2 = {}; bool[] on = {}; double spool; double heat; double oil; double nozzle; double ab; double thrust; double flow; double fuel; bool running; bool starting; int apu;
+    // levers and moving parts
+    double throttle; double gear; bool gearhandle; double hook; double bay; double canopy; bool parking; double brake; double flap; double slow;
+    double elevator; double aileron; double rudder; double weight;
+    // what is wrong
+    String[] warn = {}; bool pullup;
+    // surroundings
+    double windfrom; double windspeed; double clock = 11; double time; bool power = true; bool night;
+    // weapons
+    bool armed; String weapon = "ir"; int heatseekers = 2; int radarguided = 6; int gun = 480; int bombs; int flares = 60; int kills;
+    // autopilot
+    bool ap; bool at; double apheight; double apspeed; double apheading;
+    bool heightset; bool speedset; bool headingset; bool climbset; double apclimb; bool apnav;
+    // landing with a beam: needles -1 .. 1 (runway to the right, too high), the ball of a carrier -1.2 .. 1.2; on its catapult
+    bool needles; double side; double slope; bool seen; double ball; bool bar; String info = "";
+    // the place to fly to
+    Airport[] fields = {}; Airport goal; double brg; double dist; Point[] plan = {}; Beacon[] beacons = {}; String mission = "";
+    priv double[] q = {0, 0, 0, 1};
+
+    fun read(pilot.Pilot p, double dt, double under) {
+        var f = p.f;
+        var e = p.e;
+        var d = p.dials;
+        cas = d.ias;
+        onspeed = p.s.onspeed > 0 ? p.s.onspeed : 13;
+        mach = d.mach;
+        altitude = f.pos[1] * 3.28084;
+        double agl = f.pos[1] - under - p.s.restheight;
+        radio = agl * 3.28084;
+        vs = d.vsi;
+        heading = d.heading;
+        pitch = d.pitch;
+        bank = d.bank;
+        gs = d.gs;
+        alpha = p.c.alpha * mx.clamp((cas - 25) / 20, 0, 1);         // the wind alone says nothing about it
+        nz = p.c.nz;
+        ground = f.onground;
+        if (f.crashed == "") maxg = max(maxg, nz);
+        limiting = p.c.limiting;
+        tvc = p.c.tvc / mx.DEG;
+        x = f.pos[0];
+        z = f.pos[2];
+        speed = f.vel;
+        for (i : 0..2) q[i] = -f.q[i];
+        q[3] = f.q[3];
+        mx.turn(q, f.vel[0] - f.wind[0], f.vel[1] - f.wind[1], f.vel[2] - f.wind[2], air);
+        engines = e.n;
+        if (n2.length != engines) {
+            n2 = new double[engines];
+            on = new bool[engines];
+        }
+        for (i : 0..engines - 1) {
+            n2[i] = e.e[i].n2;
+            on[i] = e.e[i].state != engine.OFF;
+        }
+        spool = e.n2();
+        heat = e.ftit;
+        oil = e.oil;
+        nozzle = e.nozzle;
+        ab = e.ab;
+        thrust = e.thrust;
+        flow = e.flow;
+        fuel = e.fuel;
+        running = e.running();
+        starting = e.auto && !running;
+        apu = e.apu;
+        throttle = f.throttle;
+        gear = f.gearpos;
+        gearhandle = p.gear > 0.5;
+        hook = p.hook;
+        bay = p.bay;
+        canopy = p.canopy;
+        parking = f.parking;
+        brake = f.brake;
+        flap = f.flap;
+        slow = f.brakepos;
+        elevator = f.elevator;
+        aileron = f.aileron;
+        rudder = f.rudder;
+        weight = p.s.mass + f.massdelta;
+        ap = p.ap.on;
+        at = p.ap.at;
+        apheight = p.ap.alt;
+        apspeed = p.ap.spd;
+        apheading = p.ap.hdg;
+        heightset = p.ap.altset;
+        speedset = p.ap.spdset;
+        headingset = p.ap.hdgset;
+        climbset = p.ap.climbs;
+        apclimb = p.ap.climb;
+        apnav = p.ap.nav;
+        windfrom = p.windfrom;
+        windspeed = p.windspeed;
+        time = p.time;
+        power = e.powered();
+        // warnings, as in warnings() of sim/f22/main.js
+        warn = {};
+        pullup = false;
+        if (p.civil) {
+            // (a civil aircraft: its systems know best)
+            if (!ground && f.crashed == "" && f.vel[1] < -7 && agl / -f.vel[1] < 6 && !gearhandle) {
+                warn.add("PULL UP");
+                pullup = true;
+            }
+            for (s : p.alerts) warn.add(s);
+        } else if (!ground && f.crashed == "") {
+            double down = f.vel[1];
+            bool landing = gearhandle && agl < 1500 / 3.28084;
+            if (down < -5 && agl / -down < 5 && !landing) {
+                warn.add("PULL UP");
+                pullup = true;
+            } else if (!gearhandle && agl < 300 / 3.28084 && down < -2 && cas < 250) warn.add("GEAR");
+            if (mach > p.fastest) warn.add("OVERSPEED");
+            if (alpha > p.s.alphamax - 1 && cas < p.slowest && !gearhandle) warn.add("AOA");
+        }
+        if (!p.civil) {
+            if (fuel < 700) warn.add("BINGO");
+            if (!running && !starting && !ground) warn.add("ENGINE");
+            if (f.engine == flight.FIRE) warn.add("FIRE");
+        }
+        if (goal != null) {
+            double dx = goal.x - x;
+            double dz = goal.z - z;
+            brg = (atan2(dx, -dz) / mx.DEG + 360) % 360;
+            dist = mx.hypot2(dx, dz) / NM;
+        }
+    }
+    String wind() { return "{three(windfrom)}/{windspeed:0}"; }
+}
+
+String three(double v) {
+    int n = (int) floor(((v % 360) + 360) % 360 + 0.5) % 360;
+    return padded(n, 3);
+}
+String padded(int n, int digits) {
+    String s = "" + n;
+    while (s.length < digits) s = "0" + s;
+    return s;
+}
+// A number as a text, always with a full stop.
+String fixed(double v, int digits) {
+    double k = digits == 0 ? 1.0 : digits == 1 ? 10.0 : 100.0;
+    double r = floor(abs(v) * k + 0.5);
+    long whole = (long) (r / k);
+    String s = (v < 0 && r > 0 ? "-" : "") + whole;
+    if (digits > 0) s = s + "." + padded((int) (r - whole * k), digits);
+    return s;
+}
+int round(double v) { return (int) floor(v + 0.5); }
+String clocktext(double hours) {
+    double t = ((hours % 24) + 24) % 24;
+    int s = (int) floor(t * 3600);
+    return "{padded(s / 3600, 2)}:{padded(s / 60 % 60, 2)}:{padded(s % 60, 2)}";
+}

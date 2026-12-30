@@ -1,0 +1,93 @@
+// Where do the small levels of a packed picture with layers go wrong? Every layer has its own colour; every step is read back.
+pack opengl;
+pack blocks;
+priv fun show(String what, u32 pile, int layers, int side, int top) {
+    unsafe {
+        u8* p = alloc(64);
+        for (l : {0, 1, 2, 4, 6}) {
+            String s = "";
+            int w = min(4, side >> l);
+            for (i : 0..layers - 1) {
+                for (k : 0..63) p[k] = 9;
+                glGetTextureSubImage(pile, l, 0, 0, i, w, w, 1, GL_RGBA, GL_UNSIGNED_BYTE, 64, p);
+                s += " {(int) p[0]}";
+            }
+            println("{what}, level {l}:{s}");
+        }
+        free(p);
+    }
+    u32 e = glGetError();
+    if (e != 0) println("error {e}");
+}
+priv u32 pile(int side, int layers, int levels, u32 form) {
+    u32 t = 0;
+    unsafe {
+        glCreateTextures(GL_TEXTURE_2D_ARRAY, 1, &t);
+        glTextureStorage3D(t, levels, form, side, side, layers);
+        u8* d = alloc(side * side * 4);
+        for (i : 0..layers - 1) {
+            for (k : 0..side * side * 4 - 1) d[k] = (u8) (10 + i * 40);
+            glTextureSubImage3D(t, 0, 0, 0, i, side, side, 1, GL_RGBA, GL_UNSIGNED_BYTE, d);
+        }
+        free(d);
+    }
+    return t;
+}
+fun main() {
+    opengl.window("layers", 320, 180);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    for (side : {512, 1536}) {
+        int layers = 5;
+        int levels = side == 512 ? 10 : 11;
+        println("--- {side}");
+        u32 a = pile(side, layers, levels, (u32) GL_SRGB8_ALPHA8);
+        glBindTexture(GL_TEXTURE_2D_ARRAY, a);
+        glGenerateMipmap(GL_TEXTURE_2D_ARRAY);
+        show("made", a, layers, side, levels);
+        unsafe {
+            u32 bytes = 0;
+            glGenTextures(1, &bytes);
+            glTextureView(bytes, GL_TEXTURE_2D_ARRAY, a, GL_RGBA8, 0, (u32) levels, 0, (u32) layers);
+            show("seen as bytes", bytes, layers, side, levels);
+            u32 out = 0;
+            glCreateBuffers(1, &out);
+            glNamedBufferData(out, (long) (side / 4 * (side / 4)) * 16 * layers, null, GL_STREAM_READ);
+            u32 one = 0; u32 all = 0; u32 bound = 0;
+            glCreateTextures(GL_TEXTURE_2D_ARRAY, 1, &all);
+            glTextureStorage3D(all, levels, GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM, side, side, layers);
+            glCreateTextures(GL_TEXTURE_2D_ARRAY, 1, &one);
+            glTextureStorage3D(one, levels, GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM, side, side, layers);
+            glGenTextures(1, &bound);
+            glBindTexture(GL_TEXTURE_2D_ARRAY, bound);
+            glTexStorage3D(GL_TEXTURE_2D_ARRAY, levels, GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM, side, side, layers);
+            int wide = side;
+            for (l : 0..levels - 1) {
+                glUseProgram(blocks.maker());
+                glBindTextureUnit(0, bytes);
+                glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, out);
+                int b = (wide + 3) / 4;
+                glUniform4i(0, wide, wide, layers, l);
+                glDispatchCompute((u32) ((b + 7) / 8), (u32) ((b + 7) / 8), (u32) layers);
+                glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT);
+                int size = b * b * 16 * layers;
+                u8* w = alloc(size);
+                glGetNamedBufferSubData(out, 0, (long) size, w);
+                if (l == 2 || l == 4) {
+                    String s = "";
+                    for (i : 0..layers - 1) s += " {(int) w[i * b * b * 16]}:{(int) w[i * b * b * 16 + 1]}:{(int) w[i * b * b * 16 + 2]}";
+                    println("blocks of level {l}:{s}");
+                }
+                glCompressedTextureSubImage3D(all, l, 0, 0, 0, wide, wide, layers, GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM, size, w);
+                for (i : 0..layers - 1) glCompressedTextureSubImage3D(one, l, 0, 0, i, wide, wide, 1, GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM, size / layers, w + i * (size / layers));
+                glBindTexture(GL_TEXTURE_2D_ARRAY, bound);
+                glCompressedTexSubImage3D(GL_TEXTURE_2D_ARRAY, l, 0, 0, 0, wide, wide, layers, GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM, size, w);
+                free(w);
+                wide = max(1, wide / 2);
+            }
+            show("all layers at once", all, layers, side, levels);
+            show("layer by layer", one, layers, side, levels);
+            show("bound", bound, layers, side, levels);
+        }
+    }
+}

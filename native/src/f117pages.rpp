@@ -1,0 +1,624 @@
+// Displays of the F-117A after the figures of its flight manual: two colour displays with six pages each, the signs over the infrared
+// picture, the data entry panel, the navigation keyboard and the engine figures. Port of sim/f22/f117pages.js.
+pack canvas;
+pack earth;
+pack engine;
+pack mx;
+pack numbers;
+pack pilot;
+pack relief;
+pack state;
+
+priv final u32 G = 0xFFA0FF6D; priv final u32 W = 0xFFEEF4EE; priv final u32 CY = 0xFFFFDC79; priv final u32 Y = 0xFF66E0FF; priv final u32 R = 0xFF4860FF; priv final u32 DIM = 0xFF628F3F; priv final u32 BACK = 0xFF0A0805;
+priv final double KX = 158; priv final double KD = 118;                 // keys on the frame: middle of the first one, distance
+priv final String F = "Bahnschrift";
+final String[] PAGES = {"HSD", "MAP", "STAT", "SMD", "DFRM", "VSD"};
+final double[] RANGES = {10, 20, 40, 80, 160};
+final String[] UPPER = {"SPD", "TOT", "SNAV", "EDIT", "TRK SEL", "MAP DP", "RCRD"};
+final String[] LOWER = {"ALT", "ILS", "VNAV", "HNAV", "ATK", "STR", "TM SRCH"};
+
+class Side { String page; int rng = 2; }
+
+class Pages {
+    Side left = new Side(); Side right = new Side(); double bug; double course = -1; String typed = ""; bool edit; String note = ""; double noted = -99; String[] faults = {};
+    double azimuth; double elevation; double sees = 6; double range = 4000; bool tracks; bool down;       // of the infrared camera
+    earth.Geo geo; relief.Relief land;
+    priv canvas.Canvas x; priv state.State c; priv pilot.Pilot p; priv double w; priv double h;
+
+    Pages(canvas.Canvas painter, state.State what, pilot.Pilot who) {
+        x = painter;
+        c = what;
+        p = who;
+        left.page = "HSD";
+        right.page = "VSD";
+    }
+    double value(String n) { return c.get("f117/" + n); }
+    double chosen() { return course >= 0 ? course : c.on ? c.brg : 0; }
+    // Deviation from the course: full at ten degrees.
+    double deviation() { return c.on ? mx.clamp(state.rel(c.brg - chosen()) / 10, -1, 1) : 0; }
+    double hydraulics(int i) { return mx.clamp((c.n2[i] - 12) / 45, 0, 1) * 3050; }
+
+    priv fun f(double px, int weight = 600) { x.font(px, weight, F); }
+    priv String whole(double v) { return "{numbers.round(v)}"; }
+    priv fun box(String s, double u, double v, double bw, double bh, u32 col = 0xFFEEF4EE) {
+        x.pen(col);
+        x.width(2);
+        x.box(u - bw / 2, v - bh / 2, bw, bh);
+        x.paint(col);
+        x.text(s, u, v + 1, canvas.CENTER);
+    }
+    priv fun middle(String s, double u, double v) { x.text(s, u, v, canvas.CENTER); }
+    priv fun end(String s, double u, double v) { x.text(s, u, v, canvas.RIGHT); }
+    priv fun legends(Side s) {
+        f(25);
+        for (i : 0..4) {
+            String l = i == 0 && s.page == "VSD" ? "VSD" : PAGES[i];
+            double u = KX + i * KD;
+            x.paint(W);
+            if (l == s.page) box(l, u, 712, 82, 32);
+            else middle(l, u, 713);
+        }
+    }
+    // Where to: name, time, distance.
+    priv fun steer(double u, double v) {
+        double left = min(5999.0, c.dist / max(60.0, c.gs) * 3600);
+        f(25);
+        x.pen(W);
+        x.width(2);
+        x.box(u, v, 176, 92);
+        x.paint(W);
+        String[] l = {"D", c.goal == "" ? "--" : c.goal, "TTG", c.on ? numbers.padded((int) (left / 60), 2) + ":" + numbers.padded((int) (left % 60), 2) : "--:--", "RNG", c.on ? numbers.fixed(c.dist, 1) : "---"};
+        for (i : 0..2) {
+            x.text(l[i * 2], u + 8, v + 18 + i * 28);
+            end(l[i * 2 + 1], u + 168, v + 18 + i * 28);
+        }
+    }
+
+    // ---- a large display ----
+    fun large(double wide, double high, Side s) {
+        w = wide;
+        h = high;
+        x.clear(BACK);
+        switch (s.page) {
+            case "MAP": map(s);
+            case "STAT": status(s);
+            case "SMD": stores(s);
+            case "DFRM": data(s);
+            case "VSD": flight(s);
+            def: situation(s);
+        }
+    }
+    priv fun flight(Side s) {
+        double cx = 389;
+        double cy = 376;
+        double r = 190;
+        double k = 6.2;
+        x.save();
+        x.begin();
+        x.arc(cx, cy, r, 0, 2 * mx.PI);
+        x.clip();
+        x.shift(cx, cy);
+        x.turn(-c.roll * mx.DEG);
+        double o = mx.clamp(c.pitch, -89, 89) * k;
+        x.paint(0xFFB06F2F);
+        x.area(-400, -900 + o, 800, 900);
+        x.paint(0xFF26456B);
+        x.area(-400, o, 800, 900);
+        x.ink(W);
+        x.width(3);
+        x.line({-400, o, 400, o});
+        x.width(2.4);
+        f(24);
+        for (i : -16..16) {
+            int q = i * 5;
+            if (q == 0 || abs(o - q * k) > 220) cont;
+            double l = q % 10 != 0 ? 26 : 52;
+            double y = o - q * k;
+            x.line({-l, y, l, y});
+            if (q % 10 != 0) cont;
+            end("{abs(q)}", -l - 9, y);
+            x.text("{abs(q)}", l + 9, y);
+        }
+        x.restore();
+        x.ink(W);
+        x.width(2.4);
+        x.ring(cx, cy, r);
+        for (a : {-60, -30, -20, -10, 0, 10, 20, 30, 60}) {
+            double q = a * mx.DEG;
+            double l = a % 30 != 0 ? 10 : 18;
+            x.line({cx + sin(q) * r, cy + cos(q) * r, cx + sin(q) * (r + l), cy + cos(q) * (r + l)});
+        }
+        x.save();
+        x.shift(cx, cy);
+        x.turn(-c.roll * mx.DEG);
+        x.poly({0, r - 3, -10, r - 24, 10, r - 24}, true);
+        x.restore();
+        x.pen(Y);
+        x.width(4);
+        x.path({cx - 60, cy, cx - 24, cy, cx - 12, cy + 14, cx, cy, cx + 12, cy + 14, cx + 24, cy, cx + 60, cy});
+        // where the aircraft really flies to
+        if (c.power && c.tas > 40) {
+            double v = atan2(c.vs * 0.00508, max(20.0, c.tas * 0.5144)) / mx.DEG;
+            double fy = cy + mx.clamp((c.pitch - v) * k, -r + 24, r - 24);
+            double fx = cx + mx.clamp(-c.slip * k, -90, 90);
+            x.pen(G);
+            x.width(3);
+            x.ring(fx, fy, 8);
+            x.line({fx - 24, fy, fx - 8, fy, fx + 8, fy, fx + 24, fy, fx, fy - 8, fx, fy - 20});
+        }
+        // heading
+        f(26);
+        x.ink(W);
+        x.width(2.4);
+        for (i : -8..8) {
+            int d = numbers.round(c.hdg / 5) * 5 + i * 5;
+            double u = cx + state.rel(d - c.hdg) * 3.3;
+            if (abs(u - cx) > 122) cont;
+            x.line({u, 118, u, d % 10 != 0 ? 110 : 103});
+            if (d % 30 == 0 && abs(u - cx) > 46) middle(numbers.padded(((d % 360) + 360) % 360 / 10, 2), u, 86);
+        }
+        x.paint(BACK);
+        x.area(cx - 38, 62, 76, 34);
+        box(numbers.three(c.hdg), cx, 79, 76, 34);
+        if (c.on) {
+            double u = cx + mx.clamp(state.rel(c.brg - c.hdg) * 3.3, -120, 120);
+            x.pen(Y);
+            x.path({u - 9, 134, u, 121, u + 9, 134});
+        }
+        // angle of attack
+        fun(double) -> double ay = a -> 250 - mx.clamp(a, 0, 15) * 14.6;
+        x.ink(W);
+        x.line({178, 250, 178, 31});
+        f(23);
+        for (a : 0..15) {
+            x.line({178, ay(a), a % 5 != 0 ? 186 : 196, ay(a)});
+            if (a % 5 == 0) x.text("{a}", 202, ay(a));
+        }
+        double at = ay(c.alpha);
+        x.pen(G);
+        x.width(3);
+        x.line({148, at, 172, at, 148, at, 148, 262, 164, at - 6, 172, at, 164, at + 6, 172, at});
+        x.paint(W);
+        x.text("P/L", 30, 146);
+        tape(126, c.ias, 10, 50, 2.9, 1);
+        tape(612, c.alt, 100, 500, 0.3, -1);
+        f(28, 700);
+        x.paint(BACK);
+        x.area(22, cy - 19, 92, 38);
+        box(whole(c.ias), 68, cy, 92, 38);
+        f(24);
+        end("." + numbers.padded(numbers.round(c.mach * 100), 2), 104, cy - 34);
+        f(27, 700);
+        x.paint(BACK);
+        x.area(630, cy - 19, 122, 38);
+        int feet = numbers.round(c.alt / 10) * 10;
+        box(feet >= 1000 ? "{feet / 1000} {numbers.padded(feet % 1000, 3)}" : "{feet}", 691, cy, 122, 38);
+        // rate of climb
+        fun(double) -> double vy = v -> 128 - mx.clamp(v / 1000, -2, 2) * 44;
+        x.ink(W);
+        x.width(2.4);
+        for (i : -4..4) x.line({562, vy(i * 500), i % 2 != 0 ? 576 : 588, vy(i * 500)});
+        double up = vy(c.vs);
+        x.ink(G);
+        x.width(3);
+        x.line({604, 128, 604, up, 604, up, 592, up, 592, up, 600, up - 6, 592, up, 600, up + 6});
+        f(24);
+        x.text("{numbers.round(c.vs / 100) * 100}", 622, up);
+        f(25);
+        box("GS " + whole(c.gs), 76, 74, 122, 34);
+        steer(22, 596);
+        if (c.ap) {
+            x.paint(CY);
+            x.text("AP  {c.apalt:0} FT   HDG " + numbers.three(c.aphdg), 214, 640);
+        }
+        if (c.master) box("ALERT", 690, 640, 96, 34, Y);
+        if (c.on) box("DME " + numbers.fixed(c.dist, 1), 668, 684, 142, 32);
+        legends(s);
+        x.paint(W);
+        middle("MEA", cx, 36);
+        if (c.gear > 0.02) {
+            x.paint(c.gear > 0.98 ? G : Y);
+            middle("GEAR", 300, 672);
+        }
+    }
+    priv fun tape(double u, double v, int step, int big, double px, int side) {
+        double cy = 376;
+        x.save();
+        x.clipbox(u - 110, 176, 220, 408);
+        x.ink(W);
+        x.width(2.4);
+        x.line({u, 178, u, 582});
+        f(24);
+        int q = (int) floor((v - 260 / px) / step) * step;
+        while (q < v + 260 / px) {
+            double y = cy - (q - v) * px;
+            if (q >= 0) {
+                x.line({u, y, u - side * (q % big != 0 ? 8 : 16), y});
+                if (q % big == 0 && (y - cy > 28 || y - cy < (side > 0 ? -58 : -28)) && y > 190 && y < 570) x.text("{q}", u - side * 22, y, side > 0 ? canvas.RIGHT : canvas.LEFT);
+            }
+            q += step;
+        }
+        x.restore();
+    }
+
+    // ---- compass, course and bearing ----
+    priv fun situation(Side s) {
+        double cx = 384;
+        double cy = 356;
+        double r = 232;
+        f(25);
+        x.ink(W);
+        middle("MARK", KX, 34);
+        middle("SNSR", KX + KD, 34);
+        middle("ENTR", KX + 2 * KD, 34);
+        x.width(2);
+        x.box(20, 62, 148, 66);
+        x.text("GS", 30, 80);
+        end(whole(c.gs), 158, 80);
+        x.text("TAS", 30, 110);
+        end(whole(c.tas), 158, 110);
+        box("CRS SEL", 676, 80, 134, 32);
+        middle(numbers.three(chosen()), 676, 114);
+        x.width(2.4);
+        String[] winds = {"N", "E", "S", "W"};
+        for (i : 0..71) {
+            int a = i * 5;
+            double q = (a - c.hdg) * mx.DEG;
+            double l = a % 10 != 0 ? 9 : 17;
+            x.line({cx + sin(q) * r, cy - cos(q) * r, cx + sin(q) * (r - l), cy - cos(q) * (r - l)});
+            if (a % 30 != 0) cont;
+            f(27);
+            middle(a % 90 != 0 ? "{a / 10}" : winds[a / 90], cx + sin(q) * (r + 20), cy - cos(q) * (r + 20));
+        }
+        x.line({cx, cy - r - 44, cx, cy - r - 30});
+        x.save();
+        x.shift(cx, cy);
+        x.turn((chosen() - c.hdg) * mx.DEG);
+        x.ink(Y);
+        x.width(4);
+        x.line({0, -r + 24, 0, -96, 0, 96, 0, r - 24});
+        x.poly({0, -r + 14, -11, -r + 38, 11, -r + 38}, true);
+        double d = deviation() * 80;
+        x.line({d, -84, d, 84});
+        x.paint(W);
+        for (q : {-80, -40, 40, 80}) x.ring(q, 0, 4, true);
+        x.restore();
+        if (c.on) {
+            x.save();
+            x.shift(cx, cy);
+            x.turn((c.brg - c.hdg) * mx.DEG);
+            x.pen(CY);
+            x.width(3.4);
+            x.poly({0, -r + 2, -10, -r + 20, 10, -r + 20});
+            x.line({-6, r - 22, -6, r - 4, 6, r - 22, 6, r - 4});
+            x.restore();
+        }
+        own(cx, cy, 4, 24);
+        steer(20, 584);
+        f(25);
+        if (c.on) box("DME " + numbers.fixed(c.dist, 1), 672, 658, 142, 32);
+        if (c.master) box("ALERT", 694, 612, 96, 32, Y);
+        x.paint(c.arm ? Y : W);
+        end(c.arm ? "ARM" : "SAFE", 744, 566);
+        legends(s);
+    }
+    priv fun own(double cx, double cy, double thick, double half) {
+        x.pen(W);
+        x.width(thick);
+        x.line({cx, cy - half, cx, cy + 26, cx - half, cy - 4, cx + half, cy - 4, cx - half / 2, cy + 20, cx + half / 2, cy + 20});
+    }
+
+    // ---- the map: heights in colour, ground above the aircraft red ----
+    priv fun map(Side s) {
+        double nm = RANGES[s.rng];
+        double cx = 384;
+        double cy = 470;
+        double r = 372;
+        double k = r / (nm * 1852);
+        double a = -c.hdg * mx.DEG;
+        x.save();
+        x.clipbox(0, 52, w, 632);
+        x.shift(cx, cy);
+        x.turn(a);
+        if (land != null) {
+            land.look(c.x, c.z, nm * 1852 * 3.1, c.alt, c.gear < 0.5);
+            if (land.ready) x.picture(land.picture, (land.x - c.x) * k - land.span * k / 2, (land.z - c.z) * k - land.span * k / 2, land.span * k, land.span * k);
+        }
+        x.pen(0xFFDCE6D9);
+        x.width(2);
+        x.dash({8, 10});
+        x.ring(0, 0, r / 2);
+        x.ring(0, 0, r);
+        x.solid();
+        if (c.on) {
+            x.pen(0xFFE07AFF);
+            x.width(4);
+            x.line({0, 0, sin(c.brg * mx.DEG) * c.dist * 1852 * k, -cos(c.brg * mx.DEG) * c.dist * 1852 * k});
+        }
+        x.restore();
+        f(23, 700);
+        for (q : c.fields) {
+            double dx = (q.x - c.x) * k;
+            double dz = (q.z - c.z) * k;
+            double u = cx + dx * cos(a) - dz * sin(a);
+            double v = cy + dx * sin(a) + dz * cos(a);
+            if (u < 20 || u > 748 || v < 70 || v > 670) cont;
+            u32 col = q.code == c.goal ? 0xFFF09AFF : W;
+            x.ink(col);
+            x.width(2.6);
+            x.ring(u, v, 8);
+            x.line({u - 14, v, u + 14, v});
+            x.paint(0x99000000);
+            for (i : 0..3) x.text(q.code, u + 14 + (i % 2 * 3 - 1.5), v - 13 + (i / 2 * 3 - 1.5));
+            x.paint(col);
+            x.text(q.code, u + 14, v - 13);
+        }
+        own(cx, cy, 5, 26);
+        if (c.impact.length == 3) {
+            double dx = (c.impact[0] - c.x) * k;
+            double dz = (c.impact[2] - c.z) * k;
+            double u = cx + dx * cos(a) - dz * sin(a);
+            double v = cy + dx * sin(a) + dz * cos(a);
+            x.pen(R);
+            x.width(3);
+            x.line({u - 10, v, u + 10, v, u, v - 10, u, v + 10});
+        }
+        x.paint(0xC7080804);
+        x.area(0, 0, w, 54);
+        x.area(0, 682, w, 54);
+        f(25);
+        x.paint(W);
+        middle("TRK UP", KX, 30);
+        middle("{nm:0} NM", KX + KD, 30);
+        middle("BGD 2", KX + 2 * KD, 30);
+        middle(numbers.three(c.hdg), 690, 30);
+        x.paint(0x99080804);
+        x.area(16, 580, 184, 98);
+        steer(20, 583);
+        legends(s);
+    }
+
+    // ---- state of the systems ----
+    priv String motor(int i) { return c.n2[i] > 55 ? "RUN" : c.n2[i] > 5 ? "START" : "OFF"; }
+    priv fun status(Side s) {
+        f(25);
+        x.paint(W);
+        middle("MANT", KX + 2 * KD, 34);
+        middle("MSN", KX + 3 * KD, 34);
+        middle("SMS", KX + 4 * KD, 34);
+        bool ir = value("sw/irpwr") != 0;
+        String[] a = {"ENG L", "ENG R", "GEN", "BATTERY", "APU", "HYD 1", "HYD 2", "FUEL", "CANOPY", "GEAR", "IRADS", "WPN BAYS", "MASTER ARM"};
+        String[] b = {motor(0), motor(1), c.gen ? "ON LINE" : "OFF", c.battery ? "ON" : "OFF", c.apu == engine.OFF ? "OFF" : c.apu == engine.READY ? "ON" : "START", "{numbers.round(hydraulics(0) / 50) * 50} PSI", "{numbers.round(hydraulics(1) / 50) * 50} PSI",
+            "{numbers.round(c.fuel / 100) * 100} LB", c.canopy > 0.01 ? "OPEN" : "LOCKED", c.gear > 0.98 ? "DOWN" : c.gear < 0.02 ? "UP" : "TRANSIT", ir ? "READY" : "OFF", c.bay > 0.02 ? "OPEN" : "CLOSED", c.arm ? "ARM" : "SAFE"};
+        bool[] good = {c.n2[0] > 55, c.n2[1] > 55, c.gen, c.battery, true, hydraulics(0) > 2200, hydraulics(1) > 2200, c.fuel > 3300, c.canopy < 0.01, c.gear > 0.98 || c.gear < 0.02, ir, c.bay < 0.02, !c.arm};
+        x.font(25, 600);
+        for (i : 0..12) {
+            double u = i < 7 ? 30 : 412;
+            double y = 104 + i % 7 * 62;
+            x.paint(CY);
+            x.text(a[i], u, y);
+            x.paint(good[i] ? G : Y);
+            end(b[i], u + 326, y);
+        }
+        x.paint(faults.length > 0 ? Y : G);
+        String l = "";
+        for (i : 0..min(faults.length, 4) - 1) l = l + (i > 0 ? "  " : "") + faults[i];
+        middle(faults.length > 0 ? l : "NO FAULTS", 384, 590);
+        f(23);
+        x.paint(W);
+        middle("VTR TIME USED {floor(c.t / 60):0}", 384, 650);
+        legends(s);
+    }
+
+    // ---- weapons ----
+    priv fun stores(Side s) {
+        int n = c.bombs;
+        bool open = c.bay > 0.05;
+        x.pen(G);
+        x.width(3);
+        x.save();
+        x.shift(384, 372);
+        x.path({0, -262, 34, -196, 58, -96, 226, 206, 226, 236, 96, 206, 62, 232, 0, 216, -62, 232, -96, 206, -226, 236, -226, 206, -58, -96, -34, -196, 0, -262});
+        for (q : {-1, 1}) {
+            bool there = q < 0 ? n > 1 : n > 0;
+            x.pen(open ? Y : W);
+            x.width(2.5);
+            x.box(q * 32 - 24, -70, 48, 170);
+            if (open) x.line({q * 32 - 24, -70, q * 32 + 24, 100});
+            x.paint(there ? G : 0xFF344523);
+            x.oval(q * 32, 4, 11, 54, true);
+            x.area(q * 32 - 17, 46, 34, 9);
+            x.paint(there ? G : DIM);
+            f(24);
+            middle(there ? "RDY" : "EMPTY", q * 150, 10);
+        }
+        x.restore();
+        f(27, 700);
+        x.paint(CY);
+        middle("STORES MANAGEMENT", 384, 34);
+        box(c.arm ? "ARM" : "SAFE", 686, 96, 108, 40, c.arm ? Y : G);
+        x.paint(W);
+        x.text("BAY " + (c.bay > 0.98 ? "OPEN" : c.bay > 0.02 ? "MOVING" : "CLOSED"), 30, 96);
+        x.text("{n} x GBU", 30, 134);
+        if (c.impact.length == 3) {
+            x.paint(Y);
+            middle("IMPACT POINT VALID", 384, 652);
+        }
+        legends(s);
+    }
+
+    // ---- fuel, range, engines ----
+    priv fun data(Side s) {
+        f(27, 700);
+        x.paint(CY);
+        middle("FLIGHT DATA", 384, 34);
+        double flow = c.ff[0] + c.ff[1];
+        double hours = flow > 50 ? c.fuel / flow : 0;
+        String[] a = {"FUEL TOTAL", "FUEL FLOW", "ENDURANCE", "RANGE", "GROSS WT", "OAT", "WIND"};
+        String[] b = {"{numbers.round(c.fuel / 50) * 50} LB", "{numbers.round(flow / 50) * 50} PPH", hours > 0 ? "{floor(hours):0}:" + numbers.padded((int) (hours % 1 * 60), 2) : "-:--", hours > 0 ? whole(hours * c.gs) + " NM" : "---",
+            "{numbers.round((p.s.mass + p.f.massdelta) * 2.20462 / 100) * 100} LB", whole(15 - c.alt / 1000 * 1.98) + " C", "{numbers.three(p.windfrom)}/{p.windspeed:0}"};
+        x.font(27, 600);
+        for (i : 0..6) {
+            x.paint(W);
+            x.text(a[i], 60, 104 + i * 54);
+            x.paint(G);
+            end(b[i], 700, 104 + i * 54);
+        }
+        double q = mx.clamp(c.fuel / c.fuelmax, 0, 1);
+        x.pen(W);
+        x.width(2);
+        x.box(60, 508, 640, 34);
+        x.paint(q < 0.18 ? Y : G);
+        x.area(63, 511, 634 * q, 28);
+        steer(60, 566);
+        legends(s);
+    }
+
+    // ---- data entry panel, keyboard, engines ----
+    fun say(String t) {
+        note = t;
+        noted = c.t;
+    }
+    priv bool shines(String k) {
+        switch (k) {
+            case "ATK": return c.arm;
+            case "ILS": return value("n/navsel") == 2;
+            case "HNAV": return c.ap;
+            case "RCRD": return value("sw/rrdr") != 0;
+            case "MAP DP": return left.page == "MAP" || right.page == "MAP";
+            case "EDIT": return edit;
+            case "STR": return c.on;
+            case "TM SRCH": return value("sw/irpwr") != 0;
+        }
+        return false;
+    }
+    fun entry(double w, double h) {
+        u32 ink = 0xFF8AF0C8;
+        u32 back = 0xFF1A2820;
+        x.clear(back);
+        if (note != "" && c.t - noted < 4) {
+            f(34);
+            x.paint(ink);
+            middle(note, w / 2, h / 2);
+            return;
+        }
+        x.pen(0xFF365A4A);
+        x.width(2);
+        x.line({0, h / 2, w, h / 2});
+        for (i : 1..6) x.line({w * i / 7, 0, w * i / 7, h});
+        for (j : 0..1) for (i : 0..6) {
+            String s = j == 0 ? UPPER[i] : LOWER[i];
+            double u = w * (i + 0.5) / 7;
+            double v = h * (j == 0 ? 0.25 : 0.75);
+            bool on = shines(s);
+            if (on) {
+                x.paint(ink);
+                x.area(w * i / 7 + 3, h * j / 2 + 3, w / 7 - 6, h / 2 - 6);
+            }
+            x.paint(on ? back : ink);
+            var l = s.split(" ");
+            f(l.length > 1 ? 19 : 24);
+            if (l.length > 1) {
+                middle(l[0], u, v - 11);
+                middle(l[1], u, v + 11);
+            } else middle(s, u, v);
+        }
+    }
+    priv String place(double v, String a, String b, int n) {
+        double q = abs(v);
+        double d = floor(q);
+        String m = numbers.fixed((q - d) * 60, 2);
+        while (m.length < 5) m = "0" + m;
+        return (v >= 0 ? a : b) + numbers.padded((int) d, n) + " " + m;
+    }
+    fun keyboard(double w, double h) {
+        x.clear(0xFF040505);
+        x.font(34, 600);
+        x.paint(0xFF3C7AFF);
+        if (geo != null) {
+            var (lat, lon) = geo.tolatlon(c.x, c.z);
+            x.text(place(lat, "N", "S", 2), 16, h * 0.27);
+            x.text(place(lon, "E", "W", 3), 16, h * 0.74);
+        }
+        x.pen(0xFF1C2A3A);
+        x.width(3);
+        x.line({w * 0.7, 0, w * 0.7, h, 0, h / 2, w, h / 2});
+        middle(c.goal == "" ? "--" : c.goal, w * 0.85, h * 0.27);
+        middle(c.on ? whole(c.dist) : "--", w * 0.85, h * 0.74);
+    }
+    fun engines(double w, double h) {
+        x.clear(0xFF0A0704);
+        u32 bright = 0xFFE8FFDF;
+        u32 grey = 0xFFAEC29F;
+        double row = h * 0.205;
+        for (i : 0..3) {
+            double y = row * (i + 0.5) + 6;
+            double a = i == 0 ? c.n2[0] : i == 1 ? c.egt[0] : i == 2 ? numbers.round(c.ff[0] / 50) * 50 : c.n1[0];
+            double b = i == 0 ? c.n2[1] : i == 1 ? c.egt[1] : i == 2 ? numbers.round(c.ff[1] / 50) * 50 : c.n1[1];
+            x.paint(bright);
+            f(38);
+            middle(whole(a), w * 0.3, y - 8);
+            middle(whole(b), w * 0.7, y - 8);
+            f(19, 500);
+            x.paint(grey);
+            middle(i == 1 ? "°C" : i == 2 ? "PPH" : "%", w / 2, y - 10);
+            middle(i == 0 ? "CORE RPM" : i == 1 ? "EGT" : i == 2 ? "FF" : "FAN RPM", w / 2, y + 22);
+            x.pen(0xFF444A3C);
+            x.width(2);
+            x.line({6, row * (i + 1) + 6, w - 6, row * (i + 1) + 6});
+        }
+        double y = h * 0.91;
+        for (i : 0..1) {
+            double u = w * (i == 0 ? 0.26 : 0.74);
+            x.pen(grey);
+            x.width(3);
+            x.curve(u, y + 16, 34, mx.PI, 2 * mx.PI);
+            double a = mx.PI * (1 - mx.clamp(c.oil[i] / 100, 0, 1));
+            x.pen(bright);
+            x.width(4);
+            x.line({u, y + 16, u + cos(a) * 30, y + 16 - sin(a) * 30});
+        }
+        f(19, 500);
+        x.paint(grey);
+        middle("OIL", w / 2, y - 6);
+        middle("PSI", w / 2, y + 16);
+    }
+
+    // ---- the signs over the infrared picture, on a clear sheet ----
+    // Signs over the picture of the infrared camera, with a shadow: they stand on bright ground as well.
+    fun signs(double w, double h, bool black) {
+        x.wipe();
+        for (n : 0..1) {
+            x.save();
+            if (n == 0) x.shift(2, 2);
+            x.ink((u32) (black == (n == 0) ? 0xFFF2F6F6 : 0xFF0C0C0C));
+            symbols(w, h, black);
+            x.restore();
+        }
+    }
+    priv fun symbols(double w, double h, bool black) {
+        double m = w / 2;
+        double n = h / 2;
+        x.width(3);
+        x.line({m - 118, n, m - 26, n, m + 26, n, m + 118, n, m, n - 118, m, n - 26, m, n + 26, m, n + 118});
+        for (a : {-1, 1}) for (b : {-1, 1}) x.path({m + a * 34, n + b * 22, m + a * 34, n + b * 34, m + a * 22, n + b * 34});
+        f(27);
+        x.text(down ? "DLIR" : "FLIR", 26, 32);
+        x.text(black ? "BLK HOT" : "WHT HOT", 26, 64);
+        middle("ALT {numbers.round(c.agl / 10) * 10}", m, 32);
+        end(tracks ? "TRK LVL" : "CUE", w - 26, 32);
+        end(sees < 4 ? "NFOV" : "WFOV", w - 26, 64);
+        x.text("R " + numbers.fixed(range / 1852, 1), 26, h - 32);
+        middle("AZ " + (azimuth >= 0 ? "R" : "L") + numbers.padded(numbers.round(abs(azimuth)), 2) + "  EL " + numbers.padded(numbers.round(abs(elevation)), 2), m, h - 32);
+        end(c.bay > 0.5 ? "BAY OPEN" : c.arm ? "ARM" : "SAFE", w - 26, h - 32);
+        x.width(2);
+        for (i : -5..5) {
+            double l = i % 5 != 0 ? 8 : 16;
+            x.line({m + i * 44, h - 66, m + i * 44, h - 66 - l, 62, n + i * 38, 62 + l, n + i * 38});
+        }
+        if (tracks) {
+            x.width(3);
+            x.box(m - 52, n - 40, 104, 80);
+        }
+    }
+}

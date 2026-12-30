@@ -1,0 +1,266 @@
+// What the instruments of the Russian cockpits read (FlightGear Su-27SK, GPL-2.0, and MiG-29 9-12, GPL-3.0): common to the MiG-29 and the
+// Su-35. Port of sim/f22/su27props.js.
+pack engine;
+pack mx;
+pack numbers;
+pack office;
+pack state;
+
+final double FT = 3.28084;
+final double KM = 1.852;
+final double LB = 2.20462;
+priv final String N = "su-27/instrumentation/"; priv final String I = "mig29/instrumentation/"; priv final String SPO = "mig29/instrumentation/SPO-15LM/"; priv final String E = "su-27/instrumentation/Energy-Engines-panel/";
+
+double yes(bool b) { return b ? 1.0 : 0.0; }
+double circle(double a) { return (a % 360 + 360) % 360; }
+String comma(double v, int digits) { return numbers.fixed(v, digits).replace(".", ","); }
+String hms(double s) {
+    int n = (int) max(0.0, s);
+    return "{n / 3600}:{numbers.padded(n / 60 % 60, 2)}:{numbers.padded(n % 60, 2)}";
+}
+// A drum of a counter with four digits, k = 1 .. 3: it rolls over within the last bit.
+double drum(double v, int k) {
+    double d = pow(10, 3 - k);
+    double lo = v % d / d;
+    double f = k == 3 ? lo : mx.clamp((lo - (1 - 1 / d)) * d, 0, 1);
+    return floor(v / d) % 10 + (f > 0.8 ? (f - 0.8) * 5 : 0);
+}
+
+// Somebody whose radar looks at us; kind 1 = fighter, 3 = missile on the ground.
+class Threat { double az; double pwr; int kind = 1; double el; bool lock; }
+
+class Panel {
+    double up = 99; double tested = -9;                         // seconds since the power came; when the lamps were tested
+    Threat main; Threat[] all = {}; bool lock; double above; double below;
+    priv office.Office o; priv state.State c; priv double at = -1;
+
+    Panel(office.Office whose) {
+        o = whose;
+        c = o.props.c;
+    }
+    bool blink(double times) { return (int) floor(c.t * times) % 2 != 0; }
+    bool test() { return c.t - tested < 2; }
+    double kg() { return c.fuel / LB; }
+    double st(String name, double other) { return c.store.getor(name, other); }
+
+    // ---- the radar warning set SPO-15LM ----
+    priv double weight(Threat t) { return (t.lock ? 2 : 0) + t.pwr; }
+    fun look() {
+        if (c.t == at) return;
+        at = c.t;
+        main = null;
+        all = {};
+        lock = false;
+        above = 0;
+        below = 0;
+        if (!c.power) return;
+        for (b : c.bandits) {
+            if (b.dist > 90000) cont;
+            var t = new Threat();
+            t.az = b.off;
+            t.pwr = mx.clamp(1.05 - b.dist / 70000, 0.05, 1);
+            t.el = b.el;
+            t.lock = abs(state.rel(b.hdg + 180 - b.brg)) < 14 && b.dist < 28000;
+            all.add(t);
+        }
+        var m = coming();
+        if (m != null) {
+            main = new Threat();
+            main.az = state.rel(atan2(m.x - c.x, -(m.z - c.z)) / mx.DEG - c.hdg);
+            main.pwr = mx.clamp(1.1 - m.dist / 12000, 0.3, 1);
+            lock = true;
+        } else {
+            for (t : all) if (main == null || weight(t) > weight(main)) main = t;
+            lock = main != null && main.lock;
+        }
+        if (main == null) return;
+        above = yes(main.el > -3);
+        below = yes(main.el < 3);
+    }
+    // The nearest missile that flies towards us.
+    state.Round coming() {
+        state.Round m = null;
+        for (r : c.msl) if (r.coming && (m == null || r.dist < m.dist)) m = r;
+        return m;
+    }
+    priv bool hits(Threat t, bool left, int n) {
+        double q = abs(t.az);
+        int bin = q < 20 ? 1 : q < 40 ? 2 : q < 70 ? 3 : q < 110 ? 4 : 5;
+        return bin == n && (left ? t.az < 4 : t.az > -4);
+    }
+    priv double ring(String m) {                                // lamp-ML3: main threat, left, third lamp
+        if (test()) return 1;
+        look();
+        bool left = m.charat(1) == "L";
+        int n = m.substring(2, m.length).toint();
+        if (m.charat(0) == "M") return yes(main != null && hits(main, left, n));
+        for (t : all) if (hits(t, left, n)) return 1;
+        return 0;
+    }
+    priv double kinds(String m) {
+        if (test()) return 1;
+        look();
+        int n = m.substring(1, m.length).toint();
+        if (m.charat(0) == "M") return yes(main != null && main.kind == n);
+        for (t : all) if (t.kind == n) return 1;
+        return 0;
+    }
+
+    // Tanks: those in the wings run empty first, the feeder last.
+    double tank(int i) {
+        double[] W = {0.13, 0.31, 0.2, 0.18, 0.18};
+        double most = c.fuelmax / LB;
+        double used = most - kg();
+        for (k : {0, 4, 2, 3, 1}) {
+            double v = W[k] * most;
+            if (k == i) return mx.clamp(v - used, 0, v);
+            used -= min(used, v);
+        }
+        return 0;
+    }
+    priv double ramp() { return c.wow ? 0 : mx.clamp((c.mach - 1.2) / 1.2, 0, 1) * 0.9 + 0.08; }
+    // What hangs at station 0 .. 9, left outside .. right outside; the ones outside go first.
+    priv String kind(int i) { return i < 3 || i > 6 ? "ir" : "rdr"; }
+    priv bool hangs(int i) {
+        int before = 0;
+        for (k : 0..9) if (k != i && kind(k) == kind(i) && (abs(k - 4.5) < abs(i - 4.5) || abs(k - 4.5) == abs(i - 4.5) && k < i)) before++;
+        return before < (kind(i) == "ir" ? c.ir : c.rdr);
+    }
+
+    fun values(state.Props a) {
+        for (n : {"systems/electrical/VDC-bus[1]", "systems/electrical/outputs/WarnLeds", "mig29/instrumentation/electrical/v27"}) a.on(n, c -> c.power ? 28 : 0);
+        a.on("systems/hydraulic/serviceable", c -> yes(c.hot() > 45));
+        for (n : {"instruments-norm", "panel-norm"}) a.on("mig29/systems/cockpitlighting/" + n, c -> yes(c.power) * c.store.getor("controls/lighting/instruments-norm", 0.7));
+        a.on("mig29/systems/cockpitlighting/annunciators-norm", c -> yes(c.power));
+        // flight instruments
+        a.on(N + "ASI/airspeed-kmh", c -> c.ias * KM);
+        a.on(N + "UV-30-3/indicated-altitude-m", c -> c.alt / FT + c.qnh * 270);
+        a.on(N + "Rdr.Altimeter/altitude", c -> mx.clamp(c.agl / FT, 0, 1600));
+        a.on("velocities/vertical-speed-fps", c -> c.vs / 60);
+        a.on("fdm/jsbsim/forces/load-factor", c -> c.nz);
+        a.on("fdm/jsbsim/accelerations/Nz", c -> c.nz);
+        a.on("instrumentation/altimeter/setting-inhg", c -> 29.92 + c.qnh);
+        a.on("instrumentation/attitude-indicator/serviceable", c -> yes(c.power));
+        a.on("instrumentation/attitude-indicator/caged-flag", c -> yes(up < 4));
+        a.on("instrumentation/attitude-indicator/horizon-offset-deg", c -> 0);
+        a.on("constants/zero", c -> 0);
+        a.on(I + "KPP/roll-director", c -> c.on ? mx.clamp((state.rel(c.brg - c.hdg) - c.roll) / 45, -1, 1) : 0);
+        a.on(I + "KPP/pitch-director", c -> 0);
+        a.on(I + "KPP/course-director", c -> c.on ? mx.clamp(state.rel(c.brg - c.hdg) / 30, -1, 1) : 0);
+        a.on("mig29/o/snv", c -> 0);
+        a.on("fdm/jsbsim/systems/IK-VK/IK-VK-on", c -> yes(c.power));
+        a.on(N + "HSI/IndicatedTrgtourse", c -> c.on ? c.brg - c.hdg : 0);
+        a.on(N + "HSI/SelectedCourseDirector", c -> c.get("instrumentation/nav/radials/selected-deg") - c.hdg);
+        a.on("instrumentation/dme/indicated-distance-nm", c -> c.on ? c.dist * KM : 0);
+        a.on(I + "PNP/km", c -> c.on ? min(999.0, c.dist * KM) : 0);
+        a.on("instrumentation/nav/crosstrack-error-m", c -> c.on ? mx.clamp(sin(state.rel(c.brg - c.get("instrumentation/nav/radials/selected-deg")) * mx.DEG) * 250, -62, 62) : 0);
+        a.on("instrumentation/nav/gs-needle-deflection-norm", c -> c.on && c.dist < 25 ? -mx.clamp((c.agl - max(0.0, c.dist) * 318) / 700, -1, 1) : 0);
+        a.on("instrumentation/nav/in-range", c -> yes(c.on && c.dist < 3.2 && c.dist > 2 && c.gear > 0.5));
+        a.on("instrumentation/nav/gs-in-range", c -> yes(c.on && c.dist < 0.9 && c.gear > 0.5));
+        // engines, fuel, intakes
+        for (k : 0..1) {
+            int i = k;
+            String e = k == 0 ? "engines/engine" : "engines/engine[1]";
+            a.on(e + "/augmentation", c -> yes(c.ab > 0.02));
+            a.on("controls/{e}/throttle", c -> c.throttle);
+            a.on("controls/{e}/cutoff", c -> yes(c.engstates[i] == engine.OFF));
+        }
+        a.on(I + "IPK/pos-left", c -> ramp());
+        a.on(I + "IPK/pos-right", c -> ramp());
+        for (k : 0..4) {
+            int i = k;
+            a.on("consumables/fuel/tank" + (k == 0 ? "" : "[{k}]") + "/level-kg", c -> tank(i));
+        }
+        // lamps and states
+        a.on("gear/serviceable", c -> 1);
+        a.on("surface-positions/slat-pos-norm", c -> yes(c.flap > 0.02 || c.alpha > 9));
+        a.on("surface-positions/left-aileron-pos-norm", c -> c.lean);
+        a.on("fdm/jsbsim/fcs/parachute_reef-cmd-norm", c -> yes(o.p.sail != null && o.p.sail.out));
+        a.on("fdm/jsbsim/fcs/parachute/drop_cmd", c -> 0);
+        double yesword = a.word("true");
+        double noword = a.word("false");
+        a.on("sim/crashed", c -> c.warn.indexof("FIRE") >= 0 ? yesword : noword);
+        a.on("systems/SAU/ready", c -> c.power ? yesword : noword);
+        a.on(N + "N010-radar/emitting", c -> yes(c.power && c.active));
+        a.on("controls/flight/aileron-trim", c -> 0);
+        a.on("controls/flight/elevator-trim", c -> yes(abs(o.p.trim) >= 0.02));
+        a.on("controls/flight/rudder-trim", c -> 0);
+        double hold = a.word("altitude-hold");
+        double way = a.word("nav1-hold");
+        double none = a.word("");
+        a.on("autopilot/locks/altitude", c -> c.ap ? hold : none);
+        a.on("autopilot/locks/heading", c -> c.ap ? way : none);
+        a.on("autopilot/route-manager/active", c -> yes(c.on));
+        a.on("sim/current-view/internal", c -> 1);
+        a.on("sim/current-view/pitch-offset-deg", c -> 0);
+        // radar warning set
+        a.on("mig29/systems/SPO-15LM/bright", c -> yes(c.power) * st("mig29/controls/SPO-15LM/bright", 0.8));
+        a.on(SPO + "serviceable", c -> yes(c.power));
+        a.on(SPO + "range_M-norm", c -> {
+            look();
+            return test() ? 1 : main != null ? main.pwr : 0;
+        });
+        a.on(SPO + "losig", c -> {
+            look();
+            return yes(test() || lock && blink(5));
+        });
+        a.on(SPO + "psV", c -> {
+            look();
+            return test() ? 1 : above;
+        });
+        a.on(SPO + "psN", c -> {
+            look();
+            return test() ? 1 : below;
+        });
+        a.on(SPO + "azimut_M-norm", c -> {
+            look();
+            return main != null ? circle(main.az) : 199;
+        });
+        for (n : {"azimut_S-norm", "izl", "izlM"}) a.on(SPO + n, c -> 0);
+        a.on("mig29/controls/SPO-15LM/volume", c -> st("mig29/controls/SPO-15LM/volume", 1));
+        a.all(I + "PNP/km-digit", (c, m) -> drum(c.on ? min(999.0, c.dist * KM) : 0.0, m.toint()));
+        a.all(SPO + "lamp-", (c, m) -> ring(m));
+        a.all(SPO + "type-", (c, m) -> kinds(m));
+        // the board that shows what hangs under the wings
+        a.all("fdm/jsbsim/inertia/pointmass-weight-lbs", (c, m) -> hangs(m.length > 1 ? m.substring(1, 2).toint() : 0) ? 200.0 : 0.0);
+        a.all("sim/weight", (c, m) -> a.word(kind(m.length > 1 ? m.substring(1, 2).toint() : 0)), "/selected");
+        a.on("controls/armament/selected-weapon", c -> a.word(c.sel));
+    }
+    fun tick(double dt) {
+        up = c.power ? up + dt : 0;
+        look();
+    }
+
+    // ---- switches ----
+    bool hook(String n, double v, int dir) {
+        switch (n) {
+            case "controls/gear/gear-down": o.p.act("gear");
+            case "instrumentation/altimeter/setting-inhg": c.qnh = mx.clamp(c.qnh + dir * 0.03, -2.5, 1.5);
+            case "mig29/controls/PNP-72-12/test":
+                o.store(n, v);
+                if (v != 0) o.after(0.22, n, 0);
+            case "mig29/controls/SPO-15LM/ruchn-kontr-avt":
+                o.store(n, v);
+                if (v == 1) {
+                    tested = c.t;
+                    o.after(0.9, n, 2);
+                }
+            case "controls/electric/Battery-breakers": if (c.battery != (v != 0)) o.p.act("battery");
+            case "systems/SAU/active": autopilot();
+            def: return false;
+        }
+        return true;
+    }
+    fun autopilot() { o.p.act("ap"); }
+    fun nasal(String s) {
+        if (s.contains("startEngine1")) o.p.act("engine0");
+        else if (s.contains("startEngine2")) o.p.act("engine1");
+        else if (s.contains("engine[1]/cutoff\", 1")) {
+            if (c.engstates[1] != engine.OFF) o.p.act("engine1");
+        } else if (s.contains("engine/cutoff\", 1")) {
+            if (c.engstates[0] != engine.OFF) o.p.act("engine0");
+        } else if (s.contains("HoldBaroAlt") || s.contains("SAUNavigHold") || s.contains("SAU_Auto(") || s.contains("SAU_Land")) autopilot();
+        else if (s.contains("incThrottle(")) o.p.f.throttle = mx.clamp(o.p.f.throttle + (s.contains("incThrottle(-") ? -0.06 : 0.06), 0, 1);
+    }
+    String levers(String burner) { return c.throttle > 0.905 ? burner : "%{numbers.round(c.throttle / 0.9 * 100)}"; }
+}

@@ -1,0 +1,103 @@
+// What the cockpit of a civil aircraft sees of the world around it and of the outside of its own aircraft.
+pack earth;
+pack mx;
+pack navaid;
+pack numbers;
+
+class Start { double[] pos = {0, 0, 0}; double heading; }
+class Near { numbers.Airport airport; double distance; }
+
+class World {
+    numbers.Airport[] airports = {};
+    double time = 11; bool night; double windspeed; double windfrom; double turbulence;
+    fun(double, double) -> double height;               // of the ground (metres)
+    earth.Geo geo;                                      // where the middle of the map lies
+
+    double ground(double x, double z) { return height == null ? 0.0 : height(x, z); }
+    // On this runway, so many metres behind one of its ends and looking along it.
+    Start start(numbers.Airport a, int runway = 0, int end = 0, double back = 20) {
+        if (a == null || a.runways.length == 0) return null;
+        var r = a.runways[runway < a.runways.length ? runway : 0];
+        double h = r.heading * mx.DEG;
+        double k = (end == 0 ? -1.0 : 1.0) * (r.length / 2 - back);
+        var s = new Start();
+        s.pos = {r.x + sin(h) * k, 0, r.z - cos(h) * k};
+        s.pos[1] = ground(s.pos[0], s.pos[2]);
+        s.heading = (r.heading + (end == 0 ? 0 : 180)) % 360;
+        return s;
+    }
+    Near nearest(double x, double z) {
+        var n = new Near();
+        n.distance = 1e12;
+        for (a : airports) {
+            double d = mx.hypot2(a.x - x, a.z - z);
+            if (d < n.distance) {
+                n.distance = d;
+                n.airport = a;
+            }
+        }
+        return n.airport == null ? null : n;
+    }
+}
+
+// The outside of the own aircraft: doors, wing tips, the light on the fin.
+class Craft {
+    bool doorgoal; double door; double tip = 1; double tipgoal = 1; bool logoon; double logoglow;
+    double visor; double nose;                           // Concorde's: 0 .. 1, degrees
+    String id = ""; fun() -> bool ground; fun() -> double speed; fun() -> double prop;       // the type; on its wheels? m/s over the ground, how fast the left propeller turns
+    bool opens() { return id != "" && !{"a380", "sf50", "lj35", "c172", "b58"}.has(id); }
+    // The U key: opens or shuts what this type has; gives what the pilot is told ("" = nothing to open).
+    String cargodoor() {
+        bool down = ground == null || ground();
+        double v = speed == null ? 0.0 : speed();
+        if (id == "b58") return "Baron 58 modelinde açılan kapı yok";
+        if (!opens()) return "";
+        if (id == "b779") {
+            if (!down) return "Kanat uçları yalnızca yerde katlanır";
+            if (tipgoal >= 1 && v * 1.943844 > 50) return "Kanat uçları 50 kt altında katlanır";
+            tipgoal = tipgoal >= 1 ? 0 : 1;
+            return tipgoal > 0 ? "Katlanır kanat uçları İNİYOR (açıklık 71,8 m)" : "Katlanır kanat uçları KALKIYOR (açıklık 64,8 m)";
+        }
+        String no = "";
+        if (id == "b77f") {
+            if (!down) no = "Ana güverte kargo kapısı yalnızca yerde açılır";
+            else if (v * 1.943844 > 2) no = "Kargo kapısı için uçak durmalı";
+        } else if (id == "concorde") {
+            if (!down || v > 2.6) no = "Kapılar yalnızca yerde, uçak dururken açılır";
+        } else if (id == "g120tp") {
+            if (!down || v > 5) no = "Kanopi yalnız yerde açılır";
+        } else if (!down || v > 0.5) {
+            no = (id == "a320" || id == "b737" ? "Kapılar" : id == "b744" ? "Kargo kapağı" : id == "an225" ? "Burun kargo kapağı" : id == "b350" ? "Merdivenli kapı" : id == "c402" || id == "pa18" ? "Kabin kapısı" : id == "sr22" ? "Kabin kapıları" : "Kanopi") + " yalnız yerde, dururken açılır";
+        } else if (id == "b350" && prop != null && prop() > 60) no = "Merdivenli kapı: önce sol motoru durdur (pervane dönüyor)";
+        if (!doorgoal && no != "") return no;
+        doorgoal = !doorgoal;
+        if (id == "a320" || id == "b737") return doorgoal ? "Yolcu kapısı L1 + kargo kapıları AÇILIYOR" : "Kapılar KAPANIYOR";
+        if (id == "concorde") return doorgoal ? "Yolcu (sol ön) ve servis (sağ ön) kapıları AÇILIYOR" : "Yolcu ve servis kapıları KAPANIYOR";
+        String what = id == "b744" ? "Ön kargo kapağı" : id == "an225" ? "Burun kargo kapağı" : id == "b77f" ? "Ana güverte kargo kapısı" : id == "b350" ? "Merdivenli kapı" : id == "c402" || id == "pa18" ? "Kabin kapısı" : id == "sr22" ? "Kabin kapıları" : "Kanopi";
+        return what + (doorgoal ? " AÇILIYOR" : " KAPANIYOR");
+    }
+}
+
+// ---- things that happen a little later ----
+priv class Later { double at; fun() what; }
+priv Later[] waiting = {};
+priv double now = 0;
+fun later(double ms, fun() what) {
+    var l = new Later();
+    l.at = now + ms / 1000;
+    l.what = what;
+    waiting.add(l);
+}
+fun tick(double dt) {
+    now += dt;
+    int i = 0;
+    while (i < waiting.length) {
+        if (waiting[i].at > now) {
+            i += 1;
+            cont;
+        }
+        var l = waiting[i];
+        waiting.remove(i);
+        l.what();
+    }
+}

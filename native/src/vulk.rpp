@@ -1,0 +1,2756 @@
+// The words of OpenGL, spoken on top of Vulkan (chip.rpp): the game draws as before, tools/native/vulkan.mjs only writes `vulk.` in front of
+// every call (glClear(…) → vulk.Clear(…)). Only what the game uses is here. Pictures keep OpenGL's order (first line = the lowest), so the
+// shaders stay as they are; they were translated beforehand (tools/native/spirv.mjs → native/data/shaders/all.bin).
+pack chip;
+pack files;
+pack opengl;
+pack os;
+pack vulkan;
+
+extern "rpp-draw" bool rpd_open();
+extern "rpp-draw" int rpd_size(int which);
+extern "rpp-draw" double rpd_mouse(int which);
+extern "rpp-draw" bool rpd_button(int which, bool now);
+extern "rpp-draw" int rpd_key(String name, bool now);
+extern "rpp-draw" double rpd_time(int which);
+extern "rpp-draw" String rpd_error();
+extern "rpp-draw" fun rpd_lock(bool on);
+extern "rpp-draw" fun rpd_full(bool on);
+extern "ucrtbase" void* memcpy(void* to, void* from, u64 n);
+extern "ucrtbase" u64 strlen(String s);
+extern "kernel32" u32 WinExec(String line, u32 how);
+extern "kernel32" void ExitProcess(u32 code);
+
+// ---- the window ----
+fun window(String title, int w, int h) {
+    bool good = false;
+    try {
+        good = chip.open(title, w, h);
+    } catch (Exception e) {
+        chip.why = errormsg();
+    }
+    if (!good || os.args().indexof("--opengl") >= 0) {
+        // this computer cannot do it: the same game with OpenGL
+        println("Vulkan: {chip.why}");
+        String other = "T-Flight-OpenGL.exe";
+        if (fileexists(other)) {
+            sleep(1);
+            WinExec("{other} {os.args().join(" ")}", 1);
+            ExitProcess(0);
+        }
+        throw new Exception("Vulkan: {chip.why}");
+    }
+    println("Vulkan 1.3: {chip.name}");
+    setup();
+}
+int width() { return rpd_size(0); }
+int height() { return rpd_size(1); }
+fun fullscreen(bool on = true) { rpd_full(on); }
+double time() { return rpd_time(0); }
+double delta() { return rpd_time(1); }
+bool key(String name) { return ask(name, false); }
+bool pressed(String name) { return ask(name, true); }
+priv bool ask(String name, bool now) {
+    int r = rpd_key(name, now);
+    if (r < 0) throw new Exception(rpd_error());
+    return r == 1;
+}
+double mousex() { return rpd_mouse(0); }
+double mousey() { return rpd_mouse(1); }
+fun lockmouse(bool on = true) { rpd_lock(on); }
+double mousedx() { return rpd_mouse(3); }
+double mousedy() { return rpd_mouse(4); }
+double wheel() { return rpd_mouse(2); }
+bool mouse(int button = 1) { return rpd_button(button, false); }
+bool clicked(int button = 1) { return rpd_button(button, true); }
+// Shows what was drawn and starts the next picture.
+priv int shown = 0;
+bool open() {
+    settle();
+    shown++;
+    if (talk && shown % 45 == 0) println(chip.report());
+    if (aims[0].touched) {
+        var p = pictures[window1];
+        p.used = chip.number;
+        chip.show(p.image, p.wide, p.high);
+        aims[0].touched = false;
+        anew();
+        tidy();
+    }
+    if (!rpd_open()) {
+        savepipes();
+        return false;
+    }
+    if (newpipes > 0 && !saving && rpd_time(0) - newest > 4) {
+        Thread t = new Thread(() -> savepipes());
+        t.start();
+    }
+    screen();
+    Viewport(0, 0, width(), height());
+    return true;
+}
+
+// ---- pictures (textures and render buffers) ----
+class Part { int key; VkImageView view; }
+class Picture {
+    u32 what; int wide; int high; int deep = 1; int levels = 1; int samples = 1;
+    u32 form; int code; int plain; bool coded; bool depth; bool stencil; int block; int comps; int sort;       // code, plain: Vulkan's form with and without sRGB; block: bytes of a block of 4 × 4 points; sort: 1 bytes 2 halves 4 floats 5 whole numbers
+    u32 aspect; VkImage image; bool made; chip.Room room; VkImageView view; bool viewed; int state; long used; Part[] parts = {};
+    u32 small = 0x2702; u32 large = 0x2601; u32 ws = 0x2901; u32 wt = 0x2901; u32 wr = 0x2901; u32 compare; u32 how = 0x203; double sharp = 1; u32[] turned = null;
+    VkSampler sampler; bool sampled;
+}
+Picture[] pictures = {null};
+priv class Held { VkSampler s; }
+priv Map<int, Held> samplers = new Map();
+priv int[] units = {}; priv int active = 0; priv int window1 = 0; priv Map<int, int> dummies = new Map();
+
+priv int newpicture(u32 what) {
+    var p = new Picture();
+    p.what = what;
+    pictures.add(p);
+    return pictures.length - 1;
+}
+priv fun form(Picture p, u32 f) {
+    p.form = f;
+    p.aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+    p.comps = 4;
+    p.sort = 1;
+    int a = 0;
+    int b = 0;
+    switch ((int) f) {
+        case 0x8058: a = VK_FORMAT_R8G8B8A8_UNORM;
+        case 0x8051: a = VK_FORMAT_R8G8B8A8_UNORM;
+        case 0x8C43:
+            a = VK_FORMAT_R8G8B8A8_SRGB;
+            b = VK_FORMAT_R8G8B8A8_UNORM;
+        case 0x8229:
+            a = VK_FORMAT_R8_UNORM;
+            p.comps = 1;
+        case 0x822B:
+            a = VK_FORMAT_R8G8_UNORM;
+            p.comps = 2;
+        case 0x881A:
+            a = VK_FORMAT_R16G16B16A16_SFLOAT;
+            p.sort = 2;
+        case 0x822D:
+            a = VK_FORMAT_R16_SFLOAT;
+            p.sort = 2;
+            p.comps = 1;
+        case 0x822F:
+            a = VK_FORMAT_R16G16_SFLOAT;
+            p.sort = 2;
+            p.comps = 2;
+        case 0x8814:
+            a = VK_FORMAT_R32G32B32A32_SFLOAT;
+            p.sort = 4;
+        case 0x822E:
+            a = VK_FORMAT_R32_SFLOAT;
+            p.sort = 4;
+            p.comps = 1;
+        case 0x8236:
+            a = VK_FORMAT_R32_UINT;
+            p.sort = 5;
+            p.comps = 1;
+        case 0x8C3A:
+            a = VK_FORMAT_B10G11R11_UFLOAT_PACK32;
+            p.sort = 0;
+        case 0x81A5: a = VK_FORMAT_D16_UNORM;
+        case 0x81A6: a = VK_FORMAT_X8_D24_UNORM_PACK32;
+        case 0x8CAC: a = VK_FORMAT_D32_SFLOAT;
+        case 0x88F0:
+            a = VK_FORMAT_D24_UNORM_S8_UINT;
+            p.stencil = true;
+        case 0x8CAD:
+            a = VK_FORMAT_D32_SFLOAT_S8_UINT;
+            p.stencil = true;
+        case 0x8E8C:
+            a = VK_FORMAT_BC7_UNORM_BLOCK;
+            p.block = 16;
+        case 0x8E8D:
+            a = VK_FORMAT_BC7_SRGB_BLOCK;
+            p.block = 16;
+        case 0x8DBB:
+            a = VK_FORMAT_BC4_UNORM_BLOCK;
+            p.block = 8;
+        case 0x8DBD:
+            a = VK_FORMAT_BC5_UNORM_BLOCK;
+            p.block = 16;
+        case 0x83F0:
+            a = VK_FORMAT_BC1_RGB_UNORM_BLOCK;
+            p.block = 8;
+        case 0x83F1:
+            a = VK_FORMAT_BC1_RGBA_UNORM_BLOCK;
+            p.block = 8;
+        case 0x83F2:
+            a = VK_FORMAT_BC2_UNORM_BLOCK;
+            p.block = 16;
+        case 0x83F3:
+            a = VK_FORMAT_BC3_UNORM_BLOCK;
+            p.block = 16;
+        case 0x8C4C:
+            a = VK_FORMAT_BC1_RGB_SRGB_BLOCK;
+            p.block = 8;
+        case 0x8C4D:
+            a = VK_FORMAT_BC1_RGBA_SRGB_BLOCK;
+            p.block = 8;
+        case 0x8C4E:
+            a = VK_FORMAT_BC2_SRGB_BLOCK;
+            p.block = 16;
+        case 0x8C4F:
+            a = VK_FORMAT_BC3_SRGB_BLOCK;
+            p.block = 16;
+        def: throw new Exception("Vulkan: unknown form of a picture {f}");
+    }
+    if ((a == VK_FORMAT_X8_D24_UNORM_PACK32 || a == VK_FORMAT_D24_UNORM_S8_UINT) && !deepable(a)) a = p.stencil ? VK_FORMAT_D32_SFLOAT_S8_UINT : VK_FORMAT_D32_SFLOAT;
+    p.code = a;
+    p.plain = b == 0 ? a : b;
+    p.coded = b != 0;
+    p.depth = f == 0x81A5 || f == 0x81A6 || f == 0x8CAC || p.stencil;
+    if (p.depth) p.aspect = p.stencil ? VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT : (u32) VK_IMAGE_ASPECT_DEPTH_BIT;
+}
+priv bool deepable(int code) {
+    unsafe {
+        VkFormatProperties f;
+        vkGetPhysicalDeviceFormatProperties(chip.card, code, &f);
+        return (f.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0;
+    }
+}
+priv VkImage imageof(Picture p) {
+    unsafe {
+        VkImageCreateInfo i;
+        i.imageType = p.what == 0x806F ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D;
+        if (p.what == 0x8513) i.flags = VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
+        i.format = p.code;
+        i.extent.width = (u32) p.wide;
+        i.extent.height = (u32) p.high;
+        i.extent.depth = (u32) (p.what == 0x806F ? p.deep : 1);
+        i.mipLevels = (u32) p.levels;
+        i.arrayLayers = (u32) (p.what == 0x806F ? 1 : p.deep);
+        i.samples = (u32) p.samples;
+        i.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        if (p.samples == 1) i.usage = i.usage | VK_IMAGE_USAGE_SAMPLED_BIT;
+        if (p.block == 0) i.usage = i.usage | (u32) (p.depth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
+        VkImageFormatListCreateInfo both;
+        int l[2];
+        l[0] = p.code;
+        l[1] = p.plain;
+        both.viewFormatCount = 2;
+        both.pViewFormats = l;
+        if (p.coded) {
+            i.flags = i.flags | VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
+            i.pNext = &both;
+        }
+        VkImage o;
+        chip.must(vkCreateImage(chip.device, &i, null, &o), "picture {p.wide} x {p.high} x {p.deep}, form {p.form}");
+        return o;
+    }
+}
+priv fun make(Picture p, int levels, u32 f, int w, int h, int deep, int samples = 1) {
+    if (p.made) discard(p);
+    calm = 0;
+    form(p, f);
+    p.wide = max(1, w);
+    p.high = max(1, h);
+    p.deep = p.what == 0x8513 ? 6 : max(1, deep);
+    p.levels = max(1, levels);
+    p.samples = max(1, samples);
+    p.parts = {};
+    p.viewed = false;
+    unsafe {
+        VkImage o = imageof(p);
+        p.image = o;
+        VkMemoryRequirements need;
+        vkGetImageMemoryRequirements(chip.device, o, &need);
+        p.room = chip.room((long) need.size, max(256, (long) need.alignment), chip.FAST, false, need.memoryTypeBits);
+        chip.must(vkBindImageMemory(chip.device, o, p.room.b.memory, (u64) p.room.at), "memory of a picture");
+    }
+    p.made = true;
+    p.state = p.samples > 1 ? (p.depth ? 3 : 2) : 5;
+    chip.change(chip.early(), p.image, p.aspect, 0, p.state);
+}
+// ---- pictures that were deleted leave holes in the memory: when nothing new has come for a while, those of the emptiest block
+// move into the holes of the others, a few in every picture, and the block goes back to the computer
+priv int calm = 0; priv chip.Block leaving = null;                                    // calm = pictures shown since the last new one was made
+priv fun tidy() {
+    calm++;
+    if (calm < 60) return;
+    if (leaving == null) {
+        if (calm % 4 != 0) return;
+        leaving = chip.sparse();
+        if (leaving == null) {
+            calm = -600;                                                              // in ten seconds again
+            chip.again();
+            return;
+        }
+        leaving.closing = true;
+    }
+    long sum = 0;
+    for (p : pictures) {
+        if (p == null || !p.made || p.room.b != leaving) cont;
+        if (sum > 12000000) return;
+        long size = p.room.size;
+        if (!shift(p)) {
+            leaving.closing = false;
+            leaving.kept = true;
+            break;
+        }
+        sum += size;
+    }
+    leaving = null;                                                                   // all are on their way; the block goes when the chip is done with it
+}
+priv bool shift(Picture p) {
+    if (p.parts.length > 0 || p.samples > 1 || p.state != 5 || p.depth) return false;
+    unsafe {
+        VkImage o = imageof(p);
+        VkMemoryRequirements need;
+        vkGetImageMemoryRequirements(chip.device, o, &need);
+        var r = chip.hole((long) need.size, max(256, (long) need.alignment), need.memoryTypeBits);
+        if (r == null) {
+            vkDestroyImage(chip.device, o, null);
+            return false;
+        }
+        chip.must(vkBindImageMemory(chip.device, o, r.b.memory, (u64) r.at), "memory of a picture");
+        var c = chip.early();
+        chip.change(c, o, p.aspect, 0, 7);
+        chip.change(c, p.image, p.aspect, 5, 6);
+        for (l : 0..p.levels - 1) {
+            VkImageCopy one;
+            one.srcSubresource.aspectMask = p.aspect;
+            one.srcSubresource.mipLevel = (u32) l;
+            one.srcSubresource.layerCount = (u32) (p.what == 0x806F ? 1 : p.deep);
+            one.dstSubresource = one.srcSubresource;
+            one.extent.width = (u32) max(1, p.wide >> l);
+            one.extent.height = (u32) max(1, p.high >> l);
+            one.extent.depth = (u32) (p.what == 0x806F ? max(1, p.deep >> l) : 1);
+            vkCmdCopyImage(c, p.image, 6, o, 7, 1, &one);
+        }
+        chip.change(c, o, p.aspect, 7, 5);
+        if (p.viewed) chip.now.views.add(p.view);
+        chip.now.images.add(p.image);
+        chip.now.rooms.add(p.room);
+        p.image = o;
+        p.room = r;
+        p.viewed = false;
+        p.used = chip.number;
+    }
+    return true;
+}
+// The chip may still be busy with it: it goes when the list that is being written is done.
+priv fun discard(Picture p) {
+    if (!p.made) return;
+    if (p.used == chip.number) settle();
+    if (p.viewed) chip.now.views.add(p.view);
+    for (q : p.parts) chip.now.views.add(q.view);
+    chip.now.images.add(p.image);
+    chip.now.rooms.add(p.room);
+    p.made = false;
+    p.viewed = false;
+    p.parts = {};
+}
+priv int turning(u32 g) { return g == 1 ? 2 : g == 0 ? 1 : g == 0x1903 ? 3 : g == 0x1904 ? 4 : g == 0x1905 ? 5 : 6; }
+// The whole picture, as shaders see it.
+priv VkImageView whole(Picture p) {
+    if (p.viewed) return p.view;
+    unsafe {
+        VkImageViewCreateInfo i;
+        i.image = p.image;
+        i.viewType = p.what == 0x806F ? VK_IMAGE_VIEW_TYPE_3D : p.what == 0x8513 ? VK_IMAGE_VIEW_TYPE_CUBE : p.what == 0x8C1A ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
+        i.format = p.code;
+        if (p.turned != null) {
+            i.components.r = turning(p.turned[0]);
+            i.components.g = turning(p.turned[1]);
+            i.components.b = turning(p.turned[2]);
+            i.components.a = turning(p.turned[3]);
+        }
+        i.subresourceRange.aspectMask = p.depth ? (u32) VK_IMAGE_ASPECT_DEPTH_BIT : p.aspect;
+        i.subresourceRange.levelCount = (u32) p.levels;
+        i.subresourceRange.layerCount = (u32) (p.what == 0x806F ? 1 : p.deep);
+        VkImageView v;
+        chip.must(vkCreateImageView(chip.device, &i, null, &v), "view of a picture");
+        p.view = v;
+    }
+    p.viewed = true;
+    return p.view;
+}
+// One level of one layer, to draw into it.
+priv VkImageView part(Picture p, int level, int layer, bool coded) {
+    int k = level | layer << 8 | (coded ? 1 << 30 : 0);
+    for (q : p.parts) if (q.key == k) return q.view;
+    var q = new Part();
+    q.key = k;
+    unsafe {
+        VkImageViewCreateInfo i;
+        i.image = p.image;
+        i.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        i.format = coded ? p.code : p.plain;
+        i.subresourceRange.aspectMask = p.aspect;
+        i.subresourceRange.baseMipLevel = (u32) level;
+        i.subresourceRange.levelCount = 1;
+        i.subresourceRange.baseArrayLayer = (u32) layer;
+        i.subresourceRange.layerCount = 1;
+        VkImageView v;
+        chip.must(vkCreateImageView(chip.device, &i, null, &v), "view of a part");
+        q.view = v;
+    }
+    p.parts.add(q);
+    return q.view;
+}
+priv int wrapping(u32 g) { return g == 0x812F ? 2 : g == 0x8370 ? 1 : g == 0x812D ? 3 : 0; }
+priv VkSampler reading(Picture p) {
+    if (p.sampled) return p.sampler;
+    bool mips = p.small >= 0x2700;
+    int soft = p.small == 0x2600 || p.small == 0x2700 || p.small == 0x2702 ? 0 : 1;
+    int between = p.small == 0x2702 || p.small == 0x2703 ? 1 : 0;
+    int sharp = (int) max(1.0, min(16.0, p.sharp));
+    int k = soft | (p.large == 0x2600 ? 0 : 2) | between << 2 | (mips ? 8 : 0) | wrapping(p.ws) << 4 | wrapping(p.wt) << 6 | wrapping(p.wr) << 8 | (p.compare != 0 ? 1 << 10 : 0) | (int) (p.how - 0x200) << 11 | sharp << 14;
+    if (!samplers.has(k)) unsafe {
+        VkSamplerCreateInfo i;
+        i.minFilter = soft;
+        i.magFilter = p.large == 0x2600 ? 0 : 1;
+        i.mipmapMode = between;
+        i.addressModeU = wrapping(p.ws);
+        i.addressModeV = wrapping(p.wt);
+        i.addressModeW = wrapping(p.wr);
+        i.maxLod = mips ? 1000.0 : 0.25;
+        if (sharp > 1) {
+            i.anisotropyEnable = 1;
+            i.maxAnisotropy = sharp;
+        }
+        if (p.compare != 0) {
+            i.compareEnable = 1;
+            i.compareOp = (int) (p.how - 0x200);
+        }
+        var h = new Held();
+        VkSampler s;
+        chip.must(vkCreateSampler(chip.device, &i, null, &s), "sampler");
+        h.s = s;
+        samplers[k] = h;
+    }
+    p.sampler = samplers[k].s;
+    p.sampled = true;
+    return p.sampler;
+}
+fun CreateTextures(u32 what, int n, u32* to) { unsafe { for (i : 0..n - 1) to[i] = (u32) newpicture(what); } }
+fun GenTextures(int n, u32* to) { CreateTextures(0, n, to); }
+fun CreateRenderbuffers(int n, u32* to) { CreateTextures(1, n, to); }
+fun GenRenderbuffers(int n, u32* to) { CreateTextures(1, n, to); }
+fun DeleteTextures(int n, u32* which) {
+    unsafe {
+        for (i : 0..n - 1) {
+            int k = (int) which[i];
+            if (k <= 0 || pictures[k] == null) cont;
+            for (a : aims) if (a != null && a.has(k)) {
+                if (aiming == a) settle();
+                a.forget(k);
+            }
+            discard(pictures[k]);
+            pictures[k] = null;
+            for (u : 0..31) if (units[u] == k) units[u] = 0;
+        }
+    }
+}
+fun DeleteRenderbuffers(int n, u32* which) { DeleteTextures(n, which); }
+fun ActiveTexture(u32 u) { active = (int) (u - GL_TEXTURE0); }
+fun BindTexture(u32 what, u32 t) {
+    units[active] = (int) t;
+    if (t != 0 && pictures[(int) t] != null && pictures[(int) t].what == 0) pictures[(int) t].what = what;
+}
+fun BindTextureUnit(u32 u, u32 t) { units[(int) u] = (int) t; }
+fun BindSampler(u32 u, u32 s) { }
+fun TextureStorage2D(u32 t, int levels, u32 f, int w, int h) { make(pictures[(int) t], levels, f, w, h, 1); }
+fun TextureStorage3D(u32 t, int levels, u32 f, int w, int h, int deep) { make(pictures[(int) t], levels, f, w, h, deep); }
+fun TexStorage2D(u32 what, int levels, u32 f, int w, int h) { TextureStorage2D((u32) units[active], levels, f, w, h); }
+fun TexStorage3D(u32 what, int levels, u32 f, int w, int h, int deep) { TextureStorage3D((u32) units[active], levels, f, w, h, deep); }
+fun NamedRenderbufferStorageMultisample(u32 r, int samples, u32 f, int w, int h) { make(pictures[(int) r], 1, f, w, h, 1, samples); }
+fun NamedRenderbufferStorage(u32 r, u32 f, int w, int h) { make(pictures[(int) r], 1, f, w, h, 1); }
+priv u32 boundrender = 0;
+fun BindRenderbuffer(u32 what, u32 r) { boundrender = r; }
+fun RenderbufferStorage(u32 what, u32 f, int w, int h) { NamedRenderbufferStorage(boundrender, f, w, h); }
+fun RenderbufferStorageMultisample(u32 what, int samples, u32 f, int w, int h) { NamedRenderbufferStorageMultisample(boundrender, samples, f, w, h); }
+fun TextureParameteri(u32 t, u32 name, int v) {
+    var p = pictures[(int) t];
+    if (p == null) return;
+    p.sampled = false;
+    switch ((int) name) {
+        case 0x2801: p.small = (u32) v;
+        case 0x2800: p.large = (u32) v;
+        case 0x2802: p.ws = (u32) v;
+        case 0x2803: p.wt = (u32) v;
+        case 0x8072: p.wr = (u32) v;
+        case 0x884C: p.compare = (u32) v;
+        case 0x884D: p.how = (u32) v;
+        case 0x84FE: p.sharp = v;
+        case 0x8E42: turn(p, 0, (u32) v);
+        case 0x8E43: turn(p, 1, (u32) v);
+        case 0x8E44: turn(p, 2, (u32) v);
+        case 0x8E45: turn(p, 3, (u32) v);
+    }
+}
+priv fun turn(Picture p, int which, u32 v) {
+    if (p.turned == null) p.turned = {0x1903, 0x1904, 0x1905, 0x1906};
+    p.turned[which] = v;
+    if (p.viewed) chip.now.views.add(p.view);
+    p.viewed = false;
+}
+fun TextureParameterf(u32 t, u32 name, double v) {
+    if (name != 0x84FE) {
+        TextureParameteri(t, name, (int) v);
+        return;
+    }
+    pictures[(int) t].sharp = v;
+    pictures[(int) t].sampled = false;
+}
+fun TexParameteri(u32 what, u32 name, int v) { TextureParameteri((u32) units[active], name, v); }
+fun TexParameterf(u32 what, u32 name, double v) { TextureParameterf((u32) units[active], name, v); }
+fun GetTextureLevelParameteriv(u32 t, int level, u32 name, int* to) {
+    var p = pictures[(int) t];
+    unsafe { *to = name == GL_TEXTURE_WIDTH ? max(1, p.wide >> level) : name == GL_TEXTURE_HEIGHT ? max(1, p.high >> level) : name == GL_TEXTURE_INTERNAL_FORMAT ? (int) p.form : 0; }
+}
+// The list something that changes a picture has to go into: before everything, or, when this list already uses the picture, behind that.
+priv VkCommandBuffer pen(Picture p) {
+    if (p.used != chip.number) return chip.early();
+    settle();
+    return chip.now.main;
+}
+priv u32 half(u32 v) {
+    u32 sign = v >> 16 & 0x8000;
+    int e = (int) (v >> 23 & 255) - 112;
+    u32 m = v & 0x7FFFFF;
+    if (e <= 0) return sign;
+    if (e > 30) return sign | 0x7BFF;
+    return sign | (u32) e << 10 | m >> 13;
+}
+bool talk = false;
+priv int alignment = 4; priv u32 unpacked = 0; priv long sent = 0;
+fun PixelStorei(u32 what, int v) { if (what == GL_UNPACK_ALIGNMENT) alignment = v; }
+// Points for a part of a picture; z = layer, side or depth. data is an address, or a place in the buffer that is bound for it.
+priv fun send(Picture p, int level, int px, int py, int z, int w, int h, int n, u32 format, u32 type, void* data, long blocks = 0) {
+    if (p == null || !p.made || w < 1 || h < 1) return;
+    unsafe {
+        VkBuffer from;
+        long at = 0;
+        u8* s = (u8*) data;
+        if (unpacked != 0) s = stores[(int) unpacked].here + (long) (u64) data;
+        int comps = format == 0x1908 || format == 0x80E1 || format == 0x8D99 ? 4 : format == 0x1907 ? 3 : format == 0x8227 ? 2 : 1;
+        int size = type == 0x1401 ? 1 : type == 0x140B || type == 0x1403 ? 2 : 4;
+        int sort = type == 0x1401 ? 1 : type == 0x140B ? 2 : type == 0x1406 ? 4 : 5;
+        long row = ((long) w * comps * size + alignment - 1) / alignment * alignment;
+        int mine = p.depth ? (p.form == 0x81A5 ? 2 : 4) : p.comps * (p.sort == 1 ? 1 : p.sort == 2 ? 2 : 4);
+        long out = blocks > 0 ? blocks : (long) w * mine * h * n;
+        bool same = blocks > 0 || comps == p.comps && sort == p.sort && format != 0x80E1 && row == (long) w * mine;
+        if (same && unpacked != 0) {
+            var o = stores[(int) unpacked];
+            from = o.buffer;
+            at = o.at + (long) (u64) data;
+            o.used = chip.number;
+        } else {
+            u8* t = null;
+            if (out > 6000000) {
+                sent += out;
+                if (sent > 200000000) {
+                    resend();
+                    sent = out;
+                }
+                var r = chip.room(out, 256, chip.OPEN, true);
+                chip.now.rooms.add(r);
+                from = r.b.buffer;
+                at = r.at;
+                t = r.b.here + r.at;
+            } else {
+                at = once(out, 256);
+                from = chip.ringbuffer;
+                t = chip.ringhere + (at - chip.ringfrom);
+            }
+            if (same) memcpy(t, s, (u64) out);
+            else if (talk) println("translated: {w} x {h} x {n}, form {p.form}, from {format} {type}");
+            if (!same) translate(t, s, p, w, h * n, row, comps, sort, format);
+        }
+        var c = pen(p);
+        bool solid = p.what == 0x806F;
+        chip.change(c, p.image, p.aspect, p.state, 7, level, 1, solid ? 0 : z, solid ? 1 : n);
+        VkBufferImageCopy b;
+        b.bufferOffset = (u64) at;
+        b.imageSubresource.aspectMask = p.depth ? (u32) VK_IMAGE_ASPECT_DEPTH_BIT : p.aspect;
+        b.imageSubresource.mipLevel = (u32) level;
+        b.imageSubresource.baseArrayLayer = (u32) (solid ? 0 : z);
+        b.imageSubresource.layerCount = (u32) (solid ? 1 : n);
+        b.imageOffset.x = px;
+        b.imageOffset.y = py;
+        b.imageOffset.z = solid ? z : 0;
+        b.imageExtent.width = (u32) w;
+        b.imageExtent.height = (u32) h;
+        b.imageExtent.depth = (u32) (solid ? n : 1);
+        vkCmdCopyBufferToImage(c, from, p.image, 7, 1, &b);
+        chip.change(c, p.image, p.aspect, 7, p.state, level, 1, solid ? 0 : z, solid ? 1 : n);
+    }
+}
+// Other numbers of another order: point by point.
+priv fun translate(u8* t, u8* s, Picture p, int w, int h, long row, int comps, int sort, u32 format) {
+    unsafe {
+        bool swapped = format == 0x80E1;
+        if (sort == 1 && p.sort == 1 && swapped && p.comps == 4) {
+            u32* o = (u32*) t;
+            for (y : 0..h - 1) {
+                u32* q = (u32*) (s + row * y);
+                for (x : 0..w - 1) {
+                    u32 v = q[x];
+                    o[x] = v & 0xFF00FF00 | v >> 16 & 255 | (v & 255) << 16;
+                }
+                o += w;
+            }
+            return;
+        }
+        int k = 0;
+        for (y : 0..h - 1) {
+            u8* q = s + row * y;
+            for (x : 0..w - 1) for (c : 0..(p.depth ? 1 : p.comps) - 1) {
+                int from = x * comps + (swapped && c < 3 ? 2 - c : c);
+                bool there = c < comps;
+                if (p.depth) {
+                    float* f = (float*) q;
+                    double d = f[x];
+                    if (p.code == VK_FORMAT_D32_SFLOAT) {
+                        float* o = (float*) t;
+                        o[k] = d;
+                    } else {
+                        u32* o = (u32*) t;
+                        o[k] = (u32) (long) (d * 16777215.0 + 0.5);
+                    }
+                } else if (p.sort == 1) {
+                    if (sort == 1) t[k] = there ? q[from] : (u8) 255;
+                    else {
+                        float* f = (float*) q;
+                        t[k] = (u8) (int) (there ? max(0.0, min(255.0, f[from] * 255.0 + 0.5)) : 255.0);
+                    }
+                } else if (p.sort == 2) {
+                    u16* o = (u16*) t;
+                    if (sort == 2) {
+                        u16* f = (u16*) q;
+                        o[k] = there ? f[from] : (u16) 0x3C00;
+                    } else {
+                        u32* f = (u32*) q;
+                        o[k] = there ? (u16) half(f[from]) : (u16) 0x3C00;
+                    }
+                } else {
+                    u32* o = (u32*) t;
+                    u32* f = (u32*) q;
+                    o[k] = there ? f[from] : (u32) 0x3F800000;
+                }
+                k++;
+            }
+        }
+    }
+}
+fun TextureSubImage2D(u32 t, int level, int x, int y, int w, int h, u32 format, u32 type, void* data) { send(pictures[(int) t], level, x, y, 0, w, h, 1, format, type, data); }
+fun TextureSubImage3D(u32 t, int level, int x, int y, int z, int w, int h, int n, u32 format, u32 type, void* data) { send(pictures[(int) t], level, x, y, z, w, h, n, format, type, data); }
+fun TexSubImage2D(u32 what, int level, int x, int y, int w, int h, u32 format, u32 type, void* data) { send(pictures[units[active]], level, x, y, what >= 0x8515 && what <= 0x851A ? (int) (what - 0x8515) : 0, w, h, 1, format, type, data); }
+fun TexSubImage3D(u32 what, int level, int x, int y, int z, int w, int h, int n, u32 format, u32 type, void* data) { send(pictures[units[active]], level, x, y, z, w, h, n, format, type, data); }
+fun CompressedTextureSubImage2D(u32 t, int level, int x, int y, int w, int h, u32 format, int size, void* data) { send(pictures[(int) t], level, x, y, 0, w, h, 1, format, 0, data, size); }
+fun CompressedTextureSubImage3D(u32 t, int level, int x, int y, int z, int w, int h, int n, u32 format, int size, void* data) { send(pictures[(int) t], level, x, y, z, w, h, n, format, 0, data, size); }
+fun CompressedTexSubImage2D(u32 what, int level, int x, int y, int w, int h, u32 format, int size, void* data) { send(pictures[units[active]], level, x, y, 0, w, h, 1, format, 0, data, size); }
+fun GenerateTextureMipmap(u32 t) {
+    var p = pictures[(int) t];
+    if (p == null || !p.made || p.levels < 2 || p.block > 0) return;
+    if (aiming != null && aiming.pending() && aiming.has((int) t)) settle();
+    var c = pen(p);
+    unsafe {
+        chip.change(c, p.image, p.aspect, p.state, 7);
+        for (l : 1..p.levels - 1) {
+            chip.change(c, p.image, p.aspect, 7, 6, l - 1, 1);
+            VkImageBlit b;
+            b.srcSubresource.aspectMask = p.aspect;
+            b.srcSubresource.mipLevel = (u32) (l - 1);
+            b.srcSubresource.layerCount = (u32) (p.what == 0x806F ? 1 : p.deep);
+            b.dstSubresource = b.srcSubresource;
+            b.dstSubresource.mipLevel = (u32) l;
+            b.srcOffsets[1].x = max(1, p.wide >> (l - 1));
+            b.srcOffsets[1].y = max(1, p.high >> (l - 1));
+            b.srcOffsets[1].z = p.what == 0x806F ? max(1, p.deep >> (l - 1)) : 1;
+            b.dstOffsets[1].x = max(1, p.wide >> l);
+            b.dstOffsets[1].y = max(1, p.high >> l);
+            b.dstOffsets[1].z = p.what == 0x806F ? max(1, p.deep >> l) : 1;
+            vkCmdBlitImage(c, p.image, 6, p.image, 7, 1, &b, VK_FILTER_LINEAR);
+            chip.change(c, p.image, p.aspect, 6, p.state, l - 1, 1);
+        }
+        chip.change(c, p.image, p.aspect, 7, p.state, p.levels - 1, 1);
+    }
+}
+fun GenerateMipmap(u32 what) { GenerateTextureMipmap((u32) units[active]); }
+fun ClearTexImage(u32 t, int level, u32 format, u32 type, void* data) {
+    var p = pictures[(int) t];
+    if (p == null || !p.made || p.block > 0) return;
+    var c = pen(p);
+    unsafe {
+        float* f = (float*) data;
+        chip.change(c, p.image, p.aspect, p.state, 7, level, 1);
+        VkImageSubresourceRange r;
+        r.aspectMask = p.aspect;
+        r.baseMipLevel = (u32) level;
+        r.levelCount = 1;
+        r.layerCount = VK_REMAINING_ARRAY_LAYERS;
+        if (p.depth) {
+            VkClearDepthStencilValue v;
+            v.depth = f == null ? 0.0 : (double) f[0];
+            vkCmdClearDepthStencilImage(c, p.image, 7, &v, 1, &r);
+        } else {
+            VkClearColorValue v;
+            for (i : 0..3) v.float32[i] = f == null ? 0.0 : (double) f[i];
+            vkCmdClearColorImage(c, p.image, 7, &v, 1, &r);
+        }
+        chip.change(c, p.image, p.aspect, 7, p.state, level, 1);
+    }
+}
+// Back to the processor (slow: everything is finished first).
+priv u8* fetched(Picture p, int level, int layer, int layers, int x, int y, int w, int h, long bytes) {
+    settle();
+    var r = chip.room(bytes, 256, chip.NEAR, true);
+    var c = chip.now.main;
+    unsafe {
+        chip.change(c, p.image, p.aspect, p.state, 6);
+        VkBufferImageCopy b;
+        b.bufferOffset = (u64) r.at;
+        b.imageSubresource.aspectMask = p.depth ? (u32) VK_IMAGE_ASPECT_DEPTH_BIT : p.aspect;
+        b.imageSubresource.mipLevel = (u32) level;
+        b.imageSubresource.baseArrayLayer = (u32) layer;
+        b.imageSubresource.layerCount = (u32) layers;
+        b.imageOffset.x = x;
+        b.imageOffset.y = y;
+        b.imageExtent.width = (u32) w;
+        b.imageExtent.height = (u32) h;
+        b.imageExtent.depth = 1;
+        vkCmdCopyImageToBuffer(c, p.image, 6, r.b.buffer, 1, &b);
+        chip.change(c, p.image, p.aspect, 6, p.state);
+        hand(true);
+        u8* to = alloc((int) bytes);
+        memcpy(to, r.b.here + r.at, (u64) bytes);
+        chip.back(r);
+        return to;
+    }
+}
+fun ReadPixels(int x, int y, int w, int h, u32 format, u32 type, void* to) {
+    var a = aims[readaim];
+    int k = a.colour[0].picture;
+    if (readaim == 0) {
+        settle();
+        k = window1;
+    }
+    unsafe {
+        u8* d = fetched(pictures[k], a.colour[0].level, a.colour[0].layer, 1, x, y, w, h, (long) w * h * 4);
+        memcpy(to, d, (u64) ((long) w * h * 4));
+        free(d);
+    }
+}
+priv double wide1(u32 v) {                       // a half as a number
+    double m = (int) (v & 1023);
+    int e = (int) (v >> 10 & 31);
+    double r = e == 0 ? m / 16777216.0 : (1 + m / 1024.0) * pow(2, e - 15);
+    return (v & 0x8000) != 0 ? -r : r;
+}
+fun GetTextureImage(u32 t, int level, u32 format, u32 type, int room, void* to) {
+    var p = pictures[(int) t];
+    int w = max(1, p.wide >> level);
+    int h = max(1, p.high >> level);
+    int bytes = p.comps * (p.sort == 1 ? 1 : p.sort == 2 ? 2 : 4);
+    if (p.block > 0 || p.depth || type != GL_FLOAT || format != GL_RGBA) return;
+    unsafe {
+        u8* d = fetched(p, level, 0, p.what == 0x806F ? 1 : p.deep, 0, 0, w, h, (long) w * h * bytes * p.deep);
+        float* o = (float*) to;
+        u16* a = (u16*) d;
+        float* f = (float*) d;
+        for (i : 0..w * h * p.deep - 1) for (c : 0..3) o[i * 4 + c] = c >= p.comps ? (c == 3 ? 1.0 : 0.0) : p.sort == 1 ? (int) d[i * p.comps + c] / 255.0 : p.sort == 2 ? wide1((u32) a[i * p.comps + c]) : (double) f[i * p.comps + c];
+        free(d);
+    }
+}
+
+// ---- pictures packed in blocks on the chip (what blocks.rpp does with OpenGL) ----
+priv VkPipeline presser; priv VkPipelineLayout presslayout; priv bool pressing = false; priv double squeezed = 0;
+priv bool presses() {
+    if (pressing) return true;
+    String path = "{home}/native/data/shaders/blocks.bin";
+    if (!files.there(path)) return false;
+    unsafe {
+        long n = files.size(path);
+        u32* w = alloc((int) (n / 4) + 1);
+        var f = new files.File(path);
+        f.read(w, n);
+        f.close();
+        VkShaderModuleCreateInfo m;
+        m.codeSize = (u64) n;
+        m.pCode = w;
+        VkShaderModule s;
+        chip.must(vkCreateShaderModule(chip.device, &m, null, &s), "program for blocks");
+        VkDescriptorSetLayoutBinding* b = alloc(2);
+        b[0].binding = 0;
+        b[0].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        b[0].descriptorCount = 1;
+        b[0].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+        b[0].pImmutableSamplers = null;
+        b[1].binding = 1;
+        b[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        b[1].descriptorCount = 1;
+        b[1].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+        b[1].pImmutableSamplers = null;
+        VkDescriptorSetLayoutCreateInfo si;
+        si.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
+        si.bindingCount = 2;
+        si.pBindings = b;
+        VkDescriptorSetLayout set;
+        chip.must(vkCreateDescriptorSetLayout(chip.device, &si, null, &set), "layout for blocks");
+        VkPushConstantRange r;
+        r.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+        r.size = 16;
+        VkPipelineLayoutCreateInfo li;
+        li.setLayoutCount = 1;
+        li.pSetLayouts = &set;
+        li.pushConstantRangeCount = 1;
+        li.pPushConstantRanges = &r;
+        VkPipelineLayout l;
+        chip.must(vkCreatePipelineLayout(chip.device, &li, null, &l), "layout for blocks");
+        presslayout = l;
+        VkComputePipelineCreateInfo c;
+        c.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+        c.stage.module = s;
+        c.stage.pName = (u8*) "main";
+        c.layout = l;
+        VkPipeline p;
+        chip.must(vkCreateComputePipelines(chip.device, store, 1, &c, null, &p), "pipeline for blocks");
+        presser = p;
+        newpipes++;
+        vkDestroyShaderModule(chip.device, s, null);
+        free(b);
+        free(w);
+    }
+    pressing = true;
+    return true;
+}
+priv fun gate(VkCommandBuffer c, u64 from, u64 wrote, u64 to, u64 reads) {
+    unsafe {
+        VkMemoryBarrier2 m;
+        m.srcStageMask = from;
+        m.srcAccessMask = wrote;
+        m.dstStageMask = to;
+        m.dstAccessMask = reads;
+        VkDependencyInfo d;
+        d.memoryBarrierCount = 1;
+        d.pMemoryBarriers = &m;
+        vkCmdPipelineBarrier2(c, &d);
+    }
+}
+// A picture with one or more layers (RGBA8, light = sRGB, all levels there) packed; the picture itself is deleted.
+u32 squeeze(u32 raw, u32 kind, int wide, int high, int layers, int levels, bool light) {
+    var a = pictures[(int) raw];
+    if (!presses() || a == null || !a.made) return raw;
+    squeezed += (double) wide * high * layers * 4;
+    if (squeezed > 150000000) {
+        resend();
+        squeezed = 0;
+    }
+    int n = newpicture(kind);
+    var t = pictures[n];
+    make(t, levels, (u32) (light ? GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM : GL_COMPRESSED_RGBA_BPTC_UNORM), wide, high, layers);
+    var c = pen(a);
+    long need = (long) ((wide + 3) / 4) * ((high + 3) / 4) * 16 * layers;
+    var r = chip.room(need, 256, chip.FAST, true);
+    chip.now.rooms.add(r);
+    unsafe {
+        VkImageViewCreateInfo i;
+        i.image = a.image;
+        i.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+        i.format = a.plain;
+        i.subresourceRange.aspectMask = a.aspect;
+        i.subresourceRange.levelCount = (u32) levels;
+        i.subresourceRange.layerCount = (u32) layers;
+        VkImageView v;
+        chip.must(vkCreateImageView(chip.device, &i, null, &v), "view of a picture");
+        chip.now.views.add(v);
+        VkDescriptorImageInfo di;
+        di.sampler = reading(a);
+        di.imageView = v;
+        di.imageLayout = 5;
+        VkDescriptorBufferInfo db;
+        db.buffer = r.b.buffer;
+        db.offset = (u64) r.at;
+        db.range = (u64) need;
+        VkWriteDescriptorSet* w = alloc(2);
+        VkWriteDescriptorSet one;
+        one.dstBinding = 0;
+        one.descriptorCount = 1;
+        one.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        one.pImageInfo = &di;
+        w[0] = one;
+        VkWriteDescriptorSet two;
+        two.dstBinding = 1;
+        two.descriptorCount = 1;
+        two.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        two.pBufferInfo = &db;
+        w[1] = two;
+        vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_COMPUTE, presser);
+        vkCmdPushDescriptorSetKHR(c, VK_PIPELINE_BIND_POINT_COMPUTE, presslayout, 0, 2, w);
+        free(w);
+        gate(c, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT);
+        chip.change(c, t.image, t.aspect, 0, 7);
+        int bigw = wide;
+        int bigh = high;
+        int* four = (int*) few;
+        for (l : 0..levels - 1) {
+            int bw = (bigw + 3) / 4;
+            int bh = (bigh + 3) / 4;
+            four[0] = bigw;
+            four[1] = bigh;
+            four[2] = layers;
+            four[3] = l;
+            vkCmdPushConstants(c, presslayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, 16, four);
+            vkCmdDispatch(c, (u32) ((bw + 7) / 8), (u32) ((bh + 7) / 8), (u32) layers);
+            gate(c, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+            VkBufferImageCopy b;
+            b.bufferOffset = (u64) r.at;
+            b.imageSubresource.aspectMask = t.aspect;
+            b.imageSubresource.mipLevel = (u32) l;
+            b.imageSubresource.layerCount = (u32) layers;
+            b.imageExtent.width = (u32) bigw;
+            b.imageExtent.height = (u32) bigh;
+            b.imageExtent.depth = 1;
+            vkCmdCopyBufferToImage(c, r.b.buffer, t.image, 7, 1, &b);
+            gate(c, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT);
+            bigw = max(1, bigw / 2);
+            bigh = max(1, bigh / 2);
+        }
+        chip.change(c, t.image, t.aspect, 7, 5);
+        u32 gone = raw;
+        a.used = min(a.used, chip.number - 1);
+        DeleteTextures(1, &gone);
+    }
+    return (u32) n;
+}
+
+// ---- buffers ----
+class Store {
+    VkBuffer buffer; long at; u8* here; long size; int kind; bool made; long used; chip.Room room; chip.Room[] more = {}; long[] lasts = {};      // more: rooms this buffer had before; the chip may still read them
+}
+Store[] stores = {null};
+priv int moved = 0; priv int arrays1 = 0;                                                                      // moved = how often a buffer changed its place
+fun CreateBuffers(int n, u32* to) {
+    unsafe {
+        for (i : 0..n - 1) {
+            stores.add(new Store());
+            to[i] = (u32) (stores.length - 1);
+        }
+    }
+}
+fun GenBuffers(int n, u32* to) { CreateBuffers(n, to); }
+priv fun settlein(Store s, chip.Room r) {
+    s.room = r;
+    s.buffer = r.b.buffer;
+    s.at = r.at;
+    unsafe { s.here = r.b.here == null ? null : r.b.here + r.at; }
+    s.made = true;
+    moved++;
+}
+priv fun empty(Store s) {
+    if (s.room != null) chip.now.rooms.add(s.room);
+    for (r : s.more) chip.now.rooms.add(r);
+    s.room = null;
+    s.more = {};
+    s.lasts = {};
+    s.made = false;
+}
+// Into memory the processor does not reach: through the ring or a room of its own.
+priv fun fill(Store s, long from, long size, void* data) {
+    unsafe {
+        VkBuffer b;
+        long at = 0;
+        if (size > 6000000) {
+            sent += size;
+            if (sent > 200000000) {
+                resend();
+                sent = size;
+            }
+            var r = chip.room(size, 256, chip.OPEN, true);
+            chip.now.rooms.add(r);
+            b = r.b.buffer;
+            at = r.at;
+            memcpy(r.b.here + r.at, data, (u64) size);
+        } else {
+            at = once(size, 256);
+            b = chip.ringbuffer;
+            memcpy(chip.ringhere + (at - chip.ringfrom), data, (u64) size);
+        }
+        var c = chip.early();
+        if (s.used == chip.number) {
+            settle();
+            c = chip.now.main;
+            gate(c, VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT, 0, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+        }
+        VkBufferCopy one;
+        one.srcOffset = (u64) at;
+        one.dstOffset = (u64) (s.at + from);
+        one.size = (u64) size;
+        vkCmdCopyBuffer(c, b, s.buffer, 1, &one);
+        gate(c, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT, VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_2_INDEX_READ_BIT);
+    }
+}
+fun NamedBufferStorage(u32 b, long size, void* data, u32 flags) {
+    var s = stores[(int) b];
+    if (s.made) empty(s);
+    s.size = size;
+    s.kind = (flags & GL_MAP_WRITE_BIT) != 0 || (flags & GL_DYNAMIC_STORAGE_BIT) != 0 && size < 2000000 ? chip.NEAR : chip.split ? chip.FAST : chip.OPEN;      // (what is changed or mapped is read as well: never from memory without a cache)
+    s.used = 0;
+    settlein(s, chip.room(size + 16, 256, s.kind, true));                                                      // (+ 16: points of three small numbers are read as four)
+    if (data == null) return;
+    if (s.here == null) fill(s, 0, size, data);
+    else unsafe { memcpy(s.here, data, (u64) size); }
+}
+fun NamedBufferData(u32 b, long size, void* data, u32 usage) {
+    var s = stores[(int) b];
+    if (usage == GL_STREAM_DRAW && size < 8000000) {
+        // for one drawing: in the ring
+        if (s.room != null) empty(s);
+        long at = once(size + 16, 256);
+        s.buffer = chip.ringbuffer;
+        s.at = at;
+        s.size = size;
+        s.made = true;
+        unsafe {
+            s.here = chip.ringhere + (at - chip.ringfrom);
+            if (data != null) memcpy(s.here, data, (u64) size);
+        }
+        moved++;
+        return;
+    }
+    NamedBufferStorage(b, size, data, (u32) (usage == GL_STATIC_DRAW ? 0 : GL_DYNAMIC_STORAGE_BIT));
+}
+fun NamedBufferSubData(u32 b, long from, long size, void* data) {
+    var s = stores[(int) b];
+    if (size <= 0) return;
+    if (s.here == null) {
+        fill(s, from, size, data);
+        return;
+    }
+    if (chip.busy(s.used)) {
+        // the chip still reads it: the new contents go into another room
+        chip.Room r = null;
+        for (i : 0..s.more.length - 1) if (!chip.busy(s.lasts[i])) {
+            r = s.more[i];
+            s.more.remove(i);
+            s.lasts.remove(i);
+            break;
+        }
+        if (r == null) r = chip.room(s.size + 16, 256, s.kind, true);
+        unsafe { if (from > 0 || size < s.size) memcpy(r.b.here + r.at, s.here, (u64) s.size); }
+        s.more.add(s.room);
+        s.lasts.add(s.used);
+        settlein(s, r);
+        s.used = 0;
+    }
+    unsafe { memcpy(s.here + from, data, (u64) size); }
+}
+fun BufferData(u32 what, long size, void* data, u32 usage) { NamedBufferData((u32) bound(what), size, data, usage); }
+priv int copywrite = 0;
+priv int bound(u32 what) { return what == GL_ARRAY_BUFFER ? arrays1 : what == GL_ELEMENT_ARRAY_BUFFER ? points.elements : what == GL_PIXEL_UNPACK_BUFFER ? (int) unpacked : copywrite; }
+fun BindBuffer(u32 what, u32 b) {
+    if (what == GL_ARRAY_BUFFER) arrays1 = (int) b;
+    else if (what == GL_ELEMENT_ARRAY_BUFFER) {
+        points.elements = (int) b;
+        indexed1 = -1;
+    } else if (what == GL_PIXEL_UNPACK_BUFFER) unpacked = b;
+    else copywrite = (int) b;
+}
+fun DeleteBuffers(int n, u32* which) {
+    unsafe {
+        for (i : 0..n - 1) {
+            int k = (int) which[i];
+            if (k <= 0 || stores[k] == null) cont;
+            empty(stores[k]);
+            stores[k] = null;
+        }
+    }
+    moved++;
+}
+void* MapNamedBufferRange(u32 b, long from, long size, u32 how) { unsafe { return (void*) (stores[(int) b].here + from); } }
+
+// ---- the form of the points ----
+class Points {
+    int number; bool[] on = new bool[16]; int[] size = new int[16]; int[] type = new int[16]; bool[] norm = new bool[16]; int[] stride = new int[16]; int[] rate = new int[16]; int[] buffer = new int[16];
+    long[] at = new long[16]; int elements; int form = -1; int top;
+}
+class Form { int number; String name = ""; bool[] on = new bool[16]; int[] code = new int[16]; int[] stride = new int[16]; bool[] each = new bool[16]; }
+priv Points[] all = {new Points()}; priv Points points = all[0]; priv Form[] forms = {}; priv Map<String, int> formnames = new Map();
+priv float* plain4 = null; priv long plainat = -1;                                                             // the values of attributes without a buffer
+fun CreateVertexArrays(int n, u32* to) {
+    unsafe {
+        for (i : 0..n - 1) {
+            var p = new Points();
+            p.number = all.length;
+            all.add(p);
+            to[i] = (u32) p.number;
+        }
+    }
+}
+fun GenVertexArrays(int n, u32* to) { CreateVertexArrays(n, to); }
+fun DeleteVertexArrays(int n, u32* which) {
+    unsafe {
+        for (i : 0..n - 1) {
+            int k = (int) which[i];
+            if (k <= 0) cont;
+            if (points == all[k]) points = all[0];
+            all[k] = null;
+        }
+    }
+}
+fun BindVertexArray(u32 v) { points = all[(int) v]; }
+fun VertexArrayElementBuffer(u32 v, u32 b) {
+    all[(int) v].elements = (int) b;
+    indexed1 = -1;
+}
+fun EnableVertexAttribArray(u32 i) {
+    points.on[(int) i] = true;
+    points.top = max(points.top, (int) i);
+    points.form = -1;
+}
+fun VertexAttribPointer(u32 i, int size, u32 type, bool norm, int stride, void* from) {
+    int k = (int) i;
+    var p = points;
+    p.size[k] = size;
+    p.type[k] = (int) type;
+    p.norm[k] = norm;
+    p.stride[k] = stride > 0 ? stride : size * (type == GL_BYTE || type == GL_UNSIGNED_BYTE ? 1 : type == GL_SHORT || type == GL_UNSIGNED_SHORT || type == GL_HALF_FLOAT ? 2 : 4);
+    p.buffer[k] = arrays1;
+    unsafe { p.at[k] = (long) (u64) from; }
+    p.form = -1;
+}
+fun VertexAttribIPointer(u32 i, int size, u32 type, int stride, void* from) {
+    VertexAttribPointer(i, size, type, false, stride, from);
+    points.type[(int) i] = -(int) type;
+}
+fun VertexAttribDivisor(u32 i, u32 rate) {
+    points.rate[(int) i] = (int) rate;
+    points.form = -1;
+}
+fun VertexAttrib4f(u32 i, double x, double y, double z, double w) {
+    unsafe {
+        float* f = plain4 + (int) i * 4;
+        f[0] = x;
+        f[1] = y;
+        f[2] = z;
+        f[3] = w;
+    }
+    plainat = -1;
+}
+priv bool readable(int code) {
+    unsafe {
+        VkFormatProperties f;
+        vkGetPhysicalDeviceFormatProperties(chip.card, code, &f);
+        return (f.bufferFeatures & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT) != 0;
+    }
+}
+priv int pointcode(int n, int type, bool norm) {
+    int a = 0;
+    switch (type) {
+        case 0x1406: return n == 1 ? VK_FORMAT_R32_SFLOAT : n == 2 ? VK_FORMAT_R32G32_SFLOAT : n == 3 ? VK_FORMAT_R32G32B32_SFLOAT : VK_FORMAT_R32G32B32A32_SFLOAT;
+        case 0x140B: return n == 1 ? VK_FORMAT_R16_SFLOAT : n == 2 ? VK_FORMAT_R16G16_SFLOAT : VK_FORMAT_R16G16B16A16_SFLOAT;
+        case 0x1400: a = n == 1 ? VK_FORMAT_R8_UNORM : n == 2 ? VK_FORMAT_R8G8_UNORM : VK_FORMAT_R8G8B8A8_UNORM;
+        case 0x1401: a = n == 1 ? VK_FORMAT_R8_UNORM : n == 2 ? VK_FORMAT_R8G8_UNORM : VK_FORMAT_R8G8B8A8_UNORM;
+        case 0x1402: a = n == 1 ? VK_FORMAT_R16_UNORM : n == 2 ? VK_FORMAT_R16G16_UNORM : VK_FORMAT_R16G16B16A16_UNORM;
+        case 0x1403: a = n == 1 ? VK_FORMAT_R16_UNORM : n == 2 ? VK_FORMAT_R16G16_UNORM : VK_FORMAT_R16G16B16A16_UNORM;
+        case -0x1405: return n == 1 ? VK_FORMAT_R32_UINT : n == 2 ? VK_FORMAT_R32G32_UINT : VK_FORMAT_R32G32B32A32_UINT;
+        case -0x1404: return n == 1 ? VK_FORMAT_R32_SINT : n == 2 ? VK_FORMAT_R32G32_SINT : VK_FORMAT_R32G32B32A32_SINT;
+        def: println("Vulkan: numbers of kind {type} at the points");
+    }
+    // the numbers follow each other: UNORM SNORM USCALED SSCALED
+    bool signed1 = type == 0x1400 || type == 0x1402;
+    a += (signed1 ? 1 : 0) + (norm ? 0 : 2);
+    if (!readable(a)) println("Vulkan: points of form {a} cannot be read by this chip");
+    return a;
+}
+priv fun formed(Points p) {
+    String k = "";
+    for (i : 0..p.top) if (p.on[i]) k += "{k == "" ? "" : " "}{i}:{p.size[i]}:{p.type[i]}:{p.norm[i] ? 1 : 0}:{p.stride[i]}:{p.rate[i]}";
+    p.form = formof(k).number;
+}
+priv Form formof(String k) {
+    if (!formnames.has(k)) {
+        var f = new Form();
+        f.number = forms.length;
+        f.name = k;
+        if (k != "") for (one : k.split(" ")) {
+            int[] n = {};
+            for (x : one.split(":")) n.add(x.toint());
+            f.on[n[0]] = true;
+            f.code[n[0]] = pointcode(n[1], n[2], n[3] == 1);
+            f.stride[n[0]] = n[4];
+            f.each[n[0]] = n[5] > 0;
+        }
+        forms.add(f);
+        formnames[k] = f.number;
+    }
+    return forms[formnames[k]];
+}
+
+// ---- programs ----
+class Pipe { VkPipeline p; int state; Program of; Form v; Shape s; int sort; long look; }                    // state: 0 waits, 1 is being made, 2 ready, 3 failed
+class Program {
+    int number; String vs = ""; String fs = ""; String[] names = {}; int[] places = {};
+    bool fine; bool missing; bool cuts; String key = ""; u8* values = null; int size; bool dirty = true; long list = -1; long at;
+    String[] unames = {}; int[] utypes = {}; int[] ucounts = {}; int[] uplaces = {}; Map<String, int> index = new Map();
+    int[] lkind = {}; int[] lat = {}; int[] lstep = {}; int[] lleft = {};                                      // for every location: 0 value 1 picture −1 nothing; where; words from one to the next; how many from here on
+    int[] pictures1 = {}; int[] ptypes = {};                                                                   // unit and type of every picture the shaders read
+    Map<String, int> attributes = new Map(); String[] anames = {}; int[] atypes = {}; int[] reads = {}; int top;
+    VkShaderModule v; VkShaderModule p; VkDescriptorSetLayout set; VkPipelineLayout layout; VkDescriptorUpdateTemplate how; u8* told = null; Map<long, Pipe> pipes = new Map(); long lastkey = -1; Pipe last = null;
+}
+priv class Text { u32 kind; String text; }
+priv Text[] texts = {null}; priv Program[] programs = {null}; priv Program now = null;
+priv u32* book = null; priv Map<String, int> pages = new Map(); priv String home = ""; int missing = 0;
+
+priv fun readbook() {
+    for (r : {"../..", ".", "..", "../../.."}) if (home == "" && os.isfolder("{r}/native/data/packed")) home = r;
+    for (w : os.args()) if (w.startswith("--root=")) home = w.substring(7);
+    String path = "{home}/native/data/shaders/all.bin";
+    if (!files.there(path)) return;
+    unsafe {
+        book = (u32*) files.mapped(path);
+        if (book == null) {
+            long n = files.size(path);
+            var f = new files.File(path);
+            book = alloc((int) (n / 4) + 1);
+            f.read(book, n);
+            f.close();
+        }
+        int at = 2;
+        for (i : 1..(int) book[1]) {
+            pages[words(at + 1)] = at;
+            at += (int) book[at] + 1;
+        }
+    }
+}
+priv String words(int at) { unsafe { return "" + (String) (u8*) &book[at + 1]; } }
+priv int after(int at) { unsafe { return at + 1 + ((int) book[at] + 4) / 4; } }
+u32 CreateShader(u32 kind) {
+    var t = new Text();
+    t.kind = kind;
+    texts.add(t);
+    return (u32) (texts.length - 1);
+}
+fun ShaderSource(u32 s, int n, u8** text, int* lengths) { unsafe { texts[(int) s].text = "" + (String) text[0]; } }
+fun CompileShader(u32 s) { }
+fun GetShaderiv(u32 s, u32 what, int* to) { unsafe { *to = 1; } }
+fun GetShaderInfoLog(u32 s, int room, int* n, u8* to) { unsafe { to[0] = 0; } }
+fun GetProgramInfoLog(u32 p, int room, int* n, u8* to) { unsafe { to[0] = 0; } }
+u32 CreateProgram() {
+    var p = new Program();
+    p.number = programs.length;
+    programs.add(p);
+    return (u32) p.number;
+}
+fun AttachShader(u32 p, u32 s) {
+    var t = texts[(int) s];
+    if (t.kind == GL_VERTEX_SHADER) programs[(int) p].vs = t.text;
+    else programs[(int) p].fs = t.text;
+    texts[(int) s] = null;
+}
+fun BindAttribLocation(u32 p, u32 at, String name) {
+    programs[(int) p].names.add(name);
+    programs[(int) p].places.add((int) at);
+}
+priv String keyof(String[] all1) {
+    long a = 17;
+    long b = 31;
+    for (t : all1) unsafe {
+        u8* p = (u8*) t;
+        int i = 0;
+        while (true) {
+            long v = (long) p[i];
+            a = (a * 65599 + v) % 2147483629;
+            b = (b * 31321 + v) % 2147483587;
+            if (v == 0) break;
+            i++;
+        }
+    }
+    return "{a}_{b}";
+}
+fun LinkProgram(u32 number) {
+    var p = programs[(int) number];
+    String about = "";
+    for (i : 0..p.names.length - 1) about += "{p.places[i]} {p.names[i]}\n";
+    p.key = keyof({p.vs, p.fs, about});
+    if (!pages.has(p.key)) {
+        missing++;
+        p.missing = true;
+        String dir = "{home}/native/data/shaders";
+        if (!os.isfolder(dir)) os.newfolder(dir);
+        if (!os.isfolder(dir + "/want")) os.newfolder(dir + "/want");
+        writefile("{dir}/want/{p.key}.txt", "{p.names.length}\n{about}{(long) strlen(p.vs)}\n{p.vs}{p.fs}");
+        p.vs = "";
+        p.fs = "";
+        return;
+    }
+    p.vs = "";
+    p.fs = "";
+    link(p);
+}
+// Do these pixels throw themselves away or say their own depth? If not, nobody has to work them out for a picture that has only depths.
+priv bool cutting(u32* w, int n) {
+    unsafe {
+        int i = 5;
+        while (i < n) {
+            int op = (int) (w[i] & 65535);
+            if (op == 252 || op == 4416 || op == 5380) return true;                                          // OpKill, OpTerminateInvocation, OpDemoteToHelperInvocation
+            if (op == 71 && w[i + 2] == 11 && w[i + 3] == 22) return true;                                   // OpDecorate … BuiltIn FragDepth
+            i += (int) (w[i] >> 16);
+        }
+    }
+    return false;
+}
+priv fun link(Program p) {
+    unsafe {
+        int at = after(pages[p.key] + 1);
+        p.size = (int) book[at];
+        int nv = (int) book[at + 1];
+        int ns = (int) book[at + 2];
+        int na = (int) book[at + 3];
+        int lv = (int) book[at + 4];
+        int lp = (int) book[at + 5];
+        at += 6;
+        p.values = alloc(max(16, p.size));
+        for (i : 0..max(16, p.size) - 1) p.values[i] = 0;
+        String[] name = {};
+        int[] what = {};
+        int[] count = {};
+        int[] from = {};
+        int[] step = {};
+        int[] place = {};
+        int[] sort = {};
+        for (i : 1..nv) {
+            what.add((int) book[at]);
+            count.add((int) book[at + 1]);
+            from.add((int) book[at + 2]);
+            step.add((int) book[at + 3] / 4);
+            place.add((long) book[at + 4] == 4294967295 ? -1 : (int) book[at + 4]);
+            sort.add(0);
+            name.add(words(at + 5));
+            at = after(at + 5);
+        }
+        int binds = 0;
+        int[] many = {};
+        int[] first = {};
+        for (i : 1..ns) {
+            what.add((int) book[at]);
+            count.add((int) book[at + 1]);
+            many.add((int) book[at + 1]);
+            first.add(p.pictures1.length);
+            from.add(p.pictures1.length);
+            step.add(1);
+            place.add((long) book[at + 3] == 4294967295 ? -1 : (int) book[at + 3]);
+            int unit = (long) book[at + 4] == 4294967295 ? 0 : (int) book[at + 4];
+            for (k : 0..(int) book[at + 1] - 1) {
+                p.pictures1.add(unit + ((long) book[at + 4] == 4294967295 ? 0 : k));
+                p.ptypes.add((int) book[at]);
+            }
+            sort.add(1);
+            name.add(words(at + 5));
+            at = after(at + 5);
+        }
+        // places: first those the text asks for
+        bool[] taken = {};
+        int[] given = {};
+        for (i : 0..name.length - 1) given.add(place[i]);
+        for (pass : 0..1) for (i : 0..name.length - 1) {
+            if ((place[i] >= 0) != (pass == 0)) cont;
+            int k = place[i];
+            if (k < 0) {
+                k = 0;
+                while (true) {
+                    bool free1 = true;
+                    for (j : 0..count[i] - 1) if (k + j < taken.length && taken[k + j]) free1 = false;
+                    if (free1) break;
+                    k++;
+                }
+            }
+            given[i] = k;
+            while (taken.length < k + count[i]) {
+                taken.add(false);
+                p.lkind.add(-1);
+                p.lat.add(0);
+                p.lstep.add(0);
+                p.lleft.add(0);
+            }
+            for (j : 0..count[i] - 1) {
+                taken[k + j] = true;
+                p.lkind[k + j] = sort[i];
+                p.lat[k + j] = sort[i] == 1 ? from[i] + j : from[i] + j * step[i] * 4;
+                p.lstep[k + j] = step[i];
+                p.lleft[k + j] = count[i] - j;
+            }
+        }
+        p.unames = name;
+        p.utypes = what;
+        p.ucounts = count;
+        p.uplaces = given;
+        for (i : 0..name.length - 1) {
+            p.index[name[i]] = given[i];
+            if (name[i].endswith("[0]")) {
+                String base = name[i].substring(0, name[i].length - 3);
+                p.index[base] = given[i];
+                for (j : 1..count[i] - 1) p.index["{base}[{j}]"] = given[i] + j;
+            }
+        }
+        for (i : 1..na) {
+            int k = (int) book[at];
+            int t = (int) book[at + 1];
+            String n = words(at + 2);
+            p.attributes[n] = k;
+            p.anames.add(n);
+            p.atypes.add(t);
+            int rows = t == 0x8B5C ? 4 : t == 0x8B5B ? 3 : t == 0x8B5A ? 2 : 1;
+            for (j : 0..rows - 1) {
+                p.reads.add(k + j);
+                p.top = max(p.top, k + j);
+            }
+            at = after(at + 2);
+        }
+        // ---- what Vulkan wants to know ----
+        VkShaderModuleCreateInfo m;
+        m.codeSize = (u64) (lv * 4);
+        m.pCode = &book[at];
+        VkShaderModule one;
+        chip.must(vkCreateShaderModule(chip.device, &m, null, &one), "shader");
+        p.v = one;
+        m.codeSize = (u64) (lp * 4);
+        m.pCode = &book[at + lv];
+        p.cuts = cutting(&book[at + lv], lp);
+        chip.must(vkCreateShaderModule(chip.device, &m, null, &one), "shader");
+        p.p = one;
+        VkDescriptorSetLayoutBinding* b = alloc(ns + 1);
+        VkDescriptorUpdateTemplateEntry* e = alloc(ns + 1);
+        int n = 0;
+        if (p.size > 0) {
+            b[n].binding = 0;
+            b[n].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+            b[n].descriptorCount = 1;
+            b[n].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+            b[n].pImmutableSamplers = null;
+            e[n].dstBinding = 0;
+            e[n].dstArrayElement = 0;
+            e[n].descriptorCount = 1;
+            e[n].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+            e[n].offset = 0;
+            e[n].stride = 24;
+            n++;
+        }
+        for (i : 0..ns - 1) {
+            b[n].binding = (u32) (i + 1);
+            b[n].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            b[n].descriptorCount = (u32) many[i];
+            b[n].stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+            b[n].pImmutableSamplers = null;
+            e[n].dstBinding = (u32) (i + 1);
+            e[n].dstArrayElement = 0;
+            e[n].descriptorCount = (u32) many[i];
+            e[n].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            e[n].offset = (u64) (24 + first[i] * 24);
+            e[n].stride = 24;
+            n++;
+        }
+        VkDescriptorSetLayoutCreateInfo si;
+        si.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
+        si.bindingCount = (u32) n;
+        si.pBindings = b;
+        VkDescriptorSetLayout set;
+        chip.must(vkCreateDescriptorSetLayout(chip.device, &si, null, &set), "layout");
+        p.set = set;
+        VkPipelineLayoutCreateInfo li;
+        li.setLayoutCount = 1;
+        li.pSetLayouts = &set;
+        VkPipelineLayout layout;
+        chip.must(vkCreatePipelineLayout(chip.device, &li, null, &layout), "layout");
+        p.layout = layout;
+        if (n > 0) {
+            VkDescriptorUpdateTemplateCreateInfo t;
+            t.descriptorUpdateEntryCount = (u32) n;
+            t.pDescriptorUpdateEntries = e;
+            t.templateType = VK_DESCRIPTOR_UPDATE_TEMPLATE_TYPE_PUSH_DESCRIPTORS_KHR;
+            t.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+            t.pipelineLayout = layout;
+            VkDescriptorUpdateTemplate how;
+            chip.must(vkCreateDescriptorUpdateTemplate(chip.device, &t, null, &how), "template");
+            p.how = how;
+        }
+        p.told = alloc(24 + p.pictures1.length * 24);
+        for (i : 0..24 + p.pictures1.length * 24 - 1) p.told[i] = 0;
+        free(b);
+        free(e);
+    }
+    p.fine = true;
+    if (recipes.has(p.key)) for (l : recipes[p.key]) {
+        var w = l.split("|");
+        var q = new Pipe();
+        q.of = p;
+        q.v = formof(w[1]);
+        q.s = shapeof(w[2]);
+        q.sort = w[3].toint();
+        q.look = w[4].tolong();
+        p.pipes[keyfor(q.look, q.v.number, q.s.number, q.sort)] = q;
+        lock { waiting.add(q); }
+        if (hands < HANDS) {
+            hands++;
+            Thread t = new Thread(() -> work());
+            t.start();
+        }
+    }
+}
+// What the game keeps of a program (ready.rpp): its place in the book, so that the texts are not needed again.
+fun ProgramBinary(u32 number, u32 form, void* data, int n) {
+    unsafe {
+        u8* t = alloc(n + 1);
+        memcpy(t, data, (u64) n);
+        t[n] = 0;
+        String key = "" + (String) t;
+        free(t);
+        if (!pages.has(key)) return;
+        programs[(int) number].key = key;
+        link(programs[(int) number]);
+    }
+}
+fun GetProgramBinary(u32 p, int room, int* n, u32* form, void* to) {
+    String key = programs[(int) p].key;
+    unsafe {
+        memcpy(to, (u8*) key, strlen(key));
+        *n = (int) strlen(key);
+        *form = 1;
+    }
+}
+fun GetProgramiv(u32 number, u32 what, int* to) {
+    var p = programs[(int) number];
+    unsafe { *to = what == GL_LINK_STATUS ? (p.key != "" ? 1 : 0) : what == GL_PROGRAM_BINARY_LENGTH ? (p.fine ? (int) strlen(p.key) : 0) : what == GL_ACTIVE_UNIFORMS ? p.unames.length : what == GL_ACTIVE_ATTRIBUTES ? p.anames.length : 0; }
+}
+priv fun spell(String s, u8* to, int* n) {
+    unsafe {
+        int l = (int) strlen(s);
+        memcpy(to, (u8*) s, (u64) (l + 1));
+        if (n != null) *n = l;
+    }
+}
+fun GetActiveUniform(u32 p, u32 i, int room, int* n, int* count, u32* type, u8* to) {
+    var q = programs[(int) p];
+    unsafe {
+        *count = q.ucounts[(int) i];
+        *type = (u32) q.utypes[(int) i];
+    }
+    spell(q.unames[(int) i], to, n);
+}
+fun GetActiveAttrib(u32 p, u32 i, int room, int* n, int* count, u32* type, u8* to) {
+    var q = programs[(int) p];
+    unsafe {
+        *count = 1;
+        *type = (u32) q.atypes[(int) i];
+    }
+    spell(q.anames[(int) i], to, n);
+}
+int GetUniformLocation(u32 p, String name) { return programs[(int) p].index.getor(name, -1); }
+int GetAttribLocation(u32 p, String name) { return programs[(int) p].attributes.getor(name, -1); }
+fun UseProgram(u32 p) { now = programs[(int) p]; }
+
+// Numbers of a uniform: n times `comps` words from v.
+priv fun put(Program p, int place, int n, int comps, u32* v) {
+    if (p == null || place < 0 || place >= p.lkind.length) return;
+    unsafe {
+        int k = p.lkind[place];
+        int at = p.lat[place];
+        int many = min(n, p.lleft[place]);
+        if (k == 1) {
+            for (i : 0..many - 1) p.pictures1[at + i] = (int) v[i];
+            return;
+        }
+        if (k < 0) return;
+        u32* o = (u32*) (p.values + at);
+        int step = p.lstep[place];
+        bool other = false;
+        for (i : 0..many - 1) {
+            for (c : 0..comps - 1) {
+                u32 x = v[c];
+                if (o[c] != x) {
+                    o[c] = x;
+                    other = true;
+                }
+            }
+            v += comps;
+            o += step;
+        }
+        if (other) p.dirty = true;
+    }
+}
+// Matrices of 2 or 3 numbers in a column: every column begins at the place of four.
+priv fun columns(Program p, int place, int n, int side, u32* v) {
+    if (p == null || place < 0 || place >= p.lkind.length || p.lkind[place] != 0) return;
+    unsafe {
+        u32* o = (u32*) (p.values + p.lat[place]);
+        for (i : 0..min(n, p.lleft[place]) - 1) for (c : 0..side - 1) {
+            for (r : 0..side - 1) {
+                u32 x = v[r];
+                if (o[r] != x) {
+                    o[r] = x;
+                    p.dirty = true;
+                }
+            }
+            v += side;
+            o += 4;
+        }
+    }
+}
+priv float* few = null;
+priv fun put4(Program p, int place, int comps, double a, double b, double c, double d) {
+    unsafe {
+        few[0] = a;
+        few[1] = b;
+        few[2] = c;
+        few[3] = d;
+        put(p, place, 1, comps, (u32*) few);
+    }
+}
+priv fun whole1(Program p, int place, int v) {
+    unsafe {
+        int* w = (int*) few;
+        w[0] = v;
+        put(p, place, 1, 1, (u32*) few);
+    }
+}
+fun Uniform1f(int at, double a) { put4(now, at, 1, a, 0, 0, 0); }
+fun Uniform3f(int at, double a, double b, double c) { put4(now, at, 3, a, b, c, 0); }
+fun Uniform4f(int at, double a, double b, double c, double d) { put4(now, at, 4, a, b, c, d); }
+fun Uniform1i(int at, int v) { whole1(now, at, v); }
+fun Uniform1fv(int at, int n, float* v) { unsafe { put(now, at, n, 1, (u32*) v); } }
+fun Uniform2fv(int at, int n, float* v) { unsafe { put(now, at, n, 2, (u32*) v); } }
+fun Uniform3fv(int at, int n, float* v) { unsafe { put(now, at, n, 3, (u32*) v); } }
+fun Uniform4fv(int at, int n, float* v) { unsafe { put(now, at, n, 4, (u32*) v); } }
+fun Uniform1iv(int at, int n, int* v) { unsafe { put(now, at, n, 1, (u32*) v); } }
+fun Uniform2iv(int at, int n, int* v) { unsafe { put(now, at, n, 2, (u32*) v); } }
+fun Uniform3iv(int at, int n, int* v) { unsafe { put(now, at, n, 3, (u32*) v); } }
+fun Uniform4iv(int at, int n, int* v) { unsafe { put(now, at, n, 4, (u32*) v); } }
+fun Uniform1uiv(int at, int n, u32* v) { put(now, at, n, 1, v); }
+fun Uniform2uiv(int at, int n, u32* v) { put(now, at, n, 2, v); }
+fun Uniform3uiv(int at, int n, u32* v) { put(now, at, n, 3, v); }
+fun Uniform4uiv(int at, int n, u32* v) { put(now, at, n, 4, v); }
+fun UniformMatrix2fv(int at, int n, bool turned, float* v) { unsafe { columns(now, at, n, 2, (u32*) v); } }
+fun UniformMatrix3fv(int at, int n, bool turned, float* v) { unsafe { columns(now, at, n, 3, (u32*) v); } }
+fun UniformMatrix4fv(int at, int n, bool turned, float* v) { unsafe { put(now, at, n, 16, (u32*) v); } }
+fun ProgramUniform1f(u32 p, int at, double a) { put4(programs[(int) p], at, 1, a, 0, 0, 0); }
+fun ProgramUniform1i(u32 p, int at, int v) { whole1(programs[(int) p], at, v); }
+fun ProgramUniform3f(u32 p, int at, double a, double b, double c) { put4(programs[(int) p], at, 3, a, b, c, 0); }
+fun ProgramUniform4f(u32 p, int at, double a, double b, double c, double d) { put4(programs[(int) p], at, 4, a, b, c, d); }
+fun ProgramUniform3fv(u32 p, int at, int n, float* v) { unsafe { put(programs[(int) p], at, n, 3, (u32*) v); } }
+fun ProgramUniform4fv(u32 p, int at, int n, float* v) { unsafe { put(programs[(int) p], at, n, 4, (u32*) v); } }
+fun ProgramUniformMatrix4fv(u32 p, int at, int n, bool turned, float* v) { unsafe { put(programs[(int) p], at, n, 16, (u32*) v); } }
+
+// ---- what is drawn into ----
+class Slot { int picture; int level; int layer; bool wiped; double r; double g; double b; double a; }              // wiped = is cleared when the drawing begins
+class Aim {
+    int number; Slot[] colour = {}; Slot depth = new Slot(); int[] draws = {0}; int read; bool touched; bool wipestencil; int stencilto;
+    Aim(int n) {
+        number = n;
+        for (i : 0..7) colour.add(new Slot());
+    }
+    bool has(int k) {
+        if (depth.picture == k) return true;
+        for (s : colour) if (s.picture == k) return true;
+        return false;
+    }
+    fun forget(int k) {
+        if (depth.picture == k) depth.picture = 0;
+        for (s : colour) if (s.picture == k) s.picture = 0;
+    }
+    bool pending() {
+        if (depth.wiped || wipestencil) return true;
+        for (s : colour) if (s.wiped) return true;
+        return false;
+    }
+}
+class Shape { int number; String name = ""; int[] colours = {}; int depth; int stencil; int samples; }
+priv Aim[] aims = {}; priv Aim aiming = null; priv int readaim = 0; priv bool inside = false; priv bool codes = false;           // inside = the chip is told to draw now; codes = values are turned into sRGB
+priv Shape[] shapes = {}; priv Map<String, int> shapenames = new Map(); priv Shape shape = null; priv int areawide = 1; priv int areahigh = 1;
+fun CreateFramebuffers(int n, u32* to) {
+    unsafe {
+        for (i : 0..n - 1) {
+            aims.add(new Aim(aims.length));
+            to[i] = (u32) (aims.length - 1);
+        }
+    }
+}
+fun GenFramebuffers(int n, u32* to) { CreateFramebuffers(n, to); }
+fun DeleteFramebuffers(int n, u32* which) {
+    unsafe {
+        for (i : 0..n - 1) {
+            int k = (int) which[i];
+            if (k <= 0) cont;
+            if (aiming == aims[k]) {
+                settle();
+                aiming = aims[0];
+            }
+            aims[k] = null;
+        }
+    }
+}
+fun BindFramebuffer(u32 what, u32 a) {
+    int k = (int) a;
+    if (what != GL_DRAW_FRAMEBUFFER) readaim = k;
+    if (what == GL_READ_FRAMEBUFFER || aiming == aims[k]) return;
+    settle();
+    aiming = aims[k];
+}
+priv fun fasten(Aim a, u32 where, int picture, int level, int layer) {
+    if (a == aiming) settle();
+    if (where >= GL_COLOR_ATTACHMENT0 && where < GL_COLOR_ATTACHMENT0 + 8) {
+        var s = a.colour[(int) (where - GL_COLOR_ATTACHMENT0)];
+        s.picture = picture;
+        s.level = level;
+        s.layer = layer;
+    } else if (where != GL_STENCIL_ATTACHMENT) {
+        a.depth.picture = picture;
+        a.depth.level = level;
+        a.depth.layer = layer;
+    }
+}
+fun NamedFramebufferTexture(u32 a, u32 where, u32 t, int level) { fasten(aims[(int) a], where, (int) t, level, 0); }
+fun NamedFramebufferTextureLayer(u32 a, u32 where, u32 t, int level, int layer) { fasten(aims[(int) a], where, (int) t, level, layer); }
+fun NamedFramebufferRenderbuffer(u32 a, u32 where, u32 what, u32 r) { fasten(aims[(int) a], where, (int) r, 0, 0); }
+fun FramebufferTexture2D(u32 what, u32 where, u32 side, u32 t, int level) { fasten(aiming, where, (int) t, level, side >= 0x8515 && side <= 0x851A ? (int) (side - 0x8515) : 0); }
+fun FramebufferTextureLayer(u32 what, u32 where, u32 t, int level, int layer) { fasten(aiming, where, (int) t, level, layer); }
+fun FramebufferRenderbuffer(u32 what, u32 where, u32 kind, u32 r) { fasten(aiming, where, (int) r, 0, 0); }
+priv fun drawing(Aim a, int n, u32* list) {
+    int[] l = {};
+    unsafe { for (i : 0..n - 1) l.add(list[i] >= GL_COLOR_ATTACHMENT0 && list[i] < GL_COLOR_ATTACHMENT0 + 8 ? (int) (list[i] - GL_COLOR_ATTACHMENT0) : list[i] == GL_BACK ? 0 : -1); }
+    bool same = l.length == a.draws.length;
+    if (same) for (i : 0..l.length - 1) if (l[i] != a.draws[i]) same = false;
+    if (same) return;
+    if (a == aiming) settle();
+    a.draws = l;
+}
+fun DrawBuffers(int n, u32* list) { drawing(aiming, n, list); }
+fun NamedFramebufferDrawBuffers(u32 a, int n, u32* list) { drawing(aims[(int) a], n, list); }
+fun NamedFramebufferDrawBuffer(u32 a, u32 one) { unsafe { drawing(aims[(int) a], 1, &one); } }
+fun ReadBuffer(u32 which) { aims[readaim].read = which >= GL_COLOR_ATTACHMENT0 ? (int) (which - GL_COLOR_ATTACHMENT0) : 0; }
+fun InvalidateFramebuffer(u32 what, int n, u32* list) { }
+u32 CheckFramebufferStatus(u32 what) { return GL_FRAMEBUFFER_COMPLETE; }
+u32 CheckNamedFramebufferStatus(u32 a, u32 what) { return GL_FRAMEBUFFER_COMPLETE; }
+fun GetNamedFramebufferAttachmentParameteriv(u32 a, u32 where, u32 what, int* to) { unsafe { *to = where >= GL_COLOR_ATTACHMENT0 && where < GL_COLOR_ATTACHMENT0 + 8 ? aims[(int) a].colour[(int) (where - GL_COLOR_ATTACHMENT0)].picture : aims[(int) a].depth.picture; } }
+
+// The window's own picture, as large as the window.
+priv fun screen() {
+    int w = max(1, width());
+    int h = max(1, height());
+    var p = pictures[window1];
+    if (p.made && p.wide == w && p.high == h) return;
+    settle();
+    make(p, 1, GL_RGBA8, w, h, 1);                                       // (plain numbers: nothing is turned into sRGB on the way to the screen; what is drawn here smooths its own edges)
+}
+// samples, form of the depth, forms of the colours
+priv Shape shapeof(String k) {
+    if (!shapenames.has(k)) {
+        var s = new Shape();
+        var w = k.split(" ");
+        s.number = shapes.length;
+        s.name = k;
+        s.samples = w[0].toint();
+        s.depth = w[1].toint();
+        s.stencil = s.depth == VK_FORMAT_D24_UNORM_S8_UINT || s.depth == VK_FORMAT_D32_SFLOAT_S8_UINT ? s.depth : 0;
+        for (i : 2..w.length - 1) s.colours.add(w[i].toint());
+        shapes.add(s);
+        shapenames[k] = s.number;
+    }
+    return shapes[shapenames[k]];
+}
+priv VkRenderingAttachmentInfo* pens = null; priv VkRenderingAttachmentInfo* penz = null;
+// Begins to draw into what is aimed at. false = there is nothing to draw into.
+priv bool enter() {
+    if (inside) return true;
+    var a = aiming;
+    var c = chip.now.main;
+    int w = 1000000;
+    int h = 1000000;
+    int samples = 1;
+    bool any = false;
+    int[] codes1 = {};
+    unsafe {
+        for (i : 0..a.draws.length - 1) {
+            int k = a.draws[i];
+            VkRenderingAttachmentInfo n;
+            var s = k < 0 ? null : a.colour[k];
+            var p = s == null || s.picture == 0 ? null : pictures[s.picture];
+            if (p == null || !p.made || p.block > 0) {
+                codes1.add(0);
+                pens[i] = n;
+                cont;
+            }
+            any = true;
+            bool coded = p.coded && codes;
+            chip.change(c, p.image, p.aspect, s.wiped && p.levels == 1 && p.deep == 1 ? 0 : p.state, 2);
+            p.state = 2;
+            p.used = chip.number;
+            n.imageView = part(p, s.level, s.layer, coded);
+            n.imageLayout = 2;
+            n.loadOp = s.wiped ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
+            n.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            n.clearValue.color.float32[0] = s.r;
+            n.clearValue.color.float32[1] = s.g;
+            n.clearValue.color.float32[2] = s.b;
+            n.clearValue.color.float32[3] = s.a;
+            s.wiped = false;
+            pens[i] = n;
+            codes1.add(coded ? p.code : p.plain);
+            w = min(w, max(1, p.wide >> s.level));
+            h = min(h, max(1, p.high >> s.level));
+            samples = p.samples;
+        }
+        if (!any) codes1 = {};                                                                                  // only depths
+        var z = a.depth.picture == 0 ? null : pictures[a.depth.picture];
+        if (z != null && !z.made) z = null;
+        if (z != null) {
+            any = true;
+            chip.change(c, z.image, z.aspect, a.depth.wiped && (a.wipestencil || !z.stencil) && z.levels == 1 && z.deep == 1 ? 0 : z.state, 3);
+            z.state = 3;
+            z.used = chip.number;
+            VkRenderingAttachmentInfo n;
+            n.imageView = part(z, a.depth.level, a.depth.layer, false);
+            n.imageLayout = 3;
+            n.loadOp = a.depth.wiped ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
+            n.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            n.clearValue.depthStencil.depth = a.depth.r;
+            penz[0] = n;
+            n.loadOp = a.wipestencil ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
+            n.clearValue.depthStencil.stencil = (u32) a.stencilto;
+            penz[1] = n;
+            a.depth.wiped = false;
+            a.wipestencil = false;
+            w = min(w, max(1, z.wide >> a.depth.level));
+            h = min(h, max(1, z.high >> a.depth.level));
+            samples = z.samples;
+        }
+        if (!any) return false;
+        VkRenderingInfo r;
+        r.renderArea.extent.width = (u32) w;
+        r.renderArea.extent.height = (u32) h;
+        r.layerCount = 1;
+        r.colorAttachmentCount = (u32) codes1.length;
+        r.pColorAttachments = pens;
+        if (z != null) {
+            r.pDepthAttachment = penz;
+            if (z.stencil) r.pStencilAttachment = penz + 1;
+        }
+        vkCmdBeginRendering(c, &r);
+        String k = "{samples} {z == null ? 0 : z.code}";
+        for (x : codes1) k += " {x}";
+        shape = shapeof(k);
+    }
+    areawide = w;
+    areahigh = h;
+    a.touched = true;
+    inside = true;
+    scissored = true;
+    passes++;
+    return true;
+}
+int passes = 0; int drawn = 0; int piped = 0; int pushed = 0;                                                     // counted for --work
+priv fun leave() {
+    if (!inside) return;
+    inside = false;
+    var c = chip.now.main;
+    vkCmdEndRendering(c);
+    for (k : aiming.draws) if (k >= 0 && aiming.colour[k].picture > 0) rest(c, pictures[aiming.colour[k].picture]);
+    if (aiming.depth.picture > 0) rest(c, pictures[aiming.depth.picture]);
+    // The chip has nothing to do: it gets what is written so far, so that both work at the same time.
+    if (since > 24 && !chip.busy(chip.number - 1)) hand(false);
+}
+priv int since = 0; priv int glance = 120;                              // drawings in this list, at how many the chip is looked at again
+priv fun rest(VkCommandBuffer c, Picture p) {
+    if (p == null || !p.made || p.samples > 1 || p.state == 5) return;
+    chip.change(c, p.image, p.aspect, p.state, 5);
+    p.state = 5;
+}
+// What was begun is brought to an end; pictures may be read or changed again.
+priv fun settle() {
+    if (aiming == null) return;
+    if (!inside && aiming.pending()) enter();
+    leave();
+}
+// Another list of commands: it knows nothing of what was set before.
+priv fun anew() {
+    since = 0;
+    glance = 120;
+    lastpipe = null;
+    lastprogram = null;
+    boundpoints = null;
+    indexed1 = -1;
+    plainat = -1;
+    viewed = true;
+    scissored = true;
+    culled = true;
+    deepened = true;
+    biased = true;
+    stenciled = true;
+    lasttop = -1;
+    blended1 = true;
+}
+priv fun resend() {
+    settle();
+    hand(false);
+}
+// Gives the list to the chip and begins another one; all1 = and waits until everything is done.
+priv fun hand(bool all1) {
+    if (timing != null) timing.b.add(stamp());
+    if (all1) chip.all();
+    else chip.send();
+    anew();
+    if (timing != null) timing.a.add(stamp());
+}
+priv long once(long bytes, long align) {
+    long at = chip.once(bytes, align);
+    if (at < 0) {
+        resend();
+        at = chip.once(bytes, align);
+        if (at < 0) throw new Exception("Vulkan: {bytes} bytes at once are too many");
+    }
+    return at;
+}
+fun Finish() {
+    settle();
+    hand(true);
+    sent = 0;
+}
+fun BlitNamedFramebuffer(u32 from, u32 to, int x0, int y0, int x1, int y1, int u0, int v0, int u1, int v1, u32 mask, u32 filter) {
+    settle();
+    var a = aims[(int) from];
+    var b = aims[(int) to];
+    if ((mask & GL_COLOR_BUFFER_BIT) != 0) {
+        var s = a.colour[a.read];
+        for (k : b.draws) if (k >= 0 && b.colour[k].picture > 0 && s.picture > 0) copy(pictures[s.picture], s, pictures[b.colour[k].picture], b.colour[k], x0, y0, x1, y1, u0, v0, u1, v1, filter == GL_LINEAR);
+        b.touched = true;
+    }
+    if ((mask & GL_DEPTH_BUFFER_BIT) != 0 && a.depth.picture > 0 && b.depth.picture > 0) copy(pictures[a.depth.picture], a.depth, pictures[b.depth.picture], b.depth, x0, y0, x1, y1, u0, v0, u1, v1, false);
+}
+fun BlitFramebuffer(int x0, int y0, int x1, int y1, int u0, int v0, int u1, int v1, u32 mask, u32 filter) { BlitNamedFramebuffer((u32) readaim, (u32) aiming.number, x0, y0, x1, y1, u0, v0, u1, v1, mask, filter); }
+priv fun copy(Picture a, Slot sa, Picture b, Slot sb, int x0, int y0, int x1, int y1, int u0, int v0, int u1, int v1, bool soft) {
+    var c = chip.now.main;
+    unsafe {
+        if (a.samples > 1 && a.depth) {
+            // depth of several samples: the first one, by an empty drawing
+            chip.change(c, a.image, a.aspect, a.state, 3);
+            chip.change(c, b.image, b.aspect, b.state, 3);
+            VkRenderingAttachmentInfo n;
+            n.imageView = part(a, 0, 0, false);
+            n.imageLayout = 3;
+            n.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+            n.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+            n.resolveMode = VK_RESOLVE_MODE_SAMPLE_ZERO_BIT;
+            n.resolveImageView = part(b, sb.level, sb.layer, false);
+            n.resolveImageLayout = 3;
+            VkRenderingInfo r;
+            r.renderArea.extent.width = (u32) min(a.wide, b.wide);
+            r.renderArea.extent.height = (u32) min(a.high, b.high);
+            r.layerCount = 1;
+            r.pDepthAttachment = &n;
+            vkCmdBeginRendering(c, &r);
+            vkCmdEndRendering(c);
+            a.state = 3;
+            b.state = 3;
+        } else {
+            chip.change(c, a.image, a.aspect, a.state, 6);
+            chip.change(c, b.image, b.aspect, b.state, 7);
+            if (a.samples > 1) {
+                VkImageResolve r;
+                r.srcSubresource.aspectMask = a.aspect;
+                r.srcSubresource.layerCount = 1;
+                r.dstSubresource = r.srcSubresource;
+                r.dstSubresource.mipLevel = (u32) sb.level;
+                r.dstSubresource.baseArrayLayer = (u32) sb.layer;
+                r.srcOffset.x = x0;
+                r.srcOffset.y = y0;
+                r.dstOffset.x = u0;
+                r.dstOffset.y = v0;
+                r.extent.width = (u32) (x1 - x0);
+                r.extent.height = (u32) (y1 - y0);
+                r.extent.depth = 1;
+                vkCmdResolveImage(c, a.image, 6, b.image, 7, 1, &r);
+            } else {
+                VkImageBlit r;
+                r.srcSubresource.aspectMask = a.aspect;
+                r.srcSubresource.mipLevel = (u32) sa.level;
+                r.srcSubresource.baseArrayLayer = (u32) sa.layer;
+                r.srcSubresource.layerCount = 1;
+                r.dstSubresource = r.srcSubresource;
+                r.dstSubresource.mipLevel = (u32) sb.level;
+                r.dstSubresource.baseArrayLayer = (u32) sb.layer;
+                r.srcOffsets[0].x = x0;
+                r.srcOffsets[0].y = y0;
+                r.srcOffsets[1].x = x1;
+                r.srcOffsets[1].y = y1;
+                r.srcOffsets[1].z = 1;
+                r.dstOffsets[0].x = u0;
+                r.dstOffsets[0].y = v0;
+                r.dstOffsets[1].x = u1;
+                r.dstOffsets[1].y = v1;
+                r.dstOffsets[1].z = 1;
+                vkCmdBlitImage(c, a.image, 6, b.image, 7, 1, &r, soft ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
+            }
+            a.state = 6;
+            b.state = 7;
+        }
+        if (a.samples > 1) {
+            chip.change(c, a.image, a.aspect, a.state, a.depth ? 3 : 2);
+            a.state = a.depth ? 3 : 2;
+        } else rest(c, a);
+        rest(c, b);
+    }
+    a.used = chip.number;
+    b.used = chip.number;
+}
+
+// ---- how is drawn ----
+priv bool blending = false; priv int f1 = 1; priv int f2 = 0; priv int f3 = 1; priv int f4 = 0; priv int e1 = 0; priv int e2 = 0; priv int masks = 15; priv bool covered = false; priv bool behind = false; priv long look = 0; priv bool looked = false;
+priv bool culling = false; priv u32 cullside = 2; priv int front = 1; priv bool culled = true;
+priv bool deepon = false; priv bool deepmask = true; priv int deephow = 1; priv bool deepened = true;
+priv bool scissoring = false; priv int sx = 0; priv int sy = 0; priv int sw = 0; priv int sh = 0; priv bool scissored = true;
+priv int vx = 0; priv int vy = 0; priv int vw = 1; priv int vh = 1; priv bool viewed = true;
+priv bool biasing = false; priv double slope = 0; priv double lift = 0; priv bool biased = true;
+priv bool stenciling = false; priv int shows = 7; priv int sref = 0; priv u32 sread = 255; priv u32 swrite = 255; priv int sfail = 0; priv int szfail = 0; priv int spass = 0; priv bool stenciled = true;
+priv double cr = 0; priv double cg = 0; priv double cb = 0; priv double ca = 0; priv double cz = 1; priv int cs = 0; priv double[] fixed1 = {0, 0, 0, 0}; priv bool blended1 = true;
+priv fun able(u32 what, bool on) {
+    switch ((int) what) {
+        case 0x0BE2:
+            blending = on;
+            looked = false;
+        case 0x0B44:
+            if (culling != on) culled = true;
+            culling = on;
+        case 0x0B71:
+            if (deepon != on) deepened = true;
+            deepon = on;
+        case 0x0C11:
+            if (scissoring != on) scissored = true;
+            scissoring = on;
+        case 0x0B90:
+            if (stenciling != on) stenciled = true;
+            stenciling = on;
+        case 0x8037:
+            if (biasing != on) biased = true;
+            biasing = on;
+        case 0x809E:
+            covered = on;
+            looked = false;
+        case 0x8DB9:
+            if (codes == on) return;
+            if (inside || aiming.pending()) for (k : aiming.draws) if (k >= 0 && aiming.colour[k].picture > 0 && pictures[aiming.colour[k].picture].coded) {
+                settle();
+                break;
+            }
+            codes = on;
+    }
+}
+fun Enable(u32 what) { able(what, true); }
+fun Disable(u32 what) { able(what, false); }
+priv int factor(u32 g) {
+    switch ((int) g) {
+        case 0: return 0;
+        case 1: return 1;
+        case 0x300: return 2;
+        case 0x301: return 3;
+        case 0x306: return 4;
+        case 0x307: return 5;
+        case 0x302: return 6;
+        case 0x303: return 7;
+        case 0x304: return 8;
+        case 0x305: return 9;
+        case 0x8001: return 10;
+        case 0x8002: return 11;
+        case 0x8003: return 12;
+        case 0x8004: return 13;
+        case 0x308: return 14;
+    }
+    return 1;
+}
+priv int equation(u32 g) { return g == 0x800A ? 1 : g == 0x800B ? 2 : g == 0x8007 ? 3 : g == 0x8008 ? 4 : 0; }
+fun BlendFuncSeparate(u32 a, u32 b, u32 c, u32 d) {
+    f1 = factor(a);
+    f2 = factor(b);
+    f3 = factor(c);
+    f4 = factor(d);
+    looked = false;
+}
+fun BlendFunc(u32 a, u32 b) { BlendFuncSeparate(a, b, a, b); }
+fun BlendEquationSeparate(u32 a, u32 b) {
+    e1 = equation(a);
+    e2 = equation(b);
+    looked = false;
+}
+fun BlendEquation(u32 a) { BlendEquationSeparate(a, a); }
+fun BlendColor(double r, double g, double b, double a) {
+    fixed1[0] = r;
+    fixed1[1] = g;
+    fixed1[2] = b;
+    fixed1[3] = a;
+    blended1 = true;
+}
+fun ColorMask(bool r, bool g, bool b, bool a) {
+    masks = (r ? 1 : 0) | (g ? 2 : 0) | (b ? 4 : 0) | (a ? 8 : 0);
+    looked = false;
+}
+fun ClipControl(u32 origin, u32 depth) {
+    behind = depth == GL_NEGATIVE_ONE_TO_ONE;
+    looked = false;
+}
+fun CullFace(u32 side) {
+    cullside = (u32) (side == 0x404 ? 1 : side == 0x405 ? 2 : 3);
+    culled = true;
+}
+fun FrontFace(u32 way) {
+    front = way == 0x901 ? 1 : 0;                                       // (the picture stands on its head for Vulkan: left becomes right)
+    culled = true;
+}
+fun DepthFunc(u32 how) {
+    deephow = (int) (how - 0x200);
+    deepened = true;
+}
+fun DepthMask(bool on) {
+    deepmask = on;
+    deepened = true;
+}
+fun PolygonOffset(double factor, double units1) {
+    slope = factor;
+    lift = units1;
+    biased = true;
+}
+priv int stencilop(u32 g) { return g == 0 ? 1 : g == 0x1E01 ? 2 : g == 0x1E02 ? 3 : g == 0x1E03 ? 4 : g == 0x150A ? 5 : g == 0x8507 ? 6 : g == 0x8508 ? 7 : 0; }
+fun StencilFunc(u32 how, int ref, u32 mask) {
+    shows = (int) (how - 0x200);
+    sref = ref;
+    sread = mask;
+    stenciled = true;
+}
+fun StencilOp(u32 a, u32 b, u32 c) {
+    sfail = stencilop(a);
+    szfail = stencilop(b);
+    spass = stencilop(c);
+    stenciled = true;
+}
+fun StencilMask(u32 mask) {
+    swrite = mask;
+    stenciled = true;
+}
+fun Viewport(int x, int y, int w, int h) {
+    vx = x;
+    vy = y;
+    vw = w;
+    vh = h;
+    viewed = true;
+}
+fun Scissor(int x, int y, int w, int h) {
+    sx = x;
+    sy = y;
+    sw = w;
+    sh = h;
+    scissored = true;
+}
+fun ClearColor(double r, double g, double b, double a) {
+    cr = r;
+    cg = g;
+    cb = b;
+    ca = a;
+}
+fun ClearDepth(double z) { cz = z; }
+fun ClearDepthf(double z) { cz = z; }
+fun ClearStencil(int s) { cs = s; }
+priv fun wipe(bool colour, int which, double r, double g, double b, double a, bool depth, double z, bool stencil, int s) {
+    if (!inside && !scissoring) {
+        // the drawing begins with it
+        if (colour) for (i : 0..aiming.draws.length - 1) {
+            int k = aiming.draws[i];
+            if (k < 0 || which >= 0 && which != i) cont;
+            var q = aiming.colour[k];
+            q.wiped = q.picture > 0;
+            q.r = r;
+            q.g = g;
+            q.b = b;
+            q.a = a;
+        }
+        if (depth && aiming.depth.picture > 0) {
+            aiming.depth.wiped = true;
+            aiming.depth.r = z;
+        }
+        if (stencil && aiming.depth.picture > 0) {
+            aiming.wipestencil = true;
+            aiming.stencilto = s;
+        }
+        return;
+    }
+    if (!enter()) return;
+    unsafe {
+        VkClearRect area;
+        area.layerCount = 1;
+        int x0 = scissoring ? max(0, sx) : 0;
+        int y0 = scissoring ? max(0, sy) : 0;
+        int x1 = scissoring ? min(areawide, sx + sw) : areawide;
+        int y1 = scissoring ? min(areahigh, sy + sh) : areahigh;
+        if (x1 <= x0 || y1 <= y0) return;
+        area.rect.offset.x = x0;
+        area.rect.offset.y = y0;
+        area.rect.extent.width = (u32) (x1 - x0);
+        area.rect.extent.height = (u32) (y1 - y0);
+        if (colour) for (i : 0..aiming.draws.length - 1) {
+            if (aiming.draws[i] < 0 || i >= shape.colours.length || shape.colours[i] == 0 || which >= 0 && which != i) cont;
+            VkClearAttachment c;
+            c.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+            c.colorAttachment = (u32) i;
+            c.clearValue.color.float32[0] = r;
+            c.clearValue.color.float32[1] = g;
+            c.clearValue.color.float32[2] = b;
+            c.clearValue.color.float32[3] = a;
+            vkCmdClearAttachments(chip.now.main, 1, &c, 1, &area);
+        }
+        if ((depth || stencil && shape.stencil != 0) && shape.depth != 0) {
+            VkClearAttachment c;
+            c.aspectMask = (u32) ((depth ? (int) VK_IMAGE_ASPECT_DEPTH_BIT : 0) | (stencil && shape.stencil != 0 ? (int) VK_IMAGE_ASPECT_STENCIL_BIT : 0));
+            c.clearValue.depthStencil.depth = z;
+            c.clearValue.depthStencil.stencil = (u32) s;
+            vkCmdClearAttachments(chip.now.main, 1, &c, 1, &area);
+        }
+    }
+}
+fun Clear(u32 what) { wipe((what & GL_COLOR_BUFFER_BIT) != 0 && masks != 0, -1, cr, cg, cb, ca, (what & GL_DEPTH_BUFFER_BIT) != 0 && deepmask, cz, (what & GL_STENCIL_BUFFER_BIT) != 0, cs); }
+fun ClearBufferfv(u32 what, int which, float* v) {
+    unsafe {
+        if (what == GL_COLOR) wipe(masks != 0, which, v[0], v[1], v[2], v[3], false, 0, false, 0);
+        else wipe(false, 0, 0, 0, 0, 0, deepmask, v[0], false, 0);
+    }
+}
+fun ClearBufferfi(u32 what, int which, double z, int s) { wipe(false, 0, 0, 0, 0, 0, deepmask, z, true, s); }
+
+// ---- pipelines: a program with everything that is fixed while it draws. Making one takes the driver 5 to 100 ms, so those that were needed
+// before are remembered (pipes.txt) and made on several threads while the game loads; the driver's own results are kept as well (pipes.bin) ----
+priv VkPipelineCache store; priv bool stored = false; priv long storedsize = 0; priv int newpipes = 0; priv double newest = 0; priv bool saving = false;
+priv VkPipeline lastpipe = null; priv Program lastprogram = null; priv Points boundpoints = null; priv int boundmoved = -1;
+priv int indexed1 = -1; priv u32 indextype = 0; priv int lasttop = -1; priv VkBuffer* bufs = null; priv u64* offs = null; priv long lastkey = 0;
+priv Map<String, String[]> recipes = new Map(); priv Pipe[] waiting = {}; priv int nextpipe = 0; priv int hands = 0; priv final int HANDS = 6; int waited = 0;
+priv long keyfor(long look1, int form1, int shape1, int sort) { return look1 | (long) form1 << 29 | (long) shape1 << 44 | (long) sort << 54; }
+priv fun openpipes() {
+    for (path : {"{home}/native/data/shaders/pipes.txt", "{home}/native/data/cache/pipes.txt"}) if (fileexists(path)) for (l : readfile(path).split("\n")) if (l != "") {
+        String k = l.split("|")[0];
+        if (!recipes.has(k)) recipes[k] = {};
+        var r = recipes[k];
+        if (r.indexof(l) < 0) r.add(l);
+    }
+    String path = "{home}/native/data/cache/pipes.bin";
+    unsafe {
+        VkPipelineCacheCreateInfo i;
+        u8* d = null;
+        if (files.there(path)) {
+            long n = files.size(path);
+            d = alloc((int) n);
+            var f = new files.File(path);
+            if (f.read(d, n)) {
+                i.initialDataSize = (u64) n;
+                i.pInitialData = d;
+                storedsize = n;
+            }
+            f.close();
+        }
+        VkPipelineCache c;
+        chip.must(vkCreatePipelineCache(chip.device, &i, null, &c), "pipeline cache");
+        store = c;
+        if (d != null) free(d);
+    }
+    stored = true;
+}
+fun savepipes() {
+    if (!stored || newpipes == 0 || saving) return;
+    saving = true;
+    newpipes = 0;
+    String dir = "{home}/native/data/cache";
+    if (!os.isfolder(dir)) os.newfolder(dir);
+    String all1 = "";
+    for (k : recipes) for (l : recipes[k]) all1 += l + "\n";
+    writefile("{dir}/pipes.txt", all1);
+    unsafe {
+        u64 n = 0;
+        vkGetPipelineCacheData(chip.device, store, &n, null);
+        if ((long) n > storedsize) {
+            u8* d = alloc((int) n);
+            if (vkGetPipelineCacheData(chip.device, store, &n, d) == 0) {
+                var f = new files.File("{dir}/pipes.new", "wb");
+                f.write(d, (long) n);
+                f.close();
+                if (files.there("{dir}/pipes.bin")) os.remove("{dir}/pipes.bin");
+                os.rename("{dir}/pipes.new", "{dir}/pipes.bin");
+                storedsize = (long) n;
+            }
+            free(d);
+        }
+    }
+    saving = false;
+}
+// A thread that makes pipelines until none is waiting.
+priv fun work() {
+    while (true) {
+        Pipe q = null;
+        lock {
+            while (q == null && nextpipe < waiting.length) {
+                var x = waiting[nextpipe];
+                nextpipe++;
+                if (x.state == 0) {
+                    x.state = 1;
+                    q = x;
+                }
+            }
+            if (q == null) {
+                hands--;
+                waiting.clear();
+                nextpipe = 0;
+            }
+        }
+        if (q == null) return;
+        build(q);
+    }
+}
+// The pipeline has to be there now.
+priv fun need(Pipe q) {
+    bool mine = false;
+    lock {
+        if (q.state == 0) {
+            q.state = 1;
+            mine = true;
+        }
+    }
+    if (mine) build(q);
+    else {
+        waited++;
+        while (q.state < 2) sleep(1);
+    }
+}
+priv fun build(Pipe q) {
+    try {
+        construct(q);
+        q.state = 2;
+    } catch (Exception e) {
+        println("Vulkan: program {q.of.number}: {errormsg()}");
+        q.state = 3;
+    }
+}
+priv fun construct(Pipe q) {
+    var p = q.of;
+    var v = q.v;
+    var s = q.s;
+    int l = (int) q.look;
+    bool mixing = (l & 1) != 0;
+    unsafe {
+        VkPipelineShaderStageCreateInfo two[2];
+        two[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
+        two[0].module = p.v;
+        two[0].pName = (u8*) "main";
+        two[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+        two[1].module = p.p;
+        two[1].pName = (u8*) "main";
+        VkVertexInputBindingDescription b[16];
+        VkVertexInputAttributeDescription a[16];
+        int n = 0;
+        for (k : p.reads) {
+            bool there = v.on[k];
+            b[n].binding = (u32) k;
+            b[n].stride = (u32) (there ? v.stride[k] : 0);
+            b[n].inputRate = there && v.each[k] ? 1 : 0;
+            a[n].location = (u32) k;
+            a[n].binding = (u32) k;
+            a[n].format = there ? v.code[k] : VK_FORMAT_R32G32B32A32_SFLOAT;
+            n++;
+        }
+        VkPipelineVertexInputStateCreateInfo vi;
+        vi.vertexBindingDescriptionCount = (u32) n;
+        vi.pVertexBindingDescriptions = b;
+        vi.vertexAttributeDescriptionCount = (u32) n;
+        vi.pVertexAttributeDescriptions = a;
+        VkPipelineInputAssemblyStateCreateInfo ia;
+        ia.topology = q.sort == 0 ? VK_PRIMITIVE_TOPOLOGY_POINT_LIST : q.sort == 1 ? VK_PRIMITIVE_TOPOLOGY_LINE_LIST : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+        VkPipelineViewportDepthClipControlCreateInfoEXT clip;
+        clip.negativeOneToOne = 1;
+        VkPipelineViewportStateCreateInfo vp;
+        vp.viewportCount = 1;
+        vp.scissorCount = 1;
+        if ((l >> 28 & 1) != 0 && chip.deepclip) vp.pNext = &clip;
+        VkPipelineRasterizationProvokingVertexStateCreateInfoEXT pv;
+        pv.provokingVertexMode = VK_PROVOKING_VERTEX_MODE_LAST_VERTEX_EXT;
+        VkPipelineRasterizationStateCreateInfo rs;
+        rs.lineWidth = 1;
+        if (chip.lastpoint) rs.pNext = &pv;
+        VkPipelineMultisampleStateCreateInfo ms;
+        ms.rasterizationSamples = (u32) s.samples;
+        ms.alphaToCoverageEnable = (u32) (l >> 27 & 1);
+        VkPipelineDepthStencilStateCreateInfo ds;
+        VkPipelineColorBlendAttachmentState mix[8];
+        for (i : 0..s.colours.length - 1) {
+            mix[i].blendEnable = (u32) (mixing && s.colours[i] != VK_FORMAT_R32_UINT ? 1 : 0);
+            mix[i].srcColorBlendFactor = l >> 1 & 15;
+            mix[i].dstColorBlendFactor = l >> 5 & 15;
+            mix[i].srcAlphaBlendFactor = l >> 9 & 15;
+            mix[i].dstAlphaBlendFactor = l >> 13 & 15;
+            mix[i].colorBlendOp = l >> 17 & 7;
+            mix[i].alphaBlendOp = l >> 20 & 7;
+            mix[i].colorWriteMask = (u32) (l >> 23 & 15);
+        }
+        VkPipelineColorBlendStateCreateInfo bs;
+        bs.attachmentCount = (u32) s.colours.length;
+        bs.pAttachments = mix;
+        int[] list = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_CULL_MODE, VK_DYNAMIC_STATE_FRONT_FACE, VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY, VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE, VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE, VK_DYNAMIC_STATE_DEPTH_COMPARE_OP, VK_DYNAMIC_STATE_DEPTH_BIAS_ENABLE, VK_DYNAMIC_STATE_DEPTH_BIAS, VK_DYNAMIC_STATE_STENCIL_TEST_ENABLE, VK_DYNAMIC_STATE_STENCIL_OP, VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK, VK_DYNAMIC_STATE_STENCIL_WRITE_MASK, VK_DYNAMIC_STATE_STENCIL_REFERENCE, VK_DYNAMIC_STATE_BLEND_CONSTANTS};
+        int* d = alloc(24);
+        for (i : 0..15) d[i] = list[i];
+        VkPipelineDynamicStateCreateInfo dy;
+        dy.dynamicStateCount = 16;
+        dy.pDynamicStates = d;
+        int* f = d + 16;
+        for (i : 0..s.colours.length - 1) f[i] = s.colours[i];
+        VkPipelineRenderingCreateInfo r;
+        r.colorAttachmentCount = (u32) s.colours.length;
+        r.pColorAttachmentFormats = f;
+        r.depthAttachmentFormat = s.depth;
+        r.stencilAttachmentFormat = s.stencil;
+        VkGraphicsPipelineCreateInfo g;
+        g.pNext = &r;
+        g.stageCount = (u32) ((s.colours.length == 0 || (l >> 23 & 15) == 0) && !p.cuts ? 1 : 2);      // (only the depth is wanted: no colours need to be worked out)
+        g.pStages = two;
+        g.pVertexInputState = &vi;
+        g.pInputAssemblyState = &ia;
+        g.pViewportState = &vp;
+        g.pRasterizationState = &rs;
+        g.pMultisampleState = &ms;
+        g.pDepthStencilState = &ds;
+        g.pColorBlendState = &bs;
+        g.pDynamicState = &dy;
+        g.layout = p.layout;
+        VkPipeline made;
+        int result = vkCreateGraphicsPipelines(chip.device, store, 1, &g, null, &made);
+        free(d);
+        chip.must(result, "pipeline");
+        q.p = made;
+    }
+    piped++;
+}
+priv int dummy(int type) {
+    int k = type == 0x8B5F ? 1 : type == 0x8B60 ? 2 : type == 0x8DC1 ? 3 : type == 0x8B62 ? 4 : type == 0x8DD2 || type == 0x8DCA ? 5 : type == 0x8DC4 ? 6 : 0;
+    if (!dummies.has(k)) {
+        u32[] what = {0x0DE1, 0x806F, 0x8513, 0x8C1A, 0x0DE1, 0x0DE1, 0x8C1A};
+        int n = newpicture(what[k]);
+        var p = pictures[n];
+        p.small = 0x2600;
+        p.large = 0x2600;
+        if (k == 4 || k == 6) p.compare = 0x884E;
+        make(p, 1, (u32) (k == 4 || k == 6 ? 0x8CAC : k == 5 ? 0x8236 : 0x8058), 1, 1, 1);
+        unsafe {
+            float* f = alloc(4);
+            for (i : 0..2) f[i] = 0;
+            f[3] = 1;
+            ClearTexImage((u32) n, 0, GL_RGBA, GL_FLOAT, k == 5 ? null : (void*) f);
+            free(f);
+        }
+        dummies[k] = n;
+    }
+    return dummies[k];
+}
+// Everything the chip has to know before it draws. false = nothing can be drawn (a shader is missing, nothing to draw into).
+priv bool prepare(u32 mode, long more = 0) {
+    var p = now;
+    if (p == null || !p.fine) return false;
+    if (chip.now.at + p.size + 4000 + more > chip.end()) resend();
+    // in a long drawing: is the chip waiting for work? (leave() gives it what there is, enter() goes on)
+    if (inside && since >= glance) {
+        glance = since + 120;
+        if (!chip.busy(chip.number - 1)) settle();
+    }
+    // pictures nobody has read before get their view before the drawing begins; one that is drawn into right now cannot be read
+    if (!inside) {
+        if (!enter()) return false;
+    }
+    var c = chip.now.main;
+    var v = points;
+    if (v.form < 0) formed(v);
+    if (!looked) {
+        look = (blending ? 1 | (long) f1 << 1 | (long) f2 << 5 | (long) f3 << 9 | (long) f4 << 13 | (long) e1 << 17 | (long) e2 << 20 : (long) 0) | (long) masks << 23 | (covered ? (long) 1 << 27 : (long) 0) | (behind ? (long) 1 << 28 : (long) 0);
+        looked = true;
+    }
+    int sort = mode == 0 ? 0 : mode < 4 ? 1 : 2;
+    long key1 = keyfor(look, v.form, shape.number, sort);
+    unsafe {
+        if (p != lastprogram || key1 != lastkey || lastpipe == null) {
+            if (p.lastkey != key1) {
+                if (!p.pipes.has(key1)) {
+                    var q = new Pipe();
+                    q.of = p;
+                    q.v = forms[v.form];
+                    q.s = shape;
+                    q.sort = sort;
+                    q.look = look;
+                    q.state = 1;
+                    build(q);
+                    p.pipes[key1] = q;
+                    if (!recipes.has(p.key)) recipes[p.key] = {};
+                    var l = recipes[p.key];
+                    l.add("{p.key}|{q.v.name}|{q.s.name}|{sort}|{look}");
+                    newpipes++;
+                    newest = rpd_time(0);
+                }
+                p.last = p.pipes[key1];
+                p.lastkey = key1;
+                if (p.last.state < 2) need(p.last);
+            }
+            if (p.last.state != 2) return false;
+            if (p.last.p != lastpipe) {
+                vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, p.last.p);
+                lastpipe = p.last.p;
+            }
+            lastkey = key1;
+        }
+        if ((int) mode != lasttop) {
+            vkCmdSetPrimitiveTopology(c, mode == 0 ? 0 : mode == 1 ? 1 : mode < 4 ? 2 : (int) mode - 1);
+            lasttop = (int) mode;
+        }
+        if (viewed) {
+            VkViewport w;
+            w.x = vx;
+            w.y = vy;
+            w.width = max(1, vw);
+            w.height = max(1, vh);
+            w.maxDepth = 1;
+            vkCmdSetViewport(c, 0, 1, &w);
+            viewed = false;
+        }
+        if (scissored) {
+            VkRect2D r;
+            int x0 = scissoring ? max(0, min(areawide, sx)) : 0;
+            int y0 = scissoring ? max(0, min(areahigh, sy)) : 0;
+            int x1 = scissoring ? max(x0, min(areawide, sx + sw)) : areawide;
+            int y1 = scissoring ? max(y0, min(areahigh, sy + sh)) : areahigh;
+            r.offset.x = x0;
+            r.offset.y = y0;
+            r.extent.width = (u32) (x1 - x0);
+            r.extent.height = (u32) (y1 - y0);
+            vkCmdSetScissor(c, 0, 1, &r);
+            scissored = false;
+        }
+        if (culled) {
+            vkCmdSetCullMode(c, culling ? cullside : 0);
+            vkCmdSetFrontFace(c, front);
+            culled = false;
+        }
+        if (deepened) {
+            vkCmdSetDepthTestEnable(c, (u32) (deepon ? 1 : 0));
+            vkCmdSetDepthWriteEnable(c, (u32) (deepon && deepmask ? 1 : 0));
+            vkCmdSetDepthCompareOp(c, deephow);
+            deepened = false;
+        }
+        if (biased) {
+            vkCmdSetDepthBiasEnable(c, (u32) (biasing ? 1 : 0));
+            vkCmdSetDepthBias(c, lift, 0, slope);
+            biased = false;
+        }
+        if (stenciled) {
+            vkCmdSetStencilTestEnable(c, (u32) (stenciling ? 1 : 0));
+            vkCmdSetStencilOp(c, 3, sfail, spass, szfail, shows);
+            vkCmdSetStencilCompareMask(c, 3, sread);
+            vkCmdSetStencilWriteMask(c, 3, swrite);
+            vkCmdSetStencilReference(c, 3, (u32) sref);
+            stenciled = false;
+        }
+        if (blended1) {
+            for (i : 0..3) few[i] = fixed1[i];
+            vkCmdSetBlendConstants(c, few);
+            blended1 = false;
+        }
+        int top = max(v.top, p.top);
+        if (v != boundpoints || boundmoved != moved || plainat < 0 || top > boundtop) {
+            if (plainat < 0) {
+                plainat = chip.once(256, 256);
+                memcpy(chip.ringhere + (plainat - chip.ringfrom), plain4, 256);
+            }
+            for (i : 0..top) {
+                var s = v.on[i] ? stores[v.buffer[i]] : null;
+                if (s == null || !s.made) {
+                    bufs[i] = chip.ringbuffer;
+                    offs[i] = (u64) (plainat + i * 16);
+                } else {
+                    bufs[i] = s.buffer;
+                    offs[i] = (u64) (s.at + v.at[i]);
+                    s.used = chip.number;
+                }
+            }
+            vkCmdBindVertexBuffers(c, 0, (u32) (top + 1), bufs, offs);
+            boundpoints = v;
+            boundmoved = moved;
+            boundtop = top;
+        }
+        // values and pictures
+        bool tell = p != lastprogram;
+        if (p.size > 0 && (p.dirty || p.list != chip.number)) {
+            p.at = chip.once(p.size, chip.step);
+            memcpy(chip.ringhere + (p.at - chip.ringfrom), p.values, (u64) p.size);
+            p.dirty = false;
+            p.list = chip.number;
+            VkDescriptorBufferInfo* b = (VkDescriptorBufferInfo*) p.told;
+            b.buffer = chip.ringbuffer;
+            b.offset = (u64) p.at;
+            b.range = (u64) p.size;
+            tell = true;
+        }
+        VkDescriptorImageInfo* i1 = (VkDescriptorImageInfo*) (p.told + 24);
+        for (i : 0..p.pictures1.length - 1) {
+            int k = units[p.pictures1[i]];
+            var q = pictures[k];
+            if (q == null || !q.made || q.state != 5 || q.samples > 1 || (q.compare != 0) != (p.ptypes[i] == 0x8B62 || p.ptypes[i] == 0x8DC4)) q = pictures[dummy(p.ptypes[i])];
+            var view = whole(q);
+            var how = reading(q);
+            q.used = chip.number;
+            if (i1[i].imageView != view || i1[i].sampler != how) {
+                i1[i].imageView = view;
+                i1[i].sampler = how;
+                i1[i].imageLayout = 5;
+                tell = true;
+            }
+        }
+        if (tell && p.how != null) {
+            vkCmdPushDescriptorSetWithTemplateKHR(c, p.how, p.layout, 0, p.told);
+            pushed++;
+        }
+    }
+    lastprogram = p;
+    since++;
+    drawn++;
+    return true;
+}
+priv int boundtop = 0;
+priv fun indices(u32 type) {
+    var s = stores[points.elements];
+    s.used = chip.number;
+    if (indexed1 == points.elements && indextype == type && indexmoved == moved) return;
+    vkCmdBindIndexBuffer(chip.now.main, s.buffer, (u64) s.at, type == GL_UNSIGNED_INT ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16);
+    indexed1 = points.elements;
+    indextype = type;
+    indexmoved = moved;
+}
+priv int indexmoved = -1;
+fun DrawArrays(u32 mode, int first, int n) { if (n > 0 && prepare(mode)) vkCmdDraw(chip.now.main, (u32) n, 1, (u32) first, 0); }
+fun DrawArraysInstanced(u32 mode, int first, int n, int times) { if (n > 0 && times > 0 && prepare(mode)) vkCmdDraw(chip.now.main, (u32) n, (u32) times, (u32) first, 0); }
+fun DrawElements(u32 mode, int n, u32 type, void* from) { DrawElementsInstanced(mode, n, type, from, 1); }
+fun DrawElementsInstanced(u32 mode, int n, u32 type, void* from, int times) {
+    if (n <= 0 || times <= 0 || points.elements <= 0 || !prepare(mode)) return;
+    indices(type);
+    unsafe { vkCmdDrawIndexed(chip.now.main, (u32) n, (u32) times, (u32) ((long) (u64) from / (type == GL_UNSIGNED_INT ? 4 : 2)), 0, 0); }
+}
+fun MultiDrawElements(u32 mode, int* counts, u32 type, void** froms, int n) {
+    if (n <= 0 || points.elements <= 0 || !prepare(mode, (long) n * 20)) return;
+    indices(type);
+    unsafe {
+        long at = chip.once((long) n * 20, 16);
+        u32* o = (u32*) (chip.ringhere + (at - chip.ringfrom));
+        for (i : 0..n - 1) {
+            o[i * 5] = (u32) counts[i];
+            o[i * 5 + 1] = 1;
+            o[i * 5 + 2] = (u32) ((long) (u64) froms[i] / (type == GL_UNSIGNED_INT ? 4 : 2));
+            o[i * 5 + 3] = 0;
+            o[i * 5 + 4] = 0;
+        }
+        vkCmdDrawIndexedIndirect(chip.now.main, chip.ringbuffer, (u64) at, (u32) n, 20);
+    }
+}
+fun MultiDrawArrays(u32 mode, int* firsts, int* counts, int n) {
+    if (n <= 0 || !prepare(mode, (long) n * 16)) return;
+    unsafe {
+        long at = chip.once((long) n * 16, 16);
+        u32* o = (u32*) (chip.ringhere + (at - chip.ringfrom));
+        for (i : 0..n - 1) {
+            o[i * 4] = (u32) counts[i];
+            o[i * 4 + 1] = 1;
+            o[i * 4 + 2] = (u32) firsts[i];
+            o[i * 4 + 3] = 0;
+        }
+        vkCmdDrawIndirect(chip.now.main, chip.ringbuffer, (u64) at, (u32) n, 16);
+    }
+}
+
+// ---- how long the chip works ----
+priv class Query { int[] a = {}; int[] b = {}; long list; }                 // when the chip began and when it was done, for every list between begin and end
+priv Query[] queries = {null}; priv VkQueryPool clocks; priv int nextclock = 0; priv final int CLOCKS = 8192; priv Query timing = null;
+fun GenQueries(int n, u32* to) {
+    unsafe {
+        for (i : 0..n - 1) {
+            queries.add(new Query());
+            to[i] = (u32) (queries.length - 1);
+        }
+    }
+}
+priv int stamp() {
+    int k = nextclock;
+    nextclock = (nextclock + 1) % CLOCKS;
+    vkResetQueryPool(chip.device, clocks, (u32) k, 1);
+    vkCmdWriteTimestamp2(chip.now.main, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, clocks, (u32) k);
+    return k;
+}
+fun QueryCounter(u32 q, u32 what) {
+    settle();
+    var x = queries[(int) q];
+    x.a = {stamp()};
+    x.b = {};
+    x.list = chip.number;
+}
+fun BeginQuery(u32 what, u32 q) {
+    settle();
+    timing = queries[(int) q];
+    timing.a = {stamp()};
+    timing.b = {};
+    timing.list = chip.number;
+}
+fun EndQuery(u32 what) {
+    settle();
+    if (timing == null) return;
+    timing.b.add(stamp());
+    timing.list = chip.number;
+    timing = null;
+}
+fun GetQueryObjectiv(u32 q, u32 what, int* to) { unsafe { *to = chip.busy(queries[(int) q].list) ? 0 : 1; } }
+priv long clocked(int k) {
+    unsafe {
+        u64 v = 0;
+        vkGetQueryPoolResults(chip.device, clocks, (u32) k, 1, 8, &v, 8, VK_QUERY_RESULT_64_BIT);
+        return (long) v;
+    }
+}
+fun GetQueryObjectui64v(u32 q, u32 what, u64* to) {
+    var x = queries[(int) q];
+    if (x.list == chip.number) Finish();
+    chip.wait(x.list);
+    long sum = 0;
+    if (x.b.length == 0) sum = x.a.length > 0 ? clocked(x.a[0]) : 0;
+    else for (i : 0..min(x.a.length, x.b.length) - 1) sum += clocked(x.b[i]) - clocked(x.a[i]);
+    unsafe { *to = (u64) (long) (chip.tick * (double) sum); }
+}
+u32 GetError() { return 0; }
+String GetString(u32 what) { return "Vulkan"; }                       // (the same on every computer: what ready.rpp keeps goes with the game)
+
+priv fun setup() {
+    for (i : 0..31) units.add(0);
+    unsafe {
+        plain4 = alloc(64);
+        for (i : 0..63) plain4[i] = i % 4 == 3 ? 1.0 : 0.0;
+        few = alloc(4);
+        bufs = alloc(16);
+        offs = alloc(16);
+        pens = alloc(8);
+        penz = alloc(2);
+        VkQueryPoolCreateInfo q;
+        q.queryType = VK_QUERY_TYPE_TIMESTAMP;
+        q.queryCount = (u32) CLOCKS;
+        VkQueryPool o;
+        chip.must(vkCreateQueryPool(chip.device, &q, null, &o), "clocks");
+        clocks = o;
+    }
+    window1 = newpicture(0x0DE1);
+    aims.add(new Aim(0));
+    aims[0].colour[0].picture = window1;
+    aiming = aims[0];
+    talk = os.args().indexof("--talk") >= 0;
+    readbook();
+    openpipes();
+    screen();
+    Viewport(0, 0, width(), height());
+}

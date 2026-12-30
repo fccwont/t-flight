@@ -1,0 +1,120 @@
+// What the cockpits do with lists. (…of = the same for lists of numbers, which have mx.NIL where others have null.)
+pack mx;
+
+bool any<T>(T[] l, fun(T) -> bool f) {
+    for (x : l) if (f(x)) return true;
+    return false;
+}
+bool all<T>(T[] l, fun(T) -> bool f) {
+    for (x : l) if (!f(x)) return false;
+    return true;
+}
+// The same with the number of the member.
+bool anyat<T>(T[] l, fun(T, int) -> bool f) {
+    for (i : 0..l.length - 1) if (f(l[i], i)) return true;
+    return false;
+}
+bool allat<T>(T[] l, fun(T, int) -> bool f) {
+    for (i : 0..l.length - 1) if (!f(l[i], i)) return false;
+    return true;
+}
+T first<T>(T[] l, fun(T) -> bool f) {
+    for (x : l) if (f(x)) return x;
+    return null;
+}
+double firstof(double[] l, fun(double) -> bool f) {
+    for (x : l) if (f(x)) return x;
+    return mx.NIL;
+}
+int place<T>(T[] l, fun(T) -> bool f) {
+    for (i : 0..l.length - 1) if (f(l[i])) return i;
+    return -1;
+}
+T[] part<T>(T[] l, int from, int to = 1000000) {
+    int n = l.length;
+    int a = from < 0 ? max(0, n + from) : min(from, n);
+    int b = to < 0 ? max(0, n + to) : min(to, n);
+    T[] r = {};
+    for (i : a..b - 1) r.add(l[i]);
+    return r;
+}
+T[] copied<T>(T[] l) {
+    T[] r = {};
+    for (x : l) r.add(x);
+    return r;
+}
+T[] joined<T>(T[] a, T[] b) {
+    T[] r = {};
+    for (x : a) r.add(x);
+    for (x : b) r.add(x);
+    return r;
+}
+T[] turned<T>(T[] l) {
+    T[] r = {};
+    for (i : l.length - 1..0 step -1) r.add(l[i]);
+    return r;
+}
+T[] filled<T>(T[] l, T v) {
+    for (i : 0..l.length - 1) l[i] = v;
+    return l;
+}
+T[] flat<T>(T[][] l) {
+    T[] r = {};
+    for (x : l) for (y : x) r.add(y);
+    return r;
+}
+// The smallest key first; equal ones stay in their order.
+T[] ordered<T>(T[] l, fun(T) -> double key) {
+    T[] r = {};
+    double[] k = {};
+    for (x : l) {
+        double v = key(x);
+        int i = r.length;
+        while (i > 0 && k[i - 1] > v) i -= 1;
+        r.insert(i, x);
+        k.insert(i, v);
+    }
+    return r;
+}
+double sum(double[] l) {
+    double s = 0;
+    for (x : l) s += x;
+    return s;
+}
+double most(double[] l) {
+    double m = -1.0e300;
+    for (x : l) m = max(m, x);
+    return m;
+}
+double least(double[] l) {
+    double m = 1.0e300;
+    for (x : l) m = min(m, x);
+    return m;
+}
+// The one at place i; outside there is nothing.
+T item<T>(T[] l, int i) { return i >= 0 && i < l.length ? l[i] : null; }
+double itemof(double[] l, int i) { return i >= 0 && i < l.length ? l[i] : mx.NIL; }
+// The one that belongs to a name.
+T pick<T>(String name, String[] names, T[] l) {
+    int i = name == null ? -1 : names.indexof(name);
+    return i >= 0 ? l[i] : null;
+}
+double pickof(String name, String[] names, double[] l) {
+    int i = name == null ? -1 : names.indexof(name);
+    return i >= 0 ? l[i] : mx.NIL;
+}
+Map<String, T> mapped<T>(String[] names, T[] l) {
+    Map<String, T> m = new Map();
+    for (i : 0..names.length - 1) m[names[i]] = l[i];
+    return m;
+}
+String[] keys<T>(Map<String, T> m) {
+    String[] l = {};
+    for (k : m) l.add(k);
+    return l;
+}
+T[] values<T>(Map<String, T> m) {
+    T[] l = {};
+    for (k : m) l.add(m[k]);
+    return l;
+}

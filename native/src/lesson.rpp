@@ -1,0 +1,354 @@
+// The landing course of the 737: an ILS approach step by step and a landing by hand, from 12 miles and 3000 ft. The aircraft begins level on
+// the beam with CMD A (HDG SEL, ALT HOLD) and A/T SPEED 210; the pilot arms APP, sets the autobrake, slows down, brings gear and flaps, takes
+// over by 500 ft and lands. Every step names its switch (a frame shows it in the cockpit) and the key; at the end there is a report with points.
+// Port of sim/ui/lesson737.js.
+pack b737cockpit;
+pack captain;
+pack flight;
+pack kap;
+pack mx;
+pack navaid;
+pack paint;
+pack systems;
+pack web;
+pack windows;
+
+priv final double FT = 3.28084; priv final double NM = 1852;
+priv final int STEPS = 17;
+
+priv class Line { String name; String value; int points; String note; Line(String a, String b, int c, String d) { name = a; value = b; points = c; note = d; } }
+
+class Lesson extends windows.Window {
+    bool active; fun(String) locate; fun() again; fun() click; bool student;            // student: a robot flies it (tests)
+    priv captain.Captain who; priv b737cockpit.B737Cockpit deck; priv flight.Flight f; priv systems.Systems sys; priv navaid.Station beam;
+    priv double[] edge1 = {0, 0, 0}; priv double course; priv int vref = 140; priv int i; priv double t; priv String flash = ""; priv double flashed;
+    priv bool judged; priv bool stable; priv double spd; priv double dots; priv double sinks; priv bool set; priv double apoff = mx.NIL;
+    priv bool down; priv double downvs; priv double downalong; priv double downcross; priv double downias;
+    priv bool over; priv bool broken; priv Line[] report = {}; priv int points; priv double robot; priv int did = -1;
+
+    Lesson(captain.Captain c, b737cockpit.B737Cockpit cp) {
+        id = "lesson";
+        title = "737 İniş Kursu";
+        who = c;
+        deck = cp;
+        f = c.f;
+        sys = c.sys;
+        edge = web.RIGHT;
+        x = 16;
+        y = 64;
+        w = 390;
+        h = 260;
+    }
+    // The aircraft has been placed on this beam.
+    fun begin(navaid.Station s, double speed) {
+        beam = s;
+        if (s == null) return;
+        edge1 = s.path ? {s.tx, s.ty, s.tz} : {s.x, s.elev, s.z};
+        course = s.course;
+        vref = (int) mx.round(speed);
+        i = 0;
+        t = 0;
+        judged = false;
+        apoff = mx.NIL;
+        down = false;
+        over = false;
+        broken = false;
+        report = {};
+        flash = "";
+        did = -1;
+        sys.set("nav1.active", s.freq);
+        sys.set("nav1.obs", mx.round(course));
+        sys.set("ap.hdgBug", mx.round(course));
+        var a = sys.ap;
+        if (!a.on) sys.press("ap.AP");
+        if (a.lateral != kap.HDG) sys.press("ap.HDG");
+        if (a.vertical != kap.ALT) sys.press("ap.ALT");
+        sys.set("ap.altTarget", mx.round(f.pos[1] * FT / 100) * 100);
+        deck.cmd = "A";
+        deck.fd = {true, true};
+        deck.mcp.spd = 210;
+        deck.at.arm = true;
+        deck.at.on = true;
+        deck.at.mode = "SPD";
+        deck.at.i = 0;
+        deck.autobrake = 0;
+        deck.sbArmed = false;
+        deck.lnav0 = false;
+        deck.flch0 = false;
+        deck.vsMode0 = false;
+        active = true;
+        open = true;
+    }
+    fun end() {
+        active = false;
+        open = false;
+    }
+
+    // ---- where it is ----
+    priv (double, double) place1() {                                             // metres past the threshold, metres to the right of the middle
+        double c = course * mx.DEG;
+        double dx = f.pos[0] - edge1[0];
+        double dz = f.pos[2] - edge1[2];
+        return (dx * sin(c) - dz * cos(c), dx * cos(c) + dz * sin(c));
+    }
+    priv double far() {
+        var (along, cross) = place1();
+        return max(0, -along);
+    }
+    priv double agl() { return sys.r.agl; }
+    priv bool flaps(double deg) { return f.flaps >= deg / 40 - 0.001; }
+
+    // ---- the steps ----
+    priv (String, String) words(int n) {
+        switch (n) {
+            case 0: return ("Pist {beam.runway}, ILS yaklaşması", "{(int) mx.round(far() / NM)} mil uzakta, pistten {(int) mx.round((f.pos[1] - edge1[1]) * FT / 100) * 100} ft yukarıdasın. Otopilot (CMD A) ve otomatik gaz açık, uçak düz uçuyor.\nHer adımda yapacağın işi, kokpitteki yerini (çerçeve içinde) ve tuşunu göreceksin. Göster düğmesi başını o yere çevirir.");
+            case 1: return ("Yaklaşmayı kur: APP", "MCP'de APP düğmesine bas. Otopilot önce pist eksenini (LOC), sonra süzülme yolunu (G/S) yakalayacak.");
+            case 2: return ("Otofren 2", "Ön paneldeki AUTO BRAKE seçicisini 2'ye çevir (sağ yarısına tıklamak bir artırır). Teker koyunca uçağı kendisi frenler.");
+            case 3: return ("Yavaşla: 180 kt", "MCP'deki IAS/MACH tekerleğini 180'e çevir (fare tekerleği, Shift ile 10'ar). Otomatik gaz hızı düşürür.");
+            case 4: return ("LOC yakalanıyor", "Bekle: PFD'nin üstünde VOR/LOC yeşil yazınca uçak pist eksenine döner. Burnun pistin ortasına bakmalı.");
+            case 5: return ("Süzülme yolu geliyor: takımlar ve flap 15", "G/S işareti PFD'nin sağında aşağı iniyor. Şimdi iniş takımlarını indir (kol veya G) ve flapları 15'e kadar aç (kol veya ] tuşu).");
+            case 6: return ("Hız 160 kt", "MCP hızını 160'a indir.");
+            case 7: return ("Speedbrake ARM", "Speedbrake kolunu bir kez tıklayıp ARMED konumuna al. Teker koyunca spoilerler kendiliğinden açılır.");
+            case 8: return ("İniş ayarı: flap 30, Vref+5", "G/S yakalanınca (yeşil G/S) flap 30 ver ve hızı {vref + 5} kt yap (Vref {vref} + 5).");
+            case 9: return ("İniş kontrol listesi", "Takımlar aşağıda, 3 yeşil · Flap 30 · Speedbrake ARMED · Otofren 2 · Hız Vref+5. Tamam.\n1000 ft'e kadar otopilot uçuruyor, PFD'yi izle.");
+            case 10: return ("1000 ft: dengeli mi?", "");
+            case 11: return ("Otopilotu kapat, elle uç", "MCP'de A/P DISENGAGE çubuğuna tıkla (veya Shift+A). Sonra W/S ve A/D ile PFD'deki FD çubuklarını ortada tut. Pistin başındaki beyaz bloklara nişan al. Otomatik gaz hızı tutmaya devam ediyor.");
+            case 12: return ("Palye", "30 ft'te gaz rölantiye çekilir (otomatik gaz yapar, elle: F). 20 ft'te burnu çok hafif kaldır (S'ye kısa bas): alçalmayı yavaşlat, uçağı tutma, otursun.");
+            case 13: return ("Yerde: ters itki", "Burun tekerini indir (W hafif). Ters itki: Shift+F basılı tut. Spoilerler açıldı, otofren frenliyor. Q/E (dümen) ile eksende kal.");
+            case 14: return ("60 kt: ters itkiyi bırak", "Shift+F'yi bırak, B ile frenle ve dur. Elle frenleyince otofren kapanır.");
+            def: return ("", "");
+        }
+    }
+    priv String guide1(int n) {
+        switch (n) {
+            case 1: return "APP";
+            case 2: return "Autobrake";
+            case 3: return "MCP speed";
+            case 5: return "Gear lever";
+            case 6: return "MCP speed";
+            case 7: return "Speedbrake";
+            case 8: return "Flaps";
+            case 11: return "A/P DISENGAGE";
+            def: return "";
+        }
+    }
+    String guide() { return active && !over ? guide1(i) : ""; }
+    priv bool ready(int n) {
+        var a = sys.ap;
+        double kt = sys.r.gs;
+        switch (n) {
+            case 1: return a.lateral == kap.APR || a.armside == kap.APR;
+            case 2: return deck.autobrake >= 2;
+            case 3: return deck.mcp.spd <= 182;
+            case 4: return a.lateral == kap.APR;
+            case 5: return f.gear >= 0.5 && flaps(15);
+            case 6: return deck.mcp.spd <= 162;
+            case 7: return deck.sbArmed || f.speedbrake > 0.9;
+            case 8: return flaps(30) && deck.mcp.spd <= vref + 7 && (a.vertical == kap.GS || !a.on || agl() < 1500);
+            case 9: return agl() < 1000;
+            case 10: return agl() < 700;
+            case 11: return !a.on;
+            case 12: return f.onground;
+            case 13: return kt < 60;
+            case 14: return kt < 4;
+            def: return false;
+        }
+    }
+    priv fun judge() {
+        var r = sys.r;
+        spd = r.ias - (vref + 5);
+        dots = r.nav1 == null ? 0 : abs(r.nav1.gs);
+        sinks = r.vsi;
+        set = f.gear >= 0.5 && flaps(30);
+        stable = abs(spd) <= 10 && dots < 1 && sinks > -1100 && set;
+        judged = true;
+    }
+    priv fun next1() {
+        i++;
+        t = 0;
+        if (i == 10) judge();
+        if (i > 14) finish1();
+        if (click != null) click();
+    }
+
+    // ---- every picture ----
+    fun update(double dt) {
+        if (!active || beam == null) return;
+        t += dt;
+        flashed -= dt;
+        if (!open) {                                                             // closed with its cross
+            active = false;
+            return;
+        }
+        if (over) return;
+        var a = sys.ap;
+        if (!a.on && !mx.some(apoff) && !f.onground) apoff = mx.round(agl());
+        if (deck.at.on && !f.onground && agl() < 27 && i >= 11) {                // A/T RETARD
+            deck.at.mode = "RETARD";
+            deck.at.on = false;
+            f.throttle = 0;
+            sys.set("engine.throttle", 0);
+        }
+        if (a.on && agl() < 150 && i >= 9 && !f.onground) {
+            sys.press("ap.DISC");
+            flash = "Otopilot 150 ft'te kapatıldı, şimdi sen uçuyorsun!";
+            flashed = 6;
+        }
+        if (f.crashed != "") {
+            broken = true;
+            over = true;
+            return;
+        }
+        if (f.onground && f.landed && !down) {
+            down = true;
+            var (along, cross) = place1();
+            downvs = -abs(f.sink) * 196.85;
+            downalong = along;
+            downcross = cross;
+            downias = sys.r.ias;
+        }
+        if (student) flown(dt);
+        int guard = 0;
+        while (!over && guard < 3 && i > 0 && ready(i)) {
+            next1();
+            guard++;
+        }
+    }
+    priv int mark(double v, double good, double fair) { return v <= good ? 2 : v <= fair ? 1 : 0; }
+    priv fun finish1() {
+        if (over) return;
+        over = true;
+        report = {};
+        points = 0;
+        if (!down) {
+            broken = true;
+            return;
+        }
+        double hard = -downvs;
+        report.add(new Line("Teker koyma", "{(int) mx.round(downvs)} ft/dk", mark(hard, 240, 480), hard < 60 ? "çok yumuşak (uzun süzülmek pisti yer)" : hard <= 240 ? "iyi" : hard <= 480 ? "sert" : "çok sert, iniş takımına baktırmak gerekir"));
+        double at = downalong;
+        report.add(new Line("Teker koyma noktası", "eşikten {(int) mx.round(at)} m", at < 0 ? 0 : at >= 250 && at <= 650 ? 2 : at <= 900 ? 1 : 0, at < 0 ? "pistten önce!" : at < 250 ? "kısa" : at <= 650 ? "teker koyma bölgesinde" : "uzun"));
+        double side = abs(downcross);
+        report.add(new Line("Eksenden sapma", "{side:1} m", mark(side, 3, 8), side <= 3 ? "eksende" : side <= 8 ? "eksenden kaçık" : "pist kenarına yakın"));
+        double dv = downias - vref;
+        String plus = dv >= 0 ? "+" : "";
+        report.add(new Line("Teker koyarken hız", "Vref {plus}{(int) mx.round(dv)} kt", abs(dv) <= 8 ? 2 : abs(dv) <= 15 ? 1 : 0, dv > 15 ? "hızlı" : dv < -8 ? "yavaş" : "iyi"));
+        report.add(new Line("1000 ft'te dengeli", judged && stable ? "evet" : "hayır", judged && stable ? 2 : 0, ""));
+        bool off = mx.some(apoff);
+        report.add(new Line("Otopilotu kapatma", off ? "{(int) apoff} ft" : "kapatılmadı", !off ? 0 : apoff >= 200 ? 2 : 1, off && apoff >= 200 ? "elle iniş" : "geç"));
+        for (l : report) points += l.points;
+    }
+
+    // ---- the window ----
+    priv double row(windows.Pane p, bool ok, String s, double y1) {
+        p.panel(14, y1 + 3, 9, 9, ok ? windows.OK : windows.BAD, 0, 4.5);
+        p.text(s, 32, y1 + 12, windows.TXT2, 13);
+        return y1 + 20;
+    }
+    fun draw(windows.Pane p) {
+        double room = w - 28;
+        double y1 = 14;
+        if (over) {
+            title = "737 İniş Kursu · Sonuç";
+            if (broken) y1 = p.block("Uçak hasar gördü veya iniş tamamlanmadı. Yaklaşmayı yeniden dene: kurs her adımda ne yapılacağını gösterir.", 14, y1, room, windows.TXT2, 13, 19);
+            else {
+                double share = points / (report.length * 2.0);
+                p.text(share >= 0.9 ? "A" : share >= 0.75 ? "B" : share >= 0.55 ? "C" : share >= 0.35 ? "D" : "E", 14, y1 + 30, windows.WHITE, 36, 700);
+                p.text("{points} / {report.length * 2} puan", 54, y1 + 29, windows.DIM, 13);
+                y1 += 50;
+                for (l : report) {
+                    p.text(l.name, 14, y1 + 12, windows.TXT, 13);
+                    p.text(l.value, w - 54, y1 + 12, windows.TXT, 13, 600, paint.RIGHT);
+                    u32 colour = l.points == 2 ? windows.OK : l.points == 1 ? windows.WARN : windows.BAD;
+                    for (n : 0..1) p.panel(w - 40 + n * 13, y1 + 3, 9, 9, n < l.points ? colour : windows.BG0, colour, 4.5);
+                    y1 += 18;
+                    if (l.note != "") {
+                        p.text(l.note, 14, y1 + 10, windows.DIM, 12);
+                        y1 += 17;
+                    }
+                    y1 += 5;
+                }
+            }
+            y1 += 10;
+            if (p.button(broken ? "Tekrar dene" : "Tekrar uç", 14, y1, 130, 32, windows.STRONG)) {
+                if (again != null) again();
+            }
+            if (p.button("Kapat", 154, y1, 100, 32)) end();
+            h = y1 + 46;
+            return;
+        }
+        title = i == 0 ? "737 İniş Kursu · Giriş" : "737 İniş Kursu · Adım {i} / 14";
+        var (name, text) = words(i);
+        p.text(name, 14, y1 + 12, windows.WHITE, 15, 700);
+        y1 += 24;
+        if (i == 10) {
+            String plus = spd >= 0 ? "+" : "";
+            y1 = row(p, abs(spd) <= 10, "Hız: Vref+5 {plus}{(int) mx.round(spd)} kt", y1);
+            y1 = row(p, dots < 1, "Süzülme yolu: {dots:1} nokta", y1);
+            y1 = row(p, sinks > -1100, "Alçalma: {(int) mx.round(-sinks)} ft/dk", y1);
+            y1 = row(p, set, "Takımlar ve flap 30", y1);
+            text = (stable ? "Dengeli, devam." : "Dengeli değil: gerçekte burada pas geçilirdi. Bu kursta devam ediyoruz.") + "\n500 ft'e kadar otopilotu kapatmaya hazırlan.";
+        }
+        y1 = p.block(text, 14, y1, room, windows.TXT2, 13, 19) + 4;
+        if (i == 11 && agl() < 150 && sys.ap.on) y1 = p.block("Geç kaldın, hemen yap!", 14, y1, room, windows.WARN, 13, 19, 600);
+        if (flashed > 0) y1 = p.block(flash, 14, y1, room, windows.WARN, 13, 19, 600);
+        if (i > 0) {
+            var r = sys.r;
+            String[] all = {"{far() / NM:1} mil", "{(int) mx.round(agl())} ft", "{(int) mx.round(r.ias)} kt", "{(int) mx.round(r.vsi)} ft/dk"};
+            y1 += 4;
+            p.panel(14, y1, room, 28, windows.BG0, windows.LINE);
+            for (n : 0..3) p.text(all[n], 14 + room * (n + 0.5) / 4, y1 + 18.5, windows.TXT, 13, 600, paint.CENTER);
+            y1 += 36;
+        }
+        y1 += 6;
+        double bx = 14;
+        if (i == 0) {
+            if (p.button("Başla", bx, y1, 100, 32, windows.STRONG)) next1();
+            bx += 110;
+        }
+        if (guide1(i) != "") {
+            if (p.button("Göster", bx, y1, 100, 32) && locate != null) locate(guide1(i));
+            bx += 110;
+        }
+        if (p.button("Kursu kapat", bx, y1, 120, 32)) end();
+        h = y1 + 46;
+    }
+
+    // ---- for tests: flies the course with the switches of the cockpit ----
+    priv fun flown(double dt) {
+        robot += dt;
+        if (did != i) {
+            if (t < 2) return;
+            did = i;
+            println("lesson {i}: {(int) agl()} ft {(int) sys.r.ias} kt {far() / NM:1} NM");
+            if (i == 0) next1();
+            else if (i == 1) sys.press("ap.APR");
+            else if (i == 2) deck.autobrake = 2;
+            else if (i == 3) deck.mcp.spd = 180;
+            else if (i == 5) {
+                sys.set("gear.handle", 1);
+                f.gear = 1;
+                f.flaps = 15 / 40.0;
+            } else if (i == 6) deck.mcp.spd = 160;
+            else if (i == 7) deck.sbArmed = true;
+            else if (i == 8) {
+                f.flaps = 30 / 40.0;
+                deck.mcp.spd = vref + 5;
+            } else if (i == 11) sys.press("ap.DISC");
+        }
+        if (sys.ap.on || i < 11) return;
+        var r = sys.r;
+        if (!f.onground) {
+            double off = r.nav1 == null ? 0 : r.nav1.gs;
+            double side = r.nav1 == null ? 0 : r.nav1.cdi;
+            double high = agl();
+            double want = high > 70 ? mx.clamp(-720 + off * 250, -1000, -400) : -90 - high * 8.5;
+            f.pitch = mx.clamp((want - r.vsi) / (high > 70 ? 900 : 500) + (r.pitch < -1 ? 0.1 : 0), -0.4, 0.6);
+            f.roll = mx.clamp(-r.bank / 12 + mx.clamp(side * 0.15, -0.15, 0.15), -0.4, 0.4);
+        } else {
+            f.pitch = -0.2;
+            f.roll = 0;
+            if (i == 14) f.brake = 0.6;
+        }
+    }
+}

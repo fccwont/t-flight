@@ -1,0 +1,171 @@
+// The outside of the transports, whose models do not come from FlightGear: fans and propellers turn with the engines, wheels roll, legs
+// spring and the skin is cut open around the deck. What the levers do is in the recording. Port of the turning parts of
+// sim/f22/{c17aircraft,a400aircraft}.js.
+pack frame;
+pack jet;
+pack json;
+pack mx;
+pack pilot;
+
+// Something that turns about an axis of its own; wheel = the leg it belongs to, -1 = driven by the engines.
+priv class Turning { int node; double[] rest = {}; double[] axis = {0, 0, 1}; double way = 1; double angle; int wheel = -1; }
+// A leg of the A400M: the part that slides in it and the one that steers.
+priv class Leg { int slide; int steer = -1; int wheel; int row; double[] low = {}; double[] straight = {}; double steered; }
+
+class Haul extends jet.Jet {
+    priv Turning[] fans = {}; priv Turning[] propellers = {}; priv Turning[] tyres = {}; priv Leg[] legs = {}; priv frame.Live cut; priv int body = -1;
+
+    fun law() { }
+    priv double[] five(json.Json q) {
+        double[] l = {};
+        for (i : 0..q.length() - 1) l.add(q.get(i).number());
+        return l;
+    }
+    // The entries of a list, none when it is missing.
+    priv json.Json[] all(json.Json j, String name) {
+        json.Json[] l = {};
+        if (!j.has(name)) return l;
+        var q = j.get(name);
+        for (i : 0..q.length() - 1) l.add(q.get(i));
+        return l;
+    }
+    // This node is moved here and not by a lever any more. rest = where it was in the recording.
+    priv double[] mine(int node) {
+        for (o : t.moving.parts) if (o.node == node) o.follows = {};
+        return f.nodes[node].own.copy();
+    }
+    priv Turning turning(json.Json q) {
+        var o = new Turning();
+        o.node = q.get("i").toint() + t.first;
+        o.rest = mine(o.node);
+        if (q.has("d")) o.way = q.get("d").number();
+        if (q.has("k")) o.way *= q.get("k").number();
+        return o;
+    }
+    fun read(frame.Frame what, frame.Thing thing, String text, pilot.Pilot who) {
+        f = what;
+        t = thing;
+        p = who;
+        var j = json.parse(text);
+        for (q : all(j, "fans")) fans.add(turning(q));
+        for (q : all(j, "props")) propellers.add(turning(q));
+        for (q : all(j, "wheels")) {
+            var o = turning(q);
+            o.axis = five(q.get("a"));
+            o.wheel = q.get("n").toint() > 0 ? 0 : 1;
+            tyres.add(o);
+        }
+        int n = 0;
+        for (q : all(j, "gear")) {
+            var g = new Leg();
+            g.slide = q.get("slide").toint() + t.first;
+            g.low = mine(g.slide);
+            g.wheel = q.get("i").toint();
+            if (q.get("steer").toint() >= 0) {
+                g.steer = q.get("steer").toint() + t.first;
+                g.straight = mine(g.steer);
+            }
+            g.row = g.wheel == 0 ? 0 : n % 3;
+            n++;
+            legs.add(g);
+            for (w : all(q, "w")) {
+                var o = new Turning();
+                o.node = w.toint() + t.first;
+                o.rest = mine(o.node);
+                o.axis = {1, 0, 0};
+                o.wheel = g.wheel;
+                tyres.add(o);
+            }
+        }
+        body = t.moving.body;
+        // the pallets stand in a row on the floor of the hold, so high in the model
+        double floor = propellers.length > 0 ? 2.04 : 1.7;
+        for (i : t.first..f.nodes.length - 1) {
+            var m = f.nodes[i];
+            if (m.kind != "Group" || !m.visible || abs(m.own[12]) > 0.001 || abs(m.own[13] - floor) > 0.001) cont;
+            int k = 0;
+            while (k < pallets.length && f.nodes[pallets[k]].own[14] < m.own[14]) k++;
+            pallets.insert(k, i);
+        }
+        if (f.recorded("uBodyInv", 16).length == 16) cut = f.live("uBodyInv", 34);
+    }
+    // The pallets that are still in the hold; those at the back leave first.
+    priv int[] pallets = {}; priv int left_ = -1;
+    fun loaded(String kind, int left) {
+        if (kind != "cargo" || left == left_) return;
+        left_ = left;
+        for (i : 0..pallets.length - 1) f.nodes[pallets[i]].visible = i >= pallets.length - left;
+    }
+    double[] station(String kind, int left) { return {0, -2, 4}; }
+    double squeezed(int i, double most) { return 0; }
+
+    // Its place at rest, turned by so much about its axis.
+    priv fun turned(int node, double[] rest, double[] axis, double angle) {
+        double s = sin(angle);
+        double c = cos(angle);
+        double x = axis[0];
+        double y = axis[1];
+        double z = axis[2];
+        double[] r = {c + x * x * (1 - c), y * x * (1 - c) + z * s, z * x * (1 - c) - y * s,
+                      x * y * (1 - c) - z * s, c + y * y * (1 - c), z * y * (1 - c) + x * s,
+                      x * z * (1 - c) + y * s, y * z * (1 - c) - x * s, c + z * z * (1 - c)};
+        var o = f.nodes[node];
+        for (i : 0..2) for (k : 0..2) o.own[i * 4 + k] = rest[k] * r[i * 3] + rest[4 + k] * r[i * 3 + 1] + rest[8 + k] * r[i * 3 + 2];
+        o.moved = true;
+    }
+    fun update(double dt, bool inside) {
+        double n = p.e.n2();
+        double spin = n > 1 ? mx.clamp(n / 100, 0, 1) * 9 : 0.0;
+        for (o : fans) {
+            if (spin == 0) break;
+            o.angle = (o.angle + o.way * spin * dt) % (2 * mx.PI);
+            turned(o.node, o.rest, o.axis, o.angle);
+        }
+        double speed = mx.clamp(n / 70, 0, 1);
+        double rounds = n > 1 ? 14 * speed * speed : 0.0;
+        double blur = mx.clamp((rounds - 2) / 6, 0, 1);
+        for (o : propellers) {
+            if (rounds == 0) break;
+            o.angle = (o.angle + o.way * (min(rounds, 2.2) + blur * 9.3) * 2 * mx.PI * dt) % (2 * mx.PI);
+            turned(o.node, o.rest, o.axis, o.angle);
+        }
+        for (o : tyres) {
+            double way = o.wheel < p.s.legs.length ? p.s.legs[o.wheel].omega * dt : 0.0;
+            if (way == 0) cont;
+            o.angle = (o.angle + way) % (2 * mx.PI);
+            turned(o.node, o.rest, o.axis, o.angle);
+        }
+        double gear = mx.clamp(p.f.gearpos, 0, 1);
+        for (g : legs) {
+            if (g.wheel >= p.s.legs.length || gear < 0.01) cont;
+            double longer = mx.clamp(0.15 - p.s.legs[g.wheel].compression, -0.28, 0.15);
+            double out = mx.smooth(0, 1, g.steer >= 0 ? gear : (gear - g.row * 0.08) / 0.84);
+            var o = f.nodes[g.slide];
+            double y = -longer * out;
+            if (abs(o.own[13] - y) > 1e-5) {
+                o.own[13] = y;
+                o.moved = true;
+            }
+            if (g.steer < 0) cont;
+            double a = out > 0.99 && p.f.onground ? mx.clamp(-p.f.steer, -1, 1) : 0.0;
+            if (abs(a - g.steered) < 1e-5) cont;
+            g.steered = a;
+            turned(g.steer, g.straight, {0, 1, 0}, a);
+        }
+    }
+    // After everything has its place: the skin is cut in the frame of the body.
+    fun after() {
+        if (cut == null || body < 0) return;
+        var m = f.nodes[body].world;
+        unsafe {
+            // the opposite of a turn and a shift (no scale)
+            for (i : 0..2) {
+                for (k : 0..2) cut.data[k * 4 + i] = m[i * 4 + k];
+                cut.data[i * 4 + 3] = 0;
+                cut.data[12 + i] = -(m[i * 4] * m[12] + m[i * 4 + 1] * m[13] + m[i * 4 + 2] * m[14]);
+            }
+            cut.data[15] = 1;
+        }
+        cut.stamp++;
+    }
+}

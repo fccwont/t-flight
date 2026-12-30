@@ -1,0 +1,488 @@
+// Boeing 747-400 glass cockpit: live canvases on the FlightGear 747-400 display faces (b744Cockpit.js layout).
+// PFD / ND / CDU pages come from the 737 deck (b737Displays.js, same Boeing symbology); the 747 adds:
+// - upper EICAS for four CF6-80C2: N1 dials (THR REF, command, max), EGT dials, TAT / THR REF mode, the EICAS
+//   message list (warnings red, cautions amber, advisories / memos white: b744Deck.cas()), total fuel, gear, flaps
+// - lower EICAS pages (display select panel: ENG, STAT, ELEC, FUEL, ECS, HYD, DRS, GEAR; screen click / CHKL):
+//   secondary engine (N2, FF, oil, vibration x 4), the 747 electrical (4 IDGs, APU gens, ext power, bus ties), fuel
+//   (main 1-4, centre, stabilizer, crossfeed), 4 hydraulic systems, bleed / packs, doors, gear, the checklist
+// Main displays need AC power (IDG / APU / external); on the battery alone only the captain's PFD / ND, the upper
+// EICAS and the left CDU stay lit (b744Deck.duOn).
+pack b744cockpit;
+pack b744deck;
+pack b779displays;
+pack lists;
+pack mx;
+pack say;
+pack systems;
+pack web;
+
+class Row {
+    String lbl = ""; fun(double) -> String f;
+    Row(String lbl = "", fun(double) -> String f = null) {
+        this.lbl = lbl;
+        this.f = f;
+    }
+}
+class Row2 {
+    double x; double y; String t = ""; double p0;
+    Row2(double x = 0, double y = 0, String t = "", double p0 = 0) {
+        this.x = x;
+        this.y = y;
+        this.t = t;
+        this.p0 = p0;
+    }
+}
+
+final u32 WHITE = 0xFFF2F2F2; final u32 GREEN = 0xFF5AE03F; final u32 MAGENTA = 0xFFFF4FFF; final u32 CYAN = 0xFFF0E830; final u32 AMBER = 0xFF00B0FF;
+final u32 RED = 0xFF3030FF; final u32 GREY = 0xFF968F8A; final u32 DIM = 0xFF524D4A;
+final double KG = 0.45359237;
+
+class B744Displays extends b779displays.B779Displays {
+    b744cockpit.B744Cockpit pit;
+    double tall;
+
+    // ---------------------------------------------------------------------------------------------- upper EICAS
+    fun eicas(web.Web g, systems.Readings r) {
+        var ctl = pit;
+        var D = ctl.db;
+        double H = tall;
+        g.base(web.MIDDLE);
+        fun(double, double, double, double, double, double, String, double, double, bool) dial = (x, y, rad, val, max0, red, txt, tgt, cmd, on) -> {
+            double a0 = mx.PI;
+            double span = mx.PI * 1.2;
+            double f = mx.clamp(val / max0, 0, 1.1);
+            if (on) {
+                g.paint(0xFF443F3C);
+                g.begin();
+                g.moveto(x, y);
+                g.arc(x, y, rad, a0, a0 + span * f);
+                g.close();
+                g.fill();
+            }
+            g.pen(WHITE);
+            g.width(2);
+            g.begin();
+            g.arc(x, y, rad, a0, a0 + span);
+            g.stroke();
+            double rr = a0 + span * mx.clamp(red / max0, 0, 1);
+            g.pen(RED);
+            g.width(4);
+            g.begin();
+            g.moveto(x + cos(rr) * (rad - 4), y + sin(rr) * (rad - 4));
+            g.lineto(x + cos(rr) * (rad + 7), y + sin(rr) * (rad + 7));
+            g.stroke();
+            double a = a0 + span * f;
+            if (on) {
+                g.pen(WHITE);
+                g.width(3);
+                g.begin();
+                g.moveto(x, y);
+                g.lineto(x + cos(a) * rad, y + sin(a) * rad);
+                g.stroke();
+            }
+            if (tgt != mx.NIL) {
+                double at = a0 + span * mx.clamp(tgt / max0, 0, 1);
+                g.pen(GREEN);
+                g.width(3);
+                g.begin();
+                g.moveto(x + cos(at) * (rad - 5), y + sin(at) * (rad - 5));
+                g.lineto(x + cos(at) * (rad + 7), y + sin(at) * (rad + 7));
+                g.stroke();
+            }
+            if (cmd != mx.NIL && on) {
+                double at = a0 + span * mx.clamp(cmd / max0, 0, 1);
+                g.paint(WHITE);
+                g.begin();
+                g.arc(x + cos(at) * (rad + 4), y + sin(at) * (rad + 4), 2.5, 0, 7);
+                g.fill();
+            }
+            g.pen(WHITE);
+            g.width(1.3);
+            g.box(x - 4, y - rad - 1, 48, 20);
+            g.paint(val > red ? RED : WHITE);
+            g.font(17, 400, "Arial");
+            g.side(web.RIGHT);
+            g.say(on ? txt : "", x + 41, y - rad + 9);
+        };
+        double thrRef = ctl.thrRef();
+        for (i : 0..3) {
+            double x = 40 + i * 74;
+            bool run = D.eng[i].run || D.eng[i].starting || D.n2(i) > 1;
+            dial(x, 92, 30, D.n1(i), 110, 104, say.fixed(D.n1(i), 1), thrRef, 20 + D.lever(i) * 80, run);
+            dial(x, 192, 26, D.egt(i), 1000, 960, say.whole(mx.round(D.egt(i))), mx.NIL, mx.NIL, run);
+            if (sys.st.reverse > 0.05 && run) {
+                g.paint(r.rev[i < 2 ? 0 : 1] > 0.95 ? GREEN : AMBER);
+                g.font(13, 700, "Arial");
+                g.side(web.CENTER);
+                g.say("REV", x + 6, 48);
+            }
+            if (D.s.start[i]) {
+                g.paint(GREEN);
+                g.font(12, 400, "Arial");
+                g.side(web.CENTER);
+                g.say("START", x + 4, 230);
+            } else if (!D.s.fuelRun[i] && D.n2(i) > 5) {
+                g.paint(AMBER);
+                g.font(12, 400, "Arial");
+                g.side(web.CENTER);
+                g.say("FUEL OFF", x + 4, 230);
+            }
+        }
+        g.font(14, 400, "Arial");
+        g.side(web.CENTER);
+        g.paint(CYAN);
+        g.say("N1", 152, 130);
+        g.say("EGT", 152, 224);
+        // THR REF mode + TAT
+        g.side(web.LEFT);
+        g.font(15, 400, "Arial");
+        g.paint(GREEN);
+        g.say(say.either(ctl.thrRefMode(), "TO"), 10, 18);
+        g.say(say.fixed(thrRef, 1), 48, 18);
+        g.paint(CYAN);
+        g.say("TAT", 120, 18);
+        g.paint(WHITE);
+        g.say(say.whole(mx.round(r.oat + pow(r.mach, 2) * 40)) + "c", 150, 18);
+        // EICAS messages (right top column)
+        var cas = D.cas(r);
+        g.font(14, 700, "Arial");
+        g.side(web.LEFT);
+        for (i : 0..lists.part(cas, 0, 11).length - 1) {
+            var q = lists.part(cas, 0, 11)[i];
+            String t = q[0];
+            String c = q[1];
+            g.paint(c == "w" ? RED : c == "c" ? AMBER : WHITE);
+            g.say(t, 326, 18 + i * 18);
+        }
+        // fuel, gear, flaps (lower part)
+        double y0 = 262;
+        g.paint(CYAN);
+        g.font(14, 400, "Arial");
+        g.side(web.LEFT);
+        g.say("TOTAL FUEL", 14, y0);
+        double fkg = r.totalfuel * KG;
+        g.paint(fkg < 20000 ? AMBER : WHITE);
+        g.font(22, 400, "Arial");
+        g.say(say.fixed(fkg / 1000, 1), 14, y0 + 26);
+        g.paint(CYAN);
+        g.font(12, 400, "Arial");
+        g.say("KGS X 1000", 78, y0 + 30);
+        var gr = r;
+        var pos = gr.legs();
+        bool all = lists.all(pos, p -> p > 0.98);
+        bool up = lists.all(pos, p -> p < 0.02);
+        g.side(web.CENTER);
+        g.font(16, 700, "Arial");
+        if (!up) {
+            g.pen(all ? GREEN : AMBER);
+            g.width(2);
+            g.box(186, y0 - 12, 92, 28);
+            g.paint(all ? GREEN : AMBER);
+            g.say(all ? "DOWN" : "TRANSIT", 232, y0 + 2);
+            g.paint(CYAN);
+            g.font(12, 400, "Arial");
+            g.say("GEAR", 232, y0 + 26);
+        } else if (ctl.gearUpT != mx.NIL && ctl.gearUpT < 10) {
+            g.pen(WHITE);
+            g.box(196, y0 - 12, 72, 28);
+            g.paint(WHITE);
+            g.say("UP", 232, y0 + 2);
+        }
+        double fd = r.flapdeg;
+        double sel = fm.flaps * 30;
+        if (fd > 0.3 || sel > 0.3) {
+            double x = 300;
+            double yA = y0 - 14;
+            double h = max(60, H - yA - 40);
+            g.pen(WHITE);
+            g.width(2);
+            g.box(x - 9, yA, 18, h);
+            g.paint(0xFFD8D8D8);
+            g.area(x - 8, yA + 1, 16, (h - 2) * mx.clamp(fd / 30, 0, 1));
+            double sy = yA + h * mx.clamp(sel / 30, 0, 1);
+            g.pen(MAGENTA);
+            g.width(3);
+            g.begin();
+            g.moveto(x - 20, sy);
+            g.lineto(x - 11, sy);
+            g.stroke();
+            String name = fm.s.flapnames[(int) ctl.flapIdx()];
+            g.paint(abs(fd - sel) < 0.5 ? GREEN : MAGENTA);
+            g.font(19, 400, "Arial");
+            g.side(web.RIGHT);
+            g.say(name, x - 24, sy);
+            g.paint(WHITE);
+            g.font(12, 400, "Arial");
+            g.side(web.CENTER);
+            g.say("FLAPS", x, yA + h + 12);
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------- lower EICAS
+    fun mfd(web.Web g, systems.Readings r, double H) {
+        String page = say.either(pit.mfdPage, "eng");
+        g.base(web.MIDDLE);
+        g.paint(WHITE);
+        g.font(17, 400, "Arial");
+        g.side(web.CENTER);
+        var T = lists.mapped({"eng", "stat", "elec", "fuel", "air", "hyd", "doors", "gear", "chkl"}, {"", "STATUS", "ELECTRICAL", "FUEL", "ECS", "HYDRAULIC", "DOORS", "GEAR", ""});
+        if (say.has(T.getor(page, null))) g.say(T.getor(page, null), 256, 16);
+        switch (page) {
+            case "eng": eng(g, r, H);
+            case "stat": stat(g, r, H);
+            case "elec": elec(g, r, H);
+            case "fuel": fuel(g, r, H);
+            case "air": air(g, r, H);
+            case "hyd": hyd(g, r, H);
+            case "doors": doors(g, r, H);
+            case "gear": gear(g, r, H);
+            case "chkl": chkl(g, r, H);
+            def: {
+                g.paint(GREY);
+                g.font(16, 400, "Arial");
+                g.say("NO DATA", 256, H / 2);
+            }
+        }
+    }
+    fun eng(web.Web g, systems.Readings r, double H) {
+        var D = pit.db;
+        Row[] rows = {new Row("N2", i -> say.fixed(D.n2(i), 1)), new Row("FF", i -> say.fixed(D.ff(i) * KG / 1000, 1)), new Row("OIL P", i -> say.whole(mx.round(D.oilP(i)))), new Row("OIL T", i -> say.whole(mx.round(D.eng[(int) i].f > 0.1 ? 40 + D.n2(i) * 0.6 : 15.0))), new Row("OIL Q", i -> say.num(18 - i % 2)), new Row("VIB", i -> say.fixed(D.n2(i) > 50 ? 0.3 + 0.1 * i : 0.0, 1))};
+        for (k : 0..rows.length - 1) {
+            var q = rows[k];
+            String lbl = q.lbl;
+            fun(double) -> String f = q.f;
+            double y = 30 + k * 44;
+            g.paint(CYAN);
+            g.side(web.CENTER);
+            g.font(14, 400, "Arial");
+            g.say(lbl, 256, y);
+            g.paint(WHITE);
+            g.font(19, 400, "Arial");
+            for (i : 0..3) {
+                double x = lists.itemof({70.0, 170, 342, 442}, i);
+                g.pen(WHITE);
+                g.width(1.1);
+                g.box(x - 34, y - 13, 68, 26);
+                g.side(web.RIGHT);
+                g.say(D.eng[i].f > 0.02 || D.n2(i) > 1 ? f(i) : "", x + 30, y);
+            }
+        }
+        g.paint(GREY);
+        g.font(13, 400, "Arial");
+        g.side(web.CENTER);
+        g.say("CF6-80C2B1F", 256, 30 + 6 * 44);
+    }
+    fun stat(web.Web g, systems.Readings r, double H) {
+        var D = pit.db;
+        var s = D.s != null ? D.s : new b744deck.Panel();
+        g.paint(WHITE);
+        g.font(15, 400, "Arial");
+        g.side(web.LEFT);
+        var hp = D.hydPress();
+        String[] lines = {"APU  EGT " + say.whole(mx.round(s.apu * 480)) + "  RPM " + say.whole(mx.round(s.apu * 100)) + "  OIL 0.95", "HYD QTY  " + hp.map(v -> "0.98").join("  "), "HYD PRESS  " + hp.map(p -> mx.round(p)).map(v -> say.num(v)).join("  "), "IRS  " + s.irs.map(m -> lists.item({"OFF", "ALIGN", "NAV", "ATT"}, (int) m)).join(" / "), "OXY PRESS 1850", "GW " + say.fixed((fm.s.mass + fm.massdelta) / 1000, 1) + " T   CG 22.0 %", "BRAKE SOURCE  " + (hp[3] > 1500 ? "NORM" : hp[1] > 1500 ? "ALTN" : "ACCUM")};
+        for (i : 0..lines.length - 1) {
+            var t = lines[i];
+            g.say(t, 26, 52 + i * 30);
+        }
+    }
+    fun elec(web.Web g, systems.Readings r, double H) {
+        var D = pit.db;
+        var s = D.s != null ? D.s : new b744deck.Panel();
+        fun(double, double, String, bool, String, double) box = (x, y, t, on, sub, w) -> {
+            g.pen(on ? GREEN : WHITE);
+            g.width(2);
+            g.box(x - w / 2, y - 16, w, 32);
+            g.paint(on ? GREEN : WHITE);
+            g.font(14, 400, "Arial");
+            g.side(web.CENTER);
+            g.say(t, x, y - (sub != "" ? 6.0 : 0.0));
+            if (sub != "") {
+                g.font(11, 400, "Arial");
+                g.say(sub, x, y + 9);
+            }
+        };
+        double[] xs = {64.0, 192, 320, 448};
+        for (i : 0..3) {
+            box(xs[i], 52, "IDG " + say.whole(i + 1), D.genOn(i), s.drive[i] ? "DRIVE DISC" : s.genCtl[i] ? (D.eng[i].run ? "" : "OFF") : "GEN OFF", 96);
+            box(xs[i], 132, "AC " + say.whole(i + 1), D.acPower(), s.busTie[i] ? "" : "ISLN", 80);
+            g.pen(D.genOn(i) ? GREEN : WHITE);
+            g.begin();
+            g.moveto(xs[i], 68);
+            g.lineto(xs[i], 116);
+            g.stroke();
+        }
+        g.pen(D.acPower() ? GREEN : WHITE);
+        g.width(2);
+        g.begin();
+        g.moveto(40, 172);
+        g.lineto(472, 172);
+        g.stroke();
+        g.paint(CYAN);
+        g.font(12, 400, "Arial");
+        g.side(web.CENTER);
+        g.say("SYNC BUS", 256, 186);
+        box(130, 226, "APU 1", s.apu >= 1 && s.apuGen[0], s.apu >= 1 ? (s.apuGen[0] ? "ON" : "AVAIL") : "", 84);
+        box(226, 226, "APU 2", s.apu >= 1 && s.apuGen[1], s.apu >= 1 ? (s.apuGen[1] ? "ON" : "AVAIL") : "", 84);
+        box(322, 226, "EXT 1", s.ext[0], s.ext[0] ? "ON" : D.extAvail() ? "AVAIL" : "", 84);
+        box(418, 226, "EXT 2", s.ext[1], s.ext[1] ? "ON" : D.extAvail() ? "AVAIL" : "", 84);
+        box(256, 296, "MAIN BAT", s.bat, say.whole(r.volts) + " V", 110);
+    }
+    fun fuel(web.Web g, systems.Readings r, double H) {
+        var D = pit.db;
+        var s = D.s != null ? D.s : new b744deck.Panel();
+        double tot = r.totalfuel * KG;
+        // FG 747-400 distribution (main 1 / 4 outboard 13 %, main 2 / 3 26 % each, centre the rest, reserves 2 x 2 %)
+        double[] qty = {0.12, 0.26, 0.26, 0.12}.map(k -> tot * k);
+        double ctr = tot * 0.2;
+        double stab = tot * 0.04;
+        fun(double, double, double, double, double, String, bool[]) tank = (x, y, w, h, kg, name, pumps) -> {
+            g.pen(WHITE);
+            g.width(2);
+            g.box(x, y, w, h);
+            g.paint(WHITE);
+            g.font(17, 400, "Arial");
+            g.side(web.CENTER);
+            g.say(say.fixed(kg / 1000, 1), x + w / 2, y + h / 2 - 4);
+            g.paint(CYAN);
+            g.font(11, 400, "Arial");
+            g.say(name, x + w / 2, y + h - 10);
+            for (i : 0..pumps.length - 1) {
+                var on = pumps[i];
+                double px = x + w * (i + 1) / (pumps.length + 1);
+                g.pen(on ? GREEN : AMBER);
+                g.begin();
+                g.arc(px, y - 13, 8, 0, 7);
+                g.stroke();
+                if (on) {
+                    g.paint(GREEN);
+                    g.area(px - 2, y - 21, 4, 16);
+                }
+            }
+        };
+        double[] xs = {8.0, 106, 306, 404};
+        for (i : 0..3) tank(xs[i], 60, 98, 80, qty[i], "MAIN " + say.whole(i + 1), s.pump[i]);
+        tank(206, 60, 98, 80, ctr, "CENTER", s.ctrOvrd);
+        tank(206, 186, 98, 56, stab, "STAB", s.stab);
+        g.width(3);
+        g.pen(lists.any(s.xfeed, x -> x) ? GREEN : WHITE);
+        g.begin();
+        g.moveto(57, 170);
+        g.lineto(453, 170);
+        g.stroke();
+        for (i : 0..3) {
+            double x = xs[i] + 49;
+            g.pen(s.xfeed[i] ? GREEN : WHITE);
+            g.begin();
+            g.arc(x, 170, 8, 0, 7);
+            g.stroke();
+            if (!s.xfeed[i]) {
+                g.begin();
+                g.moveto(x, 162);
+                g.lineto(x, 178);
+                g.stroke();
+            }
+            g.pen(s.fuelRun[i] ? GREEN : WHITE);
+            g.begin();
+            g.moveto(x, 178);
+            g.lineto(x, 268);
+            g.stroke();
+            g.paint(D.eng[i].run ? GREEN : WHITE);
+            g.font(13, 400, "Arial");
+            g.side(web.CENTER);
+            g.say("ENG " + say.whole(i + 1), x, 282);
+        }
+        g.paint(WHITE);
+        g.font(16, 400, "Arial");
+        g.say("TOTAL " + say.fixed(tot / 1000, 1) + "   FUEL TEMP 12c", 256, 316);
+    }
+    fun hyd(web.Web g, systems.Readings r, double H) {
+        var D = pit.db;
+        var s = D.s != null ? D.s : new b744deck.Panel();
+        var p = D.hydPress();
+        for (i : 0..3) {
+            double x = 64 + i * 128;
+            g.pen(p[i] > 2500 ? GREEN : AMBER);
+            g.width(2);
+            g.box(x - 52, 60, 104, 56);
+            g.paint(WHITE);
+            g.font(20, 400, "Arial");
+            g.side(web.CENTER);
+            g.say(say.whole(mx.round(p[i])), x, 82);
+            g.paint(CYAN);
+            g.font(12, 400, "Arial");
+            g.say("SYS " + say.whole(i + 1) + " PRESS", x, 104);
+            g.paint(WHITE);
+            g.font(12, 400, "Arial");
+            g.say("EDP " + (s.edp[i] ? (D.eng[i].run ? "ON" : "ON (LO)") : "OFF"), x, 140);
+            g.say("DEM " + lists.item({"AUX", "OFF", "AUTO", "ON"}, (int) (s.dem[i] + 1)), x, 160);
+            g.say("QTY 0.98", x, 180);
+        }
+        g.paint(GREY);
+        g.font(13, 400, "Arial");
+        g.side(web.CENTER);
+        g.say("SYS 4: NORMAL BRAKES · SYS 1 / 2: ALTN BRAKES", 256, 230);
+    }
+    fun air(web.Web g, systems.Readings r, double H) {
+        var D = pit.db;
+        var s = D.s != null ? D.s : new b744deck.Panel();
+        g.font(14, 400, "Arial");
+        g.side(web.CENTER);
+        for (i : 0..3) {
+            double x = 64 + i * 128;
+            g.paint(s.bleed[i] && D.eng[i].run ? GREEN : WHITE);
+            g.say("BLEED " + say.whole(i + 1) + " " + (s.bleed[i] ? (D.eng[i].run ? "ON" : "—") : "OFF"), x, 60);
+        }
+        g.paint(s.apuBleed && s.apu >= 1 ? GREEN : WHITE);
+        g.say("APU BLEED " + (s.apuBleed ? (s.apu >= 1 ? "ON" : "—") : "OFF"), 256, 92);
+        g.paint(WHITE);
+        g.say("ISLN L " + (s.isln[0] ? "OPEN" : "CLOSED") + "   ISLN R " + (s.isln[1] ? "OPEN" : "CLOSED"), 256, 120);
+        for (i : 0..2) {
+            double x = 128 + i * 128;
+            g.paint(s.pack0[i] != 0 && D.bleedAir() ? GREEN : WHITE);
+            g.say("PACK " + say.whole(i + 1) + " " + lists.item({"OFF", "NORM", "A", "B"}, (int) s.pack0[i]), x, 160);
+        }
+        double alt = mx.clamp(r.altitude * 0.2, 0, 8000);
+        g.paint(WHITE);
+        g.say("CABIN ALT " + say.whole(mx.round(alt / 10) * 10) + "   RATE " + say.whole(mx.round(mx.clamp(r.vsi * 0.2, -500, 500) / 10) * 10) + "   ΔP " + say.fixed(mx.clamp(r.altitude / 4500, 0, 8.9), 1), 256, 210);
+        g.say("ANTI-ICE  NAC " + s.engAI.map(a -> a ? "ON" : "-").join(" ") + "   WING " + (s.wingAI ? "ON" : "OFF"), 256, 250);
+    }
+    fun doors(web.Web g, systems.Readings r, double H) {
+        var D = pit.db;
+        bool cargo = D.doorState().cargo;
+        g.paint(WHITE);
+        g.font(15, 400, "Arial");
+        g.side(web.CENTER);
+        g.say("ENTRY 1L-5L · 1R-5R   CLOSED", 256, 70);
+        g.say("UPPER DECK L / R   CLOSED", 256, 104);
+        g.paint(cargo ? AMBER : WHITE);
+        g.say("FWD CARGO " + (cargo ? "OPEN" : "CLOSED"), 256, 150);
+        g.paint(WHITE);
+        g.say("AFT CARGO · BULK   CLOSED", 256, 184);
+        g.say("E/E ACCESS · NOSE   CLOSED", 256, 218);
+    }
+    fun gear(web.Web g, systems.Readings r, double H) {
+        var gr = r;
+        var pos = gr.legs();
+        Row2[] items = {new Row2(256, 70, "NOSE", pos[0]), new Row2(150, 150, "WING L", pos[1]), new Row2(362, 150, "WING R", pos[2]), new Row2(200, 220, "BODY L", pos[1]), new Row2(312, 220, "BODY R", pos[2])};
+        for (q : items) {
+            double x = q.x;
+            double y = q.y;
+            String t = q.t;
+            double p0 = q.p0;
+            double p = p0;
+            bool dn = p > 0.98;
+            g.pen(dn ? GREEN : p < 0.02 ? WHITE : AMBER);
+            g.width(2);
+            g.box(x - 42, y - 20, 84, 40);
+            g.paint(g.line());
+            g.font(14, 400, "Arial");
+            g.side(web.CENTER);
+            g.say(dn ? "DOWN" : p < 0.02 ? "UP" : "TRANSIT", x, y - 4);
+            g.font(11, 400, "Arial");
+            g.say(t, x, y + 11);
+        }
+        g.paint(WHITE);
+        g.font(14, 400, "Arial");
+        g.say("AUTOBRAKES " + pit.abName() + "   PARKING BRAKE " + (fm.parking ? "SET" : "OFF"), 256, 280);
+    }
+}

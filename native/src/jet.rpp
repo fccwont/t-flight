@@ -1,0 +1,127 @@
+// The outside of a fighter whose model comes from FlightGear: gear, control surfaces, nozzles, canopy and the missiles on board follow the
+// flight. Port of the model part of sim/f22/fighter.js; flames, lamps and the like move with the levers of the recording (craft.rpp).
+// What is special about an aircraft is in a class of its own (f15.rpp ...).
+pack frame;
+pack json;
+pack mx;
+pack parts;
+pack pilot;
+pack state;
+
+priv class Surface { String name; double k; }
+priv class Wheel { String press; String roll; double stroke; double rpm; double now; bool known; }
+
+abstract class Jet {
+    frame.Frame f; frame.Thing t; pilot.Pilot p; state.Props props = new state.Props(true); parts.Parts rig;
+    double steering = 45; double steersign = 1; double hooknorm = 1; String[] nozzles = {};
+    priv Map<String, Surface> surfaces = new Map(); priv Wheel[] wheels = {}; priv int[] crew = {}; priv Map<String, int[][]> stores = new Map(); priv Map<String, double> eased = new Map(); priv double step;
+
+    // The control surfaces in degrees, + = trailing edge down, rudders to the right: turn(name, degrees).
+    abstract fun law();
+    fun values(double dt) { }                       // values of its own
+    fun after() { }                                 // once every part has its place
+
+    fun turn(String role, double degrees) {
+        if (surfaces.has(role)) set(surfaces[role].name, degrees * surfaces[role].k);
+    }
+    fun set(String name, double v) { props.c.store[name] = v; }
+    // Follows a value at most this fast.
+    double ease(String name, double goal, double rate) {
+        if (!eased.has(name)) eased[name] = goal;
+        eased[name] = eased[name] + mx.clamp(goal - eased[name], -rate * step, rate * step);
+        return eased[name];
+    }
+    fun read(frame.Frame what, frame.Thing thing, String text, pilot.Pilot who) {
+        f = what;
+        t = thing;
+        p = who;
+        rig = new parts.Parts(text, props);
+        var j = rig.about;
+        var v = j.get("values");
+        for (i : 0..v.length() - 1) set(v.get(i).get(0).text(), v.get(i).get(1).number());
+        var l = j.get("props");
+        String[] names = {};
+        for (i : 0..l.length() - 1) names.add(l.get(i).get(0).text());
+        for (n : j.get("surf").names()) {
+            var q = j.get("surf").get(n);
+            var s = new Surface();
+            s.name = names[q.get(0).toint()];
+            s.k = q.get(1).number();
+            surfaces[n] = s;
+        }
+        var g = j.get("gear");
+        for (i : 0..g.length() - 1) {
+            var w = new Wheel();
+            if (!g.get(i).isnull()) {
+                w.known = true;
+                w.press = names[g.get(i).get("comp").toint()];
+                w.roll = names[g.get(i).get("roll").toint()];
+                w.stroke = g.get(i).get("stroke").number();
+                w.rpm = g.get(i).get("rpm").number();
+            }
+            wheels.add(w);
+        }
+        for (n : parts.numbersof(j.get("pilot"))) crew.add((int) n);
+        for (n : j.get("stores").names()) {
+            int[][] list = {};
+            var q = j.get("stores").get(n);
+            for (i : 0..q.length() - 1) {
+                int[] some = {};
+                for (x : parts.numbersof(q.get(i))) some.add((int) x);
+                list.add(some);
+            }
+            stores[n] = list;
+        }
+    }
+    // Where a missile leaves from: the middle of the one that goes next, seen from the middle of the aircraft. left = how many stay.
+    double[] station(String kind, int left) {
+        if (!stores.has(kind) || stores[kind].length == 0) return {0, -1.2, 0};
+        var l = stores[kind];
+        int[] some = l[(int) mx.clamp(l.length - 1 - left, 0, l.length - 1)];
+        double[] lo = {1e9, 1e9, 1e9};
+        double[] hi = {-1e9, -1e9, -1e9};
+        for (o : rig.things) if (o.box.length == 6 && some.indexof(o.part) >= 0) for (i : 0..2) {
+            lo[i] = min(lo[i], o.box[i]);
+            hi[i] = max(hi[i], o.box[i + 3]);
+        }
+        if (lo[0] > hi[0]) return {0, -1.2, 0};
+        var cg = parts.numbersof(rig.about.get("cg"));
+        return {(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2 - cg[1], (lo[2] + hi[2]) / 2 - cg[2]};
+    }
+    // What still hangs under the wings.
+    fun loaded(String kind, int left) {
+        if (!stores.has(kind)) return;
+        var l = stores[kind];
+        for (i : 0..l.length - 1) for (n : l[i]) rig.hide(n, i < l.length - left);
+    }
+    // How far a leg gives way, 1 = as far as usual.
+    double squeezed(int i, double most) {
+        if (i >= wheels.length || !wheels[i].known || i >= p.s.legs.length) return 0;
+        return max(wheels[i].now, min(most, p.s.legs[i].compression / wheels[i].stroke));
+    }
+    fun update(double dt, bool inside) {
+        step = dt;
+        var e = p.e;
+        for (i : 0..2) {
+            String n = i == 0 ? "gear/gear" : "gear/gear[{i}]";
+            set(n + "/position-norm", mx.clamp(p.f.gearpos, 0, 1));
+            if (i >= wheels.length || !wheels[i].known || i >= p.s.legs.length) cont;
+            var w = wheels[i];
+            var g = p.s.legs[i];
+            w.now += mx.clamp(mx.clamp(g.compression / w.stroke, 0, 1) - w.now, -6 * dt, 6 * dt);
+            set(w.press, w.now);
+            set(w.roll, g.omega * 9.549 / w.rpm);
+        }
+        set("controls/flight/NWS", p.f.onground ? mx.clamp(p.f.steer / (steering * mx.DEG), -1, 1) * steersign : 0.0);
+        set("gear/tailhook/position-norm", p.hook * hooknorm);
+        set("canopy/position-norm", p.canopy);
+        set("surface-positions/speedbrake-pos-norm", p.f.brakepos);
+        set("surface-positions/flap-pos-norm", p.f.flap);
+        law();
+        for (n : nozzles) set(n, mx.clamp(e.nozzle, 0, 1));
+        values(dt);
+        for (n : crew) rig.hide(n, inside);
+        rig.update(dt);
+        rig.flush(f.textures[rig.bones + t.base], f.textures[rig.table + t.base]);
+    }
+}

@@ -1,0 +1,210 @@
+// The cabin of the Cirrus SR22 (FlightGear's SR22 by Benedikt Wolf) with its two big displays, the standby display and the keyboard
+// on the pedestal. Port of sim/aircraft/sr22/sr22Cockpit.js and sr22Props.js; what the displays show: sr22displays.rpp.
+pack captain;
+pack kap;
+pack lighter;
+pack mx;
+pack say;
+pack sr22displays;
+pack systems;
+pack touch;
+pack web;
+
+final String[] TANKS = {"OFF", "SOL", "SAĞ"};
+double soft(double x) {
+    double t = mx.clamp(x, 0, 1);
+    return t * t * (3 - 2 * t);
+}
+
+class Pit extends lighter.Lighter {
+    sr22displays.SR22Displays disp = new sr22displays.SR22Displays(); touch.Turns turns = new touch.Turns();
+    double armed; double way = 1; String typing = "COM"; String typed = "";
+
+    Pit(captain.Captain flyer) {
+        super(flyer);
+        strict = true;
+        finest = 1024;
+        turns.has("pfd", 0.045);
+        turns.has("mfd", 0.2);
+        turns.has("stby", 0.07);
+        disp.start(sys, world);
+    }
+
+    fun feed() {
+        P.add("sim/multiplay/generic/bool", (m) -> 1.0);                  // the side yokes are there
+        P.add("controls/electric/battery[12]-switch-pos", (m) -> at("bat"));
+        P.add("controls/engines/engine[n]/alt[12]-pos", (m) -> at("alt"));
+        P.add("controls/electric/avionics-switch-pos", (m) -> at("avi"));
+        P.add("controls/anti-ice/pitot-heat-pos", (m) -> at("ice"));
+        P.add("controls/lighting/nav-lights-pos", (m) -> at("nav"));
+        P.add("controls/lighting/strobe-lights-pos", (m) -> at("strobe"));
+        P.add("controls/lighting/landing-light-pos", (m) -> at("land"));
+        P.add("controls/lighting/instruments-norm", (m) -> st.panel);
+        P.add("controls/fuel/boost-pump-pos", (m) -> at("pump"));
+        P.add("controls/fuel/tank-selector-pos", (m) -> at("sel"));
+        P.add("controls/engines/key", (m) -> 0.0);
+        P.add("controls/engines/engine[n]/magnetos-pos", (m) -> min(3.0, num("engine.magnetos")));
+        P.add("controls/engines/engine[n]/starter-pos", (m) -> flag(num("engine.magnetos") > 3));
+        P.add("controls/engines/engine[n]/throttle", (m) -> at("thr"));
+        P.add("controls/engines/engine[n]/mixture", (m) -> at("mix"));
+        P.add("controls/flight/flaps-cmd-pos", (m) -> at("flap"));
+        P.add("instrumentation/fg1000/screen1/heading-bug-deg", (m) -> st.hdgbug);
+        P.add("instrumentation/fg1000/screen2/course-deg", (m) -> st.nav1.obs);
+        P.add("surface-positions/aileron-pos-norm", (m) -> lighter.unit1(roll));
+        P.add("surface-positions/elevator-pos-norm", (m) -> -lighter.unit1(pitch));
+        P.add("sr22/door[LR]", (m) -> soft(who.outside.door));
+        P.add("sr22/cargo", (m) -> soft((who.outside.door - 0.3) / 0.7));
+    }
+
+    // Two switches that work as one.
+    priv fun both(String guide, String a, String b, String label) {
+        add(guide, () -> label + " " + lighter.onoff(on(a)), (e) -> {
+            bool v = !on(a);
+            sys.set(a, v);
+            sys.set(b, v);
+        });
+    }
+    priv fun dim(double d) { light(st.panel + d); }
+    priv int tank() { return (int) mx.clamp(sys.amount("fuel.selector"), 0, 2); }
+    priv fun choose(double d) { sys.set("fuel.selector", mx.clamp(tank() + d, 0, 2)); }
+    priv fun range(double d) { disp.range = (int) mx.clamp(disp.range + d, 0, 6); }
+    priv String miles() { return say.num(sr22displays.RANGES[disp.range]) + " NM"; }
+    priv String both2(String id) { return freq(id, false) + " ⇄ " + freq(id, true); }
+    priv fun tuner(String id, double fine) {
+        String U = id.toupper();
+        knob(U + " MHz", () -> U + " " + both2(id) + " (MHz)", (s, far) -> { sys.adjust(id + ".standby", s); });
+        knob(U + " kHz", () -> U + " " + both2(id) + " (kHz)", (s, far) -> { sys.adjust(id + ".standby", s * fine); });
+    }
+    priv fun mode(String name, String what) {
+        add("AP " + name, () -> what + " ({name})" + (name == "AP" ? " " + lighter.onoff(sys.ap.on) : ""), (e) -> { sys.press("ap." + name); });
+    }
+
+    fun controls() {
+        both("Battery", "electrical.battery", "electrical.bat2", "BAT 1 + 2");
+        both("Alternator", "electrical.gen1", "electrical.gen2", "ALT 1 + 2 (alternatörler)");
+        toggle("electrical.avionics", "Avionics", "AVIONICS");
+        toggle("pitotHeat", "Pitot heat", "PITOT HEAT");
+        toggle("lights.nav", "NAV", "NAV ışıkları");
+        toggle("lights.strobe", "STROBE", "STROBE");
+        toggle("lights.landing", "LAND", "LAND ışığı");
+        add("Panel lights", () -> "Panel ışığı %" + say.whole(st.panel * 100), (e) -> { dim(e.x > 0 ? 0.25 : -0.25); }, (s, far) -> { dim(s * 0.1); }, null, "ew-resize");
+        key("Ignition", () -> "Kontak " + lighter.MAGS[(int) num("engine.magnetos")] + " (sağ yarı = ileri; BOTH'ta basılı tut = START)");
+        // pedestal
+        swing(lever("Throttle", () -> "Gaz kolu %" + say.whole(fm.throttle * 100) + " (sürükle / teker)", () -> fm.throttle, (v) -> { throttle(v); }), -0.2678, -1.5572, () -> fm.throttle, recorded("controls/engines/engine/throttle"), 46);
+        swing(lever("Mixture", () -> "Karışım (geri = CUTOFF) %" + say.whole(st.mixture * 100) + " (sürükle / teker)", () -> st.mixture, (v) -> { sys.set("engine.mixture", v); }), -0.2583, -1.5572, () -> st.mixture, recorded("controls/engines/engine/mixture"), 54);
+        toggle("engine.pump", "Fuel pump", "Yakıt pompası (BOOST)");
+        add("Fuel selector", () -> "Yakıt seçici " + TANKS[tank()] + " (sol yarı / sağ yarı, teker)", (e) -> { choose(e.x > 0 ? 1 : -1); }, (s, far) -> { choose(s); }, null, "ew-resize");
+        add("Flaps", () -> "Flap %" + say.whole(fm.s.flapnotches[notch()] * 100) + " (gerçek %" + say.whole(fm.flap * 100) + ")", (e) -> {
+            way = notch() == 2 ? -1 : notch() == 0 ? 1 : way;
+            flap(way);
+        }, (s, far) -> { flap(-s); }, null, "ns-resize");
+        parkingbrake();
+        add("CAPS", () -> on("caps") ? "CAPS paraşütü AÇILDI" : armed > 0 ? "CAPS: paraşütü açmak için TEKRAR tıkla" : "CAPS paraşüt kolu (iki kez tıkla)", (e) -> {
+            if (on("caps")) return;
+            if (armed > 0) sys.set("caps", true);
+            else armed = 4;
+        });
+        add("Elevator trim", () -> "Elektrikli trim %" + say.whole(fm.trim * 100) + " (teker / üst yarı = burun yukarı)", (e) -> { trim(e.y > 0 ? 0.04 : -0.04); }, (s, far) -> { trim(s * 0.02); }, (dy) -> { trim(dy / 300); }, "ns-resize");
+        // autopilot
+        mode("AP", "Otopilot");
+        mode("HDG", "Baş modu");
+        mode("NAV", "NAV modu");
+        mode("APR", "Yaklaşma modu");
+        mode("ALT", "İrtifa tutma");
+        add("AP VS btn", () -> "Dikey hız modu (VS)", (e) -> { if (sys.ap.on && sys.ap.vertical == kap.ALT) sys.press("ap.ALT"); });
+        add("AP LVL", () -> "LVL: kanatları düzle, irtifayı tut", (e) -> {
+            if (!sys.ap.on) sys.press("ap.AP");
+            if (sys.ap.lateral == kap.HDG) sys.press("ap.HDG");
+            else if (sys.ap.lateral != kap.ROL) sys.ap.lateral = kap.ROL;
+            if (sys.ap.vertical != kap.ALT) sys.press("ap.ALT");
+        });
+        knob("Heading bug", () -> "HDG bug " + lighter.deg3(st.hdgbug) + "° (Shift: 10°)", (s, far) -> { bug(s, far); });
+        add("AP UP/DN", () -> "Dikey hız " + say.whole(st.vsgoal) + " fpm (teker)", (e) -> { sys.press(e.y > 0 ? "ap.UP" : "ap.DN"); }, (s, far) -> { sys.press(s > 0 ? "ap.UP" : "ap.DN"); }, null, "ns-resize");
+        // around the displays
+        tuner("com1", 0.025);
+        tuner("nav1", 0.05);
+        add("COM1", () -> "COM1 " + both2("com1") + " (tıkla: değiştir)", (e) -> { sys.press("com1.swap"); });
+        add("NAV1", () -> "NAV1 " + both2("nav1") + " (tıkla: değiştir)", (e) -> { sys.press("nav1.swap"); });
+        for (n : {1000, 100}) {
+            int by = n;
+            knob("ALT {by}", () -> "İrtifa seçici " + say.whole(st.altgoal) + " ft ({by})", (s, far) -> { sys.set("ap.altTarget", st.altgoal + s * by); });
+        }
+        knob("Altimeter setting", () -> "BARO " + say.fixed(st.baro, 2) + " inHg · " + say.whole(st.baro * 33.8639) + " hPa", (s, far) -> { baro(s, far); });
+        knob("NAV1 OBS", () -> "CRS (NAV1 OBS) " + lighter.deg3(st.nav1.obs) + "° (Shift: 10°)", (s, far) -> { course(0, s, far); });
+        knob("Map range", () -> "Harita menzili " + miles(), (s, far) -> { range(s); });
+        for (side : 0..1) for (i : 0..11) {
+            var k = disp.keys[side][i];
+            if (!k.there()) cont;
+            int scr = side;
+            int n = i;
+            add((scr == 1 ? "MFD " : "PFD ") + k.name, () -> k.name + (k.lit != null ? " " + lighter.onoff(k.on()) : ""), (e) -> { if (disp.key(scr, n)) turns.now(scr == 1 ? "mfd" : "pfd"); });
+        }
+        knob("Standby baro", () -> "Yedek altimetre ayarı " + say.fixed(st.baro, 2) + " inHg", (s, far) -> { baro(s, far); });
+        // keyboard
+        for (i : 0..9) {
+            String c = "{i}";
+            letter(c, c, () -> { if (typing != "XPDR" || c < "8") typed = (typed + c).substring(0, min(typed.length + 1, typing == "XPDR" ? 4 : 7)); });
+        }
+        letter(".", ".", () -> { if (typing != "XPDR" && !typed.contains(".")) typed = typed + "."; });
+        letter("BKSP", "BKSP", () -> { if (typed.length > 0) typed = typed.substring(0, typed.length - 1); });
+        for (n : {"KeyENT", "ENT"}) letter(n, "ENT", () -> { enter(); });
+        for (n : {"KeyCLR", "CLR"}) letter(n, "CLR", () -> { typed = ""; });
+        for (n : {"COM", "NAV", "XPDR"}) {
+            String what = n;
+            letter(what, what, () -> {
+                typing = what == "NAV" && typing == "NAV" ? "NAV2" : what;
+                typed = "";
+            });
+        }
+        add("IDENT", () -> "Transponder IDENT", (e) -> { sys.press("xpdr.ident"); });
+        knob("Tuş takımı menzil", () -> "Harita menzili " + miles(), (s, far) -> { range(s); });
+        knob("Tuş takımı CRS", () -> "CRS (NAV1 OBS) " + lighter.deg3(st.nav1.obs) + "°", (s, far) -> { course(0, s, far); });
+    }
+    priv fun letter(String key, String name, fun() act) {
+        add("Tuş " + key, () -> name + " — " + (typing == "XPDR" ? "Transponder kodu" : typing == "NAV2" ? "NAV2 beklemede" : typing + "1 beklemede") + ": " + (typed == "" ? "…" : typed), (e) -> { act(); });
+    }
+    priv fun enter() {
+        String id = typing == "COM" ? "com1" : typing == "NAV2" ? "nav2" : "nav1";
+        if (typed == "") {
+            if (typing != "XPDR") sys.press(id + ".swap");
+            return;
+        }
+        if (typing == "XPDR") sys.set("xpdr.code", say.padded(typed, 4, "0"));
+        else {
+            String s = typed.contains(".") ? typed : typed.length > 3 ? typed.substring(0, 3) + "." + typed.substring(3) : typed;
+            if (s.endswith(".")) s = s + "0";
+            if (s.startswith(".")) s = "0" + s;
+            double v = s.todouble();
+            if (typing == "COM" ? v >= 118 && v <= 136.975 : v >= 108 && v <= 117.95) sys.set(id + ".standby", v);
+        }
+        typed = "";
+    }
+
+    fun glide(double dt) {
+        armed = max(0, armed - dt);
+        ease("bat", flag(st.battery), dt, 16);
+        ease("alt", flag(st.gen1), dt, 16);
+        ease("avi", flag(st.avionics), dt, 16);
+        ease("ice", flag(st.pitotheat), dt, 16);
+        ease("nav", flag(st.nav), dt, 16);
+        ease("strobe", flag(st.strobe), dt, 16);
+        ease("land", flag(st.landing), dt, 16);
+        ease("pump", flag(on("engine.pump")), dt, 14);
+        ease("sel", tank(), dt, 7);
+        ease("thr", fm.throttle, dt, 14);
+        ease("mix", st.mixture, dt, 14);
+        ease("flap", fm.flaps, dt, 9);
+        place("capsHandle", 1, -0.11 * ease("caps", on("caps") ? 1.0 : armed > 0 ? 0.2 : 0.0, dt, 6));
+        place("pbKnob", 2, -1.873 + 0.022 * ease("pb", flag(fm.parking), dt, 8));
+        disp.step(dt, r, 3);
+        turns.step(dt);
+    }
+    String sheet(String path) { return path == "disp.pfd.tex" ? "pfd" : path == "disp.mfd.tex" ? "mfd" : path == "disp.stby.tex" ? "stby" : ""; }
+    String[] due(String[] all, int n) { return turns.next(); }
+    fun paint(String name, web.Web g, double w, double h) {
+        g.scale(w / (name == "stby" ? 512 : 1024), h / (name == "stby" ? 194 : 766));
+        if (name == "pfd") disp.drawPFD(g, r);
+        if (name == "mfd") disp.drawMFD(g, r);
+        if (name == "stby") disp.drawSTBY(g, r);
+    }
+}

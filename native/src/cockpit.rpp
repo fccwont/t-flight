@@ -1,0 +1,366 @@
+// What all flight decks of the civil aircraft have in common: the places that can be clicked, what a click does (the actions that
+// FlightGear's authors wrote down: toggle, set, one step more, call a script), and the base of the classes of the single types.
+pack flight;
+pack match;
+pack mx;
+pack outer;
+pack props;
+pack say;
+pack systems;
+
+class Event { double x; double y; bool shift; int button; }            // x, y: where on the control, -0.5 .. 0.5
+
+// Something to click, turn or pull. Where it is on the deck: its middle, the directions of its sides and their lengths (box = two corners
+// when it lies straight).
+// What a control does. Apart from it for the same reason as in props.rpp: does() gives them.
+class Doing {
+    fun() -> String label; fun(Event, Event) click; fun(double, Event) wheel; fun(double, double) drag; fun() up;
+    fun(double, double) -> Control within;                               // touch glass: the key at this place of it (null = none)
+}
+priv Doing[] doings = {};
+fun fresh() { doings = {}; }
+class Control {
+    String[] guide = {}; String cursor; priv int doing;
+    double[] box = {}; double[] mid = {}; double[] axes = {1, 0, 0, 0, 1, 0, 0, 0, 1}; double[] size = {}; bool fitted;
+    Control(fun() -> String label = null, String[] guide = null, String cursor = null, fun(Event, Event) click = null, fun(double, Event) wheel = null, fun(double, double) drag = null, fun() up = null) {
+        doing = doings.length;
+        var d = new Doing();
+        d.label = label;
+        d.click = click;
+        d.wheel = wheel;
+        d.drag = drag;
+        d.up = up;
+        doings.add(d);
+        if (guide != null) for (g : guide) if (say.has(g)) this.guide.add(g);
+        this.cursor = cursor;
+    }
+    Doing does() { return doings[doing]; }
+    String says() {
+        var d = doings[doing];
+        return d.label == null ? "" : say.text(d.label());
+    }
+    fun corners(double[] b) {
+        box = b;
+        if (b.length != 6) return;
+        mid = {(b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2};
+        size = {b[3] - b[0], b[4] - b[1], b[5] - b[2]};
+    }
+    // Place, turn (x, y, z, w) and size.
+    fun put(double[] m) {
+        double x = m[3];
+        double y = m[4];
+        double z = m[5];
+        double w = m[6];
+        mid = {m[0], m[1], m[2]};
+        size = {m[7], m[8], m[9]};
+        axes = {1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w), 2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w), 2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y)};
+        fitted = true;
+    }
+}
+
+class Binding { String cmd; String p; String[] p2 = {}; String v; String[] list; double step = mx.NIL; double min = mx.NIL; double max = mx.NIL; bool wrap; bool stops; String script; double[] when = {}; }
+class Act { String btn = ""; double nr = -1; String name = ""; double[] when = {}; Binding[] b = {}; }
+// What an author of FlightGear wrote about one part: kind p = pick, k = knob, s = slider; key = the same text for the same switches.
+class Pick { String kind; String key; Act[] acts = {}; }
+class Part { String inst; String obj; double[] box = {}; int part = -1; Pick[] picks = {}; String[] names = {}; String[] turns = {}; }      // names = the properties that move it, turns = those that turn it
+// Parts with the same actions are one control.
+class Group {
+    String inst; String obj; Part[] nodes = {}; Act[] acts = {}; double[] box = {}; String[] timers = {};
+    bool has(String word) {
+        for (a : acts) for (b : a.b) if (say.text(b.script).contains(word) || say.text(b.p).contains(word) || say.text(b.v).contains(word)) return true;
+        return false;
+    }
+}
+class Checkitem {
+    String what; String goal; bool done;
+    Checkitem(String what = "", String goal = "", bool done = false) {
+        this.what = what;
+        this.goal = goal;
+        this.done = done;
+    }
+}
+class Checklist { String name; Checkitem[] items = {}; }
+class Message {
+    String text; String level;
+    Message(String text = "", String level = "") {
+        this.text = text;
+        this.level = level;
+    }
+}
+
+// Two corners around both.
+double[] around(double[] a, double[] b) {
+    if (a.length < 6) return b;
+    if (b.length < 6) return a;
+    return {min(a[0], b[0]), min(a[1], b[1]), min(a[2], b[2]), max(a[3], b[3]), max(a[4], b[4]), max(a[5], b[5])};
+}
+double sizeof(double[] b) { return b.length < 6 ? 0.0 : mx.hypot3(b[3] - b[0], b[4] - b[1], b[5] - b[2]); }
+double[] boxat(double[] middle, double w, double h, double d) { return {middle[0] - w / 2, middle[1] - h / 2, middle[2] - d / 2, middle[0] + w / 2, middle[1] + h / 2, middle[2] + d / 2}; }
+double[] middleof(double[] b) { return {(b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2}; }
+// Easier to hit: a little larger, and never thinner than this.
+double[] padded(double[] b, double pad = 0.004, double least = 0.012) {
+    double[] o = {0, 0, 0, 0, 0, 0};
+    for (i : 0..2) {
+        double m = (b[i] + b[i + 3]) / 2;
+        double s = max(b[i + 3] - b[i] + pad, least);
+        o[i] = m - s / 2;
+        o[i + 3] = m + s / 2;
+    }
+    return o;
+}
+// The switches of the outside lights on decks that have more of them than the simple ones.
+class Outside { bool known; bool logo; bool wing; bool turnoff; double nose; bool land; }
+
+// The systems of a type that only its own flight deck has (APU, packs, buses ...); the classes of the types fill it.
+class Deck {
+    bool airbus;                                       // how a click picks its action (exec)
+    fun bind() { }
+    fun feed() { }
+    fun reset() { }
+    fun update(double dt, systems.Readings r) { }
+    String abName() { return ""; }
+    String rollMode() { return ""; }
+    String pitchMode() { return ""; }
+    bool duOn(String name) { return true; }
+    fun nasal(String script, double dir = 1) { }
+    fun set(props.Props P, String p, double v) { P.set(p, v); }
+
+    // The rules of the A320 (airbus) and of the 747 / A380: dir > 0 = more, on; wheel = turned with the wheel.
+    bool act(props.Props P, Act[] acts, double dir, bool wheel = false) {
+        String side = dir > 0 ? "inc" : "dec";
+        Act own = null;
+        Act wheeled = null;
+        Act[] main = {};
+        for (a : acts) {
+            if (a.btn == "inc" || a.btn == "dec") {
+                if (own == null && a.btn == side && (airbus || nasals(a))) own = a;
+                cont;
+            }
+            if (airbus && (a.btn == "3" || a.btn == "4")) {
+                if (wheel && wheeled == null && a.btn == (dir > 0 ? "3" : "4")) wheeled = a;
+                cont;
+            }
+            main.add(a);
+        }
+        Act a = own != null ? own : wheeled;
+        if (a == null) for (x : main) if (a == null && x.btn != "" && x.nr == (dir > 0 ? 0 : 1)) a = x;
+        if (a == null) for (x : main) if (a == null && x.btn == "") a = x;
+        if (a == null && main.length > 0) a = main[0];
+        if (a == null) return false;
+        bool toggles = false;
+        bool only = true;
+        for (b : a.b) {
+            if (b.cmd == "property-toggle") toggles = true;
+            if (b.cmd == "property-adjust" || airbus && b.cmd == "property-cycle") only = false;
+        }
+        // the wheel on a switch: up = on, down = off
+        if (wheel && only && toggles && own == null && wheeled == null && (airbus || main.length == 1)) {
+            for (b : a.b) if (b.cmd == "property-toggle" && say.has(b.p) && (P.get(b.p) > 0) != (dir > 0)) set(P, b.p, dir > 0 ? 1 : 0);
+            return true;
+        }
+        for (b : a.b) {
+            String p = b.p;
+            if (say.has(p) && (p.contains("generic/click") || airbus && p.contains("sim/sound"))) cont;
+            if (b.cmd == "nasal") {
+                if (say.has(b.script) && !match.test(airbus ? "^\\s*setprop\\(\"sim/sound|core\\.pushbutton" : "^\\s*controls\\.click\\(\\);?\\s*$", b.script)) nasal(b.script, dir);
+                cont;
+            }
+            if (!say.has(p)) cont;
+            double now = P.get(p);
+            switch (b.cmd) {
+                case "property-toggle": set(P, p, now > 0 && !props.isword(now) ? 0 : 1);
+                case "property-assign": if (b.v != null) {
+                    double v = props.worth(b.v);
+                    set(P, p, v);
+                    if (airbus && p.contains("translate") && mx.some(v)) outer.later(220, () -> { P.set(p, 0); });       // a button comes back
+                }
+                case "property-interpolate": {
+                    set(P, p, now > 0 ? 0 : 1);
+                    return true;
+                }
+                case "property-adjust": set(P, p, stepped(b, props.isword(now) ? 0 : now, (b.step > mx.NIL ? b.step : 1.0) * dir, 1));
+                case "property-cycle": {
+                    if (b.list == null || !airbus) {
+                        set(P, p, props.worth(b.v));
+                        cont;
+                    }
+                    int n = b.list.length;
+                    int i = -1;
+                    for (k : 0..n - 1) if (i < 0 && props.worth(b.list[k]) == now) i = k;
+                    int d = dir > 0 ? 1 : -1;
+                    i = i < 0 ? 0 : b.stops ? max(0, min(n - 1, i + d)) : (i + d + n) % n;
+                    set(P, p, props.worth(b.list[i]));
+                }
+            }
+        }
+        return true;
+    }
+    priv bool nasals(Act a) {
+        for (b : a.b) if (b.cmd == "nasal") return true;
+        return false;
+    }
+}
+// One step further, round or up to its ends; whole = how much a round trip is longer than from end to end (0, or 1 for whole numbers).
+double stepped(Binding b, double now, double by, int whole) {
+    double v = now + by;
+    bool ends = b.min > mx.NIL && b.max > mx.NIL;
+    if (b.wrap && ends) {
+        double span = b.max - b.min + (whole == 1 && b.min == floor(b.min) ? 1 : 0);
+        if (span > 0) v = b.min + ((v - b.min) % span + span) % span;
+    } else {
+        if (b.min > mx.NIL) v = max(b.min, v);
+        if (b.max > mx.NIL) v = min(b.max, v);
+    }
+    return mx.round(v * 1000) / 1000;
+}
+
+class Cockpit {
+    outer.Craft ac; systems.Systems sys; flight.Flight fm; outer.World world; props.Props tree = new props.Props(); systems.Readings r;
+    bool inside; Deck deck; Control[] hits = {}; Part[] nodes = {}; Group[] groups = {}; double nightK; double panelLight; double hudPx = 1; double atspeed = 300;
+    fun(double[]) -> bool holds;                        // a condition of FlightGear's (cab.rpp)
+    fun() -> Checklist checks;                          // the electronic checklist
+    fun(String) sound;
+
+    Cockpit(outer.Craft ac, systems.Systems sys, flight.Flight fm, outer.World world) {
+        this.ac = ac;
+        this.sys = sys;
+        this.fm = fm;
+        this.world = world;
+        r = sys.r;
+    }
+    fun click() { if (sound != null) sound("click"); }
+    Checklist ecl() { return checks == null ? null : checks(); }
+    // Makes a place on the deck a control.
+    Control zone(double[] box, Control c) {
+        c.corners(box);
+        hits.add(c);
+        return c;
+    }
+    // Around all parts with this name.
+    double[] box(String inst, String pattern) {
+        double[] b = {};
+        for (n : nodes) if ((inst == "" || n.inst == inst) && match.test(pattern, n.obj)) b = around(b, n.box);
+        return b;
+    }
+    // Parts of one instrument with the same switches are one control; kinds = "pk" ..., bare = also those without anything to do.
+    Group[] grouped(String kinds, bool bare = true) {
+        Group[] all = {};
+        Map<String, int> at = new Map();
+        for (n : nodes) {
+            String key = n.inst;
+            Act[] acts = {};
+            bool any = false;
+            for (k : n.picks) {
+                if (!kinds.contains(k.kind) || !bare && k.acts.length == 0) cont;
+                any = true;
+                key = key + "|" + k.key;
+                for (a : k.acts) acts.add(a);
+            }
+            if (!any) cont;
+            if (!at.has(key)) {
+                at[key] = all.length;
+                var made = new Group();
+                made.inst = n.inst;
+                made.obj = n.obj;
+                made.acts = acts;
+                all.add(made);
+            }
+            var g = all[at[key]];
+            g.nodes.add(n);
+            g.box = around(g.box, n.box);
+            for (x : n.names) if (x.endswith("SwitchTimer/position-norm") && g.timers.indexof(x) < 0) g.timers.add(x);
+        }
+        return all;
+    }
+    bool apuon() { return false; }                      // the auxiliary power unit runs
+    fun outside(Outside o) { }                          // fills in the switches of the outside lights
+    fun start() { }                                     // once everything has been read
+    fun update(double dt, systems.Readings r, bool inside) { }
+    bool powered() { return r.powered; }
+
+    // ---- the rules of the 777, the 737 and Concorde: button 0, 1 = Shift, 3 and 4 = the wheel ----
+    priv bool allowed(double[] when) { return when.length == 0 || holds == null || holds(when); }
+    priv bool useful(Act a) {
+        for (b : a.b) if (b.cmd == "nasal" || say.has(b.p) && !b.p.contains("generic/click") && !tree.noop(b.p)) return true;
+        return false;
+    }
+    bool run(Act[] acts, double button, bool wheel = false) {
+        Act a = null;
+        double[] order = button == 3 ? {3.0, 0} : button == 4 ? {4.0, 1} : {button};
+        for (k : order) for (x : acts) if (a == null && x.nr == k && allowed(x.when) && useful(x)) a = x;
+        if (a == null && !wheel) {
+            for (x : acts) if (a == null && allowed(x.when) && useful(x)) a = x;
+            for (x : acts) if (a == null && x.nr == button && useful(x)) a = x;
+            for (x : acts) if (a == null && useful(x)) a = x;
+        }
+        if (a == null) return false;
+        carry(a.b);
+        click();
+        return true;
+    }
+    priv fun carry(Binding[] all) {
+        bool standby = false;
+        for (b : all) if (say.has(b.p) && match.test("comm\\[\\d\\]/frequencies/standby-mhz", b.p)) standby = true;
+        for (b : all) {
+            String p = b.p;
+            if (!allowed(b.when) || say.has(p) && p.contains("generic/click")) cont;
+            if (b.cmd == "nasal") {
+                if (deck != null) deck.nasal(say.text(b.script));
+                cont;
+            }
+            if (b.cmd == "property-swap") {
+                var c = match.find("comm\\[(\\d)\\]/frequencies", say.text(p));
+                var n = match.find("nav\\[(\\d)\\]/frequencies", say.text(p));
+                if (c != null) sys.press("com" + (say.count(c[1]) + 1) + ".swap");
+                else if (n != null) sys.press(n[1] == "2" ? "nav2.swap" : "nav1.swap");
+                else if (b.p2.length == 2) {
+                    double x = tree.get(b.p2[0]);
+                    tree.set(b.p2[0], tree.get(b.p2[1]));
+                    tree.set(b.p2[1], x);
+                }
+                cont;
+            }
+            if (!say.has(p)) cont;
+            double now = tree.get(p);
+            switch (b.cmd) {
+                case "property-toggle": tree.set(p, props.truthy(now) ? 0 : 1);
+                case "property-assign": {
+                    tree.set(p, props.worth(b.v));
+                    if (b.v == "true" && !tree.taken(p)) outer.later(350, () -> { tree.set(p, 0); });       // a button comes back by itself
+                }
+                case "property-adjust": {
+                    if (standby && match.test("comm\\[\\d\\]/frequencies/selected-mhz", p)) cont;       // the knobs tune the standby one
+                    var to = b;
+                    if (!b.wrap && tree.free(p)) {
+                        to = new Binding();
+                    }
+                    double v = stepped(to, props.isword(now) ? 0 : now, b.step > mx.NIL ? b.step : 0, 0);
+                    if (match.test("radials/selected-deg|heading-select|heading-true-select", p)) v = (v % 360 + 360) % 360;
+                    tree.set(p, v);
+                }
+                case "property-cycle": {
+                    String[] l = b.list != null ? b.list : b.v != null ? {b.v} : {};
+                    if (l.length == 0) cont;
+                    int i = -1;
+                    for (k : 0..l.length - 1) if (i < 0 && props.worth(l[k]) == now) i = k;
+                    tree.set(p, props.worth(l[(i + 1) % l.length]));
+                }
+            }
+        }
+    }
+}
+
+// A deck without a class of its own: its values by name, and the light of its dials that comes up slowly at night.
+class Quiet extends Cockpit {
+    priv bool dawned;
+    Quiet(outer.Craft ac, systems.Systems sys, flight.Flight fm, outer.World world) { super(ac, sys, fm, world); }
+    fun update(double dt, systems.Readings r, bool inside) {
+        this.inside = inside;
+        this.r = r;
+        tree.update(r);
+        double goal = world.night ? 1 : 0;
+        nightK = dawned ? mx.approach(nightK, goal, dt * 0.5) : goal;
+        dawned = true;
+        panelLight = r.powered ? nightK : 0;
+    }
+}

@@ -1,0 +1,326 @@
+// The flames of the afterburners. Behind every nozzle stands a volume through which the graphics chip goes step by step and adds up the light.
+// The gas leaves the nozzle with another pressure than the air has; it springs to and fro and lights up behind every shock: a row of bright
+// diamonds inside a thin violet coat, which breaks up into tongues at its end. Inside the pipe burn the rings of the flame holder.
+// All lengths in the shader are radii of the nozzle. Trial pictures of the same sums without the game: _dbg/flame/proto.py.
+pack dust;
+pack frame;
+pack kit;
+pack mx;
+pack opengl;
+
+priv final int SIZE = 24;               // numbers per flame for the graphics chip
+priv final int ROUND = 20;              // corners of the hull
+priv final int RINGS = 5;
+
+// aP: radius, width / height, burner, glow without it; aQ: length, distance of two shocks, moment, strength; aS: cool, thin air, square, depth of the pipe
+priv final String CORNERS = """#version 460 core
+in vec3 position; in vec3 aX; in vec3 aY; in vec3 aZ; in vec3 aO; in vec4 aP; in vec4 aQ; in vec4 aS;
+uniform mat4 modelViewMatrix; uniform mat4 projectionMatrix;
+out vec3 vP; flat out vec3 vC; flat out vec4 vA; flat out vec4 vB; flat out vec4 vS;
+void main() {
+  float s = position.z, rim = mix(1.52, 1.08, s) * (1.0 + 0.5 * aS.y * smoothstep(0.0, 0.2, s)) * (1.0 + 0.24 * aS.z * (1.0 - s));
+  vP = vec3(position.xy * rim, s * aQ.x);
+  vec3 w = aO + aX * (vP.x * aP.x * aP.y) + aY * (vP.y * aP.x) + aZ * (vP.z * aP.x);
+  vec3 e = -(transpose(mat3(modelViewMatrix)) * modelViewMatrix[3].xyz) - aO;
+  vC = vec3(dot(e, aX) / (aP.x * aP.y), dot(e, aY) / aP.x, dot(e, aZ) / aP.x);
+  vA = aP; vB = aQ; vS = aS;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(w, 1.0);
+}
+""";
+priv final String LIGHT = """#version 460 core
+in vec3 vP; flat in vec3 vC; flat in vec4 vA; flat in vec4 vB; flat in vec4 vS;
+uniform highp sampler3D uGrain;
+layout(location = 0) out highp vec4 pc_fragColor;
+float grain(vec3 a) {
+  vec3 e = fract(a); e = e * e * (3.0 - 2.0 * e); ivec3 c = ivec3(floor(a)) & 63;
+  vec4 v = mix(texelFetch(uGrain, c, 0), texelFetch(uGrain, ivec3(c.xy, (c.z + 1) & 63), 0), e.z); v.xy = mix(v.xy, v.zw, e.y);
+  return mix(v.x, v.y, e.x);
+}
+float across(vec3 p) {
+  float k = 2.0 + 3.0 * vS.z * (1.0 - smoothstep(0.0, 7.0, p.z)); vec2 q = abs(p.xy) + 1e-4;
+  return vS.z > 0.0 ? pow(pow(q.x, k) + pow(q.y, k), 1.0 / k) : length(p.xy);
+}
+// light of one radius of hot gas
+vec3 gas(vec3 p, float r) {
+  float burn = vA.z, len = vB.x, cell = vB.y, now = vB.z, cool = vS.x, thin = vS.y, z = p.z;
+  if (z < 0.0) { float n = grain(vec3(p.xy * 1.6 + 5.0, z * 0.5 - now * 13.0)); return vec3(1.0, 0.42, 0.12) * (exp(-pow(r / 0.92, 6.0)) * (0.45 + 0.4 * n) * burn); }
+  float t = clamp(z / len, 0.0, 1.0);
+  float a = grain(vec3(p.xy * 1.5 + 11.1, z * 0.42 - now * 14.0)), b = grain(vec3(p.x * 3.1 + 7.7, p.y * 3.1 + 31.3, z * 0.95 - now * 23.0)), n = a * 0.65 + b * 0.35 - 0.5;
+  // the shocks come closer and closer to each other
+  float q = z / cell, ph = q * (1.0 + 0.022 * q) - 0.62 + (a - 0.5) * 0.10, k = floor(ph + 0.5), u = (ph - k) * 2.0;
+  float edge = (1.0 + (0.075 + 0.10 * thin) * cos(3.14159 * u) * exp(-0.16 * max(k, 0.0))) * (1.0 - 0.50 * pow(t, 1.25)) * (1.0 + 0.5 * thin * smoothstep(0.0, 3.0, z));
+  float rr = r * (1.0 + n * (0.10 + 0.55 * t)) / edge, tip = 1.0 - smoothstep(0.52, 1.0, t + n * 0.42);
+  // diamonds: a sharp front and a longer tail
+  float au = abs(u) / (u < 0.0 ? 0.50 : 0.78), w = 0.50 * clamp(1.0 - 0.74 * pow(min(au, 1.25), 1.05), 0.05, 1.0);
+  float dd = rr / 0.62 + au * 0.80, dia = k < 0.0 ? 0.0 : pow(clamp(1.22 - dd, 0.0, 1.0), 1.35) * exp(-0.15 * k) * tip;
+  float core = exp(-pow(rr / 0.66, 3.0) - z / (0.50 * len)) * tip * (0.85 + 0.6 * n) * (0.72 + 0.28 * cos(3.14159 * u));
+  float c0 = (rr - 0.84) / 0.20, coat = exp(-c0 * c0 - z / (0.42 * len)) * tip * (0.45 + 1.1 * (n + 0.5)) * smoothstep(0.1, 1.8, z);
+  float body = exp(-pow(rr / 0.95, 4.0) - 1.2 * t) * tip * (0.5 + n + 0.5);
+  vec3 hot = mix(vec3(1.0, 0.47, 0.16), vec3(1.0, 0.56, 0.34), cool);
+  return (hot * (dia * 2.7) + mix(vec3(1.0, 0.50, 0.15), vec3(1.0, 0.33, 0.08), min(1.0, t * 2.2)) * (core * mix(2.5, 1.8, cool)) + mix(vec3(0.34, 0.24, 1.0), vec3(0.22, 0.28, 1.0), cool) * (coat * mix(0.10, 0.18, cool)) + mix(vec3(1.0, 0.34, 0.16), vec3(0.70, 0.30, 0.52), cool) * (body * 0.30)) * burn;
+}
+// the end of the pipe: rings and spokes of the flame holder; without the burner a dull red
+vec3 holder(vec2 p) {
+  float r = length(p), a = atan(p.y, p.x), x = (r - 0.68) * 8.0, y = (r - 0.36) * 8.0, ring = exp(-x * x) + 0.7 * exp(-y * y), spoke = 0.72 + 0.28 * cos(a * 18.0), e = 1.0 - smoothstep(0.86, 1.0, r);
+  return (vec3(1.0, 0.46, 0.16) * ((0.8 + 2.6 * ring * spoke) * vA.z * 1.2) + vec3(1.0, 0.17, 0.03) * ((0.05 + 0.20 * ring * spoke) * vA.w)) * e;
+}
+void main() {
+  float wide = vA.y, len = vB.x, deep = vS.w;
+  vec3 way = vP - vC; vec3 D = way / length(vec3(way.x * wide, way.yz));       // one step along it = one radius
+  float rb = 1.55 * (1.0 + 0.5 * vS.y) * (1.0 + 0.24 * vS.z), a = max(dot(D.xy, D.xy), 1e-6), b = dot(vP.xy, D.xy), c = dot(vP.xy, vP.xy) - rb * rb;
+  float side = (-b + sqrt(max(b * b - a * c, 0.0))) / a, end = D.z > 0.0 ? (len - vP.z) / max(D.z, 1e-5) : (-deep - vP.z) / min(D.z, -1e-5), far = min(side, end);
+  int n = int(clamp(ceil(far / 0.2), 6.0, 46.0)); float h = far / float(n);
+  float j = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) + vB.z * 7.77);
+  vec3 sum = vec3(0.0); bool wall = false;
+  for (int i = 0; i < n; i++) {
+    vec3 p = vP + D * ((float(i) + j) * h); float r = across(p);
+    if (p.z < 0.0 && r > 0.97) { wall = true; break; }
+    sum += gas(p, r) * h;
+  }
+  if (!wall && D.z < 0.0 && end <= side) { vec3 p = vP + D * end; sum += holder(p.xy * (across(p) / max(length(p.xy), 1e-4))); }
+  sum *= vB.w;
+  float veil = 1.0 - exp(-dot(sum, vec3(0.30, 0.42, 0.14)) * 4.5);     // so that the bright sky does not wash the colour out
+  if (veil < 0.002) discard;
+  pc_fragColor = vec4(sum, veil * 0.96);
+}""";
+
+// The opening of a nozzle in the axes of the aircraft (x right, y up, z aft); r = half its height, wide = width / height, deep = metres to the flame
+// holder, arm = how far the moving end stands behind its hinge.
+class Nozzle { double x; double y; double z; double r; double wide = 1; double deep = 1.1; double arm; }
+class Burner {
+    Nozzle[] nozzles = {};
+    double length = 15;                 // of the whole flame, in radii
+    double cell = 2.35;                 // from one diamond to the next
+    double cool = 0.35;                 // 0 = orange, 1 = violet and blue
+    double square;                      // 1 = a flat nozzle with corners
+    double cant;                        // the hinges of the Su-35 lean outwards: radians
+}
+// What an engine did a moment ago: the burner lights with a puff.
+class Puff { double was; double kick; }
+
+priv Burner pair(double x, double y, double z, double r, double length, double cool) {
+    var b = new Burner();
+    for (s : {-1, 1}) {
+        var n = new Nozzle();
+        n.x = x * s;
+        n.y = y;
+        n.z = z;
+        n.r = r;
+        b.nozzles.add(n);
+    }
+    b.length = length;
+    b.cool = cool;
+    return b;
+}
+// The places are those of the outside models (sim/f22/*aircraft.js) minus their centre of gravity. null = no afterburner.
+Burner of(String id) {
+    switch (id) {
+        case "f15": return pair(0.71, -0.08, 5.95, 0.47, 15, 0.3);
+        case "f14": return pair(1.485, -0.255, 7.0, 0.50, 15, 0.25);
+        case "mig29": return pair(0.843, -0.255, 5.65, 0.40, 15, 0.5);
+        case "su35": {
+            var b = pair(1.27, -0.146, 6.98, 0.42, 16, 0.75);
+            b.cant = 32 * mx.DEG;
+            for (n : b.nozzles) n.arm = 0.98;
+            return b;
+        }
+        case "f22": {
+            var b = pair(0.69, 0.11, 5.75, 0.30, 21, 0.3);
+            b.square = 1;
+            b.cell = 3.0;
+            for (n : b.nozzles) {
+                n.wide = 1.65;
+                n.arm = 0.5;
+            }
+            return b;
+        }
+        case "sr71": {
+            var b = pair(4.2, 0.42, 8.82, 0.52, 25, 0.85);
+            b.cell = 2.5;
+            return b;
+        }
+        case "f18": return pair(0.52, 0.015, 5.83, 0.42, 15, 0.35);
+        def: return null;
+    }
+}
+
+class Flames {
+    double night;                       // 0 by day, 1 by night: then half the light is enough
+    int n;
+    priv frame.Frame f; priv kit.Kind kind; priv kit.Draw draw; priv u32 buffer; priv float* o; priv int most; priv double x0; priv double z0; priv double time;
+    priv Map<String, Burner> known = new Map();
+    priv double[] at = {0, 0, 0}; priv double[] ax = {0, 0, 0}; priv double[] ay = {0, 0, 0}; priv double[] az = {0, 0, 0};
+
+    // text = another shader for the light (tests)
+    Flames(frame.Frame scene, int room, String text = "") {
+        f = scene;
+        most = room;
+        var s = dust.like(f, 12, "aCol");
+        if (s == null) return;
+        String light = text == "" ? LIGHT : text;
+        int program = f.variant(s.program, {"*", CORNERS, light}, {"aX", "5", "aY", "6", "aZ", "7", "aO", "8", "aP", "9", "aQ", "10", "aS", "11"});
+        f.grained(program);
+        var like = f.pattern(s, program);
+        f.mixed(like, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        like.order = 900500;                                    // after the clouds, which know nothing of it
+        kind = new kit.Kind(f, like, kit.MANY);
+        // the hull: rings around the axis, closed at both ends
+        double[] hull = {};
+        for (k : 0..RINGS) for (i : 0..ROUND - 1) {
+            double[] a = corner(k, i);
+            double[] b = corner(k, i + 1);
+            double[] c = corner(k + 1, i);
+            double[] d = corner(k + 1, i + 1);
+            for (v : {a, b, c, b, d, c}) for (x : v) hull.add(x);
+        }
+        long points = (long) hull.length * 4;
+        unsafe {
+            float* v = alloc(hull.length);
+            for (i : 0..hull.length - 1) v[i] = hull[i];
+            glCreateBuffers(1, &buffer);
+            glNamedBufferStorage(buffer, points + (long) most * SIZE * 4, null, GL_DYNAMIC_STORAGE_BIT);
+            glNamedBufferSubData(buffer, 0, points, v);
+            free(v);
+            o = alloc(most * SIZE);
+        }
+        offset = points;
+        corners = hull.length / 3;
+        draw = kind.take();
+        kind.borrow(draw, buffer);
+        kind.stream(draw, 0, 0, 12);
+        kind.field(draw, 0, kind.place("position"), 3, GL_FLOAT, false, 0);
+        kind.stream(draw, 1, points, SIZE * 4, 1);
+        int byte = 0;
+        for (w : {"aX", "aY", "aZ", "aO", "aP", "aQ", "aS"}) {
+            int many = {"aP", "aQ", "aS"}.has(w) ? 4 : 3;
+            kind.field(draw, 1, kind.place(w), many, GL_FLOAT, false, byte);
+            byte += many * 4;
+        }
+        kind.show(draw, false);
+    }
+    priv long offset; priv int corners;
+    // Ring 0 and the last one are points on the axis; between them the rings stand from the nozzle to the tip.
+    priv double[] corner(int ring, int i) {
+        double a = i * 2 * mx.PI / ROUND;
+        double s = mx.clamp((ring - 1) * 1.0 / (RINGS - 1), 0, 1);
+        double r = ring == 0 || ring == RINGS + 1 ? 0.0 : 1.0;
+        return {cos(a) * r, sin(a) * r, s};
+    }
+    bool good() { return kind != null; }
+    // The round spots of light that were recorded at the nozzles are not needed any more. what = the levers they follow.
+    fun instead(frame.Thing part) {
+        if (kind == null) return;
+        int a = part.moving.find("burner");
+        int b = part.moving.find("dry");
+        for (t : part.moving.tints) {
+            bool fire = false;
+            for (w : t.follows) if (w.lever == a || w.lever == b) fire = true;
+            if (!fire) cont;
+            for (s : f.steps) if (s.node == t.node && s.program > 0 && f.programs[s.program].index.has("rotation")) s.hidden = true;
+        }
+    }
+    // Other numbers for an aircraft, for tests: x, y, z, r, length, cool, cell, width
+    fun trial(String id, double[] v) {
+        var b = of(id);
+        if (b == null) return;
+        for (i : 0..b.nozzles.length - 1) {
+            var m = b.nozzles[i];
+            m.x = mx.sign(m.x) * v[0];
+            m.y = v[1];
+            m.z = v[2];
+            m.r = v[3];
+            m.wide = v[7];
+        }
+        b.length = v[4];
+        b.cool = v[5];
+        b.cell = v[6];
+        known[id] = b;
+    }
+    // Near this place (small numbers for the graphics chip).
+    fun begin(double dt, double x, double z) {
+        n = 0;
+        time = (time + dt) % 64;
+        x0 = floor(x);
+        z0 = floor(z);
+    }
+    // All flames of an aircraft. x, y, z = its axes in the world (right, up, aft), air = its speed through the air there, ab = burner 0..1,
+    // dry = glow of the engine without it, turned = vectored thrust in radians (+ = the jet goes up).
+    fun aircraft(String id, double[] pos, double[] x, double[] y, double[] z, double[] air, double ab, double dry, double turned, Puff puff = null, double dt = 0) {
+        if (kind == null || ab < 0.005 && dry < 0.02) return;
+        if (!known.has(id)) known[id] = of(id);
+        var b = known[id];
+        if (b == null) return;
+        double kick = 0;
+        if (puff != null) {
+            if (ab > 0.01 && puff.was <= 0.01) puff.kick = 1;
+            puff.was = ab;
+            puff.kick *= mx.exp(-dt / 0.16);
+            kick = puff.kick;
+        }
+        // the jet leaves with some 950 m/s: the air that comes from the side pushes it over a little
+        double sx = -(air[0] * x[0] + air[1] * x[1] + air[2] * x[2]) / 950;
+        double sy = -(air[0] * y[0] + air[1] * y[1] + air[2] * y[2]) / 950;
+        double thin = mx.clamp((pos[1] - 2500) / 15000, 0, 1);
+        double lit = ab < 0.005 ? 0.0 : pow(mx.clamp(ab, 0, 1), 0.6) * 0.75 + 0.25;
+        for (i : 0..b.nozzles.length - 1) {
+            if (n >= most) return;
+            var m = b.nozzles[i];
+            // where the opening looks
+            double g = b.cant > 0 ? turned / cos(b.cant) : turned;
+            double dx = b.cant > 0 ? mx.sign(m.x) * sin(b.cant) * sin(g) : 0;
+            double dy = b.cant > 0 ? cos(b.cant) * sin(g) : sin(g);
+            double px = m.x + dx * m.arm;
+            double py = m.y + dy * m.arm;
+            double pz = m.z;
+            double[] d = {dx + sx, dy + sy, 1};
+            double l = mx.hypot3(d[0], d[1], d[2]);
+            for (k : 0..2) {
+                at[k] = pos[k] + x[k] * px + y[k] * py + z[k] * pz;
+                az[k] = (x[k] * d[0] + y[k] * d[1] + z[k] * d[2]) / l;
+            }
+            double off = x[0] * az[0] + x[1] * az[1] + x[2] * az[2];
+            for (k : 0..2) ax[k] = x[k] - az[k] * off;
+            l = mx.hypot3(ax[0], ax[1], ax[2]);
+            for (k : 0..2) ax[k] /= l;
+            ay[0] = az[1] * ax[2] - az[2] * ax[1];
+            ay[1] = az[2] * ax[0] - az[0] * ax[2];
+            ay[2] = az[0] * ax[1] - az[1] * ax[0];
+            double moment = (time + i * 17.31) % 64;
+            double flicker = 0.95 + 0.05 * sin(moment * 71 + i) + 0.04 * sin(moment * 43.7 + i * 2);
+            double length = lit > 0 ? b.length * (0.28 + 0.72 * ab) * (1 + 0.45 * kick) * (1 + 0.5 * thin) : 3.0;
+            unsafe {
+                float* q = &o[n * SIZE];
+                for (k : 0..2) {
+                    q[k] = ax[k];
+                    q[3 + k] = ay[k];
+                    q[6 + k] = az[k];
+                }
+                q[9] = at[0] - x0;
+                q[10] = at[1];
+                q[11] = at[2] - z0;
+                q[12] = m.r;
+                q[13] = m.wide;
+                q[14] = lit;
+                q[15] = mx.clamp(dry, 0, 1);
+                q[16] = length;
+                q[17] = b.cell * (1 + 0.45 * thin);
+                q[18] = moment;
+                q[19] = flicker * (1 + 0.7 * kick) * (1 - 0.45 * night);
+                q[20] = mx.clamp(b.cool + 0.3 * thin, 0, 1);
+                q[21] = thin;
+                q[22] = b.square;
+                q[23] = m.deep / m.r;
+            }
+            n++;
+        }
+    }
+    fun end() {
+        if (kind == null) return;
+        if (n > 0) {
+            unsafe { glNamedBufferSubData(buffer, offset, (long) n * SIZE * 4, o); }
+            kind.call(draw, 0, corners, n);
+            kind.put(draw, x0, 0, z0, 1, 0, 0, 0, 1e7);
+        }
+        kind.show(draw, n > 0);
+    }
+}

@@ -1,0 +1,584 @@
+// The air: what colour the sky has from the height the eye is at (deep blue up high, a bright band along the horizon) and the colour of
+// the haze that goes with it. Port of sim/world/{atmo,sky}.js (after Hillaire 2020). The sky is painted anew when the height has changed.
+pack around;
+pack frame;
+pack mx;
+pack opengl;
+pack prefs;
+pack weather;
+
+priv final double RG = 6360000; priv final double RT = 6440000; priv final double HTOP = 80000; priv final double HH = 1011928.8512538813;
+priv final double[] BR = {5.802e-6, 13.558e-6, 33.1e-6}; priv final double[] BO = {0.65e-6, 1.881e-6, 0.085e-6};
+priv final double HR = 8000; priv final double HM = 1200; priv final double GM = 0.78; priv final double SSA = 1.08; priv final double ALB = 0.18;
+priv final double RED = 0.11; priv final double BLUE = 0.063;               // the three wavelengths stand for wide bands
+priv final int TW = 64; priv final int TH = 24; priv final int MW = 32; priv final int MH = 12;
+priv final double SUN = 5.9; priv final double SKY = 11;
+priv final double STEP = 250; priv final double TOP = 25000;                // painted anew every so many metres
+
+priv double ozone(double h) { return max(0.0, 1 - abs(h - 25000) / 15000); }
+priv double bright(double[] c) { return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; }
+priv double mixed(double a, double b, double k) { return a + (b - a) * k; }
+priv double seen(double h, double mus) {
+    double m = -sqrt(h * (2 * RG + h)) / (RG + h);
+    double x = mx.clamp((mus - m + 0.007) / 0.014, 0, 1);
+    return x * x * (3 - 2 * x);
+}
+
+class Air {
+    double[] trans = new double[TW * TH * 4]; double[] ms = new double[MW * MH * 4]; double bm = -1;
+    priv double[] way = {1, 1, 1}; priv double[] s = {0, 0, 0}; priv double[] p = {0, 0, 0}; priv double[] none = {};
+
+    // haze = 0.45 clear air .. 6 fog
+    Air(double haze) {
+        bm = 3.2e-5 * pow(haze / 0.45, 1.1) * 0.8;
+        for (j : 0..TH - 1) {
+            double rho = j * 1.0 / (TH - 1) * HH;
+            double r = sqrt(rho * rho + RG * RG);
+            double h = r - RG;
+            double least = RT - r;
+            double most = rho + HH;
+            for (i : 0..TW - 1) {
+                double d = least + i * 1.0 / (TW - 1) * (most - least);
+                double mu = d < 1 ? 1.0 : mx.clamp((HH * HH - rho * rho - d * d) / (2 * r * d), -1, 1);
+                double a = 0;
+                double b = 0;
+                double c = 0;
+                for (k : 0..27) {
+                    double from = k / 28.0;
+                    double to = (k + 1) / 28.0;
+                    double t = d * (from * from + to * to) / 2;
+                    double ds = d * (to * to - from * from);
+                    double q = max(0.0, h + (2 * r * mu * t + t * t) / (sqrt(r * r + 2 * r * mu * t + t * t) + r));
+                    a += mx.exp(-q / HR) * ds;
+                    b += mx.exp(-q / HM) * ds;
+                    c += ozone(q) * ds;
+                }
+                int o = (j * TW + i) * 4;
+                for (k : 0..2) trans[o + k] = mx.exp(-(BR[k] * a + bm * SSA * b + BO[k] * c));
+                trans[o + 3] = 1;
+            }
+        }
+        for (j : 0..MH - 1) {
+            double v = j * 1.0 / (MH - 1);
+            double h = max(5.0, v * v * HTOP * 0.98);
+            for (i : 0..MW - 1) {
+                double u = i * 1.0 / (MW - 1) * 2 - 1;
+                double mus = u < 0 ? -u * u : u * u;
+                double sx = sqrt(max(0.0, 1 - mus * mus));
+                double[] l = {0, 0, 0};
+                double[] f = {0, 0, 0};
+                for (e : 0..5) for (a : 0..3) {
+                    double ce = -1 + 2 * (e + 0.5) / 6;
+                    march(h, ce, sqrt(1 - ce * ce) * cos((a + 0.5) / 4 * mx.PI), sx, mus, 12, true, l, f);
+                }
+                int o = (j * MW + i) * 4;
+                for (k : 0..2) ms[o + k] = l[k] / 24 / (1 - f[k] / 24);
+                ms[o + 3] = 1;
+            }
+        }
+    }
+    // What is left of light from outside at height h in this direction (mu = its height, 1 straight up).
+    fun through(double at, double mu, double[] out) {
+        double h = mx.clamp(at, 0, HTOP);
+        double r = RG + h;
+        double rho = sqrt(h * (2 * RG + h));
+        double d = max(0.0, -r * mu + sqrt(max(0.0, r * r * mu * mu + (RT - r) * (RT + r))));
+        double least = RT - r;
+        double most = rho + HH;
+        double x = mx.clamp((d - least) / max(most - least, 1.0), 0, 1) * (TW - 1);
+        double y = rho / HH * (TH - 1);
+        int i = min(TW - 2, (int) x);
+        int j = min(TH - 2, (int) y);
+        double fx = x - i;
+        double fy = y - j;
+        int o = (j * TW + i) * 4;
+        int q = o + TW * 4;
+        for (c : 0..2) out[c] = (trans[o + c] * (1 - fx) + trans[o + 4 + c] * fx) * (1 - fy) + (trans[q + c] * (1 - fx) + trans[q + 4 + c] * fx) * fy;
+    }
+    priv fun many(double h, double mus, double[] out) {
+        double x = (0.5 + (mus < 0 ? -0.5 : 0.5) * sqrt(abs(mus))) * (MW - 1);
+        double y = sqrt(mx.clamp(h / HTOP, 0, 1)) * (MH - 1);
+        int i = min(MW - 2, (int) x);
+        int j = min(MH - 2, (int) y);
+        double fx = x - i;
+        double fy = y - j;
+        int o = (j * MW + i) * 4;
+        int q = o + MW * 4;
+        for (c : 0..2) out[c] = (ms[o + c] * (1 - fx) + ms[o + 4 + c] * fx) * (1 - fy) + (ms[q + c] * (1 - fx) + ms[q + 4 + c] * fx) * fy;
+    }
+    // Along a ray: mu = its height, vx = its part along the azimuth of the sun (sx, mus).
+    priv fun march(double h0, double mu, double vx, double sx, double mus, int n, bool even, double[] l, double[] f) {
+        double r0 = RG + h0;
+        double disc = mu * mu * r0 * r0 - h0 * (2 * RG + h0);
+        bool hit = mu < 0 && disc > 0;
+        double far = hit ? -r0 * mu - sqrt(disc) : -r0 * mu + sqrt(r0 * r0 * mu * mu + (RT - r0) * (RT + r0));
+        double cs = mu * mus + vx * sx;
+        double g2 = GM * GM;
+        double pr = even ? 1 / (4 * mx.PI) : 3 / (16 * mx.PI) * (1 + cs * cs);
+        double pm = even ? pr : 3 / (8 * mx.PI) * (1 - g2) * (1 + cs * cs) / ((2 + g2) * pow(1 + g2 - 2 * GM * cs, 1.5));
+        for (c : 0..2) {
+            way[c] = 1;
+            p[c] = 0;
+        }
+        for (k : 0..n - 1) {
+            double a = k * 1.0 / n;
+            double b = (k + 1.0) / n;
+            double t = far * (a * a + b * b) / 2;
+            double ds = far * (b * b - a * a);
+            double r = sqrt(r0 * r0 + 2 * r0 * mu * t + t * t);
+            double h = max(0.0, h0 + (2 * r0 * mu * t + t * t) / (r + r0));
+            double dr = mx.exp(-h / HR);
+            double dm = mx.exp(-h / HM) * bm;
+            double od = ozone(h);
+            double m = (r0 * mus + t * cs) / r;
+            double vis = seen(h, m);
+            through(h, m, s);
+            if (!even) many(h, m, p);
+            for (c : 0..2) {
+                double sr = BR[c] * dr;
+                double ext = max(sr + dm * SSA + BO[c] * od, 1e-12);
+                double e = mx.exp(-ext * ds);
+                double w = way[c] * (1 - e) / ext;
+                l[c] += w * ((sr * pr + dm * pm) * s[c] * vis + (even ? 0.0 : (sr + dm) * p[c]));
+                if (f.length == 3) f[c] += w * (sr + dm);
+                way[c] *= e;
+            }
+        }
+        if (!hit) return;
+        double m = (r0 * mus + far * cs) / RG;
+        through(0, max(m, 0.0), s);
+        for (c : 0..2) l[c] += way[c] * ALB / mx.PI * s[c] * max(m, 0.0);
+    }
+    // Light of the sky from this direction (unit vectors: where one looks, where the sun is).
+    double[] light(double x, double y, double z, double[] sun, double alt, int n = 32) {
+        double h = max(alt, 5.0);
+        double sx = mx.hypot2(sun[0], sun[2]);
+        double q = max(1e-9, mx.hypot3(x, y, z));
+        double[] l = {0, 0, 0};
+        march(h, y / q, sx > 1e-6 ? (x / q * sun[0] + z / q * sun[2]) / sx : 0.0, sx, sun[1], n, false, l, none);
+        l[0] += (l[1] - l[0]) * RED;
+        l[2] += (l[1] - l[2]) * BLUE;
+        return l;
+    }
+    double[] sunlight(double[] sun, double alt = 300) {
+        double[] t = {0, 0, 0};
+        through(alt, sun[1], t);
+        double v = seen(alt, sun[1]);
+        for (i : 0..2) t[i] *= v;
+        return t;
+    }
+    // What falls on level ground from the whole sky.
+    double[] onground(double[] sun, double alt = 300) {
+        double[] e = {0, 0, 0};
+        double az0 = atan2(sun[2], sun[0]);
+        for (i : 0..7) for (a : 0..3) {
+            double y2 = (i + 0.5) / 8;
+            double r = sqrt(1 - y2);
+            double az = az0 + (a + 0.5) / 4 * mx.PI;
+            var l = light(r * cos(az), sqrt(y2), r * sin(az), sun, alt, 16);
+            for (c : 0..2) e[c] += l[c] * mx.PI / 32;
+        }
+        return e;
+    }
+}
+
+priv final String VERTEX = """#version 460 core
+out vec2 v; void main() { v = vec2(gl_VertexID == 1 ? 2.0 : 0.0, gl_VertexID == 2 ? 2.0 : 0.0); gl_Position = vec4(v * 2.0 - 1.0, 0.0, 1.0); }
+""";
+priv final String PIXEL = """#version 460 core
+in vec2 v; out vec4 o;
+layout(binding = 0) uniform sampler2D uTransT; layout(binding = 1) uniform sampler2D uMsT; uniform float uBm; uniform float uAlt;
+uniform vec3 uSun; uniform float uOver; uniform vec3 uOverCol; uniform vec3 uNightCol; uniform vec3 uGlowCol; uniform vec3 uGround;
+const float RG = 6360000.0, RT = 6440000.0, HTOP = 80000.0, HH = 1011928.85;
+const vec3 BR = vec3(5.802e-6, 13.558e-6, 33.1e-6), BO = vec3(0.65e-6, 1.881e-6, 0.085e-6);
+vec3 airT(float h, float mu) {
+  h = clamp(h, 0.0, HTOP);
+  float r = RG + h, rho = sqrt(h * (2.0 * RG + h));
+  float d = max(0.0, -r * mu + sqrt(max(0.0, r * r * mu * mu + (RT - r) * (RT + r))));
+  float dmin = RT - r, dmax = rho + HH;
+  vec2 uv = vec2(clamp((d - dmin) / max(dmax - dmin, 1.0), 0.0, 1.0), rho / HH);
+  return textureLod(uTransT, (uv * vec2(63.0, 23.0) + 0.5) / vec2(64.0, 24.0), 0.0).rgb;
+}
+vec3 airMs(float h, float mus) {
+  vec2 uv = vec2(0.5 + 0.5 * sign(mus) * sqrt(abs(mus)), sqrt(clamp(h / HTOP, 0.0, 1.0)));
+  return textureLod(uMsT, (uv * vec2(31.0, 11.0) + 0.5) / vec2(32.0, 12.0), 0.0).rgb;
+}
+vec3 atmo(vec3 rd, vec3 sd) {
+  float h0 = max(uAlt, 5.0), r0 = RG + h0, mu = rd.y;
+  float disc = mu * mu * r0 * r0 - h0 * (2.0 * RG + h0);
+  bool hit = mu < 0.0 && disc > 0.0;
+  float tmax = hit ? -r0 * mu - sqrt(disc) : -r0 * mu + sqrt(r0 * r0 * mu * mu + (RT - r0) * (RT + r0));
+  float cs = dot(rd, sd);
+  float pR = 0.0596831 * (1.0 + cs * cs);
+  float pM = 0.1193662 * 0.3916 * (1.0 + cs * cs) / (2.6084 * pow(max(1.6084 - 1.56 * cs, 1e-3), 1.5));
+  vec3 T = vec3(1.0), L = vec3(0.0);
+  const int N = 32;
+  for (int k = 0; k < N; k++) {
+    float a = float(k) / float(N), b = float(k + 1) / float(N), t = tmax * (a * a + b * b) * 0.5, ds = tmax * (b * b - a * a);
+    float r = sqrt(r0 * r0 + 2.0 * r0 * mu * t + t * t), h = max(0.0, h0 + (2.0 * r0 * mu * t + t * t) / (r + r0));
+    float dM = exp(-h / 1200.0) * uBm, ms = (r0 * sd.y + t * cs) / r;
+    float hz = -sqrt(h * (2.0 * RG + h)) / r, vis = smoothstep(hz - 0.007, hz + 0.007, ms);
+    vec3 sR = BR * exp(-h / 8000.0);
+    vec3 ext = max(sR + dM * 1.08 + BO * max(0.0, 1.0 - abs(h - 25000.0) / 15000.0), vec3(1e-12));
+    vec3 e = exp(-ext * ds);
+    L += T * (1.0 - e) / ext * ((sR * pR + dM * pM) * airT(h, ms) * vis + (sR + dM) * airMs(h, ms));
+    T *= e;
+  }
+  if (hit) {
+    float ms = max((r0 * sd.y + tmax * cs) / RG, 0.0);
+    L += T * 0.0572958 * airT(0.0, ms) * ms;
+  }
+  return L + (L.ggg - L) * vec3(0.11, 0.0, 0.063);
+}
+void main() {
+  float az = (v.x - 0.5) * 6.2831853, q = v.y * 2.0 - 1.0, el = sign(q) * q * q * 1.5707963;
+  vec3 rd = vec3(cos(el) * cos(az), sin(el), cos(el) * sin(az));
+  vec3 c = atmo(rd, uSun) * 11.0;
+  c = mix(c, uOverCol * (0.85 + 0.25 * max(rd.y, 0.0)), uOver);
+  c += uNightCol * (0.6 + 0.4 * (1.0 - max(rd.y, 0.0))) + uGlowCol * exp(-6.0 * max(rd.y, 0.0));
+  if (rd.y < 0.0) c = mix(c, uGround, smoothstep(0.06, 0.3, -rd.y));
+  o = vec4(c, 1.0);
+}
+""";
+
+// The light of the day: colours for the hour, the weather and the height of the eye.
+class Daylight {
+    double alt = -1; double[] sun = {0, 1, 0}; double[] zenith = {0, 0, 0}; double[] horizon = {0, 0, 0};
+    double[] way = {0, 1, 0};                                   // where the light comes from: the sun, after dusk the moon (always the same list)
+    double[] beam = {0, 0, 0};                                  // its colour
+    double night; double shadows = 1; double exposure = 1; bool dark;   // dark = lamps are lit
+    double[] cloud = {}; double rain; double closed;            // base, top, share of the sky, threshold; closed = one grey deck
+    priv frame.Frame f; priv Air air; priv double hazy = -1; priv u32 program; priv u32 target; priv u32[] tables = {0, 0}; priv u32 points; priv int wide; priv int high;
+    priv frame.Live hza; priv frame.Live hzb; priv frame.Live hzc; priv frame.Live hzup; priv frame.Live amb; priv frame.Live fogs; priv frame.Live reach;
+    priv double over; priv double[] through = {0, 0, 0}; priv double[] under = {0, 0, 0}; priv double[] around = {0, 0, 0}; priv double[] share = {1, 1, 1};
+    priv double[] moon = {0, 1, 0}; priv double elevation; priv double[] cloudsun = {0, 0, 0}; priv double ice;
+    priv Map<String, frame.Live> l = new Map(); priv around.Around sphere; priv String mirrored = "";
+    double bloom = 0.14; double from = 2.2; double[] nightbloom = {0.12, 0.85};     // strength and threshold of the glow by day and by night
+
+    bool good() { return program != 0; }
+    Daylight(frame.Frame what) {
+        f = what;
+        var dome = f.drawwith("uSunVis");
+        var s = f.recorded("uSunDir", 3);
+        var density = f.recorded("uFogDensity", 1);
+        var a = f.recorded("uCloudA", 4);
+        var b = f.recorded("uCloudB", 4);
+        int picture = dome == null ? -1 : f.picture(dome, "uSkyTex");
+        if (picture <= 0 || s.length != 3 || density.length == 0 || a.length != 4 || b.length != 4) return;
+        program = glCreateProgram();
+        glAttachShader(program, f.shader(GL_VERTEX_SHADER, VERTEX, "air"));
+        glAttachShader(program, f.shader(GL_FRAGMENT_SHADER, PIXEL, "air"));
+        glLinkProgram(program);
+        unsafe {
+            glCreateVertexArrays(1, &points);
+            glCreateFramebuffers(1, &target);
+            glNamedFramebufferTexture(target, GL_COLOR_ATTACHMENT0, f.textures[picture], 0);
+            int w = 0;
+            int h = 0;
+            glGetTextureLevelParameteriv(f.textures[picture], 0, GL_TEXTURE_WIDTH, &w);
+            glGetTextureLevelParameteriv(f.textures[picture], 0, GL_TEXTURE_HEIGHT, &h);
+            wide = w;
+            high = h;
+            glCreateTextures(GL_TEXTURE_2D, 2, &tables[0]);
+            for (i : 0..1) {
+                glTextureStorage2D(tables[i], 1, GL_RGBA32F, i == 0 ? TW : MW, i == 0 ? TH : MH);
+                glTextureParameteri(tables[i], GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+                glTextureParameteri(tables[i], GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+                glTextureParameteri(tables[i], GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+                glTextureParameteri(tables[i], GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            }
+        }
+        if (glCheckNamedFramebufferStatus(target, GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+            println("the sky cannot be painted");
+            program = 0;
+            return;
+        }
+        hza = f.live("uHzA", 3);
+        hzb = f.live("uHzB", 3);
+        hzc = f.live("uHzC", 3);
+        hzup = f.live("uHzUp", 3);
+        amb = f.live("uAmbSky", 3, 1, "uSunVis");
+        fogs = f.live("fogColor", 3);
+        reach = f.live("uHazeFar", 1);
+        for (n : {"uSunDir", "uSunColor", "uHzExt", "uMoonDir", "uCiSun", "uAmbTop", "uAmbBot", "uSunL", "uSeaL", "uSeaLc", "hemisphereLights[0].skyColor", "hemisphereLights[0].groundColor", "directionalLights[0].color"}) l[n] = f.live(n, 3);
+        for (n : {"uNight", "uSunVis", "uCirrus", "uStar", "uFogDensity", "uHazeH", "uLightsOn", "directionalLightShadows[0].shadowIntensity", "directionalLightShadows[1].shadowIntensity", "toneMappingExposure", "bloomStrength", "luminosityThreshold"}) l[n] = f.live(n, 1);
+        l["uCloudA"] = f.live("uCloudA", 4);
+        // the hour and the weather of the recording
+        var w = new weather.Weather();
+        w.time = 11;
+        w.clouds = weather.FEW;
+        w.base = a[0];
+        w.visible = 3.912 * 0.6 * w.crisp() / density[0];
+        set(w);
+        // the fog of the recording is a trace brighter than the horizon: that share stays
+        var was = f.recorded("fogColor", 3);
+        update(0);
+        for (i : 0..2) if (was.length == 3) share[i] = was[i] / max(horizon[i], 1e-6);
+        alt = -1;
+        sphere = new around.Around(f, picture);
+    }
+    priv double[] look(double x, double y, double z) {
+        var c = air.light(x, y, z, sun, alt);
+        for (i : 0..2) c[i] *= SKY;
+        return c;
+    }
+    priv fun give(frame.Live l, double[] v) {
+        unsafe { for (i : 0..v.length - 1) l.data[i] = v[i]; }
+        l.stamp++;
+    }
+    priv fun give(String name, double[] v) { give(l[name], v); }
+    priv fun give(String name, double v) { give(l[name], {v}); }
+    // Another hour or other weather: everything that does not depend on the height of the eye.
+    fun set(weather.Weather w) {
+        if (program == 0) return;
+        var s = w.sun();
+        for (i : 0..2) sun[i] = s[i];
+        moon = w.moon();
+        elevation = mx.asin(sun[1]) / mx.DEG;
+        night = 1 - mx.smooth(-14, -3, elevation);
+        dark = night > 0.5;
+        rain = w.rain();
+        ice = w.ice();
+        cloud = {w.base, w.base + w.thick(), w.cover(), w.least()};
+        closed = mx.smooth(0.85, 0.95, cloud[2]);
+        over = min(1.0, mx.smooth(0.6, 0.95, cloud[2]) * 0.9 + rain * 0.25);
+        double seen = max(200, w.visible);
+        double haze = mx.clamp(16000 / seen, 0.45, 6);
+        if (haze != hazy) {
+            hazy = haze;
+            air = new Air(haze);
+            unsafe {
+                for (i : 0..1) {
+                    var data = i == 0 ? air.trans : air.ms;
+                    float* v = alloc(data.length);
+                    for (k : 0..data.length - 1) v[k] = data[k];
+                    glTextureSubImage2D(tables[i], 0, 0, 0, i == 0 ? TW : MW, i == 0 ? TH : MH, GL_RGBA, GL_FLOAT, v);
+                    free(v);
+                }
+            }
+        }
+        double vis = mx.smooth(-1.5, 1, elevation);
+        through = air.sunlight(sun);
+        around = air.onground(sun);
+        double[] shine = {0, 0, 0};
+        for (i : 0..2) {
+            shine[i] = through[i] * vis;
+            under[i] = through[i] * SUN * vis;
+            around[i] *= SKY;
+        }
+        give("uSunDir", sun);
+        give("uSunColor", shine);
+        give("uNight", night);
+        give("uMoonDir", moon);
+        give("uCirrus", ice);
+        give("uFogDensity", 3.912 / seen * 0.6 * w.crisp());
+        give("uHazeH", w.clouds <= weather.FEW ? 1100 : 1500);
+        // clean air dims blue most (far hills turn blue and pale), mist and fog are neutral
+        double mist = mx.smooth(0.5, 2.5, haze);
+        double[] ext = {mixed(0.84, 0.97, mist), 1, mixed(1.34, 1.04, mist)};
+        give("uHzExt", ext);
+        // what shines on the ground: the sun or the moon; without a sun there are no shadows
+        bool up = sun[1] > -0.02;
+        for (i : 0..2) way[i] = up ? sun[i] : moon[i];
+        shadows = up ? mx.smooth(0.015, 0.04, sun[1]) : 0.0;
+        for (i : 0..1) give("directionalLightShadows[{i}].shadowIntensity", shadows);
+        // runway lights burn at night and in thick air
+        give("uLightsOn", max(max(night, 1 - mx.smooth(3000, 8000, seen)), closed * 0.5));
+        give("bloomStrength", dark ? nightbloom[0] : bloom);
+        give("luminosityThreshold", dark ? nightbloom[1] : from);
+        lift(0);
+        alt = -1;
+    }
+    // The clouds stand above the ground, not above the sea.
+    double[] shifted = {0, 0, 0, 0};
+    fun lift(double ground) {
+        for (i : 0..3) shifted[i] = cloud[i] + (i < 2 ? ground : 0.0);
+        give("uCloudA", shifted);
+    }
+    // For a check: the values as recorded and as calculated for the ground.
+    String compared() {
+        if (program == 0) return "the sky stays as recorded";
+        String out = "";
+        double was = alt;
+        Map<String, double[]> old = new Map();
+        frame.Live[] all = {hza, hzb, hzc, hzup, amb, fogs};
+        for (k : l) all.add(l[k]);
+        for (v : all) old[v.name] = f.recorded(v.name, v.name == "uCloudA" ? 4 : v.kind == 3 ? 3 : 1, v.beside);
+        alt = -1;
+        update(0);
+        for (v : all) {
+            String line = "";
+            var o = old[v.name];
+            unsafe { for (k : 0..o.length - 1) line += " {o[k]:4}/{(double) v.data[k]:4}"; }
+            out += "sky {v.name}:{line}\n";
+        }
+        alt = was;
+        return out;
+    }
+    // The light around the aircraft as recorded and as baked here.
+    String around1() { return sphere == null || sphere.places.length == 0 ? "" : "{sphere.places.length} pictures of the surroundings; " + sphere.compared(sphere.places[0]); }
+    // Every picture; true = the sky was painted and the state of OpenGL has to be set anew.
+    bool update(double eye) {
+        if (program == 0) return false;
+        // the haze closes where the land ends: from high up one sees farther
+        unsafe { reach.data[0] = 1 / (62000 + 10.5 * max(0.0, eye - 1500)); }
+        reach.stamp++;
+        double now = mx.clamp(floor(eye / STEP + 0.5) * STEP, 0, TOP);
+        if (now == alt) return false;
+        alt = now;
+        double ov = over * (1 - mx.smooth(cloud[1] - 350, cloud[1], alt));  // (a closed deck ends at its top)
+        var zen = look(0, 1, 0);
+        // the band along the horizon towards the sun, across it and away from it: the colour of the haze far away
+        double hl = max(1e-6, mx.hypot2(sun[0], sun[2]));
+        double ax = sun[0] / hl;
+        double az = sun[2] / hl;
+        double eh = 0.006 - 0.6 * sqrt(2 * max(alt, 0.0) / RG);
+        var h0 = look(ax, eh, az);
+        var h9 = look(-az, eh, ax);
+        var h18 = look(-ax, eh, -az);
+        var hu = look(-az, 0.25, ax);
+        double l0 = bright(h0);
+        double most = bright(h9) * 1.7;
+        if (l0 > most) for (i : 0..2) h0[i] *= (most + (l0 - most) * 0.08) / l0;
+        double[] dim = {0.0034 * night, 0.0050 * night, 0.0100 * night};
+        double[] glow = {0.0074 * night * (1 + 0.5 * ov), 0.0063 * night * (1 + 0.5 * ov), 0.0052 * night * (1 + 0.5 * ov)};
+        double all = bright(under) * max(sun[1], 0.0) + bright(around);
+        double[] deck = {0.97, 0.99, 1.03};
+        for (i : 0..2) deck[i] *= all * 0.3 / mx.PI * (1 - 0.35 * rain) + 0.002 * night;
+        // the sun on the ground: a little stays under a closed deck, as grey as the deck
+        double vis = mx.smooth(-1.5, 1, elevation);
+        double left = SUN * vis * (1 - mixed(0.98, 0.87, mx.smooth(0.15, 0.6, sun[1])) * ov);
+        double[] shine = {0, 0, 0};
+        for (i : 0..2) shine[i] = (through[i] * (1 - 0.8 * ov) + bright(through) * 0.8 * ov) * left;
+        bool day = sun[1] > -0.02;
+        double[] cool = {0.36, 0.42, 0.58};
+        for (i : 0..2) beam[i] = day ? shine[i] : cool[i] * 0.4 * (1 - ov * 0.8) * max(0.15, moon[1]);
+        give("directionalLights[0].color", beam);
+        give("uSeaL", way);
+        double[] glitter = {0, 0, 0};
+        for (i : 0..2) glitter[i] = day ? through[i] * vis : beam[i];
+        give("uSeaLc", glitter);
+        double[] a = {0, 0, 0};
+        double[] b = {0, 0, 0};
+        double[] c = {0, 0, 0};
+        double[] u = {0, 0, 0};
+        double[] m = {0, 0, 0};
+        double[] ground = {0, 0, 0};
+        double white = cloud[2] * mx.smooth(cloud[1] - 200, cloud[1] + 400, alt);       // (above the clouds their tops shine from below)
+        double[] dry = {0.17, 0.165, 0.125};
+        double[] more = {0.43, 0.435, 0.475};
+        for (i : 0..2) {
+            zenith[i] = zen[i] * (1 - ov) + deck[i] * ov + dim[i];
+            horizon[i] = mixed(h0[i] * 0.25 + h9[i] * 0.5 + h18[i] * 0.25, deck[i], ov) + dim[i] + glow[i];
+            double n = dim[i] + glow[i] * 0.9;
+            a[i] = h9[i] * (1 - ov) + deck[i] * 0.86 * ov + n;
+            b[i] = (h9[i] - h18[i]) * (1 - ov);
+            c[i] = max(0.0, h0[i] * (1 - ov) + deck[i] * 0.86 * ov + n - a[i] - b[i]);
+            u[i] = mixed(min(1.0, hu[i] / max(h9[i], 1e-5)), 1, max(ov, night));
+            m[i] = zenith[i] * 0.6 + horizon[i] * 0.5;
+            double e = (shine[i] * max(sun[1], 0.0) * (1 - 0.6 * ov) + around[i] * (1 - ov) + deck[i] * mx.PI * ov) / mx.PI;
+            ground[i] = (dry[i] + more[i] * white) * e + dim[i] * 0.3;
+        }
+        give(hza, a);
+        give(hzb, b);
+        give(hzc, c);
+        give(hzup, u);
+        give(amb, m);
+        double[] fog = {horizon[0] * share[0], horizon[1] * share[1], horizon[2] * share[2]};
+        give(fogs, fog);
+        give("uSunVis", max(0.001, 1 - 0.95 * ov));
+        give("uStar", night * (1 - ov));
+        clouds(ov);
+        fill(ov);
+        // how far the eye opens: the light on level ground against that of a clear noon
+        double bare = 0.63 * bright(shine) * max(sun[1], 0) * (1 - 0.8 * ov) + 2 * bright(zenith) + bright(horizon);
+        exposure = mx.clamp(sqrt(3.1 / max(bare, 1e-4)), 1, 2.4);
+        glBindFramebuffer(GL_FRAMEBUFFER, target);
+        glViewport(0, 0, wide, high);
+        for (k : {GL_BLEND, GL_DEPTH_TEST, GL_CULL_FACE, GL_SCISSOR_TEST, GL_STENCIL_TEST}) glDisable((u32) k);
+        glColorMask(true, true, true, true);
+        glUseProgram(program);
+        glUniform1f(at("uBm"), air.bm);
+        glUniform1f(at("uAlt"), alt);
+        glUniform1f(at("uOver"), ov);
+        glUniform3f(at("uSun"), sun[0], sun[1], sun[2]);
+        glUniform3f(at("uOverCol"), deck[0], deck[1], deck[2]);
+        glUniform3f(at("uNightCol"), dim[0], dim[1], dim[2]);
+        glUniform3f(at("uGlowCol"), glow[0], glow[1], glow[2]);
+        glUniform3f(at("uGround"), ground[0], ground[1], ground[2]);
+        glBindTextureUnit(0, tables[0]);
+        glBindTextureUnit(1, tables[1]);
+        glBindSampler(0, 0);
+        glBindSampler(1, 0);
+        glBindVertexArray(points);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        mirror(ov, white, m);
+        return true;
+    }
+    priv int at(String name) { return glGetUniformLocation(program, name); }
+    // Clouds stand one to three kilometres up: they catch the reddened sun a few degrees after it set on the ground; ice clouds even longer.
+    priv fun clouds(double ov) {
+        double hz = max(1e-6, mx.hypot2(sun[0], sun[2]));
+        double[] high = {0, 0, 0};
+        for (k : 0..1) {
+            double e = min(elevation + (k == 0 ? 2.2 : 3.5), 90) * mx.DEG;
+            double[] at = {sun[0] / hz * cos(e), sin(e), sun[2] / hz * cos(e)};
+            var t = air.sunlight(at);
+            double much = k == 0 ? SUN * mx.smooth(-4.5, 0.5, elevation) * (1 - 0.75 * ov) : mx.smooth(-6, 0, elevation) * (1 - 0.9 * ov);
+            for (i : 0..2) {
+                if (k == 0) cloudsun[i] = t[i] * much;
+                else high[i] = t[i] * much;
+            }
+        }
+        give("uCiSun", high);
+        double[] sunny = {0, 0, 0};
+        double[] top = {0, 0, 0};
+        for (i : 0..2) {
+            sunny[i] = cloudsun[i] * 0.185;
+            top[i] = zenith[i] * 0.8 + horizon[i] * 0.55;
+        }
+        double grey = bright(top);
+        for (i : 0..2) top[i] = mixed(top[i], grey, 0.4) * 0.46;
+        double low = bright(horizon) * 0.42;
+        double[] base = {low * 0.93, low * 0.98, low * 1.06};
+        give("uSunL", sunny);
+        give("uAmbTop", top);
+        give("uAmbBot", base);
+    }
+    // A little light from above at night, and the cool light of the open sky while the sun is low.
+    priv fun fill(double ov) {
+        double much = night * (1 - ov * 0.5) * 0.6;
+        double[] c = {0.05, 0.07, 0.12};
+        double tw = (1 - mx.smooth(0.02, 0.2, sun[1])) * mx.smooth(-0.12, -0.02, sun[1]) * (1 - ov * 0.7);
+        if (tw > 0.001) {
+            double part = tw / (much + tw);
+            for (i : 0..2) c[i] = mixed(c[i], zenith[i] * 2.6 / max(much + tw, 1e-3), part);
+            much += tw;
+        }
+        double[] floor1 = {0.012 * much, 0.012 * much, 0.012 * much};
+        for (i : 0..2) c[i] *= much;
+        give("hemisphereLights[0].skyColor", c);
+        give("hemisphereLights[0].groundColor", floor1);
+    }
+    // What glossy and matt things mirror; only when it has changed enough to be seen.
+    priv fun mirror(double ov, double white, double[] m) {
+        if (sphere == null) return;
+        double share1 = 0.5 * min(cloud[2], 0.65) * (1 - ov) * (1 - mx.smooth(cloud[0], cloud[1], alt));
+        String key = "{sun[0]:2} {sun[1]:2} {sun[2]:2} {ov:1} {share1:2} {white:1} {night:2}";
+        if (key == mirrored) return;
+        mirrored = key;
+        double[] c = {0, 0, 0, share1 < 0.01 ? 0.0 : share1};
+        for (i : 0..2) c[i] = cloudsun[i] * 0.1 + m[i] * 0.5;
+        sphere.bake(c);
+    }
+    // The eye gets used to the light: slowly, and less when it looks into a low sun.
+    priv double open = -1;
+    fun adapt(double dt, double facing, bool inside) {
+        if (program == 0) return;
+        double ov = over * (1 - mx.smooth(cloud[1] - 350, cloud[1], alt));
+        double glare = mx.smooth(0.5, 0.95, facing) * (1 - mx.smooth(0.15, 0.55, sun[1])) * mx.smooth(-0.08, 0.02, sun[1]) * (1 - ov);
+        double want = exposure * (1 - (inside ? 0.2 : 0.45) * glare) * prefs.light;
+        open = open < 0 ? want : open + (want - open) * min(1, dt * 1.5);
+        give("toneMappingExposure", open);
+    }
+}

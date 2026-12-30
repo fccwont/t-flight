@@ -1,0 +1,96 @@
+// Letters of the fonts that Windows has (Segoe UI, Bahnschrift), drawn once into a picture at exactly the size they are needed in.
+pack opengl;
+
+extern "gdi32" void* CreateCompatibleDC(void* dc);
+extern "gdi32" void* CreateFontA(int high, int wide, int slope, int turn, int weight, u32 italic, u32 under, u32 through, u32 set, u32 out, u32 clip, u32 quality, u32 pitch, String face);
+extern "gdi32" void* SelectObject(void* dc, void* what);
+extern "gdi32" int DeleteObject(void* what);
+extern "gdi32" int DeleteDC(void* dc);
+extern "gdi32" u32 GetGlyphOutlineW(void* dc, u32 letter, u32 kind, void* about, u32 size, void* data, void* matrix);
+
+priv final int[] SIGNS = {0x391, 0x3B1, 0x3B2, 0x3B8, 0x3C6, 0x394, 0x25B2, 0x25BC, 0x25C4, 0x25BA, 0x25CF, 0x25CB, 0x25A0, 0x25A1, 0x25C6, 0x25C7, 0xBD, 0xB2, 0xF7, 0x2264, 0x2265, 0x2022, 0x25B3, 0x25BD, 0x221E, 0x2194, 0x2195, 0xA0, 0xAB, 0xBB, 0xC2, 0xCE, 0x2212, 0x2032, 0x2033, 0x401, 0x451, 0x3A8, 0x3B5};
+
+class Letter { int x; int y; int w; int h; int left; int up; int step; }
+
+class Font {
+    u32 picture; int size; priv int SIDE = 512;
+    priv Map<String, Letter> letters = new Map();
+
+    // size = height of the font in points of the picture, weight 400 normal, 600 bold; all = also the signs of the displays and Cyrillic
+    Font(String face, int high, int weight, bool all = false) {
+        size = high;
+        SIDE = high > 40 ? 1024 : 512;
+        unsafe {
+            u8* data = alloc(SIDE * SIDE);
+            void* dc = CreateCompatibleDC(null);
+            void* font = CreateFontA(-high, 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 4, 0, face);
+            void* before = SelectObject(dc, font);
+            int* about = alloc(5);
+            i16* m = alloc(8);
+            m[1] = 1;
+            m[7] = 1;
+            int x = 1;
+            int y = 1;
+            int row = 0;
+            u8* b = alloc(high * high * 8 + 4096);
+            int[] more = {0xE7, 0x11F, 0x131, 0xF6, 0x15F, 0xFC, 0xC7, 0x11E, 0x130, 0xD6, 0x15E, 0xDC, 0xB0, 0xB7, 0x2013, 0x2014, 0x2019, 0x2026, 0x2190, 0x2191, 0x2192, 0x2193, 0xD7, 0xB1, 0xE2, 0xEE, 0xFB};
+            if (all) {
+                for (c : SIGNS) more.add(c);
+                for (c : 0x410..0x44F) more.add(c);
+            }
+            for (i : 32..126 + more.length) {
+                int code = i <= 126 ? i : more[i - 127];
+                u32 n = GetGlyphOutlineW(dc, (u32) code, 6, about, 0, null, m);
+                if (n == 0xFFFFFFFF) cont;
+                if (n > 0) GetGlyphOutlineW(dc, (u32) code, 6, about, n, b, m);
+                var l = new Letter();
+                l.w = n > 0 ? about[0] : 0;
+                l.h = n > 0 ? about[1] : 0;
+                l.left = about[2];
+                l.up = about[3];
+                l.step = (int) ((i16*) about)[8];
+                if (x + l.w + 1 >= SIDE) {
+                    x = 1;
+                    y += row + 1;
+                    row = 0;
+                }
+                if (y + l.h + 1 >= SIDE) break;
+                l.x = x;
+                l.y = y;
+                int line = (l.w + 3) / 4 * 4;
+                for (r : 0..l.h - 1) for (c : 0..l.w - 1) data[(y + r) * SIDE + x + c] = (u8) min(255, (int) b[r * line + c] * 4);
+                x += l.w + 1;
+                row = max(row, l.h);
+                letters[fromcode(code)] = l;
+            }
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+            glCreateTextures(GL_TEXTURE_2D, 1, &picture);
+            glTextureStorage2D(picture, 1, GL_R8, SIDE, SIDE);
+            glTextureSubImage2D(picture, 0, 0, 0, SIDE, SIDE, GL_RED, GL_UNSIGNED_BYTE, data);
+            glTextureParameteri(picture, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTextureParameteri(picture, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTextureParameteri(picture, GL_TEXTURE_SWIZZLE_R, GL_ONE);
+            glTextureParameteri(picture, GL_TEXTURE_SWIZZLE_G, GL_ONE);
+            glTextureParameteri(picture, GL_TEXTURE_SWIZZLE_B, GL_ONE);
+            glTextureParameteri(picture, GL_TEXTURE_SWIZZLE_A, GL_RED);
+            SelectObject(dc, before);
+            DeleteObject(font);
+            DeleteDC(dc);
+            free(data);
+            free(about);
+            free(m);
+            free(b);
+        }
+    }
+    int side() { return SIDE; }
+    Letter letter(String c) { return letters.has(c) ? letters[c] : null; }
+    int wide(String s) {
+        int w = 0;
+        for (i : 0..s.length - 1) {
+            var l = letter(s.charat(i));
+            if (l != null) w += l.step;
+        }
+        return w;
+    }
+    fun forget() { unsafe { glDeleteTextures(1, &picture); } }
+}

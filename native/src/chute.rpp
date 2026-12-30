@@ -1,0 +1,53 @@
+// The brake chute of the MiG-29 (17 m2) on the lever of the speed brake: it opens only on the ground with the gear down and is dropped when the
+// lever goes back or at walking pace; in the air with the gear down the lever does nothing. Port of the chute in sim/f22/mig29aircraft.js.
+pack flight;
+pack mx;
+
+class Chute {
+    bool out; double since; double open; double cover;          // out = it hangs on the aircraft; open 0 .. 1; cover = the lid of its box
+    int dropped;                                                // counts how often it was left behind
+    priv flight.Flight f; priv bool gone;
+    priv final double AREA = 8.3; priv final double FASTEST = 95; priv final double SLOWEST = 9;
+
+    Chute(flight.Flight what) { f = what; }
+    fun reset() {
+        out = false;
+        gone = false;
+        since = 0;
+        open = 0;
+        cover = 0;
+    }
+    // Once for every picture.
+    fun look(double dt) {
+        double v = mx.hypot3(f.vel[0], f.vel[1], f.vel[2]);
+        bool want = f.onground && f.gearpos > 0.9 && f.speedbrake > 0.05 && v < FASTEST;
+        if (want && !out && !gone && v > SLOWEST) {
+            out = true;
+            since = 0;
+        }
+        if (!want) gone = false;
+        if (out && (!want || v < SLOWEST)) {
+            out = false;
+            gone = want;
+            dropped++;
+        }
+        since += dt;
+        open = out ? mx.clamp((since - 0.35) / 0.7, 0, 1) : 0;
+        cover = out ? 1 : max(0.0, cover - dt * 0.4);
+    }
+    // Before the flight model takes its step; its list of pushes has just been emptied.
+    fun step() {
+        if (f.gearpos > 0.5 && !f.onground && !out) f.speedbrake = 0;
+        if (open < 0.02) return;
+        double v = mx.hypot3(f.vel[0], f.vel[1], f.vel[2]);
+        if (v < 1) return;
+        double k = -0.5 * flight.airdensity(f.pos[1]) * v * AREA * open;
+        var p = new flight.Push();
+        p.fx = f.vel[0] * k;
+        p.fy = f.vel[1] * k;
+        p.fz = f.vel[2] * k;
+        p.y = -0.05;
+        p.z = 4.95;
+        f.pushes.add(p);
+    }
+}

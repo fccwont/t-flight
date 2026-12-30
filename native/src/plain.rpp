@@ -1,0 +1,15 @@
+// A civil flight deck whose own controls and displays are not written yet: everything stays as it was recorded.
+pack cab;
+pack captain;
+pack cockpit;
+pack web;
+
+class Plain extends cab.Face {
+    Plain(captain.Captain who) {
+        cp = new cockpit.Quiet(who.outside, who.sys, who.f, who.world);
+        still = true;
+    }
+    fun ready() { }
+    String[] due(String[] all, int n) { return {}; }
+    fun paint(String name, web.Web g, double w, double h) { }
+}

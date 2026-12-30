@@ -1,0 +1,362 @@
+// The cabin of the Beechcraft Baron 58 (FlightGear's B58-Baron) with the pages of its hand-held GPS. Port of sim/aircraft/b58/b58Cockpit.js,
+// b58Props.js and b58Gps.js.
+pack captain;
+pack lighter;
+pack mx;
+pack navaid;
+pack say;
+pack systems;
+pack web;
+
+final String[] SIDES = {"Sol", "Sağ"};
+final String[] FLAPS = {"UP", "APR 15°", "DN 30°"};
+final String[] KEYS = {"OFF", "R", "L", "BOTH"};
+final double SWINGY = 0.077;                                              // the levers turn around this line
+final double SWINGZ = 2.87;
+
+class Pit extends lighter.Lighter {
+    bool knots = true; Gps gps;
+
+    Pit(captain.Captain flyer) {
+        super(flyer);
+        strict = true;
+    }
+    fun ready() {
+        device = new lighter.KapUnit(this);
+        gps = new Gps(this);
+        super.ready();
+    }
+
+    fun feed() {
+        // engine gauges (the scales of the model; the EGT dial shows 1000 to 1700 °F over its way from 68 to 572)
+        P.add("engines/engine[n]/rpm", (m) -> r.np[lighter.ix(m)]);
+        P.add("engines/engine[n]/mp-osi", (m) -> r.maps[lighter.ix(m)]);
+        P.add("engines/engine[n]/fuel-flow-gph", (m) -> r.flows[lighter.ix(m)]);
+        P.add("engines/engine[n]/cht-degf", (m) -> r.powered ? r.chts[lighter.ix(m)] : 0.0);
+        P.add("engines/engine[n]/egt-degf", (m) -> 68 + lighter.part((r.egts[lighter.ix(m)] - 1000) / 700) * 504);
+        P.add("engines/engine[n]/oil-pressure-psi", (m) -> r.oilpress[lighter.ix(m)]);
+        P.add("engines/engine[n]/oil-temperature-degf", (m) -> r.powered ? r.oiltemp[lighter.ix(m)] * 9 / 5 + 32 : 0.0);
+        // (the dial goes from E to F: full = 97 gallons on each side; its table ends at 88.2)
+        P.add("consumables/fuel/tank[n]/level-gal_us", (m) -> (lighter.ix(m) > 0 ? r.fuelright : r.fuelleft) * (88.2 / 97));
+        P.add("instrumentation/anti-ice/prop-heat-amps", (m) -> r.propamps);
+        // quadrant, pedals, yoke (FlightGear: elevator > 0 = push)
+        P.add("controls/engines/engine[n]/throttle", (m) -> sys.leverof(lighter.ix(m)));
+        P.add("controls/engines/engine[n]/propeller-pitch", (m) -> num("engine{lighter.ix(m) + 1}.prop"));
+        P.add("controls/engines/engine[n]/mixture", (m) -> num("engine{lighter.ix(m) + 1}.mixture"));
+        P.add("controls/flight/elevator", (m) -> -lighter.unit1(pitch));
+        P.add("controls/flight/aileron", (m) -> lighter.unit1(roll));
+        P.add("controls/flight/rudder", (m) -> -lighter.unit1(yaw));
+        P.add("b58/trim-pitch", (m) -> at("trimp"));
+        P.add("b58/trim-roll", (m) -> at("trimr"));
+        P.add("b58/trim-yaw", (m) -> at("trimy"));
+        P.add("b58/cowl-lever[n]", (m) -> at("cowl{lighter.ix(m)}"));
+        // magnetos (0 OFF, 1 R, 2 L, 3 BOTH; START is a pose of its own)
+        P.add("controls/engines/engine[n]/magnetos", (m) -> key(lighter.ix(m)) + 0.0);
+        P.add("controls/engines/engine[n]/starter", (m) -> flag(r.starter[lighter.ix(m)]));
+        // switches
+        P.add("controls/switches/master-alt_l", (m) -> flag(st.gen1));
+        P.add("controls/switches/master-alt_r", (m) -> flag(st.gen2));
+        P.add("controls/fuel/tank[n]/boost-pump", (m) -> flag(on("engine{lighter.ix(m) + 1}.pump")));
+        P.add("controls/lighting/beacon-switch", (m) -> flag(st.beacon));
+        P.add("controls/lighting/nav-lights-switch", (m) -> flag(st.nav));
+        P.add("controls/lighting/strobe-switch", (m) -> flag(st.strobe));
+        P.add("controls/lighting/taxi-light-switch", (m) -> flag(st.taxi));
+        P.add("controls/lighting/left-landing-lights-switch", (m) -> flag(on("lights.landingL")));
+        P.add("controls/lighting/right-landing-lights-switch", (m) -> flag(on("lights.landingR")));
+        P.add("controls/anti-ice/pitot-heat-switch", (m) -> flag(st.pitotheat));
+        P.add("controls/anti-ice/pitot-heat", (m) -> flag(st.pitotheat && r.powered));
+        P.add("controls/anti-ice/prop-heat-switch", (m) -> flag(on("ice.prop")));
+        P.add("controls/anti-ice/window-heat-switch", (m) -> flag(on("ice.window")));
+        P.add("controls/anti-ice/wing-heat-switch", (m) -> flag(on("ice.surface")));
+        // gear, flaps, lamps
+        P.add("controls/gear/gear-down", (m) -> at("gearhandle"));
+        P.add("controls/gear/brake-parking", (m) -> flag(fm.parking));
+        P.add("gear/gear[n]/position-norm", (m) -> lighter.part(fm.gearpos));
+        P.add("sim/model/B58-Baron/cockpit/flaps-lever", (m) -> at("flaphandle"));
+        P.add("systems/electrical/volts", (m) -> r.volts);
+        P.add("systems/electrical/suppliers/alternator_l", (m) -> r.genonline[0] ? 28.0 : 0.0);
+        P.add("systems/electrical/suppliers/alternator_r", (m) -> r.genonline[1] ? 28.0 : 0.0);
+        P.add("sim/model/b58baron/lighting/.*", (m) -> flag(sys.avionics));
+        // instruments
+        P.add("instrumentation/attitude-indicator/horizon-offset-deg", (m) -> 0.0);
+        P.add("instrumentation/turn-indicator/spin", (m) -> flag(!r.noturn));
+        P.add("orientation/heading-magnetic-deg", (m) -> r.heading);
+        P.add("instrumentation/altimeter/setting-hpa", (m) -> st.baro * 33.8639);
+        P.add("instrumentation/nav[n]/in-range", (m) -> flag(nav(lighter.ix(m)).valid));
+        P.add("instrumentation/nav[n]/gs-in-range", (m) -> flag(nav(lighter.ix(m)).gsvalid));
+        P.add("instrumentation/nav[n]/heading-needle-deflection", (m) -> flag(sys.gyro > 0.6));     // (only for the HDG flag of the HSI)
+        P.add("instrumentation/nav[n]/heading-needle-deflection-norm", (m) -> nav(lighter.ix(m)).valid ? lighter.unit1(nav(lighter.ix(m)).cdi) : 0.0);
+        P.add("instrumentation/nav[n]/gs-needle-deflection-norm", (m) -> nav(lighter.ix(m)).gsvalid ? lighter.unit1(nav(lighter.ix(m)).gs) : 0.0);
+        P.add("instrumentation/(comm|nav)[n]/(serviceable|power-btn|operable)", (m) -> flag(sys.avionics));
+        P.add("systems/electrical/outputs/(?:comm|nav|adf|dme|transponder)[n]", (m) -> flag(sys.avionics) * 28);
+        P.add("instrumentation/adf[n]/power-btn", (m) -> flag(sys.avionics));
+        P.add("instrumentation/(comm|nav)[n]/volume", (m) -> 0.6);
+        // KI 266 (NAV1): with the point its left field counts tenths
+        P.add("instrumentation/dme[n]/power-btn", (m) -> 1.0);
+        P.add("instrumentation/dme[n]/in-range", (m) -> flag(r.nav1.dme >= 0));
+        P.add("instrumentation/dme[n]/left-dot", (m) -> flag(r.nav1.dme >= 0 && r.nav1.dme < 100));
+        P.add("instrumentation/dme[n]/miles-display", (m) -> r.nav1.dme < 0 ? 0.0 : r.nav1.dme < 100 ? r.nav1.dme * 10 : min(389.0, r.nav1.dme));
+        P.add("instrumentation/dme[n]/(switch-)?min-kts", (m) -> flag(knots));
+        P.add("instrumentation/dme[n]/min-kts-display", (m) -> r.nav1.dme < 0 ? 0.0 : knots ? mx.round(r.gs) : r.gs > 20 ? min(99.0, r.nav1.dme / r.gs * 60) : 0.0);
+    }
+    priv int key(int i) {
+        bool l = on("engine{i + 1}.magL");
+        bool k = on("engine{i + 1}.magR");
+        return l && k ? 3 : l ? 2 : k ? 1 : 0;
+    }
+    priv fun turned(int i, double d) {
+        int p = key(i);
+        if (d > 0 && p == 3) {
+            sys.press("engine{i + 1}.start");
+            return;
+        }
+        int n = (int) mx.clamp(p + d, 0, 3);
+        sys.set("engine{i + 1}.magL", n >= 2);
+        sys.set("engine{i + 1}.magR", n == 1 || n == 3);
+    }
+
+    fun controls() {
+        toggle("electrical.battery", "Battery", "BATTERY MASTER");
+        toggle("electrical.gen1", "Alternator L", "Sol ALTERNATÖR");
+        toggle("electrical.gen2", "Alternator R", "Sağ ALTERNATÖR");
+        toggle("electrical.avionics", "Avionics", "AVIONICS MASTER");
+        toggle("pitotHeat", "Pitot heat", "PITOT HEAT");
+        toggle("ice.prop", "Prop heat", "Pervane buz çözme");
+        toggle("ice.window", "Windshield heat", "Ön cam ısıtma");
+        toggle("ice.surface", "Surface deice", "Kanat / kuyruk buz çözme");
+        toggle("lights.strobe", "STROBE", "STROBE ışığı");
+        toggle("lights.beacon", "BEACON", "BEACON ışığı");
+        toggle("lights.nav", "NAV", "NAV ışığı");
+        toggle("lights.taxi", "TAXI", "TAXI ışığı");
+        toggle("lights.landingL", "LAND", "Sol LANDING ışığı");
+        toggle("lights.landingR", "LAND R", "Sağ LANDING ışığı");
+        for (i : 0..1) {
+            int n = i;
+            String S = SIDES[n];
+            String E = n == 0 ? "L" : "R";
+            String en = "engine{n + 1}.";
+            toggle(en + "pump", "Boost pump " + E, S + " yakıt pompası (BOOST)");
+            add("Mag " + E, () -> S + " manyeto / marş: " + (r.starter[n] ? "START (dönüyor)" : KEYS[key(n)]) + " (sağa tıkla: ileri, BOTH'tan sonra START)", (e) -> { turned(n, e.x > 0 ? 1 : -1); }, (s, far) -> { turned(n, s); }, null, "ew-resize");
+            add("Start " + E, () -> S + " motor START " + (r.starter[n] ? "(dönüyor)" : r.engineon[n] ? "(motor çalışıyor)" : key(n) == 3 ? "(tıkla)" : "(önce manyeto BOTH)"), (e) -> { if (key(n) == 3) sys.press(en + "start"); });
+            add("Fuel selector " + E, () -> S + " motor yakıt seçici: " + (!st.fuel[n] ? "OFF" : st.crossfeed ? "CROSSFEED" : "ON") + " (tıkla: ON/OFF · teker: crossfeed)", (e) -> { sys.toggle(en + "fuel"); }, (s, far) -> { sys.toggle("fuel.crossfeed"); }, null, "ew-resize");
+            add("Cowl flap " + E, () -> S + " cowl flap " + (num(en + "cowl") > 0.5 ? "AÇIK" : "KAPALI"), (e) -> { sys.set(en + "cowl", num(en + "cowl") > 0.5 ? 0.0 : 1.0); }, (s, far) -> { sys.set(en + "cowl", s > 0 ? 0.0 : 1.0); }, null, "ns-resize");
+        }
+        panellight();
+        gearlever();
+        flaplever(FLAPS, 30);
+        parkingbrake();
+        trimwheel("Elevator trim", "Elevator trim", () -> fm.trim, (v) -> { fm.trim = v; });
+        trimwheel("Aileron trim", "Kanatçık trimi", () -> fm.ailerontrim, (v) -> { fm.ailerontrim = v; });
+        trimwheel("Rudder trim", "Dümen trimi", () -> fm.ruddertrim, (v) -> { fm.ruddertrim = v; });
+        quadrant(SIDES, SWINGY, SWINGZ);
+        kx165(1);
+        kx165(2);
+        baroknob();
+        hsiknobs();
+        obsknob();
+        add("ADF FRQ", () -> "ADF " + say.whole(st.adf.active) + " ⇄ " + say.whole(st.adf.standby) + " kHz (tıkla: değiştir)", (e) -> { sys.press("adf.swap"); });
+        knob("ADF tune", () -> "ADF standby " + say.whole(st.adf.standby) + " kHz (dış: 100 · Shift: 10)", (s, far) -> { sys.adjust("adf.standby", s * (far ? 10 : 100)); });
+        knob("ADF tune 1", () -> "ADF standby " + say.whole(st.adf.standby) + " kHz (iç: 1)", (s, far) -> { sys.adjust("adf.standby", s); });
+        add("DME", () -> "DME: sağ göstergede " + (knots ? "hız (KTS)" : "süre (MIN)"), (e) -> { knots = !knots; });
+        transponder(() -> "Transponder " + r.xpdr + " · " + st.code, (d) -> "Transponder kodu " + st.code);
+        add("GPS in", () -> "GPS 196: yakınlaştır", (e) -> { gps.zoom(-1); });
+        add("GPS out", () -> "GPS 196: uzaklaştır", (e) -> { gps.zoom(1); });
+        add("GPS page", () -> "GPS 196: sayfa", (e) -> { gps.other(); });
+        add("GPS power", () -> "GPS 196: aç / kapat", (e) -> { gps.power(); });
+        device.controls();
+    }
+
+    fun glide(double dt) {
+        ease("trimp", fm.trim, dt, 8);
+        ease("trimr", fm.ailerontrim, dt, 8);
+        ease("trimy", fm.ruddertrim, dt, 8);
+        ease("gearhandle", flag(st.geardown), dt, 9);
+        ease("flaphandle", fm.flaps, dt, 9);
+        for (i : 0..1) {
+            ease("cowl{i}", num("engine{i + 1}.cowl"), dt, 8);
+            double k = ease("sel{i}", !st.fuel[i] ? -1.0 : st.crossfeed ? 1.0 : 0.0, dt, 8);     // -1 OFF (outboard), 1 crossfeed (inboard)
+            turn("sel.{i}", 1, (i == 1 ? k : -k) * mx.PI / 2);
+        }
+        place("pb", 2, 2.815 + 0.022 * ease("pb", flag(fm.parking), dt, 8));
+        place("meters.L", 1, 0.140 + 0.022 * lighter.part(r.genamps[0] / 100));
+        place("meters.R", 1, 0.140 + 0.022 * lighter.part(r.genamps[1] / 100));
+        place("meters.V", 0, -0.070 + 0.0255 * lighter.part(r.volts / 32));
+        double lamps = cp.powered() ? st.panel : 0.0;
+        double light = lamps * (0.1 + 0.9 * night);
+        lamp("cabinLight", lamps * 0.05 * night);
+        lamp("panelLight", lamps * 0.4 * night);
+        burn("needleMat", light * 0.3);
+        gps.update(dt, light);
+    }
+    String sheet(String path) { return path == "gps.tex" ? "gps" : super.sheet(path); }
+    String[] due(String[] all, int n) {
+        var l = super.due(all, n);
+        if (gps != null && gps.due) l.add("gps");
+        return l;
+    }
+    fun paint(String name, web.Web g, double w, double h) {
+        if (name == "gps") gps.draw(g);
+        else super.paint(name, g, w, h);
+    }
+}
+
+// Garmin GPSMAP 196: moving map with airports, runways, beacons (track up) and a page of figures.
+final double[] RANGES = {2, 5, 10, 20, 50, 100};
+final double WIDE = 340;
+final double HIGH = 280;
+
+class Gps {
+    bool on = true; bool live; bool due = true; int page; int scale = 2; double boot; double t; Pit deck;
+    priv double cx = 170; priv double cy = 173.6; priv double k; priv double s; priv double c; priv double x0; priv double z0; priv int names; priv u32 paper; priv u32 dark; priv u32 middle; priv u32 pale;
+
+    Gps(Pit owner) {
+        deck = owner;
+        paper = web.colour("#aeb6a4");
+        dark = web.colour("#23281f");
+        middle = web.colour("#6d7565");
+        pale = web.colour("#8f9786");
+    }
+    fun zoom(int d) {
+        scale = (int) mx.clamp(scale + d, 0, RANGES.length - 1);
+        due = true;
+    }
+    fun other() {
+        page = 1 - page;
+        due = true;
+    }
+    fun power() {
+        on = !on;
+        boot = 0;
+        due = true;
+    }
+    fun update(double dt, double light) {
+        bool now = on && deck.sys.avionics;
+        boot = now ? boot + dt : 0.0;
+        double glow = now ? 0.10 + 0.4 * light : 0.0;
+        deck.glow("gps.mat", glow, glow, glow);
+        t += dt;
+        if (now != live || (now && t >= 0.25)) due = true;
+        live = now;
+    }
+    priv fun words(web.Web g, String text, double x, double y, double size, int side = 0, bool bold = true, u32 colour = 0) {
+        g.paint(colour == 0 ? dark : colour);
+        g.css((bold ? "bold " : "") + say.whole(size) + "px Arial");
+        g.side(side);
+        g.base(web.LETTERS);
+        g.say(text, x, y);
+    }
+    priv fun row(web.Web g, String what, String value, double x, double y) {
+        words(g, what, x, y, 17, web.LEFT, false);
+        words(g, value, x, y + 32, 32);
+    }
+    // Where a place of the world lies on the map.
+    priv (double, double) spot(double x, double z) {
+        double e = (x - x0) * k;
+        double n = -(z - z0) * k;
+        return (cx + e * c - n * s, cy - (e * s + n * c));
+    }
+    priv bool seen(double x, double y, double m) { return x > -m && x < WIDE + m && y > -m && y < HIGH + m; }
+    priv fun label(web.Web g, String id, double x, double y) {
+        if (names < 24) words(g, id, x + 9, y + 5, 15);
+        names += 1;
+    }
+    fun draw(web.Web g) {
+        due = false;
+        t = 0;
+        g.paint(live ? paper : web.colour("#4b5046"));
+        g.area(0, 0, WIDE, HIGH);
+        if (!live) return;
+        if (boot < 3) {
+            words(g, "GPSMAP 196", WIDE / 2, 128, 34, web.CENTER);
+            words(g, "Uydular aranıyor", WIDE / 2, 168, 20, web.CENTER, false);
+            return;
+        }
+        var r = deck.r;
+        var gps = r.gps;
+        double track = r.gs > 5 ? r.track : r.trueheading;
+        if (page == 1) {
+            g.paint(dark);
+            g.area(0, 0, WIDE, 34);
+            words(g, "KONUM", 10, 25, 21, web.LEFT, true, paper);
+            words(g, gps.valid ? gps.id.toupper() : "----", WIDE - 10, 25, 21, web.RIGHT, true, paper);
+            row(g, "Yer hızı", say.whole(r.gs) + " kt", 12, 64);
+            row(g, "İz", lighter.deg3(track) + "°", 184, 64);
+            row(g, "Yükseklik", say.whole(r.truealt) + " ft", 12, 132);
+            row(g, "Yön", gps.valid ? lighter.deg3(gps.brg) + "°" : "---", 184, 132);
+            row(g, "Mesafe", gps.valid ? say.fixed(gps.dist, 1) + " nm" : "---", 12, 200);
+            row(g, "Süre", gps.still(), 184, 200);
+            words(g, gps.valid ? say.part(gps.name, 0, 30) : "", 12, 268, 17, web.LEFT, false);
+            return;
+        }
+        double range = RANGES[scale];
+        k = HIGH * 0.5 / (range * 1852);
+        s = sin(track * mx.DEG);
+        c = cos(track * mx.DEG);
+        x0 = deck.fm.pos[0];
+        z0 = deck.fm.pos[2];
+        names = 0;
+        g.pen(pale);
+        g.width(1.5);
+        g.begin();
+        g.arc(cx, cy, HIGH * 0.5, 0, 7);
+        g.stroke();
+        for (a : deck.world.airports) {
+            var (x, y) = spot(a.x, a.z);
+            if (!seen(x, y, 60)) cont;
+            g.pen(dark);
+            bool drawn = false;
+            for (w : a.runways) {
+                double l = w.length * k / 2;
+                if (l < 5) cont;
+                double h = (w.heading - track) * mx.DEG;
+                var (u, v) = spot(w.x, w.z);
+                g.width(max(2.5, (w.width > 0 ? w.width : 40.0) * k));
+                g.begin();
+                g.moveto(u - sin(h) * l, v + cos(h) * l);
+                g.lineto(u + sin(h) * l, v - cos(h) * l);
+                g.stroke();
+                drawn = true;
+            }
+            if (!drawn) {
+                g.width(2);
+                g.ring(x, y, 5);
+                g.begin();
+                g.moveto(x, y - 8);
+                g.lineto(x, y + 8);
+                g.stroke();
+            }
+            label(g, say.part(a.code, 0, 5), x, y);
+        }
+        for (q : navaid.stations) {
+            if (q.type != navaid.VOR && q.type != navaid.VORDME && q.type != navaid.NDB) cont;
+            var (x, y) = spot(q.x, q.z);
+            if (!seen(x, y, 30)) cont;
+            g.pen(middle);
+            g.width(2);
+            g.begin();
+            if (q.type == navaid.NDB) g.arc(x, y, 5, 0, 7);
+            else for (i : 0..6) g.to(i == 0, x + cos(i * mx.PI / 3) * 7, y + sin(i * mx.PI / 3) * 7);
+            g.stroke();
+            label(g, say.part(q.id.toupper(), 0, 4), x, y);
+        }
+        // the aircraft, strips with figures, range
+        g.paint(dark);
+        g.begin();
+        g.moveto(cx, cy - 13);
+        g.lineto(cx + 9, cy + 11);
+        g.lineto(cx, cy + 5);
+        g.lineto(cx - 9, cy + 11);
+        g.close();
+        g.fill();
+        g.paint(paper);
+        g.area(0, 0, WIDE, 38);
+        g.paint(dark);
+        g.area(0, 38, WIDE, 2);
+        words(g, say.whole(r.gs) + " kt", 8, 28, 26);
+        words(g, lighter.deg3(track) + "°", WIDE / 2, 28, 26, web.CENTER);
+        words(g, say.whole(r.truealt) + " ft", WIDE - 8, 28, 26, web.RIGHT);
+        g.paint(paper);
+        g.area(6, HIGH - 28, 74, 22);
+        words(g, say.whole(range) + " nm", 10, HIGH - 11, 18);
+    }
+}

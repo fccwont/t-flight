@@ -1,0 +1,37 @@
+// The mouse: where it is in the window, how far it went since the picture before, its buttons and its wheel.
+// For tests it can be led: lead("t:x:y t:x:y ..."): at t seconds it goes there and presses for a moment.
+pack opengl;
+
+double x = 0; double y = 0; double dx = 0; double dy = 0; double wheel = 0; bool left = false; bool right = false;
+priv bool known = false; priv double[][] led = {};
+
+fun lead(String list) {
+    for (w : list.replace(",", " ").split(" ")) {
+        var p = w.split(":");
+        if (p.length >= 3) led.add({p[0].todouble(), p[1].todouble(), p[2].todouble()});
+    }
+}
+// Once before every picture; t = seconds since the start.
+fun look(double t) {
+    double nx = opengl.mousex() * 1.0;
+    double ny = opengl.mousey() * 1.0;
+    left = opengl.mouse(1);
+    right = opengl.mouse(2);
+    wheel = opengl.wheel() * 1.0;
+    if (led.length > 0) {
+        nx = -9;
+        ny = -9;
+        left = false;
+        for (p : led) {
+            if (t < p[0] - 0.4) cont;
+            nx = p[1];
+            ny = p[2];
+            left = t >= p[0] && t < p[0] + 0.15;
+        }
+    }
+    dx = known ? nx - x : 0;
+    dy = known ? ny - y : 0;
+    known = true;
+    x = nx;
+    y = ny;
+}

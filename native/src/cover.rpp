@@ -1,0 +1,172 @@
+// Behind the panels and the frames of a cockpit the clouds need not be worked out. While a picture is drawn, a small one is taken from its depth
+// that tells where something stands close before the eye; for the next picture it is turned by as much as the pilot's head has turned since.
+// Clouds are never drawn nearer than 40 m (sim/world/clouds.js), so whatever is close hides them.
+pack frame;
+pack mx;
+pack opengl;
+
+final int UNIT = 15;                    // the picture's place in the two shaders of the clouds
+priv final int CELL = 8;                // points of the picture across a point of the small ones
+priv final double CLOSE = 12;           // metres
+priv final String CORNERS = """#version 460 core
+out vec2 v; void main() { v = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0); gl_Position = vec4(v, 0.0, 1.0); }
+""";
+// 1 = all of these points are close
+priv final String NEAR = """#version 460 core
+in vec2 v; out vec4 o; layout(binding = 0) uniform sampler2D uDeep; uniform vec4 uNear;
+void main() {
+  ivec2 at = ivec2(gl_FragCoord.xy) * 8, most = textureSize(uDeep, 0) - 1; float least = 1.0;
+  for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) least = min(least, texelFetch(uDeep, min(at + ivec2(x, y) * 2 + ((x + y) & 1), most), 0).r);
+  o = vec4(least > uNear.x ? 1.0 : 0.0);
+}
+""";
+// The same for the next picture, a cell smaller all around.
+priv final String HIDDEN = """#version 460 core
+in vec2 v; out vec4 o; layout(binding = 0) uniform sampler2D uSeen; uniform mat3 uTurn; uniform vec4 uLens; uniform vec4 uNear;
+void main() {
+  vec3 d = uTurn * vec3(v * uLens.xy, -1.0); // this direction as the eye saw it before
+  o = vec4(0.0);
+  if (d.z > -0.05) return;
+  vec2 size = vec2(textureSize(uSeen, 0)), p = (d.xy / (-d.z * uLens.zw) * 0.5 + 0.5) * size;
+  if (any(lessThan(p, vec2(0.0))) || any(greaterThan(p, size))) return;
+  float least = 1.0;
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) least = min(least, texelFetch(uSeen, ivec2(clamp(p + vec2(x, y) * uNear.y, vec2(0.0), size - 1.0)), 0).r);
+  o = vec4(least > 0.5 ? 1.0 : 0.0);
+}
+""";
+
+class Cover {
+    bool good;                          // the recording has all that is needed
+    priv frame.Frame f; priv int deep = -1; priv int place = -1; priv u32 picture; priv u32 seen; priv u32 target; priv u32 program; priv u32 looker; priv u32 points; priv int w; priv int h;
+    priv bool known;                    // the small picture belongs to the picture before, seen from inside the cockpit
+    priv bool empty; priv bool within;  // nothing is marked; the eye sits in the cockpit
+    priv double[] head = {1, 0, 0, 0, 1, 0, 0, 0, 1}; priv double[] stood = {0, 0, 0}; priv double[] lens = {1, 1};        // of the picture before: axes and place of the eye in the aircraft, view
+    priv float* m; priv double[] now = {1, 0, 0, 0, 1, 0, 0, 0, 1}; priv double[] stands = {0, 0, 0};
+
+    // The two draws of the clouds: the way of the light through them, and the collected picture.
+    Cover(frame.Frame what, frame.Step ray, frame.Step mix) {
+        f = what;
+        var corner = f.drawwith("tDepth");
+        if (corner == null || ray == null || mix == null) return;
+        deep = f.picture(corner, "tDepth");
+        if (deep <= 0) return;
+        for (s : {ray, mix}) {
+            u32 p = f.programs[s.program].id;
+            int at = glGetUniformLocation(p, "uCover");
+            if (at < 0) return;
+            glProgramUniform1i(p, at, UNIT);
+        }
+        program = made(HIDDEN);
+        looker = made(NEAR);
+        unsafe {
+            m = alloc(9);
+            glCreateVertexArrays(1, &points);
+            glCreateFramebuffers(1, &target);
+        }
+        place = f.adopt((u32) 0, GL_TEXTURE_2D, 1, 1);
+        sized();
+        for (s : {ray, mix}) {
+            s.units.add(UNIT);
+            s.pictures.add(place);
+        }
+        for (q : f.passes) for (i : q.from..q.to) if (f.steps[i] == corner) f.marked = q;
+        // the panes of the cockpit leave no depth: clouds are seen through them
+        for (t : f.things) for (l : t.looks) if (l.name == "inside") for (i : l.main) if (f.steps[i].glass) f.unmarked(f.steps[i]);
+        f.mark = () -> look();
+        good = true;
+    }
+    priv u32 made(String text) {
+        u32 p = glCreateProgram();
+        glAttachShader(p, f.shader(GL_VERTEX_SHADER, CORNERS, "cover"));
+        glAttachShader(p, f.shader(GL_FRAGMENT_SHADER, text, "cover"));
+        glLinkProgram(p);
+        return p;
+    }
+    priv u32 sheet(int filter) {
+        u32 t = 0;
+        unsafe { glCreateTextures(GL_TEXTURE_2D, 1, &t); }
+        glTextureStorage2D(t, 1, GL_R8, w, h);
+        for (k : {GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER}) glTextureParameteri(t, (u32) k, filter);
+        for (k : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T}) glTextureParameteri(t, (u32) k, GL_CLAMP_TO_EDGE);
+        return t;
+    }
+    priv fun sized() {
+        w = max(1, f.nowwide / CELL);
+        h = max(1, f.nowhigh / CELL);
+        unsafe {
+            if (picture != 0) glDeleteTextures(1, &picture);
+            if (seen != 0) glDeleteTextures(1, &seen);
+        }
+        picture = sheet(GL_LINEAR);
+        seen = sheet(GL_NEAREST);
+        f.replace(place, picture);
+        f.texw[place] = w;
+        f.texh[place] = h;
+        known = false;
+        empty = false;
+    }
+    priv fun aim(u32 to, u32 with) {
+        for (k : {GL_BLEND, GL_DEPTH_TEST, GL_CULL_FACE, GL_SCISSOR_TEST, GL_STENCIL_TEST}) glDisable((u32) k);
+        glColorMask(true, true, true, true);
+        glNamedFramebufferTexture(target, GL_COLOR_ATTACHMENT0, to, 0);
+        glBindFramebuffer(GL_FRAMEBUFFER, target);
+        glViewport(0, 0, w, h);
+        glUseProgram(with);
+        glBindVertexArray(points);
+        glBindSampler(0, 0);
+    }
+    // Before the picture: c = its camera, q and at = attitude and place of the aircraft; inside = the eye sits in it.
+    fun update(frame.Cam c, double[] q, double[] at, bool inside) {
+        if (!good) return;
+        if (w != max(1, f.nowwide / CELL) || h != max(1, f.nowhigh / CELL)) sized();
+        within = inside;
+        var v = c.view;
+        double[] back = {-q[0], -q[1], -q[2], q[3]};
+        double[] a = {0, 0, 0};
+        for (k : 0..2) {                                                // the axes of the eye: right, up, back
+            mx.turn(back, v[k], v[4 + k], v[8 + k], a);
+            for (i : 0..2) now[k * 3 + i] = a[i];
+        }
+        mx.turn(back, c.eye[0] - at[0], c.eye[1] - at[1], c.eye[2] - at[2], a);
+        for (i : 0..2) stands[i] = a[i];
+        double moved = mx.hypot3(stands[0] - stood[0], stands[1] - stood[1], stands[2] - stood[2]);
+        double cells = moved / 0.35 * f.nowhigh * 0.5 * c.projection[5] / CELL;     // so far things right before the eye have shifted by the head's own movement
+        bool on = inside && known && cells < 3;
+        known = false;
+        if (on || !empty) mark(c, on, cells);
+        empty = !on;
+        for (i : 0..8) head[i] = now[i];
+        for (i : 0..2) stood[i] = stands[i];
+        lens = {1 / c.projection[0], 1 / c.projection[5]};
+    }
+    priv fun mark(frame.Cam c, bool on, double cells) {
+        aim(picture, program);
+        if (!on) {
+            glClearColor(0, 0, 0, 0);
+            glClear(GL_COLOR_BUFFER_BIT);
+        } else {
+            unsafe {
+                // from the eye now to the eye before, both in the axes of the aircraft
+                for (k : 0..2) for (i : 0..2) m[k * 3 + i] = now[k * 3] * head[i * 3] + now[k * 3 + 1] * head[i * 3 + 1] + now[k * 3 + 2] * head[i * 3 + 2];
+                glUniformMatrix3fv(glGetUniformLocation(program, "uTurn"), 1, false, m);
+            }
+            glUniform4f(glGetUniformLocation(program, "uLens"), 1 / c.projection[0], 1 / c.projection[5], lens[0], lens[1]);
+            glUniform4f(glGetUniformLocation(program, "uNear"), 0, 1 + cells, 0, 0);
+            glBindTextureUnit(0, seen);
+            glDrawArrays(GL_TRIANGLES, 0, 3);
+        }
+        f.unknown();
+    }
+    // While the picture is drawn, as soon as its depth is there.
+    priv fun look() {
+        if (!within) return;
+        var p = f.cams[f.main[0]].projection;
+        aim(seen, looker);
+        glUniform4f(glGetUniformLocation(looker, "uNear"), p[14] / CLOSE - p[10], 0, 0, 0);
+        glBindTextureUnit(0, f.textures[deep]);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        glViewport(0, 0, f.nowwide, f.nowhigh);
+        f.unknown();
+        known = true;
+    }
+}

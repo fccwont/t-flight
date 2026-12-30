@@ -1,0 +1,73 @@
+// Do the smaller levels of a pile of pictures come out right? Every layer has its own colour.
+pack opengl;
+fun show(String what, u32 pile, int layers) {
+    unsafe {
+        u8* p = alloc(4);
+        for (l : {0, 1, 3, 6}) {
+            String s = "";
+            for (i : 0..layers - 1) {
+                for (k : 0..3) p[k] = 9;
+                glGetTextureSubImage(pile, l, 0, 0, i, 1, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, 4, p);
+                s += " {(int) p[0]}";
+            }
+            println("{what}, level {l}:{s}");
+        }
+        free(p);
+    }
+    u32 e = glGetError();
+    if (e != 0) println("error {e}");
+}
+u32 pile(int side, int layers) {
+    u32 t = 0;
+    unsafe {
+        glCreateTextures(GL_TEXTURE_2D_ARRAY, 1, &t);
+        glTextureStorage3D(t, 10, GL_RGBA8, side, side, layers);
+        u8* d = alloc(side * side * 4);
+        for (i : 0..layers - 1) {
+            for (k : 0..side * side * 4 - 1) d[k] = (u8) (10 + i * 20);
+            glTextureSubImage3D(t, 0, 0, 0, i, side, side, 1, GL_RGBA, GL_UNSIGNED_BYTE, d);
+        }
+        free(d);
+    }
+    return t;
+}
+fun main() {
+    opengl.window("mip", 320, 180);
+    u32 a = pile(512, 6);
+    glGenerateTextureMipmap(a);
+    show("whole pile", a, 6);
+    u32 b = pile(512, 6);
+    unsafe {
+        for (i : 0..5) {
+            u32 one = 0;
+            glGenTextures(1, &one);
+            glTextureView(one, GL_TEXTURE_2D, b, GL_RGBA8, 0, 10, (u32) i, 1);
+            glGenerateTextureMipmap(one);
+            glDeleteTextures(1, &one);
+        }
+    }
+    show("flat views", b, 6);
+    u32 c = pile(512, 6);
+    unsafe {
+        for (i : 0..5) {
+            u32 one = 0;
+            glGenTextures(1, &one);
+            glTextureView(one, GL_TEXTURE_2D_ARRAY, c, GL_RGBA8, 0, 10, (u32) i, 1);
+            glGenerateTextureMipmap(one);
+            glDeleteTextures(1, &one);
+        }
+    }
+    show("pile views", c, 6);
+    // drawn level by level
+    u32 d = pile(512, 6);
+    unsafe {
+        u32* f = alloc(2);
+        glCreateFramebuffers(2, f);
+        for (i : 0..5) for (l : 1..9) {
+            glNamedFramebufferTextureLayer(f[0], GL_COLOR_ATTACHMENT0, d, l - 1, i);
+            glNamedFramebufferTextureLayer(f[1], GL_COLOR_ATTACHMENT0, d, l, i);
+            glBlitNamedFramebuffer(f[0], f[1], 0, 0, 512 >> (l - 1), 512 >> (l - 1), 0, 0, 512 >> l, 512 >> l, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+        }
+    }
+    show("copied", d, 6);
+}

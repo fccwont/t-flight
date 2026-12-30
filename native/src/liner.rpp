@@ -1,0 +1,372 @@
+// The outside of a civil aircraft: every lever of its recording follows the flight and the systems, one bone for every moving part goes
+// into a small picture for the shaders, navigation lights and landing lamps. Port of _props, _animate and _updateLights of the aircraft
+// classes in sim/aircraft/.
+pack cab;
+pack captain;
+pack cockpit;
+pack craft;
+pack frame;
+pack mx;
+pack opengl;
+pack outer;
+pack pilot;
+
+priv class Lit { frame.Lamp lamp; int slot; }                           // a lamp of one picture and which lamp of the shaders it is
+priv class Picture { String name; Lit[] lamps = {}; }
+
+class Liner extends craft.Craft {
+    cab.Cab deck; captain.Captain who; String id;
+    priv double seen; priv double gate; priv double tilt; priv double slat; priv double spoiler; priv double rev; priv double arm; priv double flap2; priv bool first = true;
+    priv double[] turns = {0, 0, 0}; priv double[] fan = {0, 0}; priv double[] prop = {0, 0}; priv bool airborne; priv cockpit.Outside lit2 = new cockpit.Outside();
+    priv float* skin; priv double[] whole = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    priv craft.Shine[] slots = {}; priv Map<String, int> slotof = new Map(); priv Picture[] pictures2 = {}; priv int lookbefore = -1;
+    double landing = 7000; double taxiing = 2500; bool nightnow; priv bool asked;
+
+    Liner(frame.Frame what, frame.Thing part, captain.Captain flyer, double[] light, String called, cab.Cab pit) {
+        super(what, part, flyer, light);
+        who = flyer;
+        id = called;
+        deck = pit;
+        landing = id == "a320" ? 7000 : id == "b737" ? 6000 : id == "a380" || id == "b744" || id == "b779" || id == "b77f" ? 9000 : 5000;
+        taxiing = id == "b737" ? 2200 : 2500;
+        for (l : t.lights) {
+            var p2 = new Picture();
+            p2.name = l.name;
+            for (a : l.lamps) {
+                var q = new Lit();
+                q.lamp = a;
+                q.slot = place(a);
+                p2.lamps.add(q);
+            }
+            pictures2.add(p2);
+        }
+        shielded();
+        cores();
+        if (deck != null && deck.skinpicture >= 0) {
+            for (s : f.steps) if (s.program > 0 && deck.skinmeshes.indexof(s.node) >= 0) {
+                f.set(s, "bindMatrix", whole);
+                f.set(s, "bindMatrixInverse", whole);
+            }
+            unsafe { skin = alloc(deck.skinside * deck.skinside * 4); }
+        }
+    }
+    // The hull keeps the landing and taxi lamps out of the cockpit: they light the ground, not the panel.
+    priv fun shielded() {
+        if (deck == null) return;
+        for (p2 : pictures2) if (p2.name == "inside") for (q : p2.lamps) {
+            if (!q.lamp.spot || q.lamp.node != deck.landingspot && q.lamp.node != deck.taxispot) cont;
+            String n = "spotLights[{q.lamp.number}].color";
+            for (k : t.looks) if (k.name == "inside") for (i : k.main) if (f.steps[i].program > 0 && f.programs[f.steps[i].program].index.has(n)) f.set(f.steps[i], n, {0, 0, 0});
+        }
+    }
+    // A lamp seen from outside is a small bright core with a wide faint glow around it; the recorded picture became a flat white ball
+    // with a hard edge as soon as it was strong.
+    priv fun cores() {
+        if (deck == null) return;
+        u32 soft = 0;
+        int[] done = {};
+        for (s : deck.sprites) for (d : s.draws) {
+            int number = f.picture(d, "map");
+            if (number <= 0 || done.indexof(number) >= 0) cont;
+            done.add(number);
+            if (soft == 0) soft = core();
+            f.replace(number, soft);
+        }
+    }
+    priv u32 core() {
+        int n = 128;
+        u32 t1 = 0;
+        unsafe {
+            float* q = alloc(n * n * 4);
+            double floor2 = 1 / (1 + 1 / (0.085 * 0.085));
+            for (y : 0..n - 1) for (x : 0..n - 1) {
+                double r = min(1.0, mx.hypot2((x + 0.5) / n * 2 - 1, (y + 0.5) / n * 2 - 1));
+                double fade = 1 - r * r;
+                int at = (y * n + x) * 4;
+                q[at] = 1.0;
+                q[at + 1] = 1.0;
+                q[at + 2] = 1.0;
+                q[at + 3] = max(0.0, 1 / (1 + r * r / (0.085 * 0.085)) - floor2) / (1 - floor2) * fade;
+            }
+            glCreateTextures(GL_TEXTURE_2D, 1, &t1);
+            glTextureStorage2D(t1, 8, GL_RGBA16F, n, n);
+            glTextureSubImage2D(t1, 0, 0, 0, n, n, GL_RGBA, GL_FLOAT, q);
+            free(q);
+        }
+        glGenerateTextureMipmap(t1);
+        glTextureParameteri(t1, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTextureParameteri(t1, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTextureParameteri(t1, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTextureParameteri(t1, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        return t1;
+    }
+    // One lamp of the shaders can stand for different ones in the two pictures.
+    priv int place(frame.Lamp l) {
+        String n = l.spot ? "spotLights[{l.number}]" : "pointLights[{l.number}]";
+        if (slotof.has(n)) return slotof[n];
+        var s = new craft.Shine();
+        s.lamp = l;
+        s.colour = f.live(n + ".color", 3);
+        s.place = f.live(n + ".position", 3);
+        s.reach = f.live(n + ".distance", 1);
+        s.decay = f.live(n + ".decay", 1);
+        if (l.spot) {
+            s.way = f.live(n + ".direction", 3);
+            s.outer = f.live(n + ".coneCos", 1);
+            s.inner = f.live(n + ".penumbraCos", 1);
+        }
+        slotof[n] = slots.length;
+        slots.add(s);
+        return slots.length - 1;
+    }
+    priv double ease(double v, double goal, double seconds, double dt) { return first ? goal : mx.approach(v, goal, dt / seconds); }
+    priv double follow(double v, double goal, double pace, double dt) { return first ? goal : v + (goal - v) * min(1.0, dt * pace); }
+
+    fun update(double dt, bool inside, double away) {
+        if (who.paused) dt = 0;
+        seen += dt;
+        var m = who.f;
+        var y = who.sys;
+        var r = y.r;
+        double g = mx.clamp(m.gearpos, 0, 1);
+        bool ground = m.onground;
+        double fast = mx.hypot2(m.vel[0], m.vel[2]);
+        double kt = r.ias > 0 ? r.ias : fast * 1.943844;
+        double fl = mx.clamp(m.flap, 0, 1);
+        lever("gear", g);
+        gate = ease(gate, g > 0.003 && g < 0.997 ? 1 : 0, 1.6, dt);
+        lever("gate", gate);
+        lever("steer", g > 0.99 ? m.steer : 0.0);
+        double most = 0;
+        bool touching = false;
+        for (i : 0..2) {
+            if (i >= m.s.legs.length) cont;
+            var l = m.s.legs[i];
+            double c0 = l.contact ? mx.clamp(l.compression, 0, 0.6) : 0;
+            lever("comp" + i, c0);
+            if (i > 0) most = max(most, c0);
+            if (i > 0 && l.contact) touching = true;
+            turns[i] = (turns[i] + l.omega * dt / (2 * mx.PI)) % 1;
+            lever("wheel" + i, turns[i] < 0 ? turns[i] + 1 : turns[i]);
+        }
+        if (id == "b779" || id == "b77f") tilt = ease(tilt, 1 - mx.smooth(0, 0.05, most), 0.4, dt);
+        else tilt = ease(tilt, touching ? 0 : 1, 2, dt);
+        lever("tilt", tilt);
+        // controls; some travel less when it is fast
+        double ail = mx.clamp(m.aileron, -1, 1);
+        double rud = mx.clamp(m.rudder, -1, 1);
+        double lock = id == "b744" ? mx.smooth(220, 250, kt) * (fl < 0.02 ? 1 : 0) : id == "b779" || id == "b77f" ? mx.smooth(230, 260, kt) * (fl < 0.02 ? 1 : 0) : mx.smooth(80, 300, kt);
+        double quick = mx.smooth(80, 300, kt);
+        lever("elevator", mx.clamp(m.elevator, -1, 1));
+        lever("aileron", ail * (1 - lock));
+        lever("aileronfast", ail * lock);
+        lever("rudder", rud * (1 - quick));
+        lever("rudderfast", rud * quick);
+        lever("trim", mx.clamp(m.trim, -1, 1));
+        spoiler = follow(spoiler, mx.clamp(m.brakepos, 0, 1), 5, dt);
+        lever("brake", ground ? spoiler : 0.0);
+        lever("brakeair", ground ? 0.0 : spoiler);
+        lever("roll", ail * (1 - spoiler));
+        // flaps and slats
+        flap2 = id == "b737" ? ease(flap2, fl, 4, dt) : fl;
+        lever("flap", flap2);
+        double out = id == "b779" || id == "b77f" ? (fl < 0.01 ? 0.0 : fl < 0.8 ? 0.7 : 1.0) : m.flaps > 0.01 || fl > 0.005 ? 1.0 : 0.0;
+        slat = ease(slat, out, id == "an225" ? 10 : 8, dt);
+        lever("slat", slat);
+        // engines
+        rev = follow(rev, max(r.rev[0], r.rev[1]), id == "concorde" ? 6 : 4, dt);
+        lever("reverse", rev);
+        lever("burner", max(r.ab[0], r.ab[1]));
+        lever("ramp", mx.clamp(r.mach, 0.2, 2.1));
+        lever("n1", (r.n1[0] + r.n1[1]) / 2);
+        for (i : 0..1) {
+            fan[i] = (fan[i] + r.n1[i] / 60 * dt) % 1;
+            lever("fan" + i, fan[i]);
+        }
+        bool one = who.single || id == "g120tp" || id == "c172";
+        double rpm = one ? m.rpm : 0.0;
+        for (i : 0..1) {
+            double n = one ? rpm : r.np[i];
+            double shown = id == "b350" ? min(n, 700.0) : id == "b58" ? min(n, n > 700 ? 190.0 : 700.0) : n;
+            prop[i] = (prop[i] + shown / 60 * dt) % 1;
+            lever("prop" + i, prop[i]);
+            if (!one) lever("rpm" + i, n);
+        }
+        if (one) {
+            lever("rpm0", inside ? 0.0 : rpm);
+            lever("rpmin", inside ? rpm : 0.0);
+        }
+        // doors, wing tips
+        var o = who.outside;
+        o.door = ease(o.door, o.doorgoal ? 1 : 0, id == "a320" ? 8 : id == "b737" ? 6 : id == "b744" ? 12 : id == "b77f" ? 25 : id == "an225" ? 30 : id == "b350" ? 5 : id == "lj35" || id == "concorde" ? 4 : id == "c402" ? 3.5 : 2.5, dt);
+        lever("door", o.door);
+        if (id == "b779") {
+            if (!ground) {
+                o.tipgoal = 1;
+                airborne = true;
+            } else if (o.tipgoal < 1 && y.st.throttle > 0.55) o.tipgoal = 1;
+            else if (airborne && fast * 1.944 < 50 && y.st.throttle < 0.2) {
+                airborne = false;
+                o.tipgoal = 0;
+            }
+            o.tip = ease(o.tip, o.tipgoal, 20, dt);
+        }
+        lever("tip", o.tip);
+        lever("vane", fast > 15 ? mx.clamp(r.alpha, -10, 25) : 0.0);
+        lever("night", nightnow ? 1.0 : 0.0);
+        lever("inside", inside ? 1.0 : 0.0);
+        lit2.known = false;
+        if (deck != null) deck.cp.outside(lit2);
+        bool power = r.volts > 10;
+        // (the switch of the A320 lets the lamps out before they shine)
+        bool lands = power && y.st.landing;
+        arm = ease(arm, (lit2.known ? lit2.land : lands) ? 1 : 0, id == "concorde" ? 6 : 3, dt);
+        lever("landarm", arm);
+        lever("apu", deck != null && deck.cp.apuon() ? 1.0 : 0.0);
+        f.put(t.moving.root, m.pos, m.q);
+        for (i : 0..t.looks.length - 1) if (t.looks[i].name == (inside ? "inside" : "outside")) t.look = i;
+        if (t.moving.cockpit >= 0) f.nodes[t.moving.cockpit].visible = inside || id == "c172";
+        cabin();
+        lamps2(power, lands, g > 0.9, !inside);
+        first = false;
+    }
+    // Navigation lights, strobes, beacons and the glare of the landing lights: small pictures that face the camera.
+    priv fun lamps2(bool power, bool lands, bool down, bool out) {
+        if (deck == null) return;
+        var st = who.sys.st;
+        double t0 = seen;
+        double day = nightnow ? 1 : 0.35;
+        double beat = t0 % (id == "b737" ? 1.0 : id == "b58" ? 1.25 : 1.2);
+        bool flash = power && st.strobe && (beat < 0.05 || beat > 0.11 && beat < 0.16);
+        double turn = t0 % 1;
+        double up = max(0.0, sin(turn * 2 * mx.PI));
+        double low = max(0.0, sin((turn + 0.5) * 2 * mx.PI));
+        bool gears = down || id == "c172" || who.single;
+        bool taxi = power && st.taxi && gears;
+        bool arms = id != "a320" || arm > 0.95;
+        for (s : deck.sprites) {
+            double on = 0;
+            double k = 1;
+            String n = s.name;
+            if (n.startswith("nav") || n.startswith("tail")) {
+                on = power && st.nav ? 1 : 0;
+                k = day;
+            } else if (n.startswith("logo")) {
+                on = nightnow && out && (lit2.known ? lit2.logo : who.outside.logoon || power && st.nav) ? 1 : 0;
+                k = 0.6;
+            } else if (n.startswith("wing")) {
+                on = out && lit2.known && lit2.wing ? 1 : 0;
+                k = 0.8;
+            } else if (n == "strobeT" && id == "b737") {
+                on = power && st.strobe && beat > 0.5 && beat < 0.55 ? 1 : 0;
+                k = nightnow ? 2.5 : 1.4;
+            } else if (n.startswith("strobe")) {
+                on = flash ? 1 : 0;
+                k = nightnow ? 2.5 : 1.4;
+            } else if (n.startswith("beacon")) {
+                on = power && st.beacon ? pow(n.endswith("B") ? low : up, 6) : 0.0;
+                k = 2.2;
+            } else if (n.startswith("land")) {
+                on = lands && arms && out && (!n.endswith("o") || gears) ? 1 : 0;
+                k = 1.3;
+            } else if (n.startswith("turn")) {
+                on = out && (lit2.known ? lit2.turnoff && gears : power && st.taxi && (gears || id == "b737")) ? 1 : 0;
+                k = 1;
+            } else if (n.startswith("taxi")) {
+                on = taxi && out ? 1 : 0;
+                k = 1.2;
+            }
+            var node = f.nodes[s.node];
+            node.visible = on > 0.001;
+            if (!node.visible) cont;
+            double b = on * k * (nightnow ? 3 : 1.6);
+            for (d : s.draws) f.set(d, "diffuse", {s.colour[0] * b, s.colour[1] * b, s.colour[2] * b});
+            double size = s.size * (out ? 1 : 0.25) * (nightnow ? 1 : 0.7);
+            node.own[0] = size;
+            node.own[5] = size;
+            node.own[10] = size;
+            node.moved = true;
+        }
+        if (deck.landingspot >= 0) deck.strengths[deck.landingspot] = lands && arms ? landing : 0.0;
+        if (deck.taxispot >= 0) deck.strengths[deck.taxispot] = taxi ? taxiing : 0.0;
+    }
+    // After frame.move(): where every bone is.
+    fun after() {
+        if (deck == null || deck.skinpicture < 0) return;
+        int n = deck.skinbones.length;
+        unsafe {
+            for (i : 0..n - 1) {
+                var o = f.nodes[deck.skinbones[i]];
+                float* q = skin + i * 16;
+                bool on = o.visible;
+                var m = o.own;
+                for (k : 0..15) q[k] = on ? m[k] : k == 15 ? 1.0 : 0.0;
+            }
+            int side = deck.skinside;
+            if (!asked) cab.asked("before the bones");
+            glTextureSubImage2D(f.textures[deck.skinpicture], 0, 0, 0, side, min(side, (n * 4 + side - 1) / side), GL_RGBA, GL_FLOAT, skin);
+            if (!asked) cab.asked("the bones: picture {deck.skinpicture}, {f.texw[deck.skinpicture]} x {f.texh[deck.skinpicture]}, side {side}, {n} bones");
+            asked = true;
+        }
+    }
+    fun shows(String[] warn, double time) { }
+    fun tell() {
+        for (s : slots) told(s);
+        if (deck != null) for (n : deck.strengths) println("strength of node {n}: {deck.strengths.getor(n, 0.0):2}");
+    }
+    // The lamps as the camera sees them.
+    fun shine(frame.Cam c) {
+        if (pictures2.length == 0) {
+            super.shine(c);
+            return;
+        }
+        String now = t.look < t.looks.length ? t.looks[t.look].name : "outside";
+        Picture p2 = pictures2[0];
+        for (x : pictures2) if (x.name == now) p2 = x;
+        bool[] used = new bool[slots.length];
+        for (q : p2.lamps) {
+            var l = q.lamp;
+            var s = slots[q.slot];
+            used[q.slot] = true;
+            double strength = deck != null ? deck.strengths.getor(l.node, 0.0) : 0.0;
+            bool on = strength > 0 && f.nodes[l.node].shown;
+            if (!on && !s.lit && s.sent) cont;
+            send(s, l, on ? strength : 0.0, c);
+        }
+        for (i : 0..slots.length - 1) if (!used[i] && (slots[i].lit || !slots[i].sent)) send(slots[i], slots[i].lamp, 0, c);
+    }
+    priv fun send(craft.Shine s, frame.Lamp l, double strength, frame.Cam c) {
+        s.lit = strength > 0;
+        s.sent = true;
+        var m = f.nodes[l.node].world;
+        var w = c.view;
+        unsafe {
+            for (i : 0..2) {
+                s.colour.data[i] = l.colour[i] * strength;
+                s.place.data[i] = w[i] * m[12] + w[4 + i] * m[13] + w[8 + i] * m[14] + w[12 + i];
+            }
+            s.reach.data[0] = l.reach;
+            s.decay.data[0] = l.decay;
+            if (l.spot && l.aim >= 0) {
+                var a = f.nodes[l.aim].world;
+                double x = m[12] - a[12];
+                double y = m[13] - a[13];
+                double z = m[14] - a[14];
+                double n = mx.hypot3(x, y, z);
+                if (n == 0) n = 1;
+                for (i : 0..2) s.way.data[i] = (w[i] * x + w[4 + i] * y + w[8 + i] * z) / n;
+                s.outer.data[0] = cos(l.angle);
+                s.inner.data[0] = cos(l.angle * (1 - l.soft));
+            }
+        }
+        s.colour.stamp++;
+        s.place.stamp++;
+        s.reach.stamp++;
+        s.decay.stamp++;
+        if (l.spot) {
+            s.way.stamp++;
+            s.outer.stamp++;
+            s.inner.stamp++;
+        }
+    }
+}

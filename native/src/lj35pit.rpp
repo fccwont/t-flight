@@ -1,0 +1,803 @@
+// The Learjet 35A's cockpit on the dash of the model itself: instruments, lamps, toggles, levers, moving map and radios
+// (port of sim/aircraft/jet/lj35Cockpit.js, lj35Controls.js, lj35Instruments.js). The parts have no names: what the browser game built
+// is found by its place, in metres of the model: nose -x, up y, captain's side +z.
+pack cab;
+pack captain;
+pack cockpit;
+pack faces;
+pack flight;
+pack frame;
+pack kap;
+pack mx;
+pack say;
+pack switches;
+pack systems;
+pack web;
+
+// Straight out of the panel.
+priv final double NX = 0.9555258;
+priv final double NY = 0.2949080;
+// The middle of each dial: captain, first officer.
+priv final double[][] ASI = {{-10.495, 2.3421, 0.3227}, {-10.5054, 2.3759, -0.1425}};
+priv final double[][] ADI = {{-10.5011, 2.3663, 0.2324}, {-10.5038, 2.3716, -0.2291}};
+priv final double[][] ALTI = {{-10.5016, 2.3683, 0.1375}, {-10.4926, 2.3422, -0.3162}};
+priv final double[][] VSI = {{-10.4806, 2.2949, 0.1382}, {-10.4717, 2.27, -0.3157}};
+priv final double[][] HSI = {{-10.4737, 2.2762, 0.2326}, {-10.4754, 2.2857, -0.2286}};
+priv final double[][] RMI = {{-10.4752, 2.2781, 0.3225}, {-10.4834, 2.3088, -0.1431}};
+priv final double HSIR = 0.0262;
+priv final int[] RANGES = {5, 10, 20, 40, 80};
+
+// A needle: its part and its own light (red, green, blue).
+priv class Needle { int node; double[] colour = {}; frame.Step[] draws = {}; }
+// A small round gauge with one or two needles.
+priv class Small { int[] one = {}; int[] two = {}; double a0; double a1; double v0; double v1; double a; double b; fun() -> double first; fun() -> double second; }
+priv class Toggle { int node; double k; fun() -> bool on; }
+priv class Lamp { frame.Step[] draws = {}; double base = 0.04; double[] colour = {1, 1, 1}; double shown = -1; fun() -> bool on; }
+// A lever: turns or slides around its foot. at = where it rests, axes = the model's x, y, z in the space of what it hangs on.
+priv class Pivot { int node = -1; double[] at = {0, 0, 0}; double[][] axes = {}; double last = -1e9; }
+
+priv double ease(double v, double to, double dt, double k) { return v + (to - v) * min(1.0, dt * k); }
+priv double near(double d) { return ((d % 360) + 540) % 360 - 180; }
+priv double round360(double a) { return ((a % 360) + 360) % 360; }
+priv String three(double v) { return say.padded(say.whole(round360(mx.round(v))), 3, "0"); }
+priv String onoff(bool v) { return v ? "ON" : "OFF"; }
+
+double speedangle(double v) {
+    double kt = mx.clamp(v, 0, 410);
+    if (kt < 40) return kt / 40 * 14;
+    if (kt < 250) return 14 + (kt - 40) * (226.0 / 210);
+    return 240 + (kt - 250) * (106.0 / 150);
+}
+double climbangle(double fpm) {
+    double v = abs(fpm);
+    double f = v <= 1000 ? v / 1000 * 60 : v <= 2000 ? 60 + (v - 1000) / 1000 * 40 : 100 + (min(v, 6000.0) - 2000) / 4000 * 70;
+    return -90 + mx.sign(fpm) * f;
+}
+
+class Pit extends cab.Face {
+    captain.Captain who; systems.Systems sys; switches.Switches st; systems.Readings r; flight.Flight fm; cockpit.Cockpit pit;
+    priv int group; priv int dials; priv int[] boxes = {}; priv int made; priv Map<String, bool> loose = new Map();
+    priv Needle[] needles = {}; priv frame.Step[] faced = {}; priv Small[] smalls = {}; priv Toggle[] toggles = {}; priv Lamp[] lights = {}; priv bool testing; priv double glowing = -1;
+    // both sides
+    priv int[] speed = {}; priv int[] climb = {}; priv int[] ring = {}; priv frame.Step[] ball = {}; priv int[] ten = {}; priv int[] thousand = {}; priv int[] hundred = {};
+    priv int[] card = {}; priv int[] bug = {}; priv int[] course = {}; priv int[] bar1 = {}; priv int[] slope = {}; priv int[] flag = {}; priv int[] rose = {}; priv int[] vor = {}; priv int[] ndb = {};
+    priv double ias; priv double pitch; priv double bank; priv double alt; priv double vs; priv double head; priv double[] dev = {0, 0}; priv double[] gs = {0, 0}; priv double[] to1 = {90, 90}; priv double to2 = 90;
+    // levers
+    priv Pivot thr; priv Pivot rev; priv Pivot arm; priv Pivot flap; priv Pivot spoil; priv Pivot gear; priv Pivot column; priv Pivot[] wheels = {}; priv double pulled;
+    // displays
+    priv int range = 20; priv double mapped; priv String radioed = "-"; priv String moded = "-"; priv String[] clocked = {"-", "-"}; priv double baro = -1; priv String[] wanted = {};
+
+    Pit(captain.Captain flyer) {
+        who = flyer;
+        sys = who.sys;
+        st = sys.st;
+        r = sys.r;
+        fm = who.f;
+        pit = new cockpit.Quiet(who.outside, who.sys, who.f, who.world);
+        cp = pit;
+        placed = true;
+        for (k : {"inv1", "inv2", "stbyGyro", "jet1", "jet2", "cabAir", "pressAuto", "recirc"}) loose[k] = true;
+    }
+    String sheet(String path) {
+        switch (path) {
+            case "instruments.mfd.t": return "mfd";
+            case "instruments.radio.t": return "radio";
+            case "instruments.mats.5.map": return "qnh0";
+            case "instruments.mats.24.map": return "qnh1";
+            case "instruments.mats.18.map": return "clock0";
+            case "instruments.mats.37.map": return "clock1";
+            case "controls.apStrips.0.t": return "mode0";
+            case "controls.apStrips.1.t": return "mode1";
+        }
+        return "";
+    }
+    bool always(String name) { return name.startswith("qnh") || name.startswith("clock"); }
+    bool lit(String name) { return always(name) || cp.powered(); }
+
+    // ---- finding the parts ----
+    // The frame of a dial: `up` metres out of the panel from its middle.
+    priv int dial(double[] d, double up) {
+        for (i : dials + 1..t.last) {
+            var n = f.nodes[i];
+            if (n.parent == dials && abs(n.own[12] - d[0] - NX * up) < 4e-4 && abs(n.own[13] - d[1] - NY * up) < 4e-4 && abs(n.own[14] - d[2]) < 4e-4) return i;
+        }
+        println("cabin: no dial at {d[0]} {d[1]} {d[2]}");
+        return -1;
+    }
+    priv int[] parts0(int frame0, double z) {
+        int[] l = {};
+        if (frame0 >= 0) for (i : frame0 + 1..t.last) if (f.nodes[i].parent == frame0 && abs(f.nodes[i].own[14] - z) < 4e-5) l.add(i);
+        return l;
+    }
+    priv int part(int frame0, double z) {
+        var l = parts0(frame0, z);
+        if (l.length > 0) return l[0];
+        println("cabin: no part at {z} of {frame0}");
+        return -1;
+    }
+    priv frame.Step[] draws(int node, String name) {
+        frame.Step[] l = {};
+        for (s : f.steps) if (s.node == node && s.program > 0 && f.programs[s.program].index.has(name)) l.add(s);
+        return l;
+    }
+    priv int needle(int node, double red, double green, double blue) {
+        if (node < 0) return node;
+        var n = new Needle();
+        n.node = node;
+        n.colour = {red, green, blue};
+        n.draws = draws(node, "emissive");
+        needles.add(n);
+        return node;
+    }
+    priv int white(int node) { return needle(node, 0.9046, 0.9046, 0.9046); }
+
+    fun ready() {
+        group = t.moving.cockpit;
+        for (i : t.first..t.last) {
+            var n = f.nodes[i];
+            if (n.name == "lj35-instruments") dials = i;
+            if (n.parent == group && !n.visible && n.kind == "Mesh") boxes.add(i);
+        }
+        instruments();
+        engines();
+        switches1();
+        knobs();
+        levers();
+        annunciators();
+        if (made != boxes.length || made != zones.length()) println("deck: {made} controls, {boxes.length} places, {zones.length()} recorded");
+        else println("deck: {made} controls, {smalls.length + 12} dials, {lights.length} lamps");
+    }
+
+    // ---- instruments ----
+    priv fun instruments() {
+        for (i : 0..1) {
+            speed.add(white(part(dial(ASI[i], 0.0012), 0.0006)));
+            climb.add(white(part(dial(VSI[i], 0.0012), 0.0006)));
+            int a = dial(ADI[i], 0.0012);
+            for (s : draws(part(a, 0.0001), "mapTransform")) ball.add(s);
+            ring.add(part(a, 0.0004));
+            a = dial(ALTI[i], 0.0012);
+            ten.add(white(part(a, 0.0005)));
+            thousand.add(white(part(a, 0.0007)));
+            hundred.add(white(part(a, 0.0009)));
+            a = dial(HSI[i], 0.0012);
+            card.add(part(a, 0));
+            bug.add(part(a, 0.0003));
+            int c = part(a, 0.0005);
+            course.add(c);
+            bar1.add(part(c, 0.0001));
+            slope.add(part(a, 0.001));
+            flag.add(part(a, 0.0011));
+            a = dial(RMI[i], 0.0012);
+            rose.add(part(a, 0));
+            vor.add(needle(part(a, 0.0006), 0.1022, 0.6308, 0.1441));
+            ndb.add(needle(part(a, 0.0008), 0.8879, 0.8879, 0.8879));
+        }
+        for (i : dials + 1..t.last) if (f.nodes[i].kind == "Mesh" && under(i, dials)) for (s : draws(i, "emissive")) if (f.programs[s.program].index.has("map")) faced.add(s);
+    }
+    priv bool under(int node, int top) {
+        int k = node;
+        while (k >= 0 && k != top) k = f.nodes[k].parent;
+        return k == top;
+    }
+    priv fun small(double x, double y, double z, double v0, double v1, double turn, fun() -> double first, fun() -> double second = null) {
+        var s = new Small();
+        int a = dial({x, y, z}, 0.0015);
+        s.one = parts0(a, 0.0006);
+        for (n : s.one) white(n);
+        if (second != null) {
+            s.two = parts0(a, 0.0008);
+            for (n : s.two) if (draws(n, "emissive").length > 0) needle(n, 1, 0.4342, 0.0144);
+        }
+        s.v0 = v0;
+        s.v1 = v1;
+        s.a0 = -turn;
+        s.a1 = turn;
+        s.a = v0;
+        s.b = v0;
+        s.first = first;
+        s.second = second;
+        smalls.add(s);
+    }
+    priv double cabin() { return min(8000.0, max(0.0, r.altitude * 0.18)); }
+    priv double air(double h) { return 14.7 * pow(max(0.0, 1 - 6.875e-6 * h), 5.256); }
+    priv fun engines() {
+        small(-10.5303, 2.4555, 0.0801, 0, 110, 135, () -> r.powered ? r.n1[0] : 0.0);
+        small(-10.5303, 2.4555, 0.049, 0, 110, 135, () -> r.powered ? r.n1[1] : 0.0);
+        small(-10.5116, 2.3949, 0.0801, 0, 110, 135, () -> r.powered ? r.n2[0] : 0.0);
+        small(-10.5116, 2.3949, 0.049, 0, 110, 135, () -> r.powered ? r.n2[1] : 0.0);
+        small(-10.5214, 2.4266, 0.0798, 0, 1000, 135, () -> r.powered ? r.itt[0] : 0.0);
+        small(-10.5214, 2.4266, 0.0488, 0, 1000, 135, () -> r.powered ? r.itt[1] : 0.0);
+        small(-10.5303, 2.4555, 0.0171, 0, 1500, 135, () -> r.powered ? r.ff[0] : 0.0, () -> r.powered ? r.ff[1] : 0.0);
+        small(-10.521, 2.4253, 0.0169, 0, 80, 135, () -> r.oilpress[0], () -> r.oilpress[1]);
+        small(-10.5116, 2.3949, 0.0171, 0, 150, 135, () -> r.powered ? r.oiltemp[0] : 0.0, () -> r.powered ? r.oiltemp[1] : 0.0);
+        small(-10.5267, 2.4495, -0.0127, 0, 3000, 120, () -> r.powered ? r.leftfuel : 0.0, () -> r.powered ? r.rightfuel : 0.0);
+        small(-10.5222, 2.435, -0.0128, 0, 2000, 120, () -> r.hydpress);
+        small(-10.5309, 2.4534, -0.0415, 0, 32, 120, () -> r.volts);
+        small(-10.5309, 2.4533, -0.0625, 0, 400, 120, () -> abs(r.genamps[0]));
+        small(-10.5309, 2.4534, -0.0835, 0, 400, 120, () -> abs(r.genamps[1]));
+        small(-10.5249, 2.434, -0.0415, 0, 30000, 120, () -> cabin());
+        small(-10.5249, 2.434, -0.0625, 0, 10, 120, () -> mx.clamp(air(cabin()) - air(r.altitude), 0, 9));
+        small(-10.5249, 2.434, -0.0835, 0, 2000, 120, () -> 1780.0);
+    }
+
+    // ---- what can be clicked, in the order in which the browser game made it ----
+    priv cockpit.Control add(fun() -> String label, fun(cockpit.Event, cockpit.Event) click, fun(double, cockpit.Event) wheel = null, fun(double, double) drag = null, fun() up = null, String cursor = "pointer") {
+        String[] guide = {};
+        if (made < zones.length()) guide.add(zones.get(made).get("g").text());
+        var c = new cockpit.Control(label, guide, cursor, click, wheel, drag, up);
+        if (made < boxes.length) {
+            var m = f.nodes[boxes[made]].own;
+            c.mid = {m[12], m[13], m[14]};
+            c.size = {0, 0, 0};
+            for (i : 0..2) {
+                double l = sqrt(m[i * 4] * m[i * 4] + m[i * 4 + 1] * m[i * 4 + 1] + m[i * 4 + 2] * m[i * 4 + 2]);
+                c.size[i] = l;
+                for (k : 0..2) c.axes[i * 3 + k] = m[i * 4 + k] / l;
+            }
+            c.fitted = true;
+        }
+        made += 1;
+        cp.hits.add(c);
+        return c;
+    }
+    priv fun toggle(String label, fun() -> bool on, fun(bool) put) {
+        int box = made < boxes.length ? boxes[made] : -1;
+        add(() -> label + " " + onoff(on()), (at, e) -> { put(!on()); });
+        if (box < 0) return;
+        // the switch itself stands two millimetres below the middle of what can be clicked
+        var m = f.nodes[box].own;
+        for (i : group + 1..t.last) {
+            var n = f.nodes[i];
+            if (n.parent != group || n.kind != "Group" || abs(n.own[12] - m[12] + NX * 0.002) > 2e-4 || abs(n.own[13] - m[13] + NY * 0.002) > 2e-4 || abs(n.own[14] - m[14]) > 2e-4) cont;
+            for (k : i + 1..t.last) if (f.nodes[k].parent == i && f.nodes[k].kind == "Group") {
+                var s = new Toggle();
+                s.node = k;
+                s.on = on;
+                s.k = on() ? 1 : 0;
+                toggles.add(s);
+                return;
+            }
+        }
+        println("cabin: no switch for {label}");
+    }
+    priv fun path(String label, String name) { toggle(label, () -> st.get(name) != 0, (v) -> { sys.set(name, v); }); }
+    priv fun own(String label, String name) { toggle(label, () -> loose.getor(name, false), (v) -> { loose[name] = v; }); }
+    priv fun switches1() {
+        path("NAV lights", "lights.nav");
+        path("BEACON", "lights.beacon");
+        path("STROBE", "lights.strobe");
+        own("RECOG lights", "recog");
+        path("LANDING L", "lights.landing");
+        path("LANDING R", "lights.landing");
+        path("TAXI light", "lights.taxi");
+        own("WING INSP light", "wingInsp");
+        path("BATTERY", "electrical.battery");
+        path("GEN 1", "electrical.gen1");
+        path("GEN 2", "electrical.gen2");
+        path("AVIONICS master", "electrical.avionics");
+        own("INVERTER 1", "inv1");
+        own("INVERTER 2", "inv2");
+        own("STBY GYRO PWR", "stbyGyro");
+        own("EMER BUS", "emerBus");
+        path("IGNITION 1", "engine1.ign");
+        path("IGNITION 2", "engine2.ign");
+        path("PITOT HEAT", "pitotHeat");
+        own("WINDSHIELD HEAT", "wshld");
+        own("NACELLE HEAT 1", "nac1");
+        own("NACELLE HEAT 2", "nac2");
+        own("JET PUMP 1", "jet1");
+        path("FUEL CROSSFEED", "fuel.crossfeed");
+        own("JET PUMP 2", "jet2");
+        own("STBY PUMP 1", "stby1");
+        path("HYD AUX PUMP", "hydraulics.auxPump");
+        own("STBY PUMP 2", "stby2");
+        own("WING HEAT", "wingHeat");
+        own("STAB HEAT", "stabHeat");
+        own("WSHLD DEFOG", "defog");
+        own("RAM AIR", "ramAir");
+        own("CABIN AIR", "cabAir");
+        own("PRESS AUTO", "pressAuto");
+        own("EMER PRESS", "emerPress");
+        own("RECIRC FAN", "recirc");
+    }
+    priv fun press(String label, String key) { add(() -> label, (at, e) -> { if (key != "") sys.press(key); }); }
+    // A knob: a click on its right side or the wheel turns it up; with Shift in big steps.
+    priv fun knob(fun() -> String label, fun(double, bool) step) {
+        add(label, (at, e) -> { step(at.x > 0 ? 1.0 : -1.0, e.shift); }, (s, e) -> { step(s > 0 ? 1.0 : -1.0, e.shift); }, null, null, "ew-resize");
+    }
+    priv fun bugknob() { knob(() -> "Heading bug " + three(st.hdgbug) + "°", (s, far) -> { sys.set("ap.hdgBug", round360(st.hdgbug + s * (far ? 10 : 1))); }); }
+    priv fun altknob() { knob(() -> "ALT preselect " + say.whole(mx.round(st.altgoal)) + " ft", (s, far) -> { sys.set("ap.altTarget", mx.clamp(st.altgoal + s * (far ? 1000 : 100), 0, 45000)); }); }
+    priv String flying() { return sys.ap.on ? kap.SIDE[sys.ap.lateral] + " " + kap.UPDOWN[sys.ap.vertical] : "OFF"; }
+    priv fun knobs() {
+        add(() -> "MOTOR 1 START · N2 " + say.whole(mx.round(r.n2[0])) + "%", (at, e) -> { sys.press("engine1.start"); });
+        add(() -> "MOTOR 2 START · N2 " + say.whole(mx.round(r.n2[1])) + "%", (at, e) -> { sys.press("engine2.start"); });
+        add(() -> "STARTER DISENGAGE (marşı kes)", (at, e) -> {
+            sys.press("engine1.abort");
+            sys.press("engine2.abort");
+        });
+        press("IGNITION TEST", "");
+        for (i : 1..2) add(() -> "ANNUNCIATOR TEST (basılı tut)", (at, e) -> { testing = true; }, null, null, () -> { testing = false; });
+        for (i : 1..2) press("MASTER WARN / CAUTION RESET · gear horn sustur", "gear.hornMute");
+        press("Gear warning horn SILENCE", "gear.hornMute");
+        press("Gear light TEST", "");
+        for (k : {"AP", "HDG", "NAV", "APR", "REV", "ALT", "UP", "DN", "ARM", "BARO"}) {
+            String b = k;
+            add(() -> "AP " + b + " · " + flying(), (at, e) -> { sys.press("ap." + b); });
+        }
+        press("AP DISCONNECT", "ap.DISC");
+        add(() -> "AP master · " + onoff(sys.ap.on), (at, e) -> { sys.press("ap.AP"); });
+        for (i : 1..2) press("Yoke: AP / TRIM DISCONNECT", "ap.DISC");
+        bugknob();
+        altknob();
+        knob(() -> "VS hedef " + say.whole(mx.round(st.vsgoal)) + " fpm", (s, far) -> { sys.press(s > 0 ? "ap.UP" : "ap.DN"); });
+        for (i : 1..2) knob(() -> "Altimeter setting " + say.fixed(st.baro, 2) + " inHg", (s, far) -> { sys.set("altimeter.baro", mx.round(mx.clamp(st.baro + s * (far ? 0.1 : 0.01), 28.1, 31) * 100) / 100); });
+        for (i : 1..2) altknob();
+        knob(() -> "NAV1 CRS " + three(st.nav1.obs) + "°", (s, far) -> { sys.set("nav1.obs", round360(st.nav1.obs + s * (far ? 10 : 1))); });
+        knob(() -> "NAV2 CRS " + three(st.nav2.obs) + "°", (s, far) -> { sys.set("nav2.obs", round360(st.nav2.obs + s * (far ? 10 : 1))); });
+        for (i : 1..2) bugknob();
+        for (i : 1..4) knob(() -> "RMI needle source VOR / ADF", (s, far) -> { });
+        for (i : 1..2) knob(() -> "Vref bug " + say.whole(mx.round(sys.vref)) + " kt", (s, far) -> { });
+        knob(() -> "Panel lights " + say.whole(mx.round(st.panel * 100)) + "%", (s, far) -> { sys.set("lights.panel", mx.clamp(st.panel + s * 0.1, 0, 1)); });
+        knob(() -> "Flood lights", (s, far) -> { });
+        knob(() -> "MFD range " + say.whole(range) + " NM", (s, far) -> {
+            int k = RANGES.indexof(range) + (s > 0 ? 1 : -1);
+            range = RANGES[max(0, min(RANGES.length - 1, k))];
+        });
+        add(() -> "COM1 " + say.fixed(st.com1.active, 3) + " / " + say.fixed(st.com1.standby, 3) + " · NAV1 " + say.fixed(st.nav1.active, 2) + " / " + say.fixed(st.nav1.standby, 2) + " (sol: COM değiştir · sağ: NAV değiştir)",
+            (at, e) -> { sys.press(at.x > 0 ? "nav1.swap" : "com1.swap"); }, (s, e) -> {
+                if (e.shift) sys.set("nav1.standby", st.nav1.standby + (s > 0 ? 0.05 : -0.05));
+                else sys.set("com1.standby", st.com1.standby + (s > 0 ? 0.025 : -0.025));
+            });
+        knob(() -> "Transponder " + switches.MODES[st.mode] + " · " + st.code, (s, far) -> { sys.set("xpdr.mode", switches.MODES[max(0, min(3, st.mode + (s > 0 ? 1 : -1)))]); });
+        // on the pedestal
+        add(() -> "Elevator trim " + say.whole(mx.round(fm.trim * 100)) + "%", (at, e) -> { fm.trim = mx.clamp(fm.trim + (at.y > 0 ? 0.02 : -0.02), -1, 1); },
+            (s, e) -> { fm.trim = mx.clamp(fm.trim + (s > 0 ? 0.02 : -0.02), -1, 1); }, (dy, dx) -> { fm.trim = mx.clamp(fm.trim - dy * 0.002, -1, 1); }, null, "ns-resize");
+        for (i : 1..2) {
+            int n = i;
+            add(() -> "Yakıt kesme " + say.whole(n) + ": " + (st.fuel[n - 1] ? "RUN (IDLE)" : "CUTOFF"), (at, e) -> { sys.set("engine" + say.whole(n) + ".fuel", !st.fuel[n - 1]); });
+        }
+        add(() -> "Parking brake " + (fm.parking ? "SET" : "released"), (at, e) -> { fm.parking = !fm.parking; });
+    }
+    priv fun push(double v) {
+        fm.throttle = mx.clamp(v, 0, 1);
+        sys.set("engine.throttle", fm.throttle);
+    }
+    // The notch of the flaps next to where the lever is.
+    priv int notch() {
+        int best = 0;
+        for (i : 0..fm.s.flapnotches.length - 1) if (abs(fm.s.flapnotches[i] - fm.flaps) < abs(fm.s.flapnotches[best] - fm.flaps)) best = i;
+        return best;
+    }
+    priv fun flapsto(int n) { fm.flaps = fm.s.flapnotches[max(0, min(fm.s.flapnotches.length - 1, n))]; }
+    priv fun levers() {
+        thr = pivot("Main_Throttle_Handles_40");
+        rev = pivot("Reversers_Handles_38");
+        arm = pivot("Reversers_Arm_37");
+        flap = pivot("Console_Detail_4_44");
+        spoil = pivot("Console_Detail_15001_157");
+        gear = pivot("Dash_Dial_4018_204");
+        column = pivot("Yolk_Shaft_370");
+        wheels = {pivot("Yolk_362"), pivot("Yolk001_366")};
+        add(() -> "Gaz kolları (iki motor) " + say.whole(mx.round(fm.throttle * 100)) + "% · N1 " + say.whole(mx.round(r.n1[0])) + " / " + say.whole(mx.round(r.n1[1])) + "%",
+            (at, e) -> { push(fm.throttle + (at.y > 0 ? 0.1 : -0.1)); }, (s, e) -> { push(fm.throttle + (s > 0 ? 0.05 : -0.05)); }, (dy, dx) -> { push(fm.throttle - dy / 200); }, null, "ns-resize");
+        add(() -> "Flaps " + (notch() == 0 ? "UP" : say.whole(mx.round(fm.s.flapnotches[notch()] * (fm.s.flapmaxdeg > 0 ? fm.s.flapmaxdeg : 40.0))) + "°") + " (gerçek " + say.whole(mx.round(r.flapdeg)) + "°)", (at, e) -> {
+            pulled = 0;
+            flapsto(notch() + (at.y > 0 ? -1 : 1));
+        }, (s, e) -> { flapsto(notch() - (s > 0 ? 1 : -1)); }, (dy, dx) -> {
+            pulled += dy;
+            if (abs(pulled) > 25) {
+                flapsto(notch() + (pulled > 0 ? 1 : -1));
+                pulled = 0;
+            }
+        }, null, "ns-resize");
+        add(() -> "Spoiler / speedbrake " + (fm.speedbrake > 0.5 ? "EXTEND" : "RETRACT"), (at, e) -> { fm.speedbrake = fm.speedbrake > 0.5 ? 0.0 : 1.0; });
+        add(() -> "İniş takımı kolu " + (st.geardown ? "AŞAĞI" : "YUKARI") + (r.gearlocked ? " (yerde kilitli)" : ""), (at, e) -> {
+            if (st.geardown && fm.onground) return;
+            fm.gear = st.geardown ? 0.0 : 1.0;
+            sys.set("gear.handle", !st.geardown);
+        });
+    }
+    // The browser game hung each lever into a point of its own to turn it.
+    priv Pivot pivot(String name) {
+        var p = new Pivot();
+        int n = -1;
+        for (i : t.first..t.last) if (f.nodes[i].name == name) n = i;
+        if (n < 0) {
+            println("cabin: no lever {name}");
+            return p;
+        }
+        p.node = f.nodes[n].parent;
+        var m = f.nodes[p.node].own;
+        p.at = {m[12], m[13], m[14]};
+        var a = f.nodes[f.nodes[p.node].parent].world;
+        var b = f.nodes[f.nodes[group].parent].world;
+        double det = a[0] * (a[5] * a[10] - a[9] * a[6]) - a[4] * (a[1] * a[10] - a[9] * a[2]) + a[8] * (a[1] * a[6] - a[5] * a[2]);
+        for (k : 0..2) {
+            double x = b[k * 4];
+            double y = b[k * 4 + 1];
+            double z = b[k * 4 + 2];
+            p.axes.add({(x * (a[5] * a[10] - a[9] * a[6]) - a[4] * (y * a[10] - a[9] * z) + a[8] * (y * a[6] - a[5] * z)) / det,
+                (a[0] * (y * a[10] - a[9] * z) - x * (a[1] * a[10] - a[9] * a[2]) + a[8] * (a[1] * z - y * a[2])) / det,
+                (a[0] * (a[5] * z - y * a[6]) - a[4] * (a[1] * z - y * a[2]) + x * (a[1] * a[6] - a[5] * a[2])) / det});
+        }
+        return p;
+    }
+    priv fun turned(Pivot p, int axis, double angle) {
+        if (p.node < 0 || abs(p.last - angle) < 1e-5) return;
+        p.last = angle;
+        var a = p.axes[axis];
+        double l = sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
+        double[] q = {0, 0, 0, 1};
+        mx.axisangle(a[0] / l, a[1] / l, a[2] / l, angle, q);
+        f.put(p.node, p.at, q);
+    }
+    priv fun slid(Pivot p, int axis, double metres) {
+        if (p.node < 0 || abs(p.last - metres) < 1e-5) return;
+        p.last = metres;
+        var a = p.axes[axis];
+        f.put(p.node, {p.at[0] + a[0] * metres, p.at[1] + a[1] * metres, p.at[2] + a[2] * metres}, {0.0, 0, 0, 1});
+    }
+
+    // ---- lamps ----
+    priv fun lamp1(int n, fun() -> bool on) {
+        var l = new Lamp();
+        for (k : shownby.getor("controls.lamps." + say.whole(n) + ".m.map", new int[0])) for (s : draws(k, "emissive")) l.draws.add(s);
+        if (l.draws.length == 0) println("cabin: no lamp {n}");
+        l.on = on;
+        lights.add(l);
+    }
+    priv fun annunciators() {
+        // the row under the glareshield
+        lamp1(0, () -> r.warning);
+        lamp1(1, () -> r.genoff[0]);
+        lamp1(2, () -> r.lowoil[0]);
+        lamp1(3, () -> r.lowfuel[0]);
+        lamp1(4, () -> r.powered && r.starter[0]);
+        lamp1(5, () -> r.powered && r.ignon[0]);
+        lamp1(6, () -> r.revopen[0]);
+        lamp1(7, () -> r.spoilers);
+        lamp1(8, () -> r.powered && r.gearunsafe);
+        lamp1(9, () -> r.stallwarning);
+        lamp1(10, () -> r.revopen[1]);
+        lamp1(11, () -> r.powered && r.ignon[1]);
+        lamp1(12, () -> r.powered && r.starter[1]);
+        lamp1(13, () -> r.lowfuel[1]);
+        lamp1(14, () -> r.lowoil[1]);
+        lamp1(15, () -> r.genoff[1]);
+        lamp1(16, () -> r.caution);
+        lamp1(17, () -> r.lowvolts);
+        lamp1(18, () -> r.powered && !st.battery);
+        lamp1(19, () -> r.hydlow);
+        lamp1(20, () -> r.imbalance);
+        lamp1(21, () -> r.powered && r.crossfeed);
+        lamp1(22, () -> r.pitotheat);
+        lamp1(23, () -> r.revout[0]);
+        lamp1(24, () -> r.powered && r.overspeed);
+        lamp1(25, () -> r.powered && sys.ap.on);
+        lamp1(26, () -> r.powered && r.gearhorn);
+        lamp1(27, () -> r.revout[1]);
+        lamp1(28, () -> r.powered && r.flapfast);
+        lamp1(29, () -> r.powered && r.gearfast);
+        lamp1(30, () -> r.powered && r.pitotice > 0);
+        lamp1(31, () -> r.powered && !r.avionics);
+        lamp1(32, () -> r.powered && sys.startfail[0] != "");
+        lamp1(33, () -> r.powered && sys.startfail[1] != "");
+        // on the panels
+        lamp1(34, () -> r.warning);
+        lamp1(35, () -> r.caution);
+        lamp1(36, () -> r.markers == 1);
+        lamp1(37, () -> r.markers == 2);
+        lamp1(38, () -> r.markers == 3);
+        lamp1(39, () -> r.warning);
+        lamp1(40, () -> r.caution);
+        lamp1(41, () -> r.markers != 0);
+        lamp1(42, () -> r.stallwarning);
+        lamp1(43, () -> r.spoilers);
+        lamp1(44, () -> r.powered && r.crossfeed);
+        lamp1(45, () -> r.powered && r.gearunsafe);
+        lamp1(46, () -> r.powered && r.overspeed);
+        lamp1(47, () -> r.revopen[0]);
+        lamp1(48, () -> r.revout[0]);
+        lamp1(49, () -> r.powered && st.reverse > 0);
+        lamp1(50, () -> r.revopen[1]);
+        lamp1(51, () -> r.revout[1]);
+        lamp1(52, () -> r.powered && st.reverse > 0);
+        lamp1(53, () -> r.powered && r.ignon[0]);
+        lamp1(54, () -> r.powered && r.starter[0]);
+        lamp1(55, () -> r.powered && r.starter[1]);
+        lamp1(56, () -> r.powered && r.ignon[1]);
+        // the three greens: nose, left, right
+        double[][] greens = {{-10.472, 2.2655, -0.1542}, {-10.47, 2.26, -0.1496}, {-10.47, 2.26, -0.1589}};
+        for (i : 0..2) {
+            int leg = i;
+            var l = new Lamp();
+            for (k : group + 1..t.last) {
+                var n = f.nodes[k];
+                if (n.parent == group && n.visible && abs(n.own[12] - greens[i][0] - NX * 0.0012) < 2e-4 && abs(n.own[13] - greens[i][1] - NY * 0.0012) < 2e-4 && abs(n.own[14] - greens[i][2]) < 2e-4) l.draws = draws(k, "emissive");
+            }
+            l.base = 0;
+            l.colour = {0.0467, 1, 0.1441};
+            l.on = () -> r.green[leg];
+            lights.add(l);
+        }
+    }
+
+    // ---- every picture ----
+    // Turns a part in the plane of its dial, clockwise in degrees.
+    priv fun turn(int node, double degrees) {
+        if (node < 0) return;
+        double a = -degrees * mx.DEG;
+        var n = f.nodes[node];
+        n.own[0] = cos(a);
+        n.own[1] = sin(a);
+        n.own[4] = -n.own[1];
+        n.own[5] = n.own[0];
+        n.moved = true;
+    }
+    priv fun place(int node, int axis, double v) {
+        if (node < 0) return;
+        f.nodes[node].own[12 + axis] = v;
+        f.nodes[node].moved = true;
+    }
+    fun tick(double dt) {
+        // both sides show the same air data
+        ias = ease(ias, r.ias, dt, 6);
+        pitch = ease(pitch, mx.clamp(r.pitch, -40, 40), dt, 8);
+        bank = ease(bank, r.bank, dt, 8);
+        alt = ease(alt, r.altitude, dt, 5);
+        vs = ease(vs, r.vsi, dt, 3);
+        head += near(r.heading - head) * min(1.0, dt * 6);
+        to2 += near((r.adf.valid ? r.adf.brg : 90.0) - to2) * min(1.0, dt * 3);
+        double k1 = 50.0 / 60;
+        double k2 = 50.0 / 180;
+        double c = cos(-bank * mx.DEG);
+        double s = sin(-bank * mx.DEG);
+        double[] m = {k1 * c, k2 * s, 0.0, -k1 * s, k2 * c, 0, 0.5 - 0.5 * k1 * (c - s), 0.5 + pitch / 180 - 0.5 * k2 * (s + c), 1};
+        for (b : ball) {
+            f.set(b, "mapTransform", m);
+            f.set(b, "emissiveMapTransform", m);
+        }
+        for (i : 0..1) {
+            turn(speed[i], speedangle(ias));
+            turn(climb[i], climbangle(vs));
+            turn(ring[i], -bank);
+            turn(hundred[i], alt % 1000 / 1000 * 360);
+            turn(thousand[i], alt % 10000 / 10000 * 360);
+            turn(ten[i], alt % 100000 / 100000 * 360);
+            var n = i == 0 ? r.nav1 : r.nav2;
+            double obs = i == 0 ? st.nav1.obs : st.nav2.obs;
+            if (n == null) cont;
+            turn(card[i], -head);
+            turn(bug[i], st.hdgbug - head);
+            turn(course[i], obs - head);
+            dev[i] = ease(dev[i], n.valid ? mx.clamp(n.cdi, -1, 1) : 0.0, dt, 4);
+            gs[i] = ease(gs[i], n.gsvalid ? mx.clamp(n.gs, -1, 1) : 0.0, dt, 4);
+            place(bar1[i], 0, dev[i] * HSIR * 0.34);
+            place(slope[i], 1, gs[i] * HSIR * 0.4);
+            if (slope[i] >= 0) f.nodes[slope[i]].visible = n.gsvalid;
+            if (flag[i] >= 0) f.nodes[flag[i]].visible = !n.valid;
+            turn(rose[i], -head);
+            to1[i] += near((n.valid && !n.loc ? round360(n.radial + 180 - r.trueheading) : 90.0) - to1[i]) * min(1.0, dt * 3);
+            turn(vor[i], to1[i]);
+            turn(ndb[i], to2);
+        }
+        for (g : smalls) {
+            g.a = ease(g.a, g.first(), dt, 4);
+            double a = g.a0 + (mx.clamp(g.a, g.v0, g.v1) - g.v0) / (g.v1 - g.v0) * (g.a1 - g.a0);
+            for (n : g.one) turn(n, a);
+            if (g.second == null) cont;
+            g.b = ease(g.b, g.second(), dt, 4);
+            a = g.a0 + (mx.clamp(g.b, g.v0, g.v1) - g.v0) / (g.v1 - g.v0) * (g.a1 - g.a0);
+            for (n : g.two) turn(n, a);
+        }
+        for (q : toggles) {
+            double to = q.on() ? 1 : 0;
+            if (q.k == to) cont;
+            q.k = abs(to - q.k) < 0.002 ? to : ease(q.k, to, dt, 18);
+            tilt(q);
+        }
+        moving();
+        glowing1();
+    }
+    priv fun tilt(Toggle q) {
+        double a = 0.45 - 0.9 * q.k;                                     // up = on
+        var n = f.nodes[q.node];
+        n.own[5] = cos(a);
+        n.own[6] = sin(a);
+        n.own[9] = -n.own[6];
+        n.own[10] = n.own[5];
+        n.moved = true;
+    }
+    priv fun moving() {
+        turned(thr, 2, -0.15 + fm.throttle * 0.5);
+        double back = max(r.rev[0], r.rev[1]);
+        turned(rev, 2, -back * 0.9);
+        turned(arm, 2, -back * 0.5);
+        slid(flap, 0, fm.flaps * 0.03);
+        slid(spoil, 0, fm.brakepos * 0.022);
+        slid(gear, 1, st.geardown ? 0.0 : 0.012);
+        turned(column, 2, -fm.pitch * 0.12);
+        for (w : wheels) turned(w, 0, -fm.roll * 0.8);
+    }
+    // The lamps, and the dials in the light of the panel.
+    priv fun glowing1() {
+        for (l : lights) {
+            double k = testing && r.powered || l.on() ? 1.6 : l.base;
+            if (k == l.shown) cont;
+            l.shown = k;
+            for (s : l.draws) f.set(s, "emissive", {l.colour[0] * k, l.colour[1] * k, l.colour[2] * k});
+        }
+        double light = (r.powered ? st.panel : 0.0) * (0.15 + 0.85 * cp.nightK);
+        if (abs(light - glowing) < 0.002) return;
+        glowing = light;
+        double k = 0.08 + light * 0.6;
+        for (s : faced) f.set(s, "emissive", {k, k, k});
+        k = 0.1 + light * 0.4;
+        for (n : needles) for (s : n.draws) f.set(s, "emissive", {n.colour[0] * k, n.colour[1] * k, n.colour[2] * k});
+        for (l : lights) l.shown = -1;
+    }
+
+    // ---- displays ----
+    priv String clocktext(int side) {
+        if (st.clockruns && side == 0) return say.padded(say.whole(floor(r.clock / 60) % 100), 2, "0") + ":" + say.padded(say.whole(floor(r.clock % 60)), 2, "0");
+        double h = (cp.world.time + 21) % 24;
+        return say.padded(say.whole(floor(h)), 2, "0") + ":" + say.padded(say.whole(floor(h % 1 * 60)), 2, "0");
+    }
+    priv String modetext() {
+        if (!r.powered) return "";
+        return sys.ap.on ? "AP  " + kap.SIDE[sys.ap.lateral] + "  " + kap.UPDOWN[sys.ap.vertical] + "  " + sys.ap.arms() : "FD";
+    }
+    priv String radiotext() { return !r.avionics ? "off" : "{st.com1.active}|{st.com1.standby}|{st.nav1.active}|{st.nav1.standby}|{st.code}|{st.mode}|{r.reply}"; }
+    String[] due(String[] all, int n) {
+        String[] l = {};
+        if (clock() - mapped > 0.2) {
+            mapped = clock();
+            l.add("mfd");
+            if (radiotext() != radioed) l.add("radio");
+            for (i : 0..1) if (clocktext(i) != clocked[i]) l.add("clock" + say.whole(i));
+        }
+        if (modetext() != moded) l = {"mode0", "mode1"};
+        if (st.baro != baro) l = {"qnh0", "qnh1"};
+        return l;
+    }
+    fun paint(String name, web.Web g, double w, double h) {
+        switch (name) {
+            case "mfd": map(g, w);
+            case "radio": radio(g);
+            case "qnh0": window(g, w, h);
+            case "qnh1": window(g, w, h);
+            case "clock0": watch(g, 0);
+            case "clock1": watch(g, 1);
+            case "mode0": strip(g);
+            case "mode1": strip(g);
+        }
+    }
+    priv fun window(web.Web g, double w, double h) {
+        baro = st.baro;
+        faces.window(g, w, h, baro);
+    }
+    priv fun strip(web.Web g) {
+        moded = modetext();
+        g.paint(web.colour("#050605"));
+        g.area(0, 0, 512, 96);
+        g.paint(web.colour("#3dff6a"));
+        g.css("bold 54px Arial");
+        g.side(web.CENTER);
+        g.base(web.MIDDLE);
+        g.say(moded, 256, 50);
+    }
+    priv fun watch(web.Web g, int side) {
+        clocked[side] = clocktext(side);
+        g.paint(web.colour("#16181b"));
+        g.area(0, 0, 256, 256);
+        g.paint(web.colour("#0b1310"));
+        g.area(40, 84, 176, 80);
+        faces.seven(g, clocked[side].replace(":", ""), 48, 98, 52, web.colour("#8fe6ff"), web.colour("#1a2a2e"));
+        g.paint(web.colour("#c8c8c8"));
+        g.css("bold 20px Arial");
+        g.side(web.CENTER);
+        g.base(web.LETTERS);
+        g.say(st.clockruns && side == 0 ? "ET" : "UTC", 128, 196);
+        g.say(side == 1 ? "F/O" : "CAPT", 128, 62);
+    }
+    priv fun radio(web.Web g) {
+        radioed = radiotext();
+        g.paint(web.colour("#050505"));
+        g.area(0, 0, 512, 410);
+        if (!r.avionics) return;
+        g.base(web.LETTERS);
+        row(g, 80, "COM", st.com1.active, st.com1.standby, 3);
+        row(g, 180, "NAV", st.nav1.active, st.nav1.standby, 2);
+        label(g, "XPDR", 16, 290, web.colour("#8a8a8a"));
+        faces.seven(g, say.padded(st.code, 4, "0"), 120, 250, 46, web.colour("#ffb020"), web.colour("#2a1a05"));
+        label(g, r.xpdr, 330, 290, r.reply ? web.colour("#ffb020") : web.rgba(255, 176, 32, 0.53));
+        if (r.reply) label(g, "R", 460, 290, web.colour("#ffb020"));
+    }
+    priv fun label(web.Web g, String s, double x, double y, u32 col) {
+        g.paint(col);
+        g.css("bold 26px Arial");
+        g.side(web.LEFT);
+        g.say(s, x, y);
+    }
+    priv fun row(web.Web g, double y, String name, double active, double standby, int digits) {
+        label(g, name, 16, y, web.colour("#8a8a8a"));
+        faces.seven(g, say.fixed(active, digits), 90, y - 40, 46, web.colour("#ffb020"), web.colour("#2a1a05"));
+        faces.seven(g, say.fixed(standby, digits), 300, y - 40, 46, web.colour("#c07a10"), web.colour("#2a1a05"));
+    }
+    // The map in the middle: heading up, range rings, airports.
+    priv fun map(web.Web g, double w) {
+        g.paint(web.colour("#000000"));
+        g.area(0, 0, w, w);
+        if (!r.avionics) return;
+        double cx = w / 2;
+        double cy = w * 0.78;
+        double px = w * 0.62 / range;                                    // points to a nautical mile
+        double th = r.trueheading * mx.DEG;
+        g.base(web.LETTERS);
+        g.save();
+        g.shift(cx, cy);
+        g.pen(web.colour("#2f8f9f"));
+        g.width(2);
+        for (k : {0.5, 1.0}) {
+            g.begin();
+            g.arc(0, 0, range * px * k, mx.PI * 1.05, mx.PI * 1.95);
+            g.stroke();
+        }
+        g.paint(web.colour("#7fd8e6"));
+        g.css("bold 22px Arial");
+        g.side(web.CENTER);
+        g.say(say.num(range / 2.0), -range * px * 0.5 * 0.75, -range * px * 0.5 * 0.62);
+        g.pen(web.colour("#f2f2f2"));
+        double r0 = range * px;
+        for (a : 0..350 step 10) {
+            double rel = (a - r.heading) * mx.DEG;
+            if (cos(rel) < 0.2) cont;
+            double r1 = r0 + (a % 30 != 0 ? 10 : 18);
+            g.begin();
+            g.moveto(sin(rel) * r0, -cos(rel) * r0);
+            g.lineto(sin(rel) * r1, -cos(rel) * r1);
+            g.stroke();
+            if (a % 30 != 0) cont;
+            g.paint(web.colour("#f2f2f2"));
+            g.css("bold 20px Arial");
+            g.say(say.whole(a / 10), sin(rel) * (r1 + 16), -cos(rel) * (r1 + 16) + 7);
+        }
+        for (a : cp.world.airports) {
+            double dx = (a.x - fm.pos[0]) / 1852;
+            double dn = -(a.z - fm.pos[2]) / 1852;
+            double x = (dx * cos(th) - dn * sin(th)) * px;
+            double y = -(dx * sin(th) + dn * cos(th)) * px;
+            if (mx.hypot2(x, y) > r0 * 1.05) cont;
+            g.pen(web.colour("#41d4ff"));
+            g.width(3);
+            g.begin();
+            g.arc(x, y, 9, 0, mx.PI * 2);
+            g.stroke();
+            g.paint(web.colour("#41d4ff"));
+            g.css("bold 18px Arial");
+            g.say(a.code, x, y - 14);
+        }
+        g.paint(web.colour("#f2f2f2"));
+        g.begin();
+        g.moveto(0, -14);
+        g.lineto(9, 10);
+        g.lineto(-9, 10);
+        g.close();
+        g.fill();
+        g.restore();
+        g.paint(web.colour("#41ff7a"));
+        g.css("bold 26px Arial");
+        g.side(web.LEFT);
+        g.say("HDG " + three(r.heading), 18, 36);
+        g.side(web.RIGHT);
+        g.say("GS " + say.whole(mx.round(r.gs)), w - 18, 36);
+        g.paint(web.colour("#ff60ff"));
+        g.side(web.LEFT);
+        var n = r.nav1;
+        g.say(n != null && n.valid ? "NAV1 " + n.ident + " " + (n.dme >= 0 ? say.fixed(n.dme, 1) + " NM" : "") : "NAV1 ---", 18, w - 20);
+        g.paint(web.colour("#7fd8e6"));
+        g.side(web.RIGHT);
+        g.say("RNG " + say.whole(range), w - 18, w - 20);
+    }
+}

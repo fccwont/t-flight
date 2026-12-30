@@ -1,0 +1,710 @@
+// Engines that turn a propeller, with everything a gauge or the systems want to know: the piston engine of the light singles, the
+// flat six of the twins, the small turboprop and the PT6 of the King Air. Port of sim/systems/single/singleEngine.js,
+// sim/systems/twin/{pistonEngine,pt6Engine}.js and the engine of sim/systems/jet/TurbopropSystems.js.
+pack json;
+pack mx;
+pack navaid;
+pack spec;
+pack turbine;
+
+final double HP = 745.7;
+priv double lag(double x, double target, double tau, double dt) { return navaid.lag(x, target, tau, dt); }
+priv double root3(double x) { return x > 0 ? pow(x, 1 / 3.0) : 0.0; }
+
+// Power of the mixture (1 = as in the book), over the ratio of fuel to air.
+priv final double[][] RICH = {{0.55, 0.3}, {0.7, 0.66}, {0.85, 0.87}, {1, 0.97}, {1.15, 1.015}, {1.3, 1.01}, {1.45, 1}, {1.9, 0.72}, {2.6, 0}};
+priv final double[][] RICHTWIN = {{0.55, 0.3}, {0.7, 0.66}, {0.85, 0.87}, {1, 0.97}, {1.15, 1.015}, {1.3, 1.01}, {1.45, 1}, {1.9, 0.7}};
+priv double burnt(double[][] tab, double p) {
+    int n = tab.length;
+    if (p < tab[0][0] || p > tab[n - 1][0]) return 0;
+    for (i : 1..n - 1) if (p <= tab[i][0]) {
+        var a = tab[i - 1];
+        var b = tab[i];
+        return a[1] + (b[1] - a[1]) * (p - a[0]) / (b[0] - a[0]);
+    }
+    return tab[n - 1][1];
+}
+priv double ratio(double lever, double full) { return lever < 0.03 ? 0.0 : 0.2 + (full - 0.2) * lever; }
+
+// Thrust of a propeller of this area from the power that reaches the air, at V m/s (momentum theory).
+priv double pulled(double useful, double area, double V, double rho) {
+    double w = root3(useful / (2 * rho * area));
+    for (i : 0..7) {
+        double g = 2 * rho * area * (V + w) * (V + w) * w - useful;
+        double d = 2 * rho * area * (V + w) * (V + 3 * w);
+        w = max(0.01, w - g / max(d, 1));
+    }
+    return 2 * rho * area * (V + w) * w;
+}
+
+// The levers and switches of one engine, written by the systems before every step.
+class Levers {
+    double mixture; int mags; bool pump; bool heat; double prop = 1; double cowl = -1; double cond; bool vane; bool onground = true; double lever;
+}
+
+abstract class Shaft extends turbine.Turbine {
+    double rpm; double map = 29.9; double hp; double frac; double cht = 59; double egt = 59; bool rough; double feather; double torque; double prime; double phi = 1; double ng;
+    Levers ctl = new Levers(); double firet;
+    double rated() { return 180; }                              // horsepower
+    priv fun none() { }
+}
+
+// ---- one naturally aspirated engine with a fixed or a constant speed propeller ----
+class Single extends Shaft {
+    double most; double rpmmax; double dia; double idlemap; double ffmax; double phifull; double cp0; double j0; double jexp; double eta0; double eta1; double etav; double etaexp;
+    double windcda; double oilmax; double crank; double[] gov = {}; bool carb; double iced; double area; fun() -> double governor;
+    Single(json.Json j, double d) {
+        most = spec.num(j, "hp", 180);
+        rpmmax = spec.num(j, "rpmMax", 2700);
+        dia = spec.num(j, "D", d > 0 ? d : 1.9);
+        idlemap = spec.num(j, "idleMap", 11);
+        ffmax = spec.num(j, "ffMax", 100);
+        phifull = spec.num(j, "phiFull", 1.4);
+        cp0 = spec.num(j, "cp0", 0.05);
+        j0 = spec.num(j, "J0", 0.95);
+        jexp = spec.num(j, "jExp", 3.5);
+        eta0 = spec.num(j, "eta0", 0.6);
+        eta1 = spec.num(j, "eta1", 0.86);
+        etav = spec.num(j, "etaV", 80);
+        etaexp = spec.num(j, "etaExp", 0.5);
+        windcda = spec.num(j, "windCda", 0.2);
+        oilmax = spec.num(j, "oilMax", 60);
+        crank = spec.num(j, "crank", 110);
+        carb = spec.yes(j, "carb");
+        if (spec.given(j, "gov")) for (k : 0..2) gov.add(spec.at(j.get("gov"), k));
+        area = mx.PI * dia * dia / 4;
+        maxthrust = 4000;
+        reset(false, 15);
+    }
+    double rated() { return most; }
+    fun reset(bool on, double oat) {
+        rpm = 0;
+        map = 29.9;
+        hp = 0;
+        frac = 0;
+        cht = oat * 1.8 + 32;
+        egt = cht;
+        oilpress = 0;
+        oiltemp = oat;
+        ff = 0;
+        thrust = 0;
+        gross = 0;
+        lit = false;
+        starter = false;
+        startt = 0;
+        firet = 0;
+        rev = 0;
+        ignon = false;
+        reason = "";
+        aborted = false;
+        prime = 0;
+        rough = false;
+        iced = 0;
+        if (on) {
+            lit = true;
+            rpm = 750;
+            map = 12;
+            oilpress = 40;
+            oiltemp = 75;
+            cht = 280;
+            egt = 1050;
+            ff = 12;
+            prime = 1;
+        }
+        shown();
+    }
+    // What the shared systems call the speeds of a jet engine: the generator comes on line above 50 = 675 rpm.
+    priv fun shown() {
+        n2 = rpm < 5 ? 0 : 100 * sqrt(rpm / 2700);
+        n1 = mx.clamp(frac * 100, 0, 110);
+        itt = (egt - 32) * 5 / 9;
+    }
+    bool running() { return lit && rpm > 380; }
+    bool starting() { return starter; }
+    bool press(bool can) {                                      // the key turned to START; the systems let it go again
+        if (starter || !can) return false;
+        starter = true;
+        startt = 0;
+        return true;
+    }
+    // The Cirrus lever holds 2500 rpm and gives 2700 at the stop.
+    double held(double lever) {
+        if (governor != null) return governor();
+        if (gov.length < 3) return 9999;
+        double x = mx.clamp(lever, 0, 1);
+        return x > 0.93 ? gov[1] + (gov[2] - gov[1]) * mx.clamp((x - 0.93) / 0.05, 0, 1) : gov[0] + (gov[1] - gov[0]) * mx.clamp(x / 0.45, 0, 1);
+    }
+    double mapfor(double lever, double turns, double amb) {
+        double part = turns / rpmmax;
+        double top = amb - (0.25 + 0.55 * part * part);
+        double low = min(top, idlemap * mx.clamp(1.3 - 0.35 * (turns / 900), 0.72, 1.3));
+        return low + (top - low) * sin(pow(mx.clamp(lever, 0, 1), 0.92) * mx.PI / 2);
+    }
+    // From the charge, minus pumping (throttle closed against the exhaust pressure) and friction.
+    double brake(double turns, double m, double amb, double burn, double theta) {
+        double n = turns / rpmmax;
+        double fr = most * (0.013 + 0.085 * n * n) * min(1.0, turns / 300);
+        return n * (burn * most * 1.1 * (m / 29.1) / sqrt(theta) - most * (burn > 0 ? 0.235 : 0.09) * max(0.0, amb - m - 0.8) / 18) - fr;
+    }
+    double wanted(double turns, double V, double rho) {
+        double n = max(turns, 1.0) / 60;
+        double J = V / (n * dia);
+        return rho * n * n * n * pow(dia, 5) * cp0 * max(-4.0, 1 - pow(J / j0, jexp));
+    }
+    double balance(double V, double rho, double lever, double burn, double amb, double theta) {
+        double lo = 0;
+        double hi = 3600;
+        for (i : 0..15) {
+            double m = (lo + hi) / 2;
+            if (wanted(m, V, rho) < brake(m, mapfor(lever, m, amb), amb, burn, theta) * HP) lo = m; else hi = m;
+        }
+        return min(lo, held(lever));
+    }
+    double thrustof(double P, double V, double rho) {
+        double t = 0;
+        if (P > 0) t = pulled(P * (eta0 + (eta1 - eta0) * pow(mx.clamp(V / etav, 0, 1), etaexp)), area, V, rho);
+        return t - 0.5 * rho * V * V * windcda * mx.clamp(1 - P / (most * 75), 0, 1);           // idling or stopped blades brake
+    }
+    double burning(bool fuel, double sigma) {
+        double m = ctl.mags == 3 ? 1 : ctl.mags > 0 ? 0.965 : 0;
+        phi = ratio(ctl.mixture, phifull) / pow(mx.clamp(sigma, 0.3, 1.1), 0.55) * (ctl.heat ? 1.06 : 1);     // gets richer with height
+        return fuel ? burnt(RICH, phi) * m * (ctl.heat ? 0.94 : 1) * (1 - 0.5 * iced) : 0.0;
+    }
+    priv double flow() {
+        double air = rpm / rpmmax * mx.clamp(map / 29.1, 0, 1.05);
+        return max(ffmax * 0.045, ffmax * (1.12 * air - 0.12)) * mx.clamp(ratio(ctl.mixture, phifull) / phifull, 0, 1);
+    }
+    priv double exhaust() { return 1000 + 580 * pow(mx.clamp(frac, 0, 1), 0.45) - 520 * pow(abs((phi == 0 ? 1.0 : phi) - 1.02), 1.25) + (ctl.mags > 0 && ctl.mags < 3 ? 60 : 0); }
+    priv double oil() { return rpm < 30 ? 0.0 : oilmax * (0.3 + 0.7 * min(1.0, rpm / 1700)) * mx.clamp(1.25 - (oiltemp - 20) / 260, 0.85, 1.35); }
+    fun steady(double lever, turbine.Demand c) {
+        double amb = 29.92 * c.delta;
+        double th = (c.oat + 273.15) / 288.15;
+        lit = true;
+        starter = false;
+        prime = 1;
+        double burn = burning(true, c.sigma);
+        if (burn == 0) burn = 1;
+        rpm = balance(c.tas, c.rho, lever, burn, amb, th);
+        map = mapfor(lever, rpm, amb);
+        hp = brake(rpm, map, amb, burn, th);
+        frac = max(0.0, hp / most);
+        ff = flow();
+        oilpress = oil();
+        oiltemp = 82;
+        cht = 250 + 110 * frac;
+        egt = exhaust();
+        gross = thrustof(max(0.0, hp) * HP, c.tas, c.rho);
+        thrust = gross;
+        shown();
+    }
+    fun update(double dt, turbine.Demand k) {
+        double V = k.mach * 20.0468 * sqrt(k.oat + 273.15);
+        double rho = k.sigma * 1.225;
+        double th = (k.oat + 273.15) / 288.15;
+        double amb = 29.92 * k.deltat;
+        // the lines are filled by the electric pump, or the carburettor by a few strokes of the primer
+        if (lit) prime = 1;
+        else if (!carb && ctl.pump && k.fuel && ctl.mixture > 0.3) prime = min(1.0, prime + dt / 2.5);
+        else prime = max(0.0, prime - dt / 240);
+        if (starter) {
+            startt += dt;
+            if (k.starter <= 0.05) starter = false;
+        }
+        ignon = ctl.mags > 0 && rpm > 20;
+        double burn = burning(k.fuel, k.sigma);
+        if (k.disabled) {
+            if (lit) reason = "damage";
+            lit = false;
+        } else if (lit) {
+            if (burn <= 0) {
+                lit = false;
+                reason = ctl.mags == 0 ? "magnetos" : k.fuel ? "mixture" : k.fuellever ? "starved" : "cutoff";
+            } else if (rpm < 120 && !starter) {
+                lit = false;
+                reason = "stalled";
+            }
+        } else if (burn > 0 && prime > (carb && cht > 120 ? 0.05 : 0.5) && rpm > 55) {
+            firet += dt;
+            if (firet > 0.9) {
+                lit = true;
+                firet = 0;
+                reason = "";
+            }
+        } else firet = 0;
+        rough = lit && ((phi == 0 ? 1.0 : phi) < 0.75 || phi > 1.75 || iced > 0.3);
+        double eff = lit ? burn : 0.0;
+        double goal = balance(V, rho, k.lever, eff, amb, th);
+        if (!lit && V < 30) goal = 0;
+        if (starter) goal = max(goal, crank * min(1.1, k.starter));
+        rpm = lag(rpm, goal, starter && !lit ? 0.35 : goal > rpm ? (rpm < 600 ? 0.8 : 0.5) : lit ? 0.5 : 1.3, dt);
+        if (!lit && !starter && rpm < 30 && goal < 5) rpm = mx.approach(rpm, 0, 30 * dt);
+        map = lag(map, rpm < 60 ? amb : mapfor(k.lever, rpm, amb), 0.2, dt);
+        hp = rpm < 60 ? 0 : brake(rpm, map, amb, eff, th);
+        frac = lit ? mx.clamp(hp / most, 0, 1.1) : 0;
+        ff = lag(ff, lit ? flow() : !carb && ctl.pump && prime < 1 && k.fuel && ctl.mixture > 0.3 ? 18 : 0, 0.4, dt);
+        double oatf = k.oat * 1.8 + 32;
+        double cool = 1 - 0.18 * mx.clamp(k.ias / 140, 0, 1);
+        egt = lag(egt, lit ? exhaust() : oatf, lit ? 3 : 25, dt);
+        cht = lag(cht, lit ? oatf * 0.4 + 210 + 200 * frac * cool : oatf, lit ? 70 : 500, dt);
+        oilpress = lag(oilpress, oil(), 0.9, dt);
+        oiltemp = lag(oiltemp, lit ? 70 + 0.15 * k.oat + 18 * frac : k.oat, lit ? 150 : 900, dt);
+        gross = thrustof(max(0.0, hp) * HP, V, rho);
+        thrust = lag(thrust, gross, 0.12, dt);
+        shown();
+    }
+}
+
+// ---- the flat six of a twin, turbocharged or not, with a feathering propeller ----
+class Flat extends Shaft {
+    double most = 325; double rpmmax = 2700; double govmin = 1500; double mapmax = 39; double crit = 2.42; double ffmax = 205; double oillow = 10; double gate = 0.06; double crank = 95; double mapidle = 11.5; bool plain;
+    double dia; double area; double amb = 29.92;
+    priv final double FULL = 1.45;
+    Flat(json.Json j, double d) {
+        dia = d > 0 ? d : 1.94;
+        area = mx.PI * dia * dia / 4;
+        if (j != null && j.kind != 0) {
+            most = spec.num(j, "hp", most);
+            rpmmax = spec.num(j, "rpmMax", rpmmax);
+            govmin = spec.num(j, "rpmGovMin", govmin);
+            mapmax = spec.num(j, "mapMax", mapmax);
+            crit = spec.num(j, "critRatio", crit);
+            ffmax = spec.num(j, "ffMax", ffmax);
+            oillow = spec.num(j, "oilLow", oillow);
+            gate = spec.num(j, "featherGate", gate);
+            crank = spec.num(j, "crank", crank);
+            mapidle = spec.num(j, "mapIdle", mapidle);
+            plain = spec.yes(j, "na");
+        }
+        maxthrust = 5600;
+        reset(false, 15);
+    }
+    double rated() { return most; }
+    fun reset(bool on, double oat) {
+        amb = 29.92;
+        rpm = 0;
+        map = 29.9;
+        hp = 0;
+        frac = 0;
+        cht = oat * 1.8 + 32;
+        egt = cht;
+        oilpress = 0;
+        oiltemp = oat;
+        ff = 0;
+        thrust = 0;
+        gross = 0;
+        feather = 0;
+        lit = false;
+        starter = false;
+        startt = 0;
+        firet = 0;
+        rev = 0;
+        ignon = false;
+        reason = "";
+        aborted = false;
+        prime = 0;
+        rough = false;
+        if (on) {
+            lit = true;
+            rpm = 750;
+            map = 12;
+            oilpress = 45;
+            oiltemp = 75;
+            cht = 290;
+            egt = 1050;
+            ff = 14;
+        }
+        shown();
+    }
+    priv fun shown() {
+        n2 = rpm < 5 ? 0 : 100 * sqrt(rpm / 2700);
+        n1 = mx.clamp(frac * 100, 0, 110);
+        itt = (egt - 32) * 5 / 9;
+    }
+    bool running() { return lit && rpm > 420; }
+    bool starting() { return starter; }
+    bool press(bool can) {
+        if (starter) {
+            starter = false;
+            aborted = true;
+            return false;
+        }
+        if (running() || !can) return false;
+        starter = true;
+        startt = 0;
+        firet = 0;
+        aborted = false;
+        return true;
+    }
+    double held() { return govmin + (rpmmax - govmin) * mx.clamp((ctl.prop - gate) / (1 - gate), 0, 1); }
+    double leverof(double turns) { return gate + (1 - gate) * mx.clamp((turns - govmin) / (rpmmax - govmin), 0, 1); }
+    // The turbocharger holds the pressure until it runs out of ratio.
+    double mapfor(double lever, double turns, double air) {
+        if (plain) return min(air, mapidle + (air * 0.988 - mapidle) * mx.clamp(lever, 0, 1));
+        return min(11.5 + (mapmax - 11.5) * mx.clamp(lever, 0, 1), air * (1 + (crit - 1) * mx.clamp((turns - 900) / 1500, 0, 1)));
+    }
+    double brake(double turns, double m, double burn) {
+        double n = turns / rpmmax;
+        double fr = 4 + 30 * n * n;
+        double k = mx.clamp((m - 8) / (mapmax - 8), 0, 1.1);
+        if (plain) k += 0.41 * (1 - amb / 29.92) * mx.clamp((m - 8) / max(4.0, amb - 8), 0, 1);
+        return burn * (most + 34) * n * k - fr * min(1.0, turns / 300);
+    }
+    double wanted(double turns, double V, double rho) {
+        double n = turns / 60;
+        double far = 0.86 + 9 * feather * feather;
+        double cp = 0.046 + 0.5 * feather;
+        return cp * rho * n * n * n * pow(dia, 5) - cp / far * rho * n * n * V * pow(dia, 4);
+    }
+    double balance(double V, double rho, double lever, double burn, double air) {
+        double lo = 0;
+        double hi = 3600;
+        for (i : 0..15) {
+            double m = (lo + hi) / 2;
+            if (wanted(m, V, rho) < brake(m, mapfor(lever, m, air), burn) * HP) lo = m; else hi = m;
+        }
+        return feather > 0.05 ? lo : min(lo, held());
+    }
+    double thrustof(double P, double V, double rho, double turns) {
+        double t = 0;
+        if (P > 0) t = pulled(P * (0.735 + 0.15 * mx.clamp(V / 75, 0, 1)) * (1 - feather), area, V, rho);
+        double cda = (turns > 300 ? 0.30 : 0.36) * (1 - feather) + 0.022 * feather;
+        return t - 0.5 * rho * V * V * cda * mx.clamp(1 - P / 22000, 0, 1);
+    }
+    double burning(bool fuel) {
+        double mags = ctl.mags == 3 ? 1 : ctl.mags > 0 ? 0.965 : 0;
+        return fuel ? burnt(RICHTWIN, ratio(ctl.mixture, FULL)) * mags : 0.0;
+    }
+    priv double flow() { return max(16.0, ffmax * (rpm / rpmmax * mx.clamp((map - 6.5) / (mapmax - 6.5), 0, 1.1))) * (ratio(ctl.mixture, FULL) / FULL); }
+    priv double exhaust() {
+        double one = ctl.mags == 1 || ctl.mags == 2 ? 60 : 0;
+        return 960 + 640 * pow(mx.clamp(frac, 0, 1), 0.45) * 0.9 + 40 - 560 * pow(abs(ratio(ctl.mixture, FULL) - 1.02), 1.25) + one;
+    }
+    fun steady(double lever, turbine.Demand c) {
+        amb = 29.92 * c.delta;
+        lit = true;
+        starter = false;
+        feather = 0;
+        double burn = burning(true);
+        if (burn == 0) burn = 1;
+        rpm = balance(c.tas, c.rho, lever, burn, amb);
+        map = mapfor(lever, rpm, amb);
+        hp = brake(rpm, map, burn);
+        frac = max(0.0, hp / most);
+        ff = flow();
+        oilpress = 55;
+        oiltemp = 82;
+        cht = 250 + 110 * frac;
+        egt = exhaust();
+        gross = thrustof(hp * HP, c.tas, c.rho, rpm);
+        thrust = gross;
+        shown();
+    }
+    fun update(double dt, turbine.Demand k) {
+        double V = k.mach * 20.0468 * sqrt(k.oat + 273.15);
+        double rho = k.sigma * 1.225;
+        amb = 29.92 * k.deltat / pow(1 + 0.2 * k.mach * k.mach, 3.5);
+        if (lit) prime = 1;
+        else if (ctl.pump && k.fuel && ctl.mixture > 0.3) prime = min(1.0, prime + dt / 2.5);
+        else prime = max(0.0, prime - dt / 240);
+        if (starter) {
+            startt += dt;
+            if (k.starter <= 0.05 || lit && rpm > 550 || startt > 15) {
+                aborted = !lit;
+                starter = false;
+            }
+        }
+        ignon = ctl.mags > 0 && rpm > 20;
+        double burn = burning(k.fuel);
+        if (k.disabled) {
+            if (lit) reason = "damage";
+            lit = false;
+        } else if (lit) {
+            if (burn <= 0) {
+                lit = false;
+                reason = ctl.mags == 0 ? "magnetos" : k.fuel ? "mixture" : k.fuellever ? "starved" : "cutoff";
+            } else if (rpm < 120 && !starter) {
+                lit = false;
+                reason = "stalled";
+            }
+        } else if (burn > 0 && prime > 0.6 && rpm > 55) {
+            firet += dt;
+            if (firet > 0.9) {
+                lit = true;
+                firet = 0;
+                reason = "";
+            }
+        } else firet = 0;
+        rough = lit && ratio(ctl.mixture, FULL) < 0.75;
+        // the blades go to feather with the lever aft; standing on the ground locks hold them
+        bool away = ctl.prop <= gate && (feather > 0.02 || rpm > 600);
+        feather = mx.approach(feather, away ? 1 : 0, dt / (away ? 4 : 6));
+        double eff = lit ? burn : 0.0;
+        double goal = balance(V, rho, k.lever, eff, amb);
+        if (!lit && V < 28) goal = 0;                           // the compression stops the propeller
+        if (starter) goal = max(goal, crank * min(1.1, k.starter));
+        rpm = lag(rpm, goal, starter && !lit ? 0.35 : goal > rpm ? (rpm < 600 ? 0.8 : 0.55) : lit ? 0.5 : 1.3, dt);
+        if (!lit && !starter && rpm < 30 && goal < 5) rpm = mx.approach(rpm, 0, 30 * dt);
+        map = lag(map, rpm < 60 ? amb : mapfor(k.lever, rpm, amb), 0.25, dt);
+        hp = rpm < 60 ? 0 : brake(rpm, map, eff);
+        frac = lit ? mx.clamp(hp / most, 0, 1.1) : 0;
+        ff = lag(ff, lit ? flow() : ctl.pump && prime < 1 && k.fuel && ctl.mixture > 0.3 ? 20 : 0, 0.4, dt);
+        double oatf = k.oat * 1.8 + 32;
+        egt = lag(egt, lit ? exhaust() : oatf, lit ? 3 : 25, dt);
+        double cool = (1 - 0.18 * mx.clamp(k.ias / 160, 0, 1)) * (ctl.cowl >= 0 ? 1.12 - 0.24 * ctl.cowl : 1);
+        cht = lag(cht, lit ? oatf * 0.4 + 215 + 215 * frac * cool : oatf, lit ? 75 : 500, dt);
+        double thick = mx.clamp(1.25 - (oiltemp - 20) / 260, 0.85, 1.4);
+        oilpress = lag(oilpress, rpm < 30 ? 0 : min(78.0, (12 + 50 * min(1.0, rpm / 1700)) * thick), 0.9, dt);
+        oiltemp = lag(oiltemp, lit ? 72 + 0.15 * k.oat + 18 * frac : k.oat, lit ? 160 : 900, dt);
+        gross = thrustof(max(0.0, hp) * HP, V, rho, rpm);
+        thrust = lag(thrust, gross, 0.12, dt);
+        shown();
+    }
+}
+
+// ---- a free turbine with a constant speed, reversing propeller (Rolls-Royce M250 of the Grob) ----
+class Prop extends Shaft {
+    double most = 450; double gov = 2030; double thermo = 505; double ngidle = 63; double ngmax = 103; double ngzero = 58; double starterng = 19; double lightng = 12; double starterout = 55; double starterlimit = 60;
+    double totidle = 480; double totmax = 790; double totstart = 760; double kp = 4.4e-6; double sfc = 0.6; double area = mx.PI * 1.05 * 1.05;
+    Prop() {
+        maxthrust = 7000;
+        reset(false, 15);
+    }
+    fun tuned(json.Json j) {
+        if (j == null || j.kind == 0) return;
+        most = spec.num(j, "hp", most);
+        gov = spec.num(j, "npGov", gov);
+        thermo = spec.num(j, "thermo", thermo);
+        ngidle = spec.num(j, "ngIdle", ngidle);
+        ngmax = spec.num(j, "ngMax", ngmax);
+        ngzero = spec.num(j, "ngZero", ngzero);
+        starterng = spec.num(j, "starterNg", starterng);
+        starterout = spec.num(j, "starterOut", starterout);
+        starterlimit = spec.num(j, "starterLimit", starterlimit);
+        totidle = spec.num(j, "totIdle", totidle);
+        totmax = spec.num(j, "totMax", totmax);
+        totstart = spec.num(j, "totStart", totstart);
+        kp = spec.num(j, "kp", kp);
+        sfc = spec.num(j, "sfc", sfc);
+        area = spec.num(j, "area", area);
+    }
+    double rated() { return most; }
+    fun reset(bool on, double oat) {
+        ng = 0;
+        rpm = 0;
+        hp = 0;
+        torque = 0;
+        itt = oat;
+        oilpress = 0;
+        oiltemp = oat;
+        ff = 0;
+        thrust = 0;
+        gross = 0;
+        lit = false;
+        starter = false;
+        startt = 0;
+        lightt = 0;
+        rev = 0;
+        feather = 1;
+        ignon = false;
+        reason = "";
+        aborted = false;
+        if (on) {
+            lit = true;
+            ng = ngidle;
+            rpm = 1150;
+            itt = totidle;
+            oilpress = 95;
+            oiltemp = 70;
+            ff = 75;
+            feather = 0;
+            hp = 9;
+        }
+        speeds();
+    }
+    fun speeds() {
+        n1 = ng;
+        n2 = ng;
+    }
+    bool running() { return lit && ng >= 50; }
+    bool starting() { return starter || lit && ng < ngidle - 3; }
+    bool press(bool can) {
+        if (starter) {
+            starter = false;
+            aborted = true;
+            return false;
+        }
+        if (lit && ng >= 50 || !can) return false;
+        starter = true;
+        startt = 0;
+        aborted = false;
+        return true;
+    }
+    double could(turbine.Demand k) { return thermo * pow(k.sigma, 0.82) * pow(1 + 0.2 * k.mach * k.mach, 2.6) * mx.clamp(1 - 0.004 * (k.oat - (15 - 0.0019812 * k.altft)), 0.7, 1.1); }
+    double speedfor(double p, turbine.Demand k) { return ngzero + (ngmax - ngzero) * pow(mx.clamp(p / could(k), 0, 1), 1 / 1.9); }
+    double powerat(double g, turbine.Demand k) { return could(k) * pow(mx.clamp((g - ngzero) / (ngmax - ngzero), 0, 1.02), 1.9); }
+    double asked(double lever, turbine.Demand k) { return max(ngidle + 5 * mx.clamp(k.altft / 20000, 0, 1), speedfor(most * mx.clamp(lever, 0, 1), k)); }
+    // The efficiency of the blades rises with the speed; idling blades act as an air brake.
+    double thrustof(double P, double V, double rho) {
+        double t = 0;
+        if (P > 0) t = pulled(P * (0.57 + 0.322 * sqrt(mx.clamp(V / 55, 0, 1))) * (1 - feather), area, V, rho);
+        return t - 0.5 * rho * V * V * (0.34 * (1 - feather) + 0.03 * feather) * mx.clamp(1 - P / 45000, 0, 1);
+    }
+    double turnsfor(double P, double V, double rho) { return min(gov, root3(max(0.0, P) / (kp * rho)) + 11 * V) * (1 - feather); }
+    double featherto() { return lit && ng > 40 ? 0 : 1; }
+    double windmill(double V) { return 0; }
+    double hot(turbine.Demand k) { return totidle + (totmax - totidle) * pow(mx.clamp((ng - ngidle) / (ngmax - ngidle), 0, 1.05), 1.35) + 0.8 * (k.oat - 15); }
+    double flow() { return 62 + sfc * hp * 0.86; }
+    priv double twist() { return rpm > 60 ? 100 * hp * gov / (most * rpm) : 0.0; }
+    fun steady(double lever, turbine.Demand c) {
+        lit = true;
+        starter = false;
+        feather = 0;
+        rev = 0;
+        ng = asked(lever, c);
+        hp = min(most, powerat(ng, c));
+        rpm = turnsfor(hp * HP, c.tas, c.rho);
+        itt = hot(c);
+        oilpress = 120;
+        oiltemp = 80;
+        ff = flow();
+        torque = twist();
+        gross = thrustof(hp * HP, c.tas, c.rho);
+        thrust = gross;
+        speeds();
+    }
+    fun update(double dt, turbine.Demand k) {
+        double V = k.mach * 20.0468 * sqrt(k.oat + 273.15);
+        double rho = k.sigma * 1.225;
+        if (starter) {
+            startt += dt;
+            if (k.starter <= 0.05 || lit && ng >= starterout) starter = false;
+            else if (startt > starterlimit) {
+                starter = false;
+                aborted = !lit;
+            }
+        }
+        ignon = starter && k.ignpower || k.ign;
+        if (k.disabled) {
+            if (lit) reason = "damage";
+            lit = false;
+            lightt = 0;
+        } else if (lit) {
+            if (!k.fuel) {
+                lit = false;
+                reason = k.fuellever ? "starved" : "cutoff";
+            }
+        } else if (k.fuel && ignon && ng >= lightng) {
+            lightt += dt;
+            if (lightt > 1.4) {
+                lit = true;
+                lightt = 0;
+                reason = "";
+            }
+        } else lightt = 0;
+        // reverse: blades through flat pitch, then power with the lever
+        bool back = k.revcmd > 0 && k.deploy && k.onground;
+        rev = mx.approach(rev, back ? 1 : 0, dt / 0.7);
+        if (lit) {
+            double cmd = back ? asked(0.62 * mx.clamp(k.revcmd, 0, 1), k) : asked(k.lever, k);
+            double d = mx.clamp((cmd - ng) / 0.6, -14, 3 + 0.42 * max(0.0, ng - ngidle));
+            if (ng < ngidle) d = min(d, 0.75 + 0.045 * (ng - 12) + (starter ? 0.7 * mx.clamp(k.starter, 0, 1.1) : 0));
+            ng = max(0.0, ng + d * dt);
+        } else {
+            double t = starter ? starterng * mx.clamp(1.45 * k.starter, 0, 1.08) : 0;
+            ng = t > ng ? mx.approach(ng, t, (t - ng) / 3.5 * dt + 1e-3) : mx.approach(ng, t, (0.13 * (ng - t) + 0.4) * dt);
+        }
+        hp = lit ? min(most, max(ng > 45 ? 6.0 : 0.0, powerat(ng, k))) : 0;
+        // the propeller is governed above the fine stop; without oil pressure the blades go to feather
+        feather = mx.approach(feather, featherto(), dt / (lit ? 6 : 5));
+        double goal = lit ? turnsfor(hp * HP * (back ? 1.6 : 1), V, rho) : windmill(V);
+        rpm = lag(rpm, goal, goal > rpm ? 0.9 : lit ? 1.2 : 4, dt);
+        if (rpm < 3 && goal == 0) rpm = 0;
+        torque = lag(torque, twist(), 0.25, dt);
+        double warm = lit ? (ng < ngidle - 2 ? totstart - (totstart - totidle) * pow(mx.clamp((ng - 14) / (ngidle - 14), 0, 1), 1.4) : hot(k)) : k.oat;
+        itt = lag(itt, warm, lit ? 1.4 : 40, dt);
+        ff = lag(ff, lit ? flow() : lightt > 0 ? 50 : 0, 0.5, dt);
+        oilpress = lag(oilpress, ng < 3 ? 0 : 20 + 105 * mx.clamp(ng / 90, 0, 1), 1.2, dt);
+        oiltemp = lag(oiltemp, lit ? 58 + 0.3 * k.oat + 22 * (hp / most) : k.oat, lit ? 120 : 600, dt);
+        gross = thrustof(hp * HP, V, rho);
+        double T = gross;
+        if (rev > 0) {
+            double st = root3(2 * rho * area) * pow(hp * HP * 0.6, 2 / 3.0);
+            T = T * (1 - rev) - rev * (0.5 * st + 0.5 * rho * V * V * 0.75);
+        }
+        thrust = lag(thrust, T, 0.12, dt);
+        speeds();
+    }
+}
+
+// ---- PT6A-60A of the King Air: propeller lever, condition lever, ground fine pitch, autofeather, windmilling, ice vanes ----
+final double GATE = 0.12;                                       // travel of both levers below which they cut off
+class Pt6 extends Prop {
+    double idlelow = 62; double idlehigh = 70; double govmin = 1450; double govmax; double foot; bool fired;
+    Pt6(json.Json j) {
+        super();
+        most = 1050;
+        gov = 1700;
+        area = mx.PI * 1.3335 * 1.3335;
+        thermo = 1745;
+        ngidle = 62;
+        ngmax = 104;
+        ngzero = 54;
+        starterng = 21;
+        starterout = 52;
+        starterlimit = 40;
+        totidle = 590;
+        totmax = 790;
+        totstart = 760;
+        kp = 2.4e-5;
+        tuned(j);
+        if (j != null && j.kind != 0) {
+            idlelow = spec.num(j, "ngIdleLo", idlelow);
+            idlehigh = spec.num(j, "ngIdleHi", idlehigh);
+            govmin = spec.num(j, "npMin", govmin);
+        }
+        govmax = gov;
+        maxthrust = 14000;
+        reset(false, 15);
+    }
+    fun reset(bool on, double oat) {
+        super.reset(on, oat);
+        foot = 0;
+        fired = false;
+    }
+    double turnsof(double lever) { return lever <= GATE ? govmin : govmin + (govmax - govmin) * ((lever - GATE) / (1 - GATE)); }
+    priv fun levers() {
+        gov = turnsof(ctl.prop);
+        ngidle = idlelow + (idlehigh - idlelow) * mx.clamp((ctl.cond - 0.4) / 0.5, 0, 1);
+    }
+    double could(turbine.Demand k) { return super.could(k) * pow(k.sigma, 0.3) * (ctl.vane ? 0.93 : 1); }
+    double hot(turbine.Demand k) { return totidle + (totmax - totidle) * pow(mx.clamp((ng - ngidle) / (ngmax - ngidle), 0, 1.05), 1.35) + 0.8 * (k.oat - (15 - 0.0019812 * k.altft)); }
+    double flow() { return 88 + 0.45 * hp; }
+    double featherto() {
+        if (ctl.prop <= GATE || fired) return 1;
+        return lit ? 0 : rpm > 180 ? 0 : 1;                     // stopped: the oil drains and the springs feather the blades
+    }
+    double windmill(double V) { return min(gov, 21 * max(0.0, V - 12)) * (1 - feather); }
+    double thrustof(double P, double V, double rho) {
+        double t = 0;
+        if (P > 0) {
+            double eff = (0.60 + 0.285 * sqrt(mx.clamp(V / 65, 0, 1))) * (1 - 0.97 * feather);
+            if (ctl.onground) eff *= 0.2 + 0.8 * mx.clamp(ctl.lever / 0.12, 0, 1);              // flat blades at the idle stop
+            t = pulled(P * eff, area, V, rho);
+        }
+        return t - 0.5 * rho * V * V * ((lit ? 0.42 : 0.62) * (1 - feather) + 0.035 * feather) * mx.clamp(1 - P / 110000, 0, 1);
+    }
+    priv double pounds() { return rpm > 60 ? hp * 5252 / rpm : 0.0; }
+    fun steady(double lever, turbine.Demand c) {
+        levers();
+        ctl.lever = lever;
+        super.steady(lever, c);
+        foot = pounds();
+    }
+    fun update(double dt, turbine.Demand k) {
+        levers();
+        ctl.lever = k.lever;
+        ctl.onground = k.onground;
+        super.update(dt, k);
+        foot = lag(foot, lit ? min(5200.0, pounds()) : 0, 0.3, dt);
+    }
+}

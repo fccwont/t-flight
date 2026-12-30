@@ -1,0 +1,194 @@
+// Fly-by-wire of the military aircraft: sim/f22/fcs.js of the browser game. The stick is a wish, not a position of the
+// surfaces: g (gear up), pitch rate with attitude hold (gear down), roll rate with bank hold; limits for angle of
+// attack and g; damper and turn coordination on the rudder; the nozzles follow the pitch command.
+pack flight;
+pack mx;
+
+priv final double DEG = 3.141592653589793 / 180;
+priv final double PI = 3.141592653589793;
+priv final double G = 9.81;
+
+final int ONGROUND = 0;
+final int TAKEOFF = 1;      // take-off and landing gains
+final int CRUISE = 2;
+
+class Control {
+    flight.Flight f;
+    int mode; bool limiting;
+    double nzcmd = 1; double nz = 1;            // wanted and felt load
+    double alpha; double beta; double qbar; double tvc;
+    double launch;                              // seconds of help left after a catapult shot
+    double outpitch; double outroll; double outyaw;
+    priv double ipitch; priv double iroll;
+    priv bool bankheld; priv double bankhold; priv bool pitchheld; priv double pitchhold;
+    priv double[] a = {0, 0, 0}; priv double[] c = {0, 0, 0, 1};
+
+    Control(flight.Flight what) { f = what; }
+
+    fun reset() {
+        ipitch = 0;
+        iroll = 0;
+        bankheld = false;
+        pitchheld = false;
+        mode = ONGROUND;
+        nzcmd = 1;
+        nz = 1;
+        limiting = false;
+        launch = 0;
+        alpha = 0;
+        beta = 0;
+        qbar = 0;
+        tvc = 0;
+        outpitch = 0;
+        outroll = 0;
+        outyaw = 0;
+    }
+
+    // Stick and pedals -1..1 (pull, right, right), trim nose up.
+    fun advance(double dt, double pitchstick, double rollstick, double pedals, double trim, bool geardown) {
+        var s = f.s;
+        c[0] = -f.q[0];
+        c[1] = -f.q[1];
+        c[2] = -f.q[2];
+        c[3] = f.q[3];
+        mx.turn(c, f.vel[0] - f.wind[0], f.vel[1] - f.wind[1], f.vel[2] - f.wind[2], a);
+        double V = max(1, mx.hypot3(a[0], a[1], a[2]));
+        double rho = flight.airdensity(f.pos[1]);
+        double qb = 0.5 * rho * V * V;
+        double al = atan2(-a[1], max(-a[2], 0.1));
+        double be = mx.asin(mx.clamp(a[0] / V, -1, 1));
+        mx.turn(f.q, 0, 0, -1, a);
+        double pitch = mx.asin(mx.clamp(a[1], -1, 1));
+        mx.turn(f.q, 1, 0, 0, a);
+        double right = a[1];
+        mx.turn(f.q, 0, 1, 0, a);
+        double bank = atan2(-right, a[1]);
+        double q = f.w[0];
+        double p = -f.w[2];
+        double yr = -f.w[1];
+        nz += ((f.accel[1] / G) - nz) * min(1, dt * 40);
+        // the surfaces bite with the square of the speed: gains the other way round (reference 330 knots at sea level)
+        double ks = mx.clamp(18000 / max(qb, 1500), 0.22, 6);
+        double kp = ks * s.gainpitch;
+        double kr = ks * s.gainroll;
+        double ky = min(ks, 2.5) * s.gainyaw;
+        bool wow = f.wow || f.onground;
+        limiting = false;
+
+        // --- pitch ---
+        double sp = mx.clamp(pitchstick, -1, 1);
+        double most = s.alphamax * DEG;
+        double least = -5 * DEG;
+        if (wow || V < 35) {
+            mode = ONGROUND;
+            outpitch = mx.clamp(sp * 1.0 - q * 0.6, -1, 1);
+            ipitch = 0;
+            pitchheld = false;
+            nzcmd = 1;
+        } else if (geardown) {
+            mode = TAKEOFF;
+            double want = 0;
+            if (abs(sp) > 0.04) {
+                want = sp * 16 * DEG + trim * 2 * DEG;
+                pitchheld = false;
+            } else {
+                if (!pitchheld) {
+                    pitchheld = true;
+                    pitchhold = pitch;
+                }
+                pitchhold += trim * 2 * DEG * dt;
+                if (launch > 0) pitchhold += mx.clamp(11 * DEG - pitchhold, -12 * DEG * dt, 12 * DEG * dt);
+                want = mx.clamp((pitchhold - pitch) * 1.2, -8 * DEG, 8 * DEG) * cos(bank);
+            }
+            if (launch > 0) launch -= dt;
+            double high = (most - al) * 1.6;
+            double low = (least - al) * 1.6;
+            if (want > high) {
+                want = high;
+                limiting = true;
+            }
+            if (want < low) want = low;
+            double e = want - q;
+            ipitch = mx.clamp(ipitch + e * 2.2 * kp * dt, -1, 1);
+            outpitch = mx.clamp(e * 2.4 * kp + ipitch, -1, 1);
+            nzcmd = nz;
+        } else {
+            mode = CRUISE;
+            pitchheld = false;
+            // stick centred = hold the flight path: the g of a level turn, fading out towards 90 degrees of bank
+            double ab = abs(bank);
+            double share = ab <= 60 * DEG ? 1 / cos(bank) : ab <= 90 * DEG ? (2 * (90 * DEG - ab)) / (30 * DEG) : cos(bank);
+            double cmd = cos(pitch) * share + (sp >= 0 ? sp * (s.gmax - 1) : sp * (1 - s.gmin)) + trim * 0.5;
+            cmd = mx.clamp(cmd, s.gmin, s.gmax);
+            double perrad = max(2, (qb * s.refarea * s.liftslope) / ((s.mass + f.massdelta) * G));
+            double high = nz + (most - al) * perrad * 0.9;
+            if (cmd > high) {
+                cmd = high;
+                limiting = true;
+            }
+            double low = nz + (least - al) * perrad * 0.9;
+            if (cmd < low) cmd = low;
+            if (cmd >= s.gmax - 0.05) limiting = true;
+            nzcmd = cmd;
+            double e = cmd - nz;
+            double want = mx.clamp(e * (G / V) * 2.6, -60 * DEG, 60 * DEG) + (cmd - 1) * (G / V) * 0.6;
+            double eq = want - q;
+            ipitch = mx.clamp(ipitch + (e * 0.09 + eq * 0.6) * kp * dt, -1, 1);
+            outpitch = mx.clamp(eq * 2.0 * kp + e * 0.05 * kp + ipitch, -1, 1);
+        }
+
+        // --- roll ---
+        double sr = mx.clamp(rollstick, -1, 1);
+        if (wow || V < 35) {
+            outroll = sr * 0.3;
+            iroll = 0;
+            bankheld = false;
+        } else {
+            double pmax = s.pmax * DEG * (geardown ? 0.5 : 1) * (1 - 0.75 * mx.smooth(s.alphamax * 0.6 * DEG, s.alphamax * 1.15 * DEG, al)) * (0.35 + 0.65 * mx.smooth(1500, 9000, qb));
+            double want = 0;
+            if (abs(sr) > 0.03) {
+                want = sr * pow(abs(sr), 0.4) * pmax;           // a little softer around the centre
+                bankheld = false;
+            } else {
+                if (!bankheld && abs(p) < 12 * DEG) {
+                    bankheld = true;
+                    bankhold = bank;
+                }
+                if (bankheld && abs(bank) < 80 * DEG) {
+                    double off = ((bankhold - bank + PI * 3) % (PI * 2)) - PI;
+                    want = mx.clamp(off * 1.5, -20 * DEG, 20 * DEG);
+                }
+            }
+            double e = want - p;
+            iroll = mx.clamp(iroll + e * 0.6 * kr * dt, -0.3, 0.3);
+            outroll = mx.clamp(e * 0.55 * kr + iroll, -1, 1);
+        }
+
+        // --- yaw ---
+        double sy = mx.clamp(pedals, -1, 1);
+        if (wow || V < 35) {
+            outyaw = sy;
+            if (s.steer && s.steerg != 0 && V > 15) {
+                // on the ground, fast: the pedals ask for a yaw rate, so that a full pedal does not tip the aircraft over
+                double k = mx.smooth(15, 35, V);
+                double e = (sy * s.steerg * G) / V - yr;
+                outyaw = sy * (1 - k) + k * mx.clamp(e * s.steerkr, -1, 1);
+            }
+        } else {
+            double coordinated = (G * sin(bank) * cos(pitch)) / V;
+            double ari = outroll * 0.12 * mx.smooth(5 * DEG, 20 * DEG, al);
+            outyaw = mx.clamp(sy * (geardown ? 1 : 0.6) + (be * 3.5 - (yr - coordinated) * 1.6) * ky + ari, -1, 1);
+        }
+
+        double nozzle = s.tvcdeg != 0 && !wow ? outpitch * s.tvcdeg * DEG * (0.35 + 0.65 * (1 - mx.smooth(4000, 16000, qb))) : 0;
+        tvc += mx.clamp(nozzle - tvc, -1.2 * dt, 1.2 * dt);
+        f.pitch = outpitch;
+        f.roll = outroll;
+        f.yaw = outyaw;
+        f.trim = 0;
+        f.flaps = geardown || (!wow && V < 110 && al > 8 * DEG) ? 1 : 0;
+        alpha = al / DEG;
+        beta = be / DEG;
+        qbar = qb;
+    }
+}

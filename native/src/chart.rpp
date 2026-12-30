@@ -1,0 +1,769 @@
+// The moving map: a chart with shaded relief, forests, towns and water, over it airports with their true runways, radio beacons, the way flown,
+// other pilots and the destination. Wheel = zoom, drag = move, click = destination, double click = back to the aircraft.
+// Port of sim/ui/map.js and sim/world/earth/overview.js.
+//   scenery/earth/overview.bin.gz + overview.json   height, forest, towns and water of the whole country; close up the tiles themselves are used
+//   native/data/places.txt                          cities and famous buildings
+pack earth;
+pack files;
+pack gz;
+pack json;
+pack mx;
+pack navaid;
+pack numbers;
+pack opengl;
+pack paint;
+pack say;
+pack web;
+pack windows;
+
+priv final double NM = 1852; priv final double FEET = 3.28084;
+priv final double CLOSE = 0.45;                                 // most points a metre
+priv final double[][] TINT = {{0.0, 198, 214, 172}, {150.0, 208, 220, 176}, {500.0, 226, 222, 178}, {1000.0, 226, 208, 162}, {1600.0, 208, 184, 146}, {2300.0, 188, 168, 146}, {3000.0, 204, 198, 192}, {3800.0, 240, 240, 240}};
+
+// A place one can fly to; also what the window "Nereye?" lists.
+class Spot { String name = ""; String kind = ""; double lat; double lon; double x; double z; double height; bool big; }
+// Another aircraft on the map: TRAFFIC, a PLAYER, an enemy (FOE), a FRIEND; or what stands there: a SHIP, a TARGET.
+final int TRAFFIC = 0; final int PLAYER = 1; final int FOE = 2; final int FRIEND = 3; final int SHIP = 4; final int TARGET = 5;
+class Blip { String name = ""; double x; double y; double z; double yaw; int kind; }
+priv class Label { double pri; int n; String[] text = {}; double[] size = {}; int[] weight = {}; u32[] colour = {}; double[] at = {}; }     // at: x, y, side
+// A painted piece of the chart.
+priv class Sheet { int wide; int high; double x0; double z0; double x1; double z1; double tm; u32* data; bool done; bool dead; u32 picture; earth.Tile[] used = {}; int stamp; }
+
+class Chart extends windows.Window {
+    Spot[] places = {}; Spot goal; Blip[] others = {}; numbers.Airport[] ports = {};        // goal = the destination, null = none
+    double[] pos = {0, 0, 0}; double heading; double gs; double altitude; double course;    // the own aircraft (metres, degrees, knots, feet)
+    fun(double, double, double) pick;                                                       // a click: x, z, how far around counts
+    priv earth.Earth land; priv String root; priv double zoom = 0.012; priv double wanted = 0.012; priv double least = 0.0003;
+    priv bool follow = true; priv double cx; priv double cz; priv double ox; priv double oz;        // middle of the view; its distance from the aircraft while it follows
+    priv double[] anchor = {}; priv bool held; priv double hx; priv double hy; priv bool moved; priv double clicked = -9;
+    priv double[] trail = {}; priv Label[] labels = {}; priv double[] taken = {};
+    priv gz.Unpacked store; priv int ow; priv int oh; priv int nodata; priv double la0; priv double la1; priv double lo0; priv double lo1; priv bool ready;
+    priv Sheet whole; priv Sheet detail; priv Sheet job; priv double vx; priv double vz; priv double half; priv double tall; priv u8* ramp;
+
+    Chart(earth.Earth map, String home) {
+        land = map;
+        root = home;
+        id = "map";
+        title = "Harita";
+        about = "Tekerlek: yakınlaş · sürükle: kaydır · tık: hedef seç · çift tık: uçağa dön";
+        w = 560;
+        h = 540;
+        edge = web.RIGHT;
+        String list = "{root}/native/data/places.txt";
+        if (fileexists(list)) for (l : readfile(list).split("\n")) {
+            var q = l.trim().split(";");
+            if (q.length < 5) cont;
+            var s = new Spot();
+            s.kind = q[0];
+            s.name = q[1];
+            s.lat = q[2].todouble();
+            s.lon = q[3].todouble();
+            s.big = q[4] == "1";
+            places.add(s);
+        }
+        unsafe {
+            ramp = alloc(4000 * 3);
+            int q = 0;
+            for (m : 0..3999) {
+                while (q < TINT.length - 2 && m > TINT[q + 1][0]) q++;
+                double t = mx.clamp((m - TINT[q][0]) / (TINT[q + 1][0] - TINT[q][0]), 0, 1);
+                for (c : 0..2) ramp[m * 3 + c] = (u8) (int) (TINT[q][c + 1] + (TINT[q + 1][c + 1] - TINT[q][c + 1]) * t);
+            }
+        }
+        moveto1();
+    }
+    // The map of the world has got another middle: everything gets its new place.
+    fun moveto1() {
+        for (s : places) {
+            var (a, b) = land.geo.toxz(s.lat, s.lon);
+            s.x = a;
+            s.z = b;
+        }
+        trail = {};
+        forget(detail);
+        detail = null;
+        if (job != null) job.dead = true;
+        follow = true;
+        ox = 0;
+        oz = 0;
+        goal = null;
+    }
+    priv fun forget(Sheet s) {
+        if (s == null) return;
+        unsafe {
+            if (s.picture != 0) glDeleteTextures(1, &s.picture);
+            if (s.data != null) free(s.data);
+        }
+        s.picture = 0;
+        s.data = null;
+    }
+
+    // ---- the painted ground ----
+    priv u32 put(double height, double gx, double gz, double wood, double built, double water, bool dim) {
+        if (height < 0 || water > 0.5) return 0xFFE0C296;
+        int k = min(3999, (int) height) * 3;
+        double[] c = {0, 0, 0};
+        unsafe { for (i : 0..2) c[i] = (int) ramp[k + i]; }
+        double f = mx.clamp((wood - 0.15) / 0.5, 0, 1) * 0.7;
+        double u = mx.clamp((built - 0.12) / 0.4, 0, 1) * 0.85;
+        double[] green = {146.0, 184, 126};
+        double[] yellow = {240.0, 216, 150};
+        double lam = (0.5 * gx + 0.7071 + 0.5 * gz) / sqrt(gx * gx + 1 + gz * gz) / 0.7071;
+        double s = mx.clamp(1 + (lam - 1) * 0.85, 0.5, 1.22);
+        double sum = 0;
+        for (i : 0..2) {
+            c[i] += (green[i] - c[i]) * f;
+            c[i] += (yellow[i] - c[i]) * u;
+            c[i] *= s;
+            sum += c[i] / 3;
+        }
+        if (dim) for (i : 0..2) c[i] += (sum * 0.9 - c[i]) * 0.7;        // this region is not installed
+        return paint.ink((int) min(255, c[0]), (int) min(255, c[1]), (int) min(255, c[2]));
+    }
+    priv fun shore(Sheet s) {
+        // water beside land gets a darker edge
+        int w1 = s.wide;
+        unsafe {
+            for (j : 1..s.high - 2) for (i : 1..w1 - 2) {
+                int k = j * w1 + i;
+                if (s.data[k] != 0xFFE0C296) cont;
+                if (dry(s.data[k - 1]) || dry(s.data[k + 1]) || dry(s.data[k - w1]) || dry(s.data[k + w1])) s.data[k] = 0xFFC09668;
+            }
+        }
+    }
+    priv bool dry(u32 c) { return c != 0xFFE0C296 && c != 0xFFC09668; }
+    // The whole country, one point for every cell; on a thread of its own.
+    priv fun country(Sheet s) {
+        String at = "{land.scenery}/overview";
+        if (!fileexists(at + ".json") || !files.there(at + ".bin.gz")) {
+            s.dead = true;
+            s.done = true;
+            return;
+        }
+        var m = json.parse(readfile(at + ".json"));
+        int w1 = m.get("w").toint();
+        int h1 = m.get("h").toint();
+        nodata = m.get("nodata").toint();
+        la0 = m.get("la0").number();
+        la1 = m.get("la1").number();
+        lo0 = m.get("lo0").number();
+        lo1 = m.get("lo1").number();
+        store = new gz.Unpacked(at + ".bin.gz");
+        Set<String> installed = new Set();
+        for (t : land.tiles) installed.add(t.name);
+        double per = m.get("px").number();
+        double cellz = earth.METRES / per;
+        double cellx = cellz * cos((la0 + la1) / 2 * mx.DEG);
+        s.wide = w1;
+        s.high = h1;
+        unsafe {
+            s.data = alloc(w1 * h1);
+            i16* f = (i16*) store.data;
+            u8* q = &store.data[(long) w1 * h1 * 2];
+            int all = w1 * h1;
+            for (j : 0..h1 - 1) {
+                int down = j < h1 - 1 ? w1 : 0;
+                bool[] dim = {};
+                for (i : 0..(int) (lo1 - lo0) - 1) dim.add(!installed.has(earth.tilename((int) floor(la1 - (j + 0.5) / per), (int) lo0 + i)));
+                for (i : 0..w1 - 1) {
+                    int k = j * w1 + i;
+                    int a = f[k];
+                    if (a == nodata) {
+                        s.data[k] = 0xFFE0C296;
+                        cont;
+                    }
+                    int right = i < w1 - 1 ? k + 1 : k;
+                    double b = f[right] == nodata ? a : (int) f[right];
+                    double c = f[k + down] == nodata ? a : (int) f[k + down];
+                    s.data[k] = put(a, (b - a) / cellx * 5, (c - a) / cellz * 5, (int) q[k] / 255.0, (int) q[all + k] / 255.0, (int) q[all * 2 + k] / 255.0, dim[(int) (i / per)]);
+                }
+            }
+        }
+        ow = w1;
+        oh = h1;
+        shore(s);
+        ready = true;
+        s.done = true;
+    }
+    // A piece close up from the tiles that are loaded, the rest from the overview; on a thread of its own.
+    priv fun closeup(Sheet s) {
+        double dx = (s.x1 - s.x0) / s.wide;
+        double dz = (s.z1 - s.z0) / s.high;
+        unsafe {
+            s.data = alloc(s.wide * s.high);
+            for (j : 0..s.high - 1) {
+                if (s.dead) break;
+                double z = s.z0 + (j + 0.5) * dz;
+                earth.Tile t = null;
+                for (i : 0..s.wide - 1) {
+                    double x = s.x0 + (i + 0.5) * dx;
+                    if (t == null || !t.contains(x, z)) {
+                        t = null;
+                        for (q : s.used) if (q.contains(x, z)) t = q;
+                    }
+                    int k = j * s.wide + i;
+                    if (t != null) {
+                        double e = max(t.dz, dx);
+                        double up = (e < 120 ? 1.8 : 3.0) / (2 * e);
+                        int c = t.place(x, z);
+                        double wet = t.water == null ? 0.0 : (int) t.water[c] / 255.0;
+                        double wood = t.cover == null ? 0.0 : (int) t.cover[c * 4] / 255.0;
+                        double town = t.cover == null ? 0.0 : (int) t.cover[c * 4 + 1] / 255.0;
+                        s.data[k] = put(t.at(x, z), (t.at(x + e, z) - t.at(x - e, z)) * up, (t.at(x, z + e) - t.at(x, z - e)) * up, wood, town, wet, false);
+                    } else s.data[k] = far(x, z);
+                }
+            }
+        }
+        if (!s.dead) shore(s);
+        s.done = true;
+    }
+    priv u32 far(double x, double z) {
+        var (la, lo) = land.geo.tolatlon(x, z);
+        int i = (int) floor((lo - lo0) / (lo1 - lo0) * ow);
+        int j = (int) floor((la1 - la) / (la1 - la0) * oh);
+        if (whole == null || whole.data == null || i < 0 || j < 0 || i >= ow || j >= oh) return 0xFFE0C296;
+        unsafe { return whole.data[j * ow + i]; }
+    }
+    priv fun upload(Sheet s) {
+        unsafe {
+            glCreateTextures(GL_TEXTURE_2D, 1, &s.picture);
+            glTextureStorage2D(s.picture, 5, GL_RGBA8, s.wide, s.high);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+            glTextureSubImage2D(s.picture, 0, 0, 0, s.wide, s.high, GL_RGBA, GL_UNSIGNED_BYTE, s.data);
+            glGenerateTextureMipmap(s.picture);
+            glTextureParameteri(s.picture, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+            glTextureParameteri(s.picture, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTextureParameteri(s.picture, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTextureParameteri(s.picture, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        }
+    }
+    priv fun sheets() {
+        if (whole == null) {
+            whole = new Sheet();
+            var one = whole;
+            var t = new Thread(() -> country(one));
+            t.start();
+        }
+        if (whole.done && whole.picture == 0 && !whole.dead) upload(whole);
+        if (job != null && job.done) {
+            for (t : job.used) t.users--;
+            if (job.dead) forget(job);
+            else {
+                forget(detail);
+                detail = job;
+                upload(detail);
+                unsafe { free(detail.data); }
+                detail.data = null;
+            }
+            job = null;
+        }
+        if (job != null || !ready || zoom < 0.004) return;
+        // close up: painted anew when the view leaves the piece, the zoom has changed a lot or other tiles are there
+        double tm = max(4.0, 2.4 / zoom);
+        int stamp = 7;
+        for (t : land.tiles) if (t.loaded) stamp = (stamp * 31 + t.lat * 100 + t.lon) % 1000003;
+        double a = vx - half;
+        double b = vx + half;
+        double c = vz - tall;
+        double d = vz + tall;
+        if (detail != null && detail.x0 <= a && detail.x1 >= b && detail.z0 <= c && detail.z1 >= d && detail.tm < tm * 1.7 && detail.tm > tm * 0.55 && detail.stamp == stamp) return;
+        var s = new Sheet();
+        double more = half * 0.9;
+        double more2 = tall * 0.9;
+        s.x0 = a - more;
+        s.x1 = b + more;
+        s.z0 = c - more2;
+        s.z1 = d + more2;
+        s.wide = max(8, min(1400, (int) ((s.x1 - s.x0) / tm)));
+        s.high = max(8, min(1400, (int) ((s.z1 - s.z0) / tm)));
+        s.tm = (s.x1 - s.x0) / s.wide;
+        s.stamp = stamp;
+        for (t : land.tiles) if (t.loaded && t.x0 < s.x1 && t.x0 + t.w > s.x0 && t.z0 < s.z1 && t.z0 + t.h > s.z0) {
+            t.users++;
+            s.used.add(t);
+        }
+        job = s;
+        var w1 = new Thread(() -> closeup(s));
+        w1.start();
+    }
+    // Before the tiles go away: nobody may be reading them.
+    fun clear() {
+        if (job != null) {
+            job.dead = true;
+            while (!job.done) sleep(2);
+            for (t : job.used) t.users--;
+            forget(job);
+            job = null;
+        }
+    }
+
+    // For tests: points a metre.
+    fun close(double to) {
+        wanted = to;
+        zoom = to;
+    }
+    // Every picture, also while the window is closed: the way flown.
+    fun track(double x1, double y1, double z1) {
+        pos = {x1, y1, z1};
+        int n = trail.length;
+        if (n > 1 && mx.hypot2(x1 - trail[n - 2], z1 - trail[n - 1]) < 60) return;
+        if (n > 1 && mx.hypot2(x1 - trail[n - 2], z1 - trail[n - 1]) > 3000) trail = {};       // a new flight
+        trail.add(x1);
+        trail.add(z1);
+        if (trail.length > 4000) for (i : 0..1) trail.remove(0);
+    }
+
+    // ---- names, without one covering another ----
+    priv Label name(double pri, String s, double size, int weight, u32 colour) {
+        var l = new Label();
+        l.pri = pri;
+        l.n = labels.length;
+        more(l, s, size, weight, colour);
+        labels.add(l);
+        return l;
+    }
+    priv fun more(Label l, String s, double size, int weight, u32 colour) {
+        l.text.add(s);
+        l.size.add(size);
+        l.weight.add(weight);
+        l.colour.add(colour);
+    }
+    priv fun keep(double x1, double y1, double r) { for (v : {x1 - r, y1 - r, x1 + r, y1 + r}) taken.add(v); }
+    priv fun halo(windows.Pane p, String s, double x1, double y1, u32 colour, double size, int weight, int side) {
+        double o = 1.2;
+        u32 white = 0xD0FFFFFF;
+        for (a : 0..7) p.text(s, x1 + cos(a * mx.PI / 4) * o, y1 + sin(a * mx.PI / 4) * o, white, size, weight, side);
+        p.text(s, x1, y1, colour, size, weight, side);
+    }
+    priv fun letter(windows.Pane p) {
+        labels.sortby((a, b) -> a.pri > b.pri || a.pri == b.pri && a.n < b.n);
+        for (l : labels) {
+            double lw = 0;
+            for (i : 0..l.text.length - 1) lw = max(lw, p.wide(l.text[i], l.size[i], l.weight[i]));
+            double lh = l.text.length * 13;
+            int best = -1;
+            double[] r = {0, 0, 0, 0};
+            for (q : 0..l.at.length / 3 - 1) {
+                double lx = l.at[q * 3];
+                double ly = l.at[q * 3 + 1];
+                int side = (int) l.at[q * 3 + 2];
+                double x1 = (side == web.CENTER ? lx - lw / 2 : side == web.RIGHT ? lx - lw : lx) - 2;
+                double[] t = {x1, ly - 11, x1 + lw + 4, ly - 10 + lh};
+                if (t[2] < 0 || t[0] > w || t[3] < 0 || t[1] > h) cont;
+                bool room = true;
+                for (i : 0..taken.length / 4 - 1) if (t[0] < taken[i * 4 + 2] && t[2] > taken[i * 4] && t[1] < taken[i * 4 + 3] && t[3] > taken[i * 4 + 1]) room = false;
+                if (room || l.pri >= 8 && q == l.at.length / 3 - 1 && best < 0) {
+                    best = q;
+                    r = t;
+                    break;
+                }
+            }
+            if (best < 0) cont;
+            for (v : r) taken.add(v);
+            for (i : 0..l.text.length - 1) halo(p, l.text[i], l.at[best * 3], l.at[best * 3 + 1] + i * 13, l.colour[i], l.size[i], l.weight[i], (int) l.at[best * 3 + 2]);
+        }
+        labels = {};
+        taken = {};
+    }
+
+    // ---- the window ----
+    priv double sx(double x1) { return w / 2 + (x1 - vx) * zoom; }
+    priv double sy(double z1) { return h / 2 + (z1 - vz) * zoom; }
+    priv bool near(double a, double b, double m = 60) { return a > -m && b > -m && a < w + m && b < h + m; }
+    priv fun mouse1(windows.Pane p) {
+        double mxx = p.px - w / 2;
+        double mzz = p.py - h / 2;
+        if (p.wheel != 0) {
+            double px = (follow ? pos[0] + ox : cx) + mxx / zoom;
+            double pz = (follow ? pos[2] + oz : cz) + mzz / zoom;
+            anchor = {mxx, mzz, px - (follow ? pos[0] : 0.0), pz - (follow ? pos[2] : 0.0)};
+            wanted = mx.clamp(wanted * mx.exp((p.wheel > 0 ? 1 : -1) * 0.22), least, CLOSE);
+        }
+        if (p.click) {
+            held = true;
+            moved = false;
+            hx = p.px;
+            hy = p.py;
+            if (clock() - clicked < 0.35) {
+                follow = true;
+                ox = 0;
+                oz = 0;
+                anchor = {};
+                moved = true;
+            }
+            clicked = clock();
+        }
+        if (held && p.down && (moved || mx.hypot2(p.px - hx, p.py - hy) > 4)) {
+            if (follow && !moved) {
+                follow = false;
+                cx = pos[0] + ox;
+                cz = pos[2] + oz;
+            }
+            if (!follow) {
+                cx -= (p.px - hx) / zoom;
+                cz -= (p.py - hy) / zoom;
+            }
+            anchor = {};
+            moved = true;
+            hx = p.px;
+            hy = p.py;
+        }
+        if (held && !p.down) {
+            held = false;
+            if (!moved && pick != null) pick(vx + (p.px - w / 2) / zoom, vz + (p.py - h / 2) / zoom, 22 / zoom);
+        }
+    }
+    fun draw(windows.Pane p) {
+        var g = p.page;
+        mouse1(p);
+        // the country fits into the window at most
+        var (bx0, bz0) = land.geo.toxz(la1, lo0);
+        var (bx1, bz1) = land.geo.toxz(la0, lo1);
+        if (ready) least = min(w / (bx1 - bx0), h / (bz1 - bz0)) * 0.96;
+        wanted = max(wanted, least);
+        if (abs(wanted - zoom) > zoom * 0.002) zoom *= pow(wanted / zoom, 0.2);
+        else zoom = wanted;
+        if (anchor.length == 4) {
+            double nx = anchor[2] - anchor[0] / zoom;
+            double nz = anchor[3] - anchor[1] / zoom;
+            if (follow) {
+                ox = nx;
+                oz = nz;
+            } else {
+                cx = nx;
+                cz = nz;
+            }
+            if (zoom == wanted) anchor = {};
+        }
+        vx = follow ? pos[0] + ox : cx;
+        vz = follow ? pos[2] + oz : cz;
+        half = w / 2 / zoom;
+        tall = h / 2 / zoom;
+        sheets();
+        p.area(0, 0, w, h, 0xFFE0C296);
+        if (whole != null && whole.picture != 0) p.g.image(whole.picture, sx(bx0), sy(bz0), (bx1 - bx0) * zoom, (bz1 - bz0) * zoom);
+        if (detail != null && detail.picture != 0 && zoom > 0.0035) p.g.image(detail.picture, sx(detail.x0), sy(detail.z0), (detail.x1 - detail.x0) * zoom, (detail.z1 - detail.z0) * zoom);
+        for (t : places) if (t.kind != "Yapı") {
+            double x1 = sx(t.x);
+            double y1 = sy(t.z);
+            if (!near(x1, y1, 100) || !t.big && zoom < 0.0012) cont;
+            var l = name(t.big ? 7 : 5.5, t.big ? upper(t.name) : t.name, t.big ? 14 : 12.5, t.big ? 600 : 400, 0xFF2A343B);
+            l.at = {x1, y1 + 4, web.CENTER, x1, y1 + 18, web.CENTER, x1, y1 - 10, web.CENTER};
+        } else if (zoom > 0.01) {
+            double x1 = sx(t.x);
+            double y1 = sy(t.z);
+            if (!near(x1, y1)) cont;
+            g.paint(0xFF2A343B);
+            g.ring(x1, y1, 2.2, true);
+            var l = name(3, t.name, 11, 400, 0xFF2A343B);
+            l.at = {x1 + 7, y1 + 4, web.LEFT, x1 - 7, y1 + 4, web.RIGHT};
+        }
+        planes(p, g);
+        rings(p, g);
+        beacons(p, g);
+        airports(p, g);
+        way(p, g);
+        double ax = sx(pos[0]);
+        double ay = sy(pos[2]);
+        keep(ax, ay, 14);
+        letter(p);
+        craft(p, g, ax, ay);
+        frame1(p, g);
+    }
+    priv String upper(String s) { return s.replace("i", "İ").toupper(); }
+    priv String two(double v) { return say.padded(say.whole(v), 2, "0"); }
+    priv String three(double v) { return say.padded(say.whole((mx.round(v) % 360 + 360) % 360), 3, "0"); }
+    // Other aircraft: height above or below in hundreds of feet.
+    priv fun planes(windows.Pane p, web.Web g) {
+        for (t : others) {
+            double x1 = sx(t.x);
+            double y1 = sy(t.z);
+            if (!near(x1, y1)) cont;
+            u32 colour = (u32) (t.kind == PLAYER ? 0xFFC26F0B : t.kind == FOE || t.kind == TARGET ? 0xFF2A2AC8 : t.kind == FRIEND || t.kind == SHIP ? 0xFF8A4A10 : 0xFF33271B);
+            g.save();
+            g.shift(x1, y1);
+            if (t.kind != TARGET) g.turn(t.yaw);
+            double[] shape = t.kind == TARGET ? {0.0, -8, 8, 0, 0, 8, -8, 0} : t.kind == SHIP ? {0.0, -13, 4, -7, 4, 11, -4, 11, -4, -7} : {0.0, -8, 6, 7, 0, 4, -6, 7};
+            g.paint(colour);
+            g.pen(0xFFFFFFFF);
+            g.width(3);
+            g.poly(shape);
+            g.poly(shape, true);
+            g.restore();
+            double dh = mx.round((t.y - pos[1]) * 0.0328084);
+            String far1 = (dh >= 0 ? "+" : "−") + two(abs(dh));
+            if (t.kind == PLAYER) {
+                keep(x1, y1, 9);
+                var l = name(12, t.name, 13, 700, 0xFFA05A0B);
+                more(l, far1, 10.5, 600, 0xFFA05A0B);
+                l.at = {x1 + 12, y1 + 4, web.LEFT, x1 - 12, y1 + 4, web.RIGHT, x1, y1 - 13, web.CENTER, x1, y1 + 22, web.CENTER};
+            } else if (t.kind >= SHIP) {
+                var l = name(11, t.name, 11.5, 600, colour);
+                l.at = {x1 + 13, y1 + 4, web.LEFT, x1 - 13, y1 + 4, web.RIGHT, x1, y1 + 24, web.CENTER};
+            } else if (zoom > 0.004 || t.kind == FOE) {
+                var l = name(6, (t.name == "" ? "" : t.name + " ") + far1, 10.5, 600, colour);
+                l.at = {x1 + 11, y1 + 4, web.LEFT, x1 - 11, y1 + 4, web.RIGHT};
+            }
+        }
+    }
+    priv fun rings(windows.Pane p, web.Web g) {
+        double ax = sx(pos[0]);
+        double ay = sy(pos[2]);
+        g.dash({4.0, 4});
+        g.width(1);
+        for (r : {5, 10, 20, 40, 80, 160}) {
+            double rp = r * NM * zoom;
+            if (rp < 40 || rp > max(w, h) * 1.2) cont;
+            g.pen(0x4D3C281E);
+            g.ring(ax, ay, rp);
+            var l = name(1, "{r} NM", 10, 400, 0xC03C281E);
+            l.at = {ax + rp * 0.707 + 3, ay - rp * 0.707, web.LEFT, ax - rp * 0.707 - 3, ay + rp * 0.707 + 8, web.RIGHT};
+        }
+        g.solid();
+    }
+    priv fun beacons(windows.Pane p, web.Web g) {
+        u32 blue = 0xFFA05A1F;
+        u32 violet = 0xFF6E3A8B;
+        u32 grey = 0xFF634D3F;
+        if (zoom < 0.0035) return;                                                          // the whole country: airports and cities only
+        for (n : navaid.stations) {
+            if (n.type == navaid.ILS) {
+                double c = n.course * mx.DEG;
+                double len = mx.clamp(5 * NM * zoom, 36, 160);
+                double hw = len * 0.075;
+                double tx = sx(n.path ? n.tx : n.x);
+                double ty = sy(n.path ? n.tz : n.z);
+                if (!near(tx, ty, len + 50)) cont;
+                double ux = -sin(c);
+                double uy = cos(c);
+                double qx = tx + ux * len;
+                double qy = ty + uy * len;
+                double mx1 = tx + ux * len * 0.82;
+                double my1 = ty + uy * len * 0.82;
+                g.width(1);
+                g.pen(grey);
+                g.paint(0x4D634D3F);
+                g.poly({tx, ty, qx - uy * hw, qy + ux * hw, mx1, my1}, true);
+                g.poly({tx, ty, qx - uy * hw, qy + ux * hw, mx1, my1});
+                g.poly({tx, ty, qx + uy * hw, qy - ux * hw, mx1, my1});
+                if (zoom < 0.009) cont;
+                var l = name(4, "{n.id} {say.fixed(n.freq, 2)}  {three(n.course)}°", 10, 400, grey);
+                l.at = {qx + ux * 8, qy + uy * 8 + 4, ux < -0.3 ? web.RIGHT : ux > 0.3 ? web.LEFT : web.CENTER, mx1 - uy * 14, my1 + ux * 14 + 4, web.CENTER, mx1 + uy * 14, my1 - ux * 14 + 4, web.CENTER};
+                cont;
+            }
+            bool vor = n.type == navaid.VOR || n.type == navaid.VORDME;
+            if (!vor && n.type != navaid.NDB) cont;
+            double x1 = sx(n.x);
+            double y1 = sy(n.z);
+            if (!near(x1, y1)) cont;
+            if (!vor) {
+                g.paint(violet);
+                for (k : 0..2) for (i : 0..9 + k * 6) {
+                    double a = i * mx.PI * 2 / (10 + k * 6);
+                    g.area(x1 + cos(a) * (4.5 + k * 3) - 0.8, y1 + sin(a) * (4.5 + k * 3) - 0.8, 1.6, 1.6);
+                }
+                g.ring(x1, y1, 2.2, true);
+                keep(x1, y1, 9);
+                if (zoom < 0.0075) cont;
+                var l = name(5, "{n.id} {say.whole(n.freq)}", 10.5, 600, violet);
+                l.at = {x1 + 14, y1 + 4, web.LEFT, x1 - 14, y1 + 4, web.RIGHT, x1, y1 + 24, web.CENTER, x1, y1 - 16, web.CENTER};
+                cont;
+            }
+            if (zoom > 0.007) {
+                double r = 34;
+                g.width(0.9);
+                g.pen(0xB3A05A1F);
+                g.ring(x1, y1, r);
+                double[] ticks = {};
+                for (d : 0..35) {
+                    double a = d * 10 * mx.DEG;
+                    double l = d % 3 == 0 ? 6.0 : 3.0;
+                    for (v : {x1 + sin(a) * r, y1 - cos(a) * r, x1 + sin(a) * (r - l), y1 - cos(a) * (r - l)}) ticks.add(v);
+                }
+                g.line(ticks);
+                g.paint(blue);
+                g.poly({x1, y1 - r, x1 - 3, y1 - r + 7, x1 + 3, y1 - r + 7}, true);
+            }
+            g.width(1.4);
+            g.pen(blue);
+            g.paint(blue);
+            double[] six = {};
+            for (i : 0..5) {
+                six.add(x1 + cos(i * mx.PI / 3) * 6.5);
+                six.add(y1 + sin(i * mx.PI / 3) * 6.5);
+            }
+            g.poly(six);
+            if (n.type == navaid.VORDME) g.box(x1 - 8, y1 - 8, 16, 16);
+            g.ring(x1, y1, 1.6, true);
+            if (zoom > 0.0075) {
+                var l = name(6, "{n.name == "" ? "" : n.name.toupper() + " "}{say.fixed(n.freq, 2)}", 10.5, 600, blue);
+                more(l, n.id + (n.type == navaid.VORDME ? " · DME" : ""), 10, 400, blue);
+                l.at = {x1 + 38, y1 - 6, web.LEFT, x1 - 38, y1 - 6, web.RIGHT, x1, y1 - 44, web.CENTER, x1, y1 + 50, web.CENTER, x1 + 12, y1 + 18, web.LEFT};
+            } else {
+                var l = name(6, n.id, 10, 600, blue);
+                l.at = {x1 + 10, y1 - 6, web.LEFT, x1 - 10, y1 - 6, web.RIGHT, x1, y1 + 20, web.CENTER};
+            }
+            keep(x1, y1, 8);
+        }
+    }
+    priv fun airports(windows.Pane p, web.Web g) {
+        u32 blue = 0xFF8F4F1F;
+        for (a : ports) {
+            double x1 = sx(a.x);
+            double y1 = sy(a.z);
+            if (!near(x1, y1, 250)) cont;
+            double most = 0;
+            for (r : a.runways) most = max(most, r.length);
+            bool real = most * zoom > 34;
+            bool large = a.kind == "large_airport";
+            if (real) {
+                for (r : a.runways) {
+                    double px = sx(r.x);
+                    double py = sy(r.z);
+                    double rw = max(3.0, max(30.0, r.width) * zoom);
+                    double rl = r.length * zoom;
+                    g.save();
+                    g.shift(px, py);
+                    g.turn(r.heading * mx.DEG);
+                    g.paint((u32) (r.surface == "grass" ? 0xFF5C9E7F : 0xFF46413D));
+                    g.area(-rw / 2, -rl / 2, rw, rl);
+                    g.pen(0xE6FFFFFF);
+                    g.width(1);
+                    g.box(-rw / 2, -rl / 2, rw, rl);
+                    if (r.surface != "grass" && rw > 5) {
+                        g.dash({max(3.0, 30 * zoom), max(3.0, 20 * zoom)});
+                        g.line({0.0, -rl / 2 + rw, 0, rl / 2 - rw});
+                        g.solid();
+                    }
+                    g.restore();
+                    double off = rl / 2 + 10;
+                    double ux = sin(r.heading * mx.DEG);
+                    double uy = -cos(r.heading * mx.DEG);
+                    var l = name(7.5, r.low, 10.5, 600, 0xFF2B231D);
+                    l.at = {px - ux * off, py - uy * off + 4, web.CENTER};
+                    l = name(7.5, r.high, 10.5, 600, 0xFF2B231D);
+                    l.at = {px + ux * off, py + uy * off + 4, web.CENTER};
+                }
+            } else {
+                // a circle with its runways in it
+                bool wide1 = zoom < 0.0035;
+                if (wide1 && !large && zoom < 0.0012) cont;
+                double r1 = wide1 ? 6.0 : 11.0;
+                g.paint(0x8CFFFFFF);
+                g.pen(blue);
+                g.width(1.8);
+                g.ring(x1, y1, r1, true);
+                g.ring(x1, y1, r1);
+                double k = most > 0 ? r1 * 1.5 / most : 0.0;
+                for (r : a.runways) {
+                    double ux = sin(r.heading * mx.DEG) * r.length / 2 * k;
+                    double uy = -cos(r.heading * mx.DEG) * r.length / 2 * k;
+                    double qx = x1 + (r.x - a.x) * k;
+                    double qy = y1 + (r.z - a.z) * k;
+                    g.pen(r.surface == "grass" ? 0xFF3C8A5C : blue);
+                    g.width(wide1 ? 1.6 : 3);
+                    g.line({qx - ux, qy - uy, qx + ux, qy + uy});
+                }
+                keep(x1, y1, 12);
+            }
+            String feet = "{a.code}  {say.whole(mx.round(a.height * FEET))} ft";
+            if (zoom > 0.0075) {
+                var l = name(8.5, a.name, 11.5, 600, blue);
+                more(l, feet, 10.5, 400, blue);
+                double hl = min(most * zoom * 0.5, 120);
+                if (real) l.at = {x1, y1 - hl - 26, web.CENTER, x1, y1 + hl + 30, web.CENTER, x1 + hl + 16, y1 - 4, web.LEFT, x1 - hl - 16, y1 - 4, web.RIGHT};
+                else l.at = {x1 + 15, y1 - 6, web.LEFT, x1 - 15, y1 - 6, web.RIGHT, x1, y1 + 26, web.CENTER, x1, y1 - 32, web.CENTER};
+            } else {
+                var l = name(zoom < 0.0035 ? large ? 7.8 : 5 : 7.9, a.code, 10.5, 600, blue);
+                l.at = {x1 + 14, y1 - 4, web.LEFT, x1 - 14, y1 - 4, web.RIGHT, x1, y1 + 24, web.CENTER};
+            }
+        }
+    }
+    // The way flown and the line to the destination.
+    priv fun way(windows.Pane p, web.Web g) {
+        double ax = sx(pos[0]);
+        double ay = sy(pos[2]);
+        if (trail.length > 2) {
+            double[] l = {};
+            for (i : 0..trail.length / 2 - 1) {
+                l.add(sx(trail[i * 2]));
+                l.add(sy(trail[i * 2 + 1]));
+            }
+            l.add(ax);
+            l.add(ay);
+            g.pen(0xD9781EC8);
+            g.width(2);
+            g.path(l);
+        }
+        if (goal == null) return;
+        double tx = sx(goal.x);
+        double ty = sy(goal.z);
+        g.dash({8.0, 6});
+        g.pen(0xE6C86E14);
+        g.width(2.5);
+        g.line({ax, ay, tx, ty});
+        g.solid();
+        g.paint(0xFFC86E14);
+        g.pen(0xFFFFFFFF);
+        g.width(1.5);
+        g.poly({tx, ty, tx - 6, ty - 10, tx + 6, ty - 10}, true);
+        g.ring(tx, ty - 13, 7, true);
+        g.ring(tx, ty - 13, 7);
+        if (goal.kind != "Havalimanı" && goal.kind != "Şehir") {
+            var l = name(10, goal.name, 12, 600, 0xFF8C4D0D);
+            l.at = {tx + 12, ty - 10, web.LEFT, tx - 12, ty - 10, web.RIGHT};
+        }
+    }
+    priv fun craft(windows.Pane p, web.Web g, double ax, double ay) {
+        double a = heading * mx.DEG;
+        double ahead = max(25.0, gs * NM / 60 * zoom);
+        g.pen(0xB32D1E14);
+        g.width(1.2);
+        g.dash({5.0, 4});
+        g.line({ax, ay, ax + sin(a) * ahead, ay - cos(a) * ahead});
+        g.solid();
+        g.save();
+        g.shift(ax, ay);
+        g.turn(a);
+        double[] shape = {0.0, -13, 2, -9.5, 2, -4.5, 13, 0.5, 13, 3, 2, 1.5, 1.5, 8.5, 5.5, 11, 5.5, 13, 0, 12, -5.5, 13, -5.5, 11, -1.5, 8.5, -2, 1.5, -13, 3, -13, 0.5, -2, -4.5, -2, -9.5};
+        g.pen(0xFFFFFFFF);
+        g.width(3);
+        g.poly(shape);
+        g.paint(0xFF3D2614);
+        g.poly(shape, true);
+        g.restore();
+    }
+    // North, scale, heading and height.
+    priv fun frame1(windows.Pane p, web.Web g) {
+        double nx = w - 22;
+        double ny = 30;
+        g.paint(0xD9FFFFFF);
+        g.ring(nx, ny, 15, true);
+        g.pen(0x80372A1E);
+        g.width(1);
+        g.ring(nx, ny, 15);
+        g.paint(0xFF32261D);
+        g.poly({nx, ny - 11, nx + 5, ny + 4, nx, ny + 1, nx - 5, ny + 4}, true);
+        p.text("N", nx, ny + 13, 0xFF32261D, 9, 600, paint.CENTER);
+        double nm = 0.25;
+        for (v : {0.25, 0.5, 1, 2, 5, 10, 20, 50, 100, 200}) if (v <= 110 / zoom / NM) nm = v;
+        double l = nm * NM * zoom;
+        double x1 = w - 16;
+        double y0 = h - 24;
+        double km = 0.1;
+        for (v : {0.1, 0.2, 0.25, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500}) if (v * 1000 * zoom <= l + 0.5) km = v;
+        double lk = km * 1000 * zoom;
+        p.area(x1 - l - 8, y0 - 18, l + 16, 34, 0xD1FFFFFF);
+        for (q : {{x1 - l, y0, l, 2.5}, {x1 - l, y0 - 5, 1.5, 7.5}, {x1 - 1.5, y0 - 5, 1.5, 7.5}, {x1 - lk, y0 + 2.5, 1.5, 5}, {x1 - 1.5, y0 + 2.5, 1.5, 5}}) p.area(q[0], q[1], q[2], q[3], 0xFF32261D);
+        p.text(say.num(nm) + " NM", x1, y0 - 6, 0xFF32261D, 10, 600, paint.RIGHT);
+        p.text(say.num(km) + " km", x1 - 4, y0 + 13, 0xFF32261D, 9.5, 400, paint.RIGHT);
+        bool to = goal != null;
+        p.area(8, h - (to ? 50 : 32), 300, to ? 42 : 24, 0xE0FFFFFF);
+        p.text("HDG {three(heading)}  ALT {say.whole(altitude)} ft  GS {say.whole(gs)} kt", 16, h - (to ? 34 : 16), 0xFF2C2016, 12, 400, 0, "Consolas");
+        if (to) {
+            double dx = goal.x - pos[0];
+            double dz = goal.z - pos[2];
+            p.text(p.cut("→ {goal.name}  {say.fixed(mx.hypot2(dx, dz) / NM, 1)} nm  {three(atan2(dx, -dz) / mx.DEG)}°", 380, 12), 16, h - 16, 0xFF2C2016, 12, 400, 0, "Consolas");
+        }
+    }
+}

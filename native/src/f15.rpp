@@ -1,0 +1,312 @@
+// F-15C Eagle: outside and office from the FlightGear F-15 (GPL-2.0-or-later). Port of sim/f22/{f15aircraft,f15cockpit}.js.
+pack canvas;
+pack engine;
+pack jet;
+pack jetpages;
+pack mx;
+pack numbers;
+pack office;
+pack state;
+
+priv final String M = "sim/model/f15/"; priv final String J = "fdm/jsbsim/"; priv final String G = "sim/multiplay/generic/float";
+
+class Body extends jet.Jet {
+    Body() {
+        nozzles = {G + "[10]", G + "[11]"};
+    }
+    // CAS: the tail helps the ailerons, the rudders follow the roll at a high angle of attack (fcs.rpp)
+    fun law() {
+        var s = p.f;
+        double d = s.aileron * 6;
+        turn("stabL", -s.elevator * 22 + d);
+        turn("stabR", -s.elevator * 22 - d);
+        turn("ailL", s.aileron * 20);
+        turn("ailR", -s.aileron * 20);
+        turn("rudder", s.rudder * 30);
+    }
+    // the intakes droop with the angle of attack (4 degrees up .. 11 down), the wings bend a little
+    fun values(double dt) {
+        double a = mx.clamp(-4 + p.c.alpha * 0.9 + (p.f.onground ? 4 : 0), -4, 11);
+        set(G + "[12]", a);
+        set(G + "[13]", a);
+        set("surface-positions/wing-fold-pos-norm", mx.clamp(p.c.nz * 0.022, -0.08, 0.2));
+        set("engines/engine/n1", p.e.n2() * 0.5);
+        set("engines/engine[1]/n1", p.e.n2() * 0.5);
+    }
+}
+
+class Pit extends office.Office {
+    priv Map<String, fun(state.State) -> bool> cautions = new Map();
+    priv String page = "arm"; priv double miles = 40; priv double amax; priv String[] lit = {}; priv bool seen = true; priv double up = 99;
+    priv u32 green = canvas.rgb(0x79f7a4); priv u32 white = canvas.rgb(0xe9f2ec); priv u32 cyan = canvas.rgb(0x76d4ff); priv u32 yellow = canvas.rgb(0xffe06a);
+
+    priv double course() { return c.get("instrumentation/nav[1]/radials/selected-deg"); }
+    priv int channel() { return numbers.round(c.get("instrumentation/tacan/frequencies/selected-channel")); }
+    priv double pressure(double n) { return 3000 * mx.clamp((n - 18) / 34, 0, 1); }
+    // drums of the fuel gauge: what the selector shows (feed, wing inside, tank 1, wing outside, centre line, conformal)
+    priv double fuel(int side) {
+        int k = numbers.round(c.get(M + "controls/fuel/display-selector"));
+        double feed = min(c.fuel, 2700.0) / 2;
+        double wing = mx.clamp(c.fuel - 2700, 0, 6900) / 2;
+        double tank = mx.clamp(c.fuel - 9600, 0, 3900);
+        double v = k == 0 ? 600 : k == 1 ? feed : k == 2 ? wing : k == 3 && side == 0 ? tank : 0;
+        return floor(v / 10 + 0.5) * 10;
+    }
+    fun values() {
+        var a = props;
+        cautions["l-gen-out"] = c -> c.n2[0] < 55 || !c.sw(M + "controls/electrics/l-gen-switch");
+        cautions["r-gen-out"] = c -> c.n2[1] < 55 || !c.sw(M + "controls/electrics/r-gen-switch");
+        cautions["oil-press"] = c -> c.lowoil() < 15;
+        cautions["hydraulic"] = c -> c.cold() < 45;
+        cautions["canopy-lock"] = c -> c.canopy > 0.01;
+        cautions["bingo-fuel"] = c -> c.fuel < c.get(M + "controls/fuel/bingo");
+        cautions["fuel-low"] = c -> c.fuel < 1700;
+        cautions["hook"] = c -> c.hook > 0.02;
+        cautions["l-bst-pmp"] = c -> c.n2[0] < 40;
+        cautions["r-bst-pmp"] = c -> c.n2[1] < 40;
+        cautions["cas-yaw"] = c -> !c.sw(M + "controls/CAS/yaw-damper-enable");
+        cautions["cas-roll"] = c -> !c.sw(M + "controls/CAS/roll-damper-enable");
+        cautions["cas-pitch"] = c -> !c.sw(M + "controls/CAS/pitch-damper-enable");
+        cautions["l-inlet"] = c -> !c.sw(M + "controls/engines/l-ramp-switch");
+        cautions["r-inlet"] = c -> !c.sw(M + "controls/engines/r-ramp-switch");
+        cautions["l-eng-contr"] = c -> !c.sw(M + "controls/engines/l-eec-switch");
+        cautions["r-eng-contr"] = c -> !c.sw(M + "controls/engines/r-eec-switch");
+        cautions["pitch-ratio"] = c -> c.sw(J + "systems/cadc/pitch-ratio-emergency");
+        cautions["roll-ratio"] = c -> c.sw(J + "systems/cadc/roll-ratio-emergency");
+        cautions["rud-l-mtr"] = c -> c.mach > 1.5;
+        cautions["tot-temp-hi"] = c -> c.mach > 2.35;
+        cautions["oxygen"] = c -> !c.sw(J + "systems/ecs/liquid-oxygen-activated");
+        cautions["ecs"] = c -> c.get(J + "systems/ecs/bleed-air-source") == 0;
+        cautions["av-bit"] = c -> up < 6;
+        a.all(M + "lights/ca-", (c, n) -> cautions.has(n) && cautions[n](c) ? 1.0 : 0.0);
+
+        a.on(J + "systems/electrics/ac-essential-bus1", c -> c.power ? 115 : 0);
+        a.on(J + "systems/electrics/ac-left-main-bus", c -> c.gen || c.power ? 115 : 0);
+        for (n : {"gear/unit/locked", "gear/unit[1]/locked", "gear/unit[2]/locked"}) a.on(J + n, c -> c.gear > 0.98 ? -1 : 0);
+        a.on(J + "systems/cadc/gear-warning", c -> c.gear > 0.02 && c.gear < 0.98 || c.gear < 0.02 && !c.wow && c.ias < 200 && c.alt < 10000 && c.throttle < 0.4 ? 1 : 0);
+        a.on(J + "systems/cadc/pitch-ratio", c -> mx.clamp(1.05 - c.ias / 900, 0.25, 1) * (c.sw(J + "systems/cadc/pitch-ratio-emergency") ? 0.4 : 1));
+        a.on(J + "systems/ecs/cabin-altitude-ft", c -> c.alt < 8000 ? c.alt : 8000 + max(0.0, c.alt - 23000) * 0.42);
+        a.on(J + "systems/ecs/oxygen-pressure-psi", c -> c.sw(J + "systems/ecs/liquid-oxygen-activated") ? 72 : 0);
+        a.on(J + "systems/ecs/oxygen-quantity-liters", c -> 8.2);
+        a.on(J + "systems/electrics/flaps-down-light", c -> c.flap > 0.96 && c.power ? 1 : 0);
+        a.on(J + "systems/electrics/flaps-transit-light", c -> c.flap > 0.03 && c.flap <= 0.96 && c.power ? 1 : 0);
+        a.on(J + "systems/hook/tailhook-cmd-norm", c -> c.hookhandle ? 1 : 0);
+        a.on(J + "systems/hydraulics/combined-system-psi", c -> pressure(c.n2[0]));
+        a.on(J + "systems/hydraulics/flight-system-psi", c -> pressure(c.n2[1]));
+        a.on(J + "systems/hydraulics/util-system-accumulator-psi", c -> pressure(c.hot()));
+        a.on(J + "systems/hydraulics/emerg-pump-on", c -> 0);
+        a.on("controls/engines/engine/throttle", c -> c.throttle);
+        a.on("controls/engines/engine[1]/throttle", c -> c.throttle);
+        a.on("controls/engines/engine/cutoff", c -> c.engstates[0] == engine.OFF ? 1 : 0);
+        a.on("controls/engines/engine[1]/cutoff", c -> c.engstates[1] == engine.OFF ? 1 : 0);
+        a.on(G + "[10]", c -> c.nozzle);
+        a.on(G + "[11]", c -> c.nozzle);
+        a.on(M + "lights/jfs-ready", c -> c.apu == engine.READY ? 1 : 0);
+        a.on(M + "controls/electrics/jfs-starter", c -> c.apu != engine.OFF ? 1 : 0);
+        a.on(M + "instrumentation/warnings/master-caution", c -> c.master ? 1 : 0);
+        a.on(M + "instrumentation/warnings/ac-sam", c -> 0);
+        a.on("instrumentation/ecm/on-off", c -> c.power ? 1 : 0);
+        a.on("instrumentation/ecm/alert-type1", c -> {
+            for (b : c.bandits) if (b.dist < 40000) return 1;
+            return 0;
+        });
+        a.on("instrumentation/ecm/alert-type2", c -> {
+            for (m : c.msl) if (m.coming) return 1;
+            return 0;
+        });
+        a.on(M + "instrumentation/fuel-gauges/total-display", c -> floor(c.fuel / 100 + 0.5) * 100);
+        a.on(M + "instrumentation/fuel-gauges/left-display", c -> fuel(0));
+        a.on(M + "instrumentation/fuel-gauges/right-display", c -> fuel(1));
+        a.on(M + "instrumentation/g-meter/g-max", c -> c.gmax);
+        a.on(M + "instrumentation/g-meter/g-min", c -> c.gmin);
+        a.on(M + "instrumentation/aoa/alpha-max-indicated-deg", c -> amax);
+        a.on("instrumentation/hud/video-minutes-remain", c -> max(0.0, 28 - c.t / 60));
+        a.on(M + "instrumentation/tacan/indicated-bearing-mag-deg", c -> c.brg);
+        a.on(M + "instrumentation/cdi/needle-deflection", c -> {
+            double q = state.rel(c.brg - course());
+            double k = abs(q) > 90 ? 180 - abs(q) : abs(q);
+            return mx.clamp(k * (q < 0 ? -1 : 1) * (abs(q) > 90 ? -1 : 1) / 10, -1, 1) * 10;
+        });
+        a.on(M + "instrumentation/cdi/to-flag", c -> c.on && abs(state.rel(c.brg - course())) < 90 ? 1 : 0);
+        a.on(M + "instrumentation/cdi/from-flag", c -> c.on && abs(state.rel(c.brg - course())) >= 90 ? 1 : 0);
+        a.on("instrumentation/tacan/switch-position", c -> c.power ? 1 : 0);
+        a.on("instrumentation/tacan/frequencies/selected-channel[1]", c -> channel() / 100);
+        a.on("instrumentation/tacan/frequencies/selected-channel[2]", c -> channel() / 10 % 10);
+        a.on("instrumentation/tacan/frequencies/selected-channel[3]", c -> channel() % 10);
+        a.on("instrumentation/altimeter/setting-inhg", c -> 29.92 + c.qnh);
+        a.on(M + "controls/electrics/emerg-lg-handle", c -> c.get("fdm/jsbsim/gear/emergency-handle"));
+        a.on("instrumentation/nav[2]/in-range", c -> 1);
+        a.on("instrumentation/nav/in-range", c -> 0);
+        a.on("autopilot/settings/heading-bug-deg", c -> course());
+    }
+
+    // ---- displays ----
+    bool on(String name) {
+        if (name == "vsd") return c.get(M + "controls/VSD/brightness") > 0;
+        if (name == "tews") return c.get(M + "controls/TEWS/brightness") > 0;
+        return c.get(M + "controls/MPCD/mode") > 0;
+    }
+    priv jetpages.Style plain = new jetpages.Style();
+    fun draw(String name, canvas.Canvas x, double w, double h) {
+        if (name == "vsd") jetpages.radar(x, w, h, c, plain);
+        else if (name == "tews") jetpages.threats(x, w, h, c, plain);
+        else stores(x, w, h);
+    }
+    priv fun stores(canvas.Canvas x, double w, double h) {
+        x.clear(canvas.rgb(0x040807));
+        x.font(21, 600);
+        String[] keys = {"STR", "NAV", "ENG"};
+        String[] pages = {"arm", "nav", "eng"};
+        for (i : 0..2) {
+            bool now = pages[i] == page;
+            x.paint(now ? 0xFFFFFFFF : cyan);
+            x.text(keys[i], 10, 62 + i * 97);
+            if (now) {
+                x.pen(0xFFFFFFFF);
+                x.width(1.5);
+                x.box(5, 48 + i * 97, 44, 28);
+            }
+        }
+        if (page == "nav") {
+            x.paint(cyan);
+            x.text("R {miles:0}", w - 10, 62, canvas.RIGHT);
+            var o = new jetpages.Style();
+            o.range = miles;
+            o.size = 18;
+            jetpages.map(x, w / 2 + 6, h / 2 + 14, 172, c, o);
+            if (c.on) {
+                x.paint(yellow);
+                x.text("{jetpages.pad(c.brg, 3)}° / {numbers.fixed(c.dist, 1)} NM", w / 2, h - 18, canvas.CENTER);
+            }
+            return;
+        }
+        if (page == "eng") {
+            x.font(25, 600);
+            x.paint(white);
+            x.text("L", 330, 60, canvas.RIGHT);
+            x.text("R", 450, 60, canvas.RIGHT);
+            String[] rows = {"N2 %", "EGT °C", "FF PPH", "OIL PSI", "NOZ %"};
+            for (i : 0..4) {
+                double y = 112 + i * 58;
+                x.paint(cyan);
+                x.text(rows[i], 92, y);
+                x.paint(green);
+                for (k : 0..1) {
+                    double v = i == 0 ? c.n2[k] : i == 1 ? c.egt[k] : i == 2 ? c.ff[k] : i == 3 ? c.oil[k] : c.nozzle * 100;
+                    x.text("" + numbers.round(v), 336 + k * 120, y, canvas.RIGHT);
+                }
+            }
+            x.paint(cyan);
+            x.text("FUEL LB", 92, 414);
+            x.paint(c.fuel < c.get(M + "controls/fuel/bingo") ? yellow : green);
+            x.text("" + numbers.round(c.fuel / 10) * 10, 456, 414, canvas.RIGHT);
+            return;
+        }
+        // the aircraft from above with what hangs on it
+        x.pen(green);
+        x.width(2);
+        x.save();
+        x.shift(w / 2, 268);
+        for (s : {-1, 1}) x.path({0, -178, s * 13, -140, s * 15, -104, s * 36, -88, s * 38, -30, s * 150, 62, s * 150, 92, s * 40, 92, s * 44, 122, s * 92, 158, s * 92, 176, s * 26, 170, s * 24, 128, 0, 128});
+        x.restore();
+        double[] srm = {-122, 330, 3, 122, 330, 2, -88, 316, 1, 88, 316, 0};
+        double[] mrm = {-30, 236, 3, 30, 236, 2, -30, 330, 1, 30, 330, 0};
+        for (i : 0..3) {
+            missile(x, w / 2 + srm[i * 3], srm[i * 3 + 1] - 6, c.ir > srm[i * 3 + 2], c.sel == "ir", "SRM");
+            missile(x, w / 2 + mrm[i * 3], mrm[i * 3 + 1] - 8, c.rdr > mrm[i * 3 + 2], c.sel == "rdr", "MRM");
+        }
+        x.font(22, 700);
+        x.paint(c.sel == "gun" ? 0xFFFFFFFF : green);
+        x.text("GUN {c.gun}", w / 2, 42, canvas.CENTER);
+        x.paint(c.arm ? yellow : cyan);
+        x.text(c.arm ? "ARM" : "SAFE", w - 12, 42, canvas.RIGHT);
+        x.paint(green);
+        x.text("SRM {c.ir}", w - 12, 86, canvas.RIGHT);
+        x.text("MRM {c.rdr}", w - 12, 118, canvas.RIGHT);
+        x.paint(cyan);
+        x.text("CM {c.cm}", w - 12, 150, canvas.RIGHT);
+        if (c.sel != "") {
+            x.paint(0xFFFFFFFF);
+            x.text((c.sel == "ir" ? "SRM" : c.sel == "rdr" ? "MRM" : "GUN") + (c.arm ? " RDY" : " STBY"), 92, h - 18);
+        }
+        x.text(c.lock != null ? "LOCK" : "", w - 12, h - 18, canvas.RIGHT);
+    }
+    priv fun missile(canvas.Canvas x, double X, double Y, bool there, bool chosen, String name) {
+        x.width(2);
+        x.ink(there ? chosen ? 0xFFFFFFFF : green : canvas.rgb(0x35503f));
+        x.poly({X, Y - 26, X + 5, Y - 14, X + 5, Y + 24, X - 5, Y + 24, X - 5, Y - 14}, there);
+        x.font(17, 600);
+        x.text(there ? name : "—", X, Y + 40, canvas.CENTER);
+    }
+
+    // ---- switches ----
+    double dimmer() { return c.get("controls/lighting/flt-inst") / 10 + 0.05; }
+    bool hook(String n, double v, int dir) {
+        if (n == "controls/gear/gear-down") p.act("gear");
+        else if (n == J + "systems/hook/tailhook-cmd-norm") p.act("hook");
+        else if (n == M + "controls/electrics/jfs-starter") p.act("apu");
+        else if (n == M + "controls/electrics/jfs-start-handle") {
+            if (v > 0 && c.apu == engine.OFF) p.act("apu");
+            return false;
+        } else if (n == M + "controls/electrics/emerg-gen-switch") {
+            p.act("battery");
+            return false;
+        } else if (n == M + "controls/armament/master-arm-switch") {
+            c.arm = v != 0;
+            return false;
+        } else if (n == M + "controls/armament/weapon-selector") {
+            order.add("cycle");
+            return false;
+        } else if (n == "controls/armament/pickle-button") {
+            if (v != 0) {
+                order.add("fire");
+                after(0.16, n, 0);
+            }
+            return false;
+        } else if (n == "sim/multiplay/generic/int[3]") p.act("lights");
+        else if (n == M + "instrumentation/g-meter/g-max") {
+            c.gmax = 1;
+            amax = 0;
+        } else if (n == M + "instrumentation/g-meter/g-min") c.gmin = 1;
+        else if (n == M + "controls/MPCD/button-pressed") {
+            if (v >= 1 && v <= 3) page = v == 1 ? "arm" : v == 2 ? "nav" : "eng";
+            else if (v == 6) miles = miles >= 160 ? 10 : miles * 2;
+            after(0.2, n, 0);
+            return false;
+        } else if (n == "instrumentation/altimeter/setting-inhg") c.qnh = mx.clamp(c.qnh + dir * 0.01, -2, 1.5);
+        else return false;
+        return true;
+    }
+    fun nasal(String s, int dir) {
+        String n = M + "instrumentation/tacan/";
+        if (s.contains("master_caution")) seen = true;
+        else if (s.contains("set_tacan_mode")) store(n + "mode", mx.clamp(c.get(n + "mode") + dir, 0, 4));
+        else if (s.contains("XYtoggle")) flip(n + "xy-switch");
+        else if (s.contains("l-eng-master")) p.act("engine0");
+        else if (s.contains("r-eng-master")) p.act("engine1");
+        else if (s.contains("int[6]")) p.act("landing");
+    }
+    String state(office.Zone z) {
+        if (z.key.contains("l-eng-master")) return c.engstates[0] == engine.OFF ? "KAPALI" : "AÇIK";
+        if (z.key.contains("r-eng-master")) return c.engstates[1] == engine.OFF ? "KAPALI" : "AÇIK";
+        if (z.key.contains("ldg-light")) return c.landlight ? "AÇIK" : "KAPALI";
+        if (z.key == "throttle") return c.throttle > 0.905 ? "art yakıcı" : "%{numbers.round(c.throttle / 0.9 * 100)}";
+        if (z.name == "instrumentation/radar/el-scan") {
+            int[] bars = {1, 2, 4, 6, 8};
+            int i = numbers.round(value(z.name));
+            return "{i >= 0 && i < 5 ? bars[i] : i} bar";
+        }
+        return "";
+    }
+    fun tick(double dt) {
+        up = c.power ? up + dt : 0;
+        amax = max(amax, c.alpha);
+        // a new warning lights the master caution until it is pressed
+        String[] now = {};
+        for (n : cautions) if (cautions[n](c)) now.add(n);
+        for (n : now) if (lit.indexof(n) < 0) seen = false;
+        lit = now;
+        c.master = c.power && now.length > 0 && !seen;
+        store("controls/lighting/panel", c.get("controls/lighting/panel-norm") * 10);
+    }
+}

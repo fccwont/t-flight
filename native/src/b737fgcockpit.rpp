@@ -1,0 +1,79 @@
+// Boeing 737-800 flight deck, FlightGear edition (default; the old hakai315 Sketchfab deck stays on ?pit=hakai).
+// Model: the FlightGear 737-800YV 3D cockpit (GPL-2.0-or-later, YV3399 and the 737-800YV / FlightGear 737 authors,
+// https://github.com/YV3399/737-800YV), converted from AC3D + FG model XML by tools/gltf/ac2glb.mjs ->
+// assets/models/b737_pit.glb (LICENSE: assets/models/b737_pit.LICENSE.txt).
+// Pit frame (converter): X = FG y (right), Y = FG z (up), Z = FG x (aft), metres, origin = cockpit.xml origin
+// (FG puts it 18.32 m aft of the 737-800.ac nose datum). body = pit + PIT (real size, s = 1).
+// Fit: the FG main panel (DU faces, Z 0.41..0.46) sits where the 737 MAX exterior's instrument panel / windscreen
+// are (old deck panel plane z -16.6); the FG design eye (x -0.51, y 1.28, z 1.34, FG view 0), 11 cm forward, is the captain eye.
+// Everything the old deck did is kept: the MCP / A/T / LVL CHG / V/S / LNAV / autobrake / speedbrake logic and the
+// per-frame update come from B737Cockpit (this class extends it); the overhead / EFIS / panel bindings are the
+// b737Names.js entries, attached here to the FG switches by name; the live canvas displays (b737Displays.js) are laid
+// onto the FG DU faces. FG gauges / needles / MCP digit drums / switch bats animate through the FG animation records
+// (concorde/fgProps.js machinery, borrowed from ConcordeCockpit) fed from our systems.
+pack b737cockpit;
+pack lists;
+pack mx;
+pack say;
+pack systems;
+
+// pit frame (FG view 0, 11 cm forward: MSFS-like ~0.8 m to the DUs)
+final double DEG = mx.PI / 180;
+
+class B737FgCockpit extends b737cockpit.B737Cockpit {
+    bool yokesHidden;
+
+    // ------------------------------------------------------------------------------------------- FG properties
+    // the FG 737-800YV properties its animations read, fed from our sim / this deck's state
+    fun feed() {
+        var P = tree;
+        fun() -> double pw = () -> r.powered ? 28.0 : 0.0;
+        P.add("systems/electrical/outputs/efis", m -> pw());
+        P.add("systems/electrical/bus/dc[LR]", m -> pw());
+        P.add("systems/electrical/outputs/[a-z-]+", m -> pw());
+        P.add("controls/electric/battery-switch", m -> sys.st.battery ? 1.0 : 0.0);
+        P.add("sim/yokes-visible", m -> !yokesHidden ? 1.0 : 0.0);
+        P.add("sim/current-view/internal", m -> 1);
+        P.add("systems/hydraulic/elevator-manual", m -> mx.clamp(fm.elevator, -1, 1));
+        P.add("systems/hydraulic/aileron-manual", m -> mx.clamp(fm.aileron, -1, 1));
+        P.add("controls/gear/autobrakes", m -> {
+            double v = lists.itemof({-1.0, 0, 1, 2, 3, 4}, (int) (autobrake + 1));
+            return v != mx.NIL ? v : 0.0;
+        });
+        P.add("b737/controls/gear/lever", m -> fm.gear >= 0.5 ? 0.0 : 1.0);
+        P.add("surface-positions/flap-pos-norm(?:\\[0\\])?", m -> {
+            var n = fm.s.flapnotches;
+            return mx.clamp(fm.flap / (n[n.length - 1] != 0 ? n[n.length - 1] : 1.0), 0, 1);
+        });
+        P.add("it-autoflight/input/spd-kts", m -> mcp.spd);
+        P.add("it-autoflight/input/spd-mach", m -> say.value(say.fixed(mcp.spd / 600, 2)));
+        P.add("it-autoflight/input/kts-mach", m -> mcp.mach ? 1.0 : 0.0);
+        P.add("it-autoflight/input/hdg", m -> mcp.hdg);
+        P.add("it-autoflight/input/alt", m -> mcp.alt);
+        P.add("it-autoflight/input/vs", m -> mcp.vs);
+        P.add("it-autoflight/output/vert", m -> vsMode0 && sys.ap.on ? 1.0 : 0.0);
+        P.add("it-autoflight/output/ap1", m -> sys.ap.on && cmd != "B" ? 1.0 : 0.0);
+        P.add("it-autoflight/output/ap2", m -> sys.ap.on && cmd == "B" ? 1.0 : 0.0);
+        P.add("it-autoflight/output/athr", m -> at.on && at.arm ? 1.0 : 0.0);
+        P.add("it-autoflight/output/thr-mode", m -> at.mode == "N1" ? 2.0 : 0.0);
+        P.add("it-autoflight/custom/athr-armed", m -> at.arm ? 1.0 : 0.0);
+        P.add("it-autoflight/input/fd1", m -> fd[0] ? 1.0 : 0.0);
+        P.add("it-autoflight/input/fd2", m -> fd[1] ? 1.0 : 0.0);
+        P.add("controls/gear/brake-parking", m -> fm.parking ? 1.0 : 0.0);
+        P.add("controls/flight/elevator-trim", m -> mx.clamp(fm.trim, -1, 1));
+        P.add("instrumentation/altimeter/setting-inhg", m -> sys.st.baro);
+        P.add("instrumentation/altimeter/indicated-altitude-ft", m -> r.altitude);
+        P.add("instrumentation/airspeed-indicator/indicated-speed-kt", m -> r.ias);
+        P.add("instrumentation/nav(?:\\[0\\])?/radials/actual-deg", m -> r.nav1.radial);
+        P.add("instrumentation/nav\\[1\\]/radials/actual-deg", m -> r.nav2.radial);
+        P.add("sim/model/lights/panel", m -> panelLight);
+        for (p : {"controls/gear/autobrakes", "b737/controls/gear/lever", "controls/flight/elevator-trim", "controls/gear/brake-parking"}) P.live(p);
+    }
+
+    // ------------------------------------------------------------------------------------------- per frame
+    fun update(double dt, systems.Readings r, bool inside) {
+        tree.update(r);
+        super.update(dt, r, inside);   // MCP / A/T / autobrake logic, B737Cockpit anims, displays
+        panelLight = r.powered ? nightK : 0.0;
+    }
+}

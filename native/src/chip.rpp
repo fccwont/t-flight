@@ -1,0 +1,724 @@
+// The graphics chip through Vulkan: the window, the device, memory, the lists of commands and the way of a finished picture to the screen.
+// What OpenGL does by itself is said here: which memory something lies in, who waits for whom, when something may be thrown away.
+// vulk.rpp speaks the words of OpenGL on top of it, so that the game itself is the same for both.
+pack files;
+pack os;
+pack vulkan;
+
+extern "rpp-draw" void* rpd_handle(int which);
+extern "rpp-draw" String rpd_raw(String title, int width, int height, bool opengl);
+extern "rpp-draw" bool rpd_open();
+extern "rpp-draw" fun rpd_close();
+extern "rpp-draw" int rpd_size(int which);
+extern "ucrtbase" void* memcpy(void* to, void* from, u64 n);
+
+VkInstance instance; VkPhysicalDevice card; VkDevice device; VkQueue queue; int family = 0;
+String name = ""; double tick = 1;                          // name of the chip, nanoseconds of one step of its clock
+bool lastpoint = false;                                     // flat values come from the last corner, as in OpenGL
+bool deepclip = false;                                      // depths from −1 to 1 are possible (the page with the aircraft)
+priv VkSurfaceKHR surface; priv VkSwapchainKHR chain; priv bool chained = false; priv int chainform = 0;
+priv VkSemaphore line;                                      // counts the finished lists
+
+fun must(int r, String what) { if (r < 0) throw new Exception("{what}: Vulkan error {r}"); }
+
+// ---- memory: large blocks, cut into rooms ----
+final int FAST = 0;             // only the chip
+final int OPEN = 1;             // the processor writes into it, the chip reads
+final int NEAR = 2;             // the processor reads it as well
+priv final long BLOCK = 67108864;
+class Block { VkDeviceMemory memory; VkBuffer buffer; bool buffered; u8* here; long size; int kind; int type; long left; long[] spare = {}; bool closing; bool kept; }     // spare: from, how long, from, how long …; closing = its rooms move elsewhere; kept = they could not
+class Room { Block b; long at; long size; Room(Block block, long from, long n) { b = block; at = from; size = n; } }
+priv Block[] blocks = {}; priv u32[] offers = {}; double taken = 0;                                                                       // offers = what the kinds of memory of this chip can do; taken = bytes in use
+bool split = false;             // the chip has memory of its own that the processor does not reach (or only a small window of it): points are sent there
+priv bool window = false;       // … a small window: left to others
+long step = 64;                 // values for a shader begin at multiples of it
+
+priv fun lookmemory() {
+    unsafe {
+        VkPhysicalDeviceMemoryProperties all;
+        vkGetPhysicalDeviceMemoryProperties(card, &all);
+        long open1 = 0;
+        for (i : 0..(int) all.memoryTypeCount - 1) {
+            u32 has = all.memoryTypes[i].propertyFlags;
+            offers.add(has);
+            if ((has & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0 && (has & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) != 0) open1 = max(open1, (long) all.memoryHeaps[(int) all.memoryTypes[i].heapIndex].size);
+        }
+        window = open1 > 0 && open1 < 1500000000;
+        split = open1 == 0 || window;
+        for (w : os.args()) if (w == "--split") {
+            split = true;
+            window = true;
+        }
+    }
+}
+// The best memory for this purpose among those that are allowed (-1 = none).
+priv int typefor(int kind, u32 allowed) {
+    u32 need = kind == FAST ? (u32) 0 : VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    int best = -1;
+    int points = -99;
+    for (i : 0..offers.length - 1) {
+        u32 has = offers[i];
+        if ((allowed >> i & 1) == 0 || (has & need) != need || (has & 0xFFFFFFF0) != 0) cont;
+        bool own = (has & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0;
+        bool seen = (has & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) != 0;
+        bool near = (has & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) != 0;
+        int p = kind == FAST ? (own ? 4 : 0) - (seen ? 1 : 0) : kind == OPEN ? (own ? (window ? -4 : 2) : 0) - (near ? 1 : 0) : (near ? 4 : 0) + (own ? (window ? -2 : 1) : 0);
+        if (p > points) {
+            points = p;
+            best = i;
+        }
+    }
+    return best;
+}
+priv Block fresh(long size, int kind, bool buffer, int type) {
+    var b = new Block();
+    b.size = size;
+    b.kind = kind;
+    b.type = type;
+    b.left = size;
+    b.spare.add(0);
+    b.spare.add(size);
+    unsafe {
+        VkMemoryAllocateInfo a;
+        a.allocationSize = (u64) size;
+        a.memoryTypeIndex = (u32) type;
+        VkDeviceMemory m;
+        int r = vkAllocateMemory(device, &a, null, &m);
+        if (r < 0) return null;
+        b.memory = m;
+        if (buffer) {
+            VkBufferCreateInfo i;
+            i.size = (u64) size;
+            i.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+            VkBuffer o;
+            must(vkCreateBuffer(device, &i, null, &o), "buffer");
+            b.buffer = o;
+            b.buffered = true;
+            VkMemoryRequirements need;
+            vkGetBufferMemoryRequirements(device, o, &need);
+            must(vkBindBufferMemory(device, o, m, 0), "buffer memory");
+        }
+        if (kind != FAST) {
+            void* p = null;
+            must(vkMapMemory(device, m, 0, VK_WHOLE_SIZE, 0, &p), "memory of the processor");
+            b.here = (u8*) p;
+        }
+    }
+    blocks.add(b);
+    return b;
+}
+priv Room fit(Block b, long size, long align) {
+    var l = b.spare;
+    int i = 0;
+    while (i < l.length) {
+        long at = (l[i] + align - 1) / align * align;
+        long end = l[i] + l[i + 1];
+        if (at + size <= end) {
+            long before = at - l[i];
+            long after = end - at - size;
+            if (before > 0) {
+                l[i + 1] = before;
+                if (after > 0) {
+                    l.insert(i + 2, at + size);
+                    l.insert(i + 3, after);
+                }
+            } else if (after > 0) {
+                l[i] = at + size;
+                l[i + 1] = after;
+            } else {
+                l.remove(i);
+                l.remove(i);
+            }
+            b.left -= size;
+            taken += size;
+            return new Room(b, at, size);
+        }
+        i += 2;
+    }
+    return null;
+}
+// allowed: the kinds of memory a picture can lie in, one bit for each
+Room room(long bytes, long align, int kind, bool buffer, u32 allowed = 4294967295) {
+    long size = (bytes + 255) / 256 * 256;
+    while (true) {
+        int type = typefor(kind, allowed);
+        if (type < 0) throw new Exception("Vulkan: no memory left for {bytes} bytes");
+        for (b : blocks) if (b.type == type && b.kind == kind && b.buffered == buffer && b.left >= size && !b.closing) {
+            var r = fit(b, size, align);
+            if (r != null) return r;
+        }
+        long unit = kind == NEAR ? BLOCK / 4 : BLOCK;
+        var f = fresh(size > unit / 2 ? size : unit, kind, buffer, type);
+        if (f == null && size <= unit / 2) f = fresh(size, kind, buffer, type);
+        if (f != null) return fit(f, size, align);
+        allowed = (u32) ((long) allowed & ~((long) 1 << type));               // this memory is full: the next best
+    }
+    return null;
+}
+fun back(Room r) {
+    var l = r.b.spare;
+    int i = 0;
+    while (i < l.length && l[i] < r.at) i += 2;
+    l.insert(i, r.at);
+    l.insert(i + 1, r.size);
+    if (i + 2 < l.length && l[i] + l[i + 1] == l[i + 2]) {
+        l[i + 1] += l[i + 3];
+        l.remove(i + 2);
+        l.remove(i + 2);
+    }
+    if (i > 0 && l[i - 2] + l[i - 1] == l[i]) {
+        l[i - 1] += l[i + 1];
+        l.remove(i);
+        l.remove(i);
+    }
+    r.b.left += r.size;
+    taken -= r.size;
+    if (r.b.left == r.b.size && (r.b.closing || r.b.size != BLOCK || spares(r.b) > 1)) leave(r.b);
+}
+priv fun leave(Block b) {
+    unsafe {
+        if (b.buffered) vkDestroyBuffer(device, b.buffer, null);
+        vkFreeMemory(device, b.memory, null);
+    }
+    blocks.remove(blocks.indexof(b));
+}
+// ---- pictures that were deleted leave holes: the others move together (vulk.rpp, tidy) ----
+// The emptiest block of pictures, if those in it have room in the holes of the others (null = nothing to gain). Empty blocks go.
+Block sparse() {
+    for (i : blocks.length - 1..0 step -1) if (blocks[i].left == blocks[i].size) leave(blocks[i]);
+    Block best = null;
+    for (b : blocks) if (b.kind == FAST && !b.buffered && !b.kept && !b.closing && b.size == BLOCK && b.left > BLOCK / 8 && (best == null || b.left > best.left)) best = b;
+    if (best == null) return null;
+    long free1 = 0;
+    for (b : blocks) if (b != best && b.kind == FAST && !b.buffered && b.type == best.type && !b.closing) free1 += b.left;
+    return free1 > (best.size - best.left) * 5 / 4 + 4194304 ? best : null;
+}
+// A room in a hole, in the fullest block that has one (null = none).
+Room hole(long bytes, long align, u32 allowed) {
+    long size = (bytes + 255) / 256 * 256;
+    Block[] tried = {};
+    while (true) {
+        Block best = null;
+        for (b : blocks) if (b.kind == FAST && !b.buffered && !b.closing && b.left >= size && b.left < b.size && (allowed >> b.type & 1) != 0 && (best == null || b.left < best.left) && !tried.has(b)) best = b;
+        if (best == null) return null;
+        var r = fit(best, size, align);
+        if (r != null) return r;
+        tried.add(best);
+    }
+    return null;
+}
+fun again() { for (b : blocks) b.kept = false; }
+// For a check: the blocks of every kind of memory and what is in use of them.
+String report() {
+    String s = "";
+    double all = 0;
+    for (k : {0, 1, 2}) for (q : {false, true}) {
+        long size = 0;
+        long left = 0;
+        int n = 0;
+        int whole = 0;
+        for (b : blocks) if (b.kind == k && b.buffered == q) {
+            size += b.size;
+            left += b.left;
+            n++;
+            if (b.left == b.size) whole++;
+        }
+        if (n > 0) s += "{s == "" ? "" : "; "}{k == 0 ? "chip" : k == 1 ? "open" : "near"} {q ? "buffers" : "pictures"}: {n} blocks, {(int) (size / 1048576)} MB, {(int) (left / 1048576)} MB free, {whole} empty";
+        all += size;
+    }
+    int waiting = 0;
+    long held = 0;
+    for (t : turns) for (r : t.rooms) {
+        waiting++;
+        held += r.size;
+    }
+    return "memory {(int) (all / 1048576)} MB, in use {(int) (taken / 1048576)} MB ({s}); {waiting} rooms wait to be given back, {(int) (held / 1048576)} MB";
+}
+priv int spares(Block like) {
+    int n = 0;
+    for (b : blocks) if (b.left == b.size && b.type == like.type && b.kind == like.kind && b.buffered == like.buffered && b.size == BLOCK) n++;
+    return n;
+}
+
+// ---- the lists of commands: while the chip works on one, the next one is written ----
+priv final int TURNS = 8; priv final long PART = 12582912;     // each has its own part of a ring for what lives for one list only
+class Turn {
+    VkCommandPool pool; VkCommandBuffer main; VkCommandBuffer early; bool earlyused; long number; VkSemaphore came;
+    Room[] rooms = {}; VkImage[] images = {}; VkImageView[] views = {}; long at;
+}
+priv Turn[] turns = {}; priv int turn = 0; Turn now = null; long number = 1; long finished = 0;                                      // number = of the list that is being written
+priv Room ring = null; VkBuffer ringbuffer; u8* ringhere = null; long ringfrom = 0;
+long waits = 0;
+
+priv fun lists() {
+    unsafe {
+        VkSemaphoreTypeCreateInfo t;
+        t.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
+        VkSemaphoreCreateInfo s;
+        s.pNext = &t;
+        VkSemaphore l;
+        must(vkCreateSemaphore(device, &s, null, &l), "semaphore");
+        line = l;
+        for (i : 0..TURNS - 1) {
+            var x = new Turn();
+            VkCommandPoolCreateInfo p;
+            p.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
+            p.queueFamilyIndex = (u32) family;
+            VkCommandPool q;
+            must(vkCreateCommandPool(device, &p, null, &q), "command pool");
+            x.pool = q;
+            VkCommandBufferAllocateInfo a;
+            a.commandPool = q;
+            a.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+            a.commandBufferCount = 2;
+            VkCommandBuffer two[2];
+            must(vkAllocateCommandBuffers(device, &a, two), "command buffers");
+            x.main = two[0];
+            x.early = two[1];
+            VkSemaphoreCreateInfo plain;
+            VkSemaphore c;
+            must(vkCreateSemaphore(device, &plain, null, &c), "semaphore");
+            x.came = c;
+            turns.add(x);
+        }
+        ring = room(PART * TURNS, 256, OPEN, true);
+        ringbuffer = ring.b.buffer;
+        ringhere = ring.b.here + ring.at;
+        ringfrom = ring.at;
+    }
+    begin();
+}
+priv fun begin() {
+    now = turns[turn];
+    if (now.number > 0) wait(min(now.number + 1, number - 1));              // (+ 1: the next list may have used something of its part)
+    sweep(now);
+    now.at = PART * turn;
+    now.earlyused = false;
+    unsafe {
+        must(vkResetCommandPool(device, now.pool, 0), "command pool");
+        VkCommandBufferBeginInfo b;
+        b.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        must(vkBeginCommandBuffer(now.main, &b), "command list");
+        must(vkBeginCommandBuffer(now.early, &b), "command list");
+    }
+}
+// What was thrown away while this list was written is needed by nobody any more.
+priv fun sweep(Turn t) {
+    unsafe {
+        for (v : t.views) vkDestroyImageView(device, v, null);
+        for (i : t.images) vkDestroyImage(device, i, null);
+    }
+    for (r : t.rooms) back(r);
+    t.views.clear();
+    t.images.clear();
+    t.rooms.clear();
+}
+// Commands that happen before everything in the main list (pictures and points that are sent).
+VkCommandBuffer early() {
+    now.earlyused = true;
+    return now.early;
+}
+fun wait(long n) {
+    if (n <= finished) return;
+    waits++;
+    unsafe {
+        VkSemaphore s = line;
+        u64 v = (u64) n;
+        VkSemaphoreWaitInfo w;
+        w.semaphoreCount = 1;
+        w.pSemaphores = &s;
+        w.pValues = &v;
+        must(vkWaitSemaphores(device, &w, 9000000000), "waiting for the graphics chip");
+    }
+    look();
+}
+priv fun look() {
+    unsafe {
+        u64 v = 0;
+        vkGetSemaphoreCounterValue(device, line, &v);
+        finished = (long) v;
+    }
+}
+// Does the chip still need what was last used in this list?
+bool busy(long n) {
+    if (n <= finished) return false;
+    if (n >= number) return true;
+    look();
+    return n > finished;
+}
+// Room for data that is used once; the place in `ringbuffer` (add nothing), the address is ringhere + place - ringfrom. -1 = the part is full: send the list first.
+long once(long bytes, long align) {
+    long at = (now.at + align - 1) / align * align;
+    if (at + bytes > PART * (turn + 1)) return -1;
+    now.at = at + bytes;
+    return ringfrom + at;
+}
+long end() { return PART * (turn + 1); }                      // where the part of this list ends (compare with now.at)
+// Sends what is written and begins the next list. pictured = the semaphore of the screen has to be waited for and told.
+fun send(bool pictured = false) {
+    unsafe {
+        must(vkEndCommandBuffer(now.main), "command list");
+        must(vkEndCommandBuffer(now.early), "command list");
+        VkCommandBufferSubmitInfo l[2];
+        l[0].commandBuffer = now.earlyused ? now.early : now.main;
+        l[1].commandBuffer = now.main;
+        VkSemaphoreSubmitInfo a;
+        a.semaphore = now.came;
+        a.stageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+        VkSemaphoreSubmitInfo b[2];
+        b[0].semaphore = line;
+        b[0].value = (u64) number;
+        b[0].stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        if (pictured) {
+            b[1].semaphore = drawn[shown];
+            b[1].stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        }
+        VkSubmitInfo2 s;
+        s.waitSemaphoreInfoCount = (u32) (pictured ? 1 : 0);
+        s.pWaitSemaphoreInfos = &a;
+        s.commandBufferInfoCount = (u32) (now.earlyused ? 2 : 1);
+        s.pCommandBufferInfos = l;
+        s.signalSemaphoreInfoCount = (u32) (pictured ? 2 : 1);
+        s.pSignalSemaphoreInfos = b;
+        must(vkQueueSubmit2(queue, 1, &s, null), "sending commands");
+    }
+    now.number = number;
+    number++;
+    if (!pictured) next();
+}
+priv fun next() {
+    turn = (turn + 1) % TURNS;
+    begin();
+}
+// Sends everything and waits until it is done.
+fun all() {
+    send();
+    wait(number - 1);
+    for (t : turns) if (t != now) sweep(t);
+}
+
+// ---- pictures change their state ----
+priv u64 stage(int layout) {
+    switch (layout) {
+        case 0: return VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        case 2: return VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+        case 3: return VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
+        case 5: return VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT;
+        case 6: return VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+        case 7: return VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+    }
+    return VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+}
+priv u64 access(int layout, bool after) {
+    switch (layout) {
+        case 0: return 0;
+        case 2: return after ? VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT : VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+        case 3: return after ? VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT : VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        case 5: return after ? VK_ACCESS_2_SHADER_SAMPLED_READ_BIT : (u64) 0;
+        case 6: return after ? VK_ACCESS_2_TRANSFER_READ_BIT : (u64) 0;
+        case 7: return VK_ACCESS_2_TRANSFER_WRITE_BIT;
+    }
+    return 0;
+}
+// from, to: VK_IMAGE_LAYOUT_… (0 = nothing in it worth keeping); levels, layers -1 = all from the given one on
+fun change(VkCommandBuffer c, VkImage image, u32 aspect, int from, int to, int level = 0, int levels = -1, int layer = 0, int layers = -1) {
+    unsafe {
+        VkImageMemoryBarrier2 b;
+        b.srcStageMask = stage(from);
+        b.srcAccessMask = access(from, false);
+        b.dstStageMask = stage(to);
+        b.dstAccessMask = access(to, true);
+        b.oldLayout = from;
+        b.newLayout = to;
+        b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.image = image;
+        b.subresourceRange.aspectMask = aspect;
+        b.subresourceRange.baseMipLevel = (u32) level;
+        b.subresourceRange.levelCount = levels < 0 ? VK_REMAINING_MIP_LEVELS : (u32) levels;
+        b.subresourceRange.baseArrayLayer = (u32) layer;
+        b.subresourceRange.layerCount = layers < 0 ? VK_REMAINING_MIP_LEVELS : (u32) layers;
+        VkDependencyInfo d;
+        d.imageMemoryBarrierCount = 1;
+        d.pImageMemoryBarriers = &b;
+        vkCmdPipelineBarrier2(c, &d);
+    }
+}
+
+// ---- the window ----
+priv VkImage[] pictures = {}; priv VkSemaphore[] drawn = {}; priv int shown = 0; priv int chainwide = 0; priv int chainhigh = 0;
+
+priv bool has(VkExtensionProperties* l, u32 n, String what) {
+    unsafe {
+        for (i : 0..(int) n - 1) {
+            u8* t = l[i].extensionName;
+            if ("" + (String) t == what) return true;
+        }
+    }
+    return false;
+}
+// The window and the device. Returns false when this computer has no Vulkan that is good enough (why = the reason).
+String why = "";
+bool open(String title, int w, int h) {
+    String e = rpd_raw(title, w, h, false);
+    if (e != null) throw new Exception(e);
+    unsafe {
+        VkApplicationInfo app;
+        app.pApplicationName = (u8*) title;
+        app.apiVersion = (1 << 22) | (3 << 12);
+        u8* wanted[2];
+        wanted[0] = (u8*) VK_KHR_SURFACE_EXTENSION_NAME;
+        wanted[1] = (u8*) VK_KHR_WIN32_SURFACE_EXTENSION_NAME;
+        VkInstanceCreateInfo info;
+        info.pApplicationInfo = &app;
+        info.enabledExtensionCount = 2;
+        info.ppEnabledExtensionNames = wanted;
+        VkInstance i;
+        if (vkCreateInstance(&info, null, &i) != 0) {
+            why = "no Vulkan";
+            return false;
+        }
+        instance = i;
+        VkWin32SurfaceCreateInfoKHR where;
+        where.hinstance = rpd_handle(1);
+        where.hwnd = rpd_handle(0);
+        VkSurfaceKHR s;
+        must(vkCreateWin32SurfaceKHR(instance, &where, null, &s), "window");
+        surface = s;
+        if (!pickcard()) return false;
+        u32 n = 0;
+        vkEnumerateDeviceExtensionProperties(card, null, &n, null);
+        VkExtensionProperties* there = alloc(n);
+        vkEnumerateDeviceExtensionProperties(card, null, &n, there);
+        String[] need = {"VK_KHR_swapchain", "VK_KHR_push_descriptor"};
+        for (x : need) if (!has(there, n, x)) {
+            why = "the driver has no {x}";
+            return false;
+        }
+        lastpoint = has(there, n, "VK_EXT_provoking_vertex");
+        if (lastpoint) need.add("VK_EXT_provoking_vertex");
+        deepclip = has(there, n, "VK_EXT_depth_clip_control");
+        if (deepclip) need.add("VK_EXT_depth_clip_control");
+        free(there);
+        u8** names = alloc(need.length);
+        for (k : 0..need.length - 1) names[k] = (u8*) need[k];
+        float* important = alloc(1);
+        *important = 1;
+        VkDeviceQueueCreateInfo q;
+        q.queueFamilyIndex = (u32) family;
+        q.queueCount = 1;
+        q.pQueuePriorities = important;
+        VkPhysicalDeviceProvokingVertexFeaturesEXT f5;
+        f5.provokingVertexLast = 1;
+        VkPhysicalDeviceDepthClipControlFeaturesEXT f4;
+        f4.depthClipControl = 1;
+        if (lastpoint) f4.pNext = &f5;
+        VkPhysicalDeviceVulkan13Features f3;
+        if (deepclip) f3.pNext = &f4;
+        else if (lastpoint) f3.pNext = &f5;
+        f3.synchronization2 = 1;
+        f3.dynamicRendering = 1;
+        f3.maintenance4 = 1;
+        VkPhysicalDeviceVulkan12Features f2;
+        f2.pNext = &f3;
+        f2.timelineSemaphore = 1;
+        f2.hostQueryReset = 1;
+        VkPhysicalDeviceVulkan11Features f1;
+        f1.pNext = &f2;
+        f1.shaderDrawParameters = 1;
+        VkPhysicalDeviceFeatures2 f;
+        f.pNext = &f1;
+        f.features.samplerAnisotropy = 1;
+        f.features.textureCompressionBC = 1;
+        f.features.independentBlend = 1;
+        f.features.depthClamp = 1;
+        f.features.depthBiasClamp = 1;
+        f.features.largePoints = 1;
+        f.features.multiDrawIndirect = 1;
+        VkDeviceCreateInfo d;
+        d.pNext = &f;
+        d.queueCreateInfoCount = 1;
+        d.pQueueCreateInfos = &q;
+        d.enabledExtensionCount = (u32) need.length;
+        d.ppEnabledExtensionNames = names;
+        VkDevice made;
+        int r = vkCreateDevice(card, &d, null, &made);
+        free(important);
+        free(names);
+        if (r != 0) {
+            why = "the device refuses ({r})";
+            return false;
+        }
+        device = made;
+        VkQueue first;
+        vkGetDeviceQueue(device, (u32) family, 0, &first);
+        queue = first;
+    }
+    lookmemory();
+    lists();
+    return true;
+}
+priv bool pickcard() {
+    unsafe {
+        u32 n = 0;
+        vkEnumeratePhysicalDevices(instance, &n, null);
+        if (n == 0) {
+            why = "no graphics chip with Vulkan";
+            return false;
+        }
+        VkPhysicalDevice* all = alloc(n);
+        vkEnumeratePhysicalDevices(instance, &n, all);
+        int best = -1;
+        for (i : 0..(int) n - 1) {
+            VkPhysicalDeviceProperties about;
+            vkGetPhysicalDeviceProperties(all[i], &about);
+            if (about.apiVersion < ((1 << 22) | (3 << 12))) cont;
+            u32 q = 0;
+            vkGetPhysicalDeviceQueueFamilyProperties(all[i], &q, null);
+            VkQueueFamilyProperties* list = alloc(q);
+            vkGetPhysicalDeviceQueueFamilyProperties(all[i], &q, list);
+            for (k : 0..(int) q - 1) {
+                u32 shows = 0;
+                vkGetPhysicalDeviceSurfaceSupportKHR(all[i], (u32) k, surface, &shows);
+                int points = about.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 2 : 1;
+                if (shows != 0 && (list[k].queueFlags & VK_QUEUE_GRAPHICS_BIT) != 0 && points > best) {
+                    best = points;
+                    card = all[i];
+                    family = k;
+                    u8* t = about.deviceName;
+                    name = "" + (String) t;
+                    tick = about.limits.timestampPeriod;
+                    step = max(64, (long) about.limits.minUniformBufferOffsetAlignment);
+                }
+            }
+            free(list);
+        }
+        free(all);
+        if (best < 0) {
+            why = "no graphics chip with Vulkan 1.3";
+            return false;
+        }
+    }
+    return true;
+}
+int wide() { return rpd_size(0); }
+int high() { return rpd_size(1); }
+priv fun chaining() {
+    unsafe {
+        vkDeviceWaitIdle(device);
+        VkSurfaceCapabilitiesKHR c;
+        must(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(card, surface, &c), "window");
+        int w = c.currentExtent.width == 4294967295 ? wide() : (int) c.currentExtent.width;
+        int h = c.currentExtent.height == 4294967295 ? high() : (int) c.currentExtent.height;
+        if (w < 1 || h < 1) return;
+        u32 n = 0;
+        vkGetPhysicalDeviceSurfaceFormatsKHR(card, surface, &n, null);
+        VkSurfaceFormatKHR* forms = alloc(n);
+        vkGetPhysicalDeviceSurfaceFormatsKHR(card, surface, &n, forms);
+        chainform = forms[0].format;
+        int space = forms[0].colorSpace;
+        for (i : 0..(int) n - 1) if (forms[i].format == VK_FORMAT_B8G8R8A8_UNORM || forms[i].format == VK_FORMAT_R8G8B8A8_UNORM) {
+            chainform = forms[i].format;
+            space = forms[i].colorSpace;
+            break;
+        }
+        free(forms);
+        vkGetPhysicalDeviceSurfacePresentModesKHR(card, surface, &n, null);
+        int* modes = alloc(n);
+        vkGetPhysicalDeviceSurfacePresentModesKHR(card, surface, &n, modes);
+        int mode = VK_PRESENT_MODE_FIFO_KHR;
+        for (i : 0..(int) n - 1) if (modes[i] == VK_PRESENT_MODE_MAILBOX_KHR || modes[i] == VK_PRESENT_MODE_IMMEDIATE_KHR && mode != VK_PRESENT_MODE_MAILBOX_KHR) mode = modes[i];
+        free(modes);
+        VkSwapchainCreateInfoKHR s;
+        s.surface = surface;
+        s.minImageCount = max(c.minImageCount, (u32) 3);
+        if (c.maxImageCount > 0) s.minImageCount = min(s.minImageCount, c.maxImageCount);
+        s.imageFormat = chainform;
+        s.imageColorSpace = space;
+        s.imageExtent.width = (u32) w;
+        s.imageExtent.height = (u32) h;
+        s.imageArrayLayers = 1;
+        s.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        s.preTransform = c.currentTransform;
+        s.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+        s.presentMode = mode;
+        s.clipped = 1;
+        if (chained) s.oldSwapchain = chain;
+        VkSwapchainKHR made;
+        must(vkCreateSwapchainKHR(device, &s, null, &made), "pictures of the window");
+        if (chained) vkDestroySwapchainKHR(device, chain, null);
+        chain = made;
+        chained = true;
+        chainwide = w;
+        chainhigh = h;
+        u32 many = 0;
+        vkGetSwapchainImagesKHR(device, chain, &many, null);
+        VkImage* list = alloc(many);
+        vkGetSwapchainImagesKHR(device, chain, &many, list);
+        pictures.clear();
+        for (i : 0..(int) many - 1) pictures.add(list[i]);
+        free(list);
+        while (drawn.length < (int) many) {
+            VkSemaphoreCreateInfo plain;
+            VkSemaphore d;
+            must(vkCreateSemaphore(device, &plain, null, &d), "semaphore");
+            drawn.add(d);
+        }
+    }
+}
+// Brings a finished picture (its first line is the lowest one, state: read by shaders) onto the screen and begins the next list.
+fun show(VkImage from, int w, int h) {
+    if (wide() < 1 || high() < 1) {
+        send();
+        return;
+    }
+    if (!chained || chainwide != wide() || chainhigh != high()) chaining();
+    if (!chained) {
+        send();
+        return;
+    }
+    unsafe {
+        u32 k = 0;
+        int r = vkAcquireNextImageKHR(device, chain, 2000000000, now.came, null, &k);
+        if (r < 0) {
+            chaining();
+            r = vkAcquireNextImageKHR(device, chain, 2000000000, now.came, null, &k);
+        }
+        if (r < 0 || r == VK_NOT_READY || r == VK_TIMEOUT) {
+            send();
+            return;
+        }
+        shown = (int) k;
+        var c = now.main;
+        change(c, from, VK_IMAGE_ASPECT_COLOR_BIT, 5, 6);
+        change(c, pictures[shown], VK_IMAGE_ASPECT_COLOR_BIT, 0, 7);
+        VkImageBlit b;
+        b.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        b.srcSubresource.layerCount = 1;
+        b.dstSubresource = b.srcSubresource;
+        b.srcOffsets[0].y = h;
+        b.srcOffsets[1].x = w;
+        b.srcOffsets[1].z = 1;
+        b.dstOffsets[1].x = chainwide;
+        b.dstOffsets[1].y = chainhigh;
+        b.dstOffsets[1].z = 1;
+        vkCmdBlitImage(c, from, 6, pictures[shown], 7, 1, &b, VK_FILTER_NEAREST);
+        change(c, pictures[shown], VK_IMAGE_ASPECT_COLOR_BIT, 7, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+        change(c, from, VK_IMAGE_ASPECT_COLOR_BIT, 6, 5);
+        send(true);
+        VkSwapchainKHR s = chain;
+        VkSemaphore done = drawn[shown];
+        VkPresentInfoKHR p;
+        p.waitSemaphoreCount = 1;
+        p.pWaitSemaphores = &done;
+        p.swapchainCount = 1;
+        p.pSwapchains = &s;
+        p.pImageIndices = &k;
+        r = vkQueuePresentKHR(queue, &p);
+        if (r < 0 || r == VK_SUBOPTIMAL_KHR) chainwide = -1;
+    }
+    wait(before);                                                           // never more than one picture ahead of the chip: what is seen follows the stick
+    before = number - 1;
+    next();
+}
+priv long before = 0;                                                       // the last list of the picture before

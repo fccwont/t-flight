@@ -1,0 +1,609 @@
+// Drawing in the plane like the canvas of a browser: lines, areas, letters made of lines, pictures. Edges are smooth: the graphics
+// chip works out for every point how much of it is covered. Used for the displays of the cockpits, for the head-up display and for
+// all that is written over the picture.
+//   begin(where, wide, high, down)   start(), move(), line(), arc() ...   stroke(), fill(), clip()   end()
+pack font;
+pack mx;
+pack opengl;
+pack strokes;
+
+final int LINE = 0;             // with round ends
+final int AREA = 1;             // a triangle
+final int PICTURE = 2;
+final int EDGE = 3;             // the smooth outer side of an area
+final int BLUNTSTART = 4;
+final int BLUNTEND = 5;
+final int BLUNT = 6;
+final int BOX = 7;              // an upright rectangle
+final int SOFT = 8;             // an upright rectangle with round corners
+final int FRAME = 9;            // its edge
+final int LEFT = 0;
+final int CENTER = 1;
+final int RIGHT = 2;
+priv final int ROOM = 6000;     // shapes that go to the graphics chip at once
+priv final int WORDS = 12;
+priv final int PLANES = 60;     // sides of the area that may be drawn on
+
+// A colour: red, green, blue 0 .. 255, how opaque 0 .. 1.
+u32 ink(int r, int g, int b, double a = 1) {
+    u32 v = (u32) (int) (mx.clamp(a, 0, 1) * 255 + 0.5);
+    return v << 24 | (u32) b << 16 | (u32) g << 8 | (u32) r;
+}
+u32 thinner(u32 colour, double a) { return (colour & 0xFFFFFF) | (u32) (int) ((int) (colour >> 24) * mx.clamp(a, 0, 1) + 0.5) << 24; }
+
+class Path {
+    double[] x = {}; double[] y = {}; int[] first = {}; bool[] shut = {};
+    double cx; double cy; double r = -1;            // it is nothing but this circle
+    priv bool open;                                 // the next point goes on with the line
+    fun clear() {
+        x = {};
+        y = {};
+        first = {};
+        shut = {};
+        r = -1;
+        open = false;
+    }
+    fun move(double px, double py) {
+        // two moves in a row: only the last one counts
+        if (open && first.length > 0 && first[first.length - 1] == x.length - 1) {
+            x[x.length - 1] = px;
+            y[y.length - 1] = py;
+            return;
+        }
+        first.add(x.length);
+        shut.add(false);
+        x.add(px);
+        y.add(py);
+        open = true;
+        r = -1;
+    }
+    fun line(double px, double py) {
+        if (!open) {
+            move(px, py);
+            return;
+        }
+        x.add(px);
+        y.add(py);
+        r = -1;
+    }
+    fun close() {
+        if (first.length == 0) return;
+        shut[shut.length - 1] = true;
+        open = false;
+    }
+    int last(int k) { return (k + 1 < first.length ? first[k + 1] : x.length) - 1; }
+}
+class Keep {
+    double a; double b; double c; double d; double e; double f; int clips; double alpha; u32 pen; u32 area; double width; bool round; double[] dash = {};
+}
+
+class Paint {
+    int wide; int high;
+    Path path = new Path();
+    double width = 1; bool round = true; double[] dash = {}; u32 pen; u32 area; double alpha = 1;
+    int shapes;                                     // since begin(), for the curious
+    priv double a = 1; priv double b; priv double c; priv double d = 1; priv double e; priv double f;
+    priv float* data; priv u32* words; priv int n;
+    priv float* planes; priv int clips; priv bool planned;
+    priv u32 program; priv u32 vao; priv u32 buffer; priv u32 bound;
+    priv Keep[] kept = {};
+
+    Paint() {
+        unsafe {
+            data = alloc(ROOM * WORDS);
+            words = (u32*) data;
+            planes = alloc(PLANES * 4);
+            glCreateVertexArrays(1, &vao);
+            glCreateBuffers(1, &buffer);
+            glBindVertexArray(vao);
+            glBindBuffer(GL_ARRAY_BUFFER, buffer);
+            // two points; third point, half width, kind; colour; piece of the picture
+            int[] size = {4, 4, 4, 4};
+            int[] from = {0, 4, 7, 8};
+            for (i : 0..3) {
+                glEnableVertexAttribArray((u32) i);
+                glVertexAttribPointer((u32) i, i == 1 ? 3 : size[i], (u32) (i == 2 ? GL_UNSIGNED_BYTE : GL_FLOAT), i == 2, WORDS * 4, (void*) (u64) (from[i] * 4));       // (the old way, see kit.rpp)
+                glVertexAttribDivisor((u32) i, 1);
+            }
+            glBindVertexArray(0);
+        }
+        String[] over = {
+            "#version 460 core",
+            "layout(location = 0) in vec4 a; layout(location = 1) in vec3 b; layout(location = 2) in vec4 c; layout(location = 3) in vec4 d;",
+            "layout(location = 0) uniform vec4 size;",
+            "out vec2 at; out vec2 uv; flat out vec4 l; flat out float wide; flat out int kind; flat out vec4 ink; flat out vec2 more;",
+            "void main() { more = b.xy;",
+            "  int k = gl_VertexID; bool far = k == 1 || k == 2 || k == 4; bool low = k == 2 || k == 4 || k == 5; vec2 p;",
+            "  kind = int(b.z) & 15; wide = d.x; l = a; ink = c; uv = vec2(0.0);",
+            "  if (kind == 1) p = k == 1 ? a.zw : k == 2 ? b.xy : a.xy;",
+            "  else if (kind == 2) { p = a.xy + (far ? a.zw - a.xy : vec2(0.0)) + (low ? b.xy - a.xy : vec2(0.0)); uv = vec2(far ? d.z : d.x, low ? d.w : d.y); }",
+            "  else if (kind >= 7) p = vec2(far ? a.z + 1.0 : a.x - 1.0, low ? a.w + 1.0 : a.y - 1.0);",
+            "  else { vec2 t = a.zw - a.xy; float n = length(t); t = n > 1e-5 ? t / n : vec2(1.0, 0.0); float r = (kind == 3 ? 0.0 : wide) + 1.0;",
+            "    p = (far ? a.zw : a.xy) + t * (far ? r : -r) + vec2(-t.y, t.x) * (low ? r : -r); }",
+            "  at = p; gl_Position = vec4(p.x * size.x - 1.0, (p.y * size.y - 1.0) * size.z, 0.0, 1.0);",
+            "}"
+        };
+        String[] inside = {
+            "#version 460 core",
+            "in vec2 at; in vec2 uv; flat in vec4 l; flat in float wide; flat in int kind; flat in vec4 ink; flat in vec2 more; out vec4 o;",
+            "layout(location = 1) uniform int clips; layout(location = 2) uniform vec4 clip[60]; layout(binding = 0) uniform sampler2D map;",
+            "void main() { ",
+            "  float c = 1.0; vec4 q = ink;",
+            "  if (kind == 2) q *= texture(map, uv);",
+            "  else if (kind == 7) { vec2 m = clamp(min(at - l.xy, l.zw - at) + 0.5, 0.0, 1.0); c = m.x * m.y; }",
+            "  else if (kind >= 8) { vec2 m = (l.zw - l.xy) * 0.5, p = abs(at - l.xy - m) - m + more.x; float s = length(max(p, 0.0)) + min(max(p.x, p.y), 0.0) - more.x;",
+            "    c = kind == 8 ? clamp(0.5 - s, 0.0, 1.0) : clamp(0.5 + more.y * 0.5 - abs(s + more.y * 0.5), 0.0, 1.0); }",
+            "  else if (kind != 1) { ",
+            "    vec2 p = at - l.xy, t = l.zw - l.xy; float n = dot(t, t), h = n > 1e-9 ? dot(p, t) / n : 0.0; float s = length(p - t * clamp(h, 0.0, 1.0));",
+            "    if (kind == 3) c = (p.x * t.y - p.y * t.x) * wide > 0.0 ? clamp(0.5 - s, 0.0, 1.0) : 0.0;",
+            "    else { c = clamp(min(wide + 0.5 - s, 2.0 * wide), 0.0, 1.0); float m = sqrt(n);",
+            "      if (kind == 4 || kind == 6) c *= clamp(h * m + 0.5, 0.0, 1.0);",
+            "      if (kind == 5 || kind == 6) c *= clamp((1.0 - h) * m + 0.5, 0.0, 1.0); }",
+            "  }",
+            "  for (int i = 0; i < clips; i++) c *= clamp((clip[i].w > 0.0 ? clip[i].w - distance(at, clip[i].xy) : dot(at, clip[i].xy) + clip[i].z) + 0.5, 0.0, 1.0);",
+            "  if (c <= 0.0) discard;",
+            "  o = vec4(q.rgb, q.a * c);",
+            "}"
+        };
+        program = glCreateProgram();
+        glAttachShader(program, compiled(GL_VERTEX_SHADER, over.join("\n")));
+        glAttachShader(program, compiled(GL_FRAGMENT_SHADER, inside.join("\n")));
+        glLinkProgram(program);
+    }
+
+    // ---- where it goes ----
+    // down: the first line of the picture in memory is the upper one (displays), else the lower one (the window)
+    fun begin(u32 target, int w, int h, bool down) {
+        wide = w;
+        high = h;
+        glBindFramebuffer(GL_FRAMEBUFFER, target);
+        u32[] off = {GL_SCISSOR_TEST, GL_FRAMEBUFFER_SRGB, GL_DEPTH_TEST, GL_CULL_FACE, GL_STENCIL_TEST, GL_POLYGON_OFFSET_FILL, GL_SAMPLE_ALPHA_TO_COVERAGE};
+        for (what : off) glDisable(what);
+        glEnable(GL_BLEND);
+        glColorMask(true, true, true, true);
+        glDepthMask(false);
+        normal();
+        glViewport(0, 0, w, h);
+        glUseProgram(program);
+        glUniform4f(0, 2.0 / w, 2.0 / h, down ? 1.0 : -1.0, 0);
+        glUniform1i(1, 0);
+        glBindVertexArray(vao);
+        kept = {};
+        a = 1;
+        b = 0;
+        c = 0;
+        d = 1;
+        e = 0;
+        f = 0;
+        clips = 0;
+        planned = true;
+        alpha = 1;
+        width = 1;
+        round = true;
+        dash = {};
+        bound = 0;
+        n = 0;
+        shapes = 0;
+        path.clear();
+    }
+    // Colours lie over what is there.
+    fun normal() {
+        flush();
+        glBlendEquation(GL_FUNC_ADD);
+        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    }
+    fun wipe(double r, double g, double b, double a) {
+        flush();
+        glClearColor(r, g, b, a);
+        glClear(GL_COLOR_BUFFER_BIT);
+    }
+    fun end() {
+        flush();
+        glDepthMask(true);
+        glBindVertexArray(0);
+    }
+    fun flush() {
+        if (n == 0) return;
+        unsafe {
+            if (!planned) {
+                glUniform1i(1, clips);
+                if (clips > 0) glUniform4fv(2, clips, planes);
+                planned = true;
+            }
+            glNamedBufferData(buffer, n * WORDS * 4, data, GL_STREAM_DRAW);
+            glDrawArraysInstanced(GL_TRIANGLES, 0, 6, n);
+        }
+        shapes += n;
+        n = 0;
+    }
+
+    // ---- state ----
+    fun save() {
+        var k = new Keep();
+        k.a = a;
+        k.b = b;
+        k.c = c;
+        k.d = d;
+        k.e = e;
+        k.f = f;
+        k.clips = clips;
+        k.alpha = alpha;
+        k.pen = pen;
+        k.area = area;
+        k.width = width;
+        k.round = round;
+        k.dash = dash;
+        kept.add(k);
+    }
+    fun restore() {
+        if (kept.length == 0) return;
+        var k = kept[kept.length - 1];
+        kept.remove(kept.length - 1);
+        if (k.clips != clips) {
+            flush();
+            clips = k.clips;
+            planned = false;
+        }
+        a = k.a;
+        b = k.b;
+        c = k.c;
+        d = k.d;
+        e = k.e;
+        f = k.f;
+        alpha = k.alpha;
+        pen = k.pen;
+        area = k.area;
+        width = k.width;
+        round = k.round;
+        dash = k.dash;
+    }
+    fun shift(double x, double y) {
+        e += a * x + c * y;
+        f += b * x + d * y;
+    }
+    fun turn(double angle) {
+        double k = cos(angle);
+        double s = sin(angle);
+        double na = a * k + c * s;
+        double nb = b * k + d * s;
+        c = c * k - a * s;
+        d = d * k - b * s;
+        a = na;
+        b = nb;
+    }
+    fun scale(double x, double y) {
+        a *= x;
+        b *= x;
+        c *= y;
+        d *= y;
+    }
+    double size() { return sqrt(abs(a * d - b * c)); }
+
+    // ---- the path ----
+    fun start() { path.clear(); }
+    fun move(double x, double y) { path.move(a * x + c * y + e, b * x + d * y + f); }
+    fun line(double x, double y) { path.line(a * x + c * y + e, b * x + d * y + f); }
+    fun close() { path.close(); }
+    fun box(double x, double y, double w, double h) {
+        move(x, y);
+        line(x + w, y);
+        line(x + w, y + h);
+        line(x, y + h);
+        close();
+    }
+    // Angles as on the canvas: 0 = to the right, on towards the lower side.
+    fun arc(double x, double y, double r, double from, double to, bool backwards = false) {
+        double whole = 2 * mx.PI;
+        double sweep = to - from;
+        if (!backwards) sweep = sweep >= whole ? whole : sweep - floor(sweep / whole) * whole;
+        else sweep = sweep <= -whole ? -whole : sweep - ceil(sweep / whole) * whole;
+        bool alone = path.x.length == 0 && abs(sweep) > whole - 1e-6;
+        double big = max(0.3, r * size());
+        int steps = max(4, (int) ceil(abs(sweep) / (2 * mx.acos(max(0.0, 1 - 0.12 / big)))));
+        for (i : 0..steps) {
+            double t = from + sweep * i / steps;
+            line(x + cos(t) * r, y + sin(t) * r);
+        }
+        if (alone) {
+            path.cx = a * x + c * y + e;
+            path.cy = b * x + d * y + f;
+            path.r = r * size();
+        }
+    }
+    fun curve(double x1, double y1, double x2, double y2) {
+        if (path.x.length == 0) move(x1, y1);
+        // (the last point is already turned and shifted)
+        double x0 = path.x[path.x.length - 1];
+        double y0 = path.y[path.y.length - 1];
+        double cx = a * x1 + c * y1 + e;
+        double cy = b * x1 + d * y1 + f;
+        double ex = a * x2 + c * y2 + e;
+        double ey = b * x2 + d * y2 + f;
+        for (i : 1..12) {
+            double t = i / 12.0;
+            double u = 1 - t;
+            path.line(u * u * x0 + 2 * u * t * cx + t * t * ex, u * u * y0 + 2 * u * t * cy + t * t * ey);
+        }
+    }
+    // Letters made of lines; y = middle of the letters, h = how high, thin = narrower than normal.
+    fun letters(String text, double x, double y, double h, int side = 0, double thin = 1) {
+        String s = strokes.capitals(text);
+        double k = h / 6;
+        double w = strokes.wide(s, h) * thin;
+        double at = side == LEFT ? x : side == RIGHT ? x - w : x - w / 2;
+        double top = y - h / 2;
+        for (i : 0..s.length - 1) {
+            var g = strokes.glyph(s.charat(i));
+            if (g != null) {
+                for (l : 0..g.first.length - 2) {
+                    for (p : g.first[l]..g.first[l + 1] - 1) {
+                        double px = at + g.x[p] * k * thin;
+                        double py = top + g.y[p] * k;
+                        if (p == g.first[l]) move(px, py);
+                        else line(px, py);
+                    }
+                }
+            }
+            at += strokes.ADVANCE * k * thin;
+        }
+    }
+
+    // ---- shapes ----
+    priv fun shape(int kind, double x0, double y0, double x1, double y1, double x2, double y2, double half, u32 colour) {
+        if (n == ROOM) flush();
+        unsafe {
+            float* p = data + n * WORDS;
+            p[0] = x0;
+            p[1] = y0;
+            p[2] = x1;
+            p[3] = y1;
+            p[4] = x2;
+            p[5] = y2;
+            p[6] = kind;
+            words[n * WORDS + 7] = colour;
+            p[8] = half;
+        }
+        n++;
+    }
+    fun stroke() { draw(path, width * size(), pen); }
+    // thick in points of the picture
+    fun draw(Path p, double thick, u32 colour) {
+        u32 k = alpha < 1 ? thinner(colour, alpha) : colour;
+        double half = thick / 2;
+        for (i : 0..p.first.length - 1) {
+            int from = p.first[i];
+            int to = p.last(i);
+            bool ring = p.shut[i];
+            if (to == from) {
+                if (round && ring) shape(LINE, p.x[from], p.y[from], p.x[from], p.y[from], 0, 0, half, k);
+                cont;
+            }
+            if (dash.length > 0) {
+                dashed(p, from, to, ring, half, k);
+                cont;
+            }
+            int kind = LINE;
+            for (j : from..to - 1) {
+                if (!round && !ring) kind = to == from + 1 ? BLUNT : j == from ? BLUNTSTART : j == to - 1 ? BLUNTEND : LINE;
+                shape(kind, p.x[j], p.y[j], p.x[j + 1], p.y[j + 1], 0, 0, half, k);
+            }
+            if (ring) shape(LINE, p.x[to], p.y[to], p.x[from], p.y[from], 0, 0, half, k);
+        }
+    }
+    priv fun dashed(Path p, int from, int to, bool ring, double half, u32 colour) {
+        double z = size();
+        int part = 0;
+        double left = dash[0] * z;
+        bool on = true;
+        int many = to - from + (ring ? 1 : 0);
+        for (i : 0..many - 1) {
+            double x0 = p.x[from + i];
+            double y0 = p.y[from + i];
+            int next = from + i == to ? from : from + i + 1;
+            double x1 = p.x[next];
+            double y1 = p.y[next];
+            double length = mx.hypot2(x1 - x0, y1 - y0);
+            double at = 0;
+            while (length > at) {
+                double go = min(left, length - at);
+                if (on) {
+                    double s = at / length;
+                    double t = (at + go) / length;
+                    shape(round ? LINE : BLUNT, x0 + (x1 - x0) * s, y0 + (y1 - y0) * s, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, 0, 0, half, colour);
+                }
+                at += go;
+                left -= go;
+                if (left <= 1e-6) {
+                    part = (part + 1) % dash.length;
+                    left = max(0.05, dash[part] * z);
+                    on = !on;
+                }
+            }
+        }
+    }
+    fun fill() { cover(path, area); }
+    fun cover(Path p, u32 colour) {
+        u32 k = alpha < 1 ? thinner(colour, alpha) : colour;
+        for (i : 0..p.first.length - 1) polygon(p, p.first[i], p.last(i), k);
+    }
+    // An upright rectangle, or a leaning one when the drawing is turned.
+    fun fillbox(double x, double y, double w, double h) {
+        u32 k = alpha < 1 ? thinner(area, alpha) : area;
+        if (abs(b) < 1e-9 && abs(c) < 1e-9) {
+            double x0 = a * x + e;
+            double x1 = a * (x + w) + e;
+            double y0 = d * y + f;
+            double y1 = d * (y + h) + f;
+            shape(BOX, min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1), 0, 0, 0, k);
+            return;
+        }
+        var p = new Path();
+        p.move(a * x + c * y + e, b * x + d * y + f);
+        p.line(a * (x + w) + c * y + e, b * (x + w) + d * y + f);
+        p.line(a * (x + w) + c * (y + h) + e, b * (x + w) + d * (y + h) + f);
+        p.line(a * x + c * (y + h) + e, b * x + d * (y + h) + f);
+        polygon(p, 0, 3, k);
+    }
+    // A panel: upright, round corners, with a line around it when `edge` is not 0.
+    fun panel(double x, double y, double w, double h, double r, u32 colour, u32 edge = 0, double thick = 1) {
+        double x0 = a * x + e;
+        double y0 = d * y + f;
+        double x1 = a * (x + w) + e;
+        double y1 = d * (y + h) + f;
+        shape(SOFT, x0, y0, x1, y1, r * size(), 0, 0, alpha < 1 ? thinner(colour, alpha) : colour);
+        if (edge != 0) shape(FRAME, x0, y0, x1, y1, r * size(), thick, 0, alpha < 1 ? thinner(edge, alpha) : edge);
+    }
+    // Text of a font, on whole points so that it stays sharp; y = the line the letters stand on. Gives its width.
+    double write(font.Font font, String text, double x, double y, u32 colour, int side = 0) {
+        double w = font.wide(text);
+        double at = floor(a * x + e - (side == RIGHT ? w : side == CENTER ? w / 2 : 0) + 0.5);
+        double line = floor(d * y + f + 0.5);
+        double k = 1.0 / font.side();
+        if (font.picture != bound) {
+            flush();
+            glBindTextureUnit(0, font.picture);
+            bound = font.picture;
+        }
+        u32 c = alpha < 1 ? thinner(colour, alpha) : colour;
+        for (i : 0..text.length - 1) {
+            var l = font.letter(text.charat(i));
+            if (l == null) cont;
+            if (l.w > 0) {
+                double x0 = at + l.left;
+                double y0 = line - l.up;
+                shape(PICTURE, x0, y0, x0 + l.w, y0, x0, y0 + l.h, 0, c);
+                unsafe {
+                    float* p = data + (n - 1) * WORDS;
+                    p[8] = l.x * k;
+                    p[9] = l.y * k;
+                    p[10] = (l.x + l.w) * k;
+                    p[11] = (l.y + l.h) * k;
+                }
+            }
+            at += l.step;
+        }
+        return w;
+    }
+    priv double cross(Path p, int i, int j, int k) { return (p.x[j] - p.x[i]) * (p.y[k] - p.y[i]) - (p.y[j] - p.y[i]) * (p.x[k] - p.x[i]); }
+    priv bool within(Path p, int i, int j, int k, int q, double way) {
+        return cross(p, i, j, q) * way >= 0 && cross(p, j, k, q) * way >= 0 && cross(p, k, i, q) * way >= 0;
+    }
+    // Any outline without holes, in triangles.
+    priv fun polygon(Path p, int from, int end, u32 colour) {
+        int to = end;
+        while (to > from && p.x[to] == p.x[from] && p.y[to] == p.y[from]) to--;
+        int many = to - from + 1;
+        if (many < 3) return;
+        double area = 0;
+        for (i : from..to) {
+            int j = i == to ? from : i + 1;
+            area += p.x[i] * p.y[j] - p.x[j] * p.y[i];
+        }
+        if (area == 0) return;
+        double way = area > 0 ? 1.0 : -1.0;
+        bool round = true;                          // no corner points inwards
+        for (i : 0..many - 1) if (cross(p, from + i, from + (i + 1) % many, from + (i + 2) % many) * way < -1e-6) round = false;
+        if (round) for (i : from + 1..to - 1) shape(AREA, p.x[from], p.y[from], p.x[i], p.y[i], p.x[i + 1], p.y[i + 1], 0, colour);
+        else {
+            int[] ring = {};
+            for (i : from..to) ring.add(i);
+            int tries = 0;
+            int at = 0;
+            while (ring.length > 3 && tries <= ring.length) {
+                int l = ring.length;
+                int i = ring[at % l];
+                int j = ring[(at + 1) % l];
+                int k = ring[(at + 2) % l];
+                bool ear = cross(p, i, j, k) * way > 0;
+                if (ear) for (q : ring) if (q != i && q != j && q != k && within(p, i, j, k, q, way)) { ear = false; break; }
+                if (ear || abs(cross(p, i, j, k)) < 1e-9) {
+                    if (ear) shape(AREA, p.x[i], p.y[i], p.x[j], p.y[j], p.x[k], p.y[k], 0, colour);
+                    ring.remove((at + 1) % l);
+                    tries = 0;
+                    if (at >= ring.length) at = 0;
+                } else {
+                    at = (at + 1) % l;
+                    tries++;
+                }
+            }
+            if (ring.length >= 3) shape(AREA, p.x[ring[0]], p.y[ring[0]], p.x[ring[1]], p.y[ring[1]], p.x[ring[2]], p.y[ring[2]], 0, colour);
+        }
+        for (i : from..to) {
+            int j = i == to ? from : i + 1;
+            shape(EDGE, p.x[i], p.y[i], p.x[j], p.y[j], 0, 0, way, colour);
+        }
+    }
+    // From now on only inside the path (an outline without corners that point inwards, or a circle).
+    fun clip() {
+        flush();
+        if (path.r > 0) plane(path.cx, path.cy, 0, path.r);
+        else if (path.first.length > 0) within(path);
+    }
+    fun within(Path p) {
+        flush();
+        int to = p.last(0);
+        while (to > 0 && p.x[to] == p.x[0] && p.y[to] == p.y[0]) to--;
+        double area = 0;
+        for (i : 0..to) {
+            int j = i == to ? 0 : i + 1;
+            area += p.x[i] * p.y[j] - p.x[j] * p.y[i];
+        }
+        double way = area >= 0 ? 1.0 : -1.0;
+        for (i : 0..to) {
+            int j = i == to ? 0 : i + 1;
+            double dx = p.x[j] - p.x[i];
+            double dy = p.y[j] - p.y[i];
+            double l = mx.hypot2(dx, dy);
+            if (l < 1e-6) cont;
+            double nx = -dy / l * way;
+            double ny = dx / l * way;
+            plane(nx, ny, -(nx * p.x[i] + ny * p.y[i]), 0);
+        }
+    }
+    priv fun plane(double x, double y, double z, double w) {
+        if (clips >= PLANES) return;
+        unsafe {
+            planes[clips * 4] = x;
+            planes[clips * 4 + 1] = y;
+            planes[clips * 4 + 2] = z;
+            planes[clips * 4 + 3] = w;
+        }
+        clips++;
+        planned = false;
+    }
+    // A picture (or the piece u0 v0 .. u1 v1 of it) in a rectangle.
+    fun image(u32 what, double x, double y, double w, double h, double u0 = 0, double v0 = 0, double u1 = 1, double v1 = 1, u32 colour = 0xFFFFFFFF) {
+        if (what != bound) {
+            flush();
+            glBindTextureUnit(0, what);
+            bound = what;
+        }
+        shape(PICTURE, a * x + c * y + e, b * x + d * y + f, a * (x + w) + c * y + e, b * (x + w) + d * y + f, a * x + c * (y + h) + e, b * x + d * (y + h) + f, 0, alpha < 1 ? thinner(colour, alpha) : colour);
+        unsafe {
+            float* p = data + (n - 1) * WORDS;
+            p[8] = u0;
+            p[9] = v0;
+            p[10] = u1;
+            p[11] = v1;
+        }
+    }
+}
+
+u32 compiled(u32 kind, String text) {
+    u32 s = glCreateShader(kind);
+    unsafe {
+        u8* p = (u8*) text;
+        glShaderSource(s, 1, &p, null);
+        glCompileShader(s);
+        int ok = 0;
+        glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
+        if (ok == 0) {
+            u8* log = alloc(4000);
+            int n = 0;
+            glGetShaderInfoLog(s, 4000, &n, log);
+            println("shader: ", (String) log);
+            free(log);
+        }
+    }
+    return s;
+}

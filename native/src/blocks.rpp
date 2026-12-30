@@ -1,0 +1,145 @@
+// Packs pictures in blocks (BC7, mode 6) on the graphics chip: a quarter of the memory, hardly any difference.
+pack opengl;
+
+priv u32 program = 0;
+priv u32 store = 0; priv long room = 0;
+
+// The program that packs one level of a picture with layers: texture unit 0 = the picture as plain bytes, buffer 0 = the blocks,
+// uniform 0 = width, height, layers, level.
+u32 maker() {
+    if (program != 0) return program;
+    String[] text = {
+        "#version 460 core",
+        "layout(local_size_x = 8, local_size_y = 8) in;",
+        "layout(binding = 0) uniform sampler2DArray map; layout(location = 0) uniform ivec4 size; layout(std430, binding = 0) buffer Out { uvec4 o[]; };",
+        "const int W[16] = int[16](0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64);",
+        "vec4 c[16]; int best[16]; uvec4 e0, e1; float bestError;",
+        // both ends in 7 bits and one common last bit; every point gets the nearest of the 16 steps
+        "void attempt(vec4 a, vec4 b) { ",
+        "  uvec4 qa, qb; float ea = 1e30, eb = 1e30;",
+        "  for (uint p = 0u; p < 2u; p++) { ",
+        "    uvec4 v = uvec4(clamp(floor((a - float(p)) * 0.5 + 0.5), 0.0, 127.0)) * 2u + p; vec4 d = vec4(v) - a; float e = dot(d, d); if (e < ea) { ea = e; qa = v; }",
+        "    v = uvec4(clamp(floor((b - float(p)) * 0.5 + 0.5), 0.0, 127.0)) * 2u + p; d = vec4(v) - b; e = dot(d, d); if (e < eb) { eb = e; qb = v; }",
+        "  }",
+        "  vec4 step[16]; for (int k = 0; k < 16; k++) step[k] = vec4((qa * uint(64 - W[k]) + qb * uint(W[k]) + 32u) >> 6u);",
+        "  int now[16]; float sum = 0.0;",
+        "  for (int i = 0; i < 16; i++) { float low = 1e30; for (int k = 0; k < 16; k++) { vec4 d = step[k] - c[i]; float e = dot(d, d); if (e < low) { low = e; now[i] = k; } } sum += low; }",
+        "  if (sum < bestError) { bestError = sum; e0 = qa; e1 = qb; for (int i = 0; i < 16; i++) best[i] = now[i]; }",
+        "}",
+        // the ends that fit the chosen steps best
+        "bool refit(out vec4 a, out vec4 b) { ",
+        "  float aa = 0.0, ab = 0.0, bb = 0.0; vec4 x = vec4(0.0), y = vec4(0.0);",
+        "  for (int i = 0; i < 16; i++) { float t = float(W[best[i]]) / 64.0, s = 1.0 - t; aa += s * s; ab += s * t; bb += t * t; x += c[i] * s; y += c[i] * t; }",
+        "  float d = aa * bb - ab * ab; if (abs(d) < 1e-4) return false;",
+        "  a = clamp((x * bb - y * ab) / d, 0.0, 255.0); b = clamp((y * aa - x * ab) / d, 0.0, 255.0); return true;",
+        "}",
+        "void main() { ",
+        "  ivec2 at = ivec2(gl_GlobalInvocationID.xy); ivec2 blocks = (size.xy + 3) / 4; if (at.x >= blocks.x || at.y >= blocks.y) return;",
+        "  int layer = int(gl_GlobalInvocationID.z); vec4 m = vec4(0.0), lo = vec4(255.0), hi = vec4(0.0);",
+        "  for (int i = 0; i < 16; i++) { c[i] = floor(texelFetch(map, ivec3(min(at * 4 + ivec2(i & 3, i >> 2), size.xy - 1), layer), size.w) * 255.0 + 0.5); m += c[i]; lo = min(lo, c[i]); hi = max(hi, c[i]); }",
+        "  m /= 16.0; mat4 v = mat4(0.0); for (int i = 0; i < 16; i++) { vec4 d = c[i] - m; v += outerProduct(d, d); }",
+        "  vec4 axis = hi - lo; if (dot(axis, axis) < 0.5) axis = vec4(1.0);",
+        "  vec4 r = v[0]; for (int k = 1; k < 4; k++) if (dot(v[k], v[k]) > dot(r, r)) r = v[k]; if (dot(r, r) > 1e-3) axis = r;",
+        "  axis = normalize(axis); for (int k = 0; k < 10; k++) { vec4 n = v * axis; float l = length(n); if (l < 1e-4) break; axis = n / l; }",
+        "  float a = 1e9, b = -1e9; for (int i = 0; i < 16; i++) { float t = dot(c[i] - m, axis); a = min(a, t); b = max(b, t); }",
+        "  bestError = 1e30; attempt(clamp(m + axis * a, 0.0, 255.0), clamp(m + axis * b, 0.0, 255.0));",
+        "  float inset = (b - a) / 32.0; attempt(clamp(m + axis * (a + inset), 0.0, 255.0), clamp(m + axis * (b - inset), 0.0, 255.0));",
+        "  for (int k = 0; k < 3; k++) { vec4 p, q; if (bestError < 1.0 || !refit(p, q)) break; float before = bestError; attempt(p, q); if (bestError >= before) break; }",
+        "  if (best[0] > 7) { uvec4 t = e0; e0 = e1; e1 = t; for (int i = 0; i < 16; i++) best[i] = 15 - best[i]; }",
+        // mode 6: 7 bits of mode, the ends channel by channel, the two last bits, the steps
+        "  uvec4 x = e0 >> 1, y = e1 >> 1; uvec4 q = uvec4(0u);",
+        "  q.x = 64u | x.r << 7 | y.r << 14 | x.g << 21 | y.g << 28;",
+        "  q.y = y.g >> 4 | x.b << 3 | y.b << 10 | x.a << 17 | y.a << 24 | (e0.r & 1u) << 31;",
+        "  q.z = (e1.r & 1u) | uint(best[0]) << 1; for (int i = 1; i < 8; i++) q.z |= uint(best[i]) << (i * 4);",
+        "  for (int i = 8; i < 16; i++) q.w |= uint(best[i]) << ((i - 8) * 4);",
+        "  o[(layer * blocks.y + at.y) * blocks.x + at.x] = q;",
+        "}"
+    };
+    String whole = text.join("\n");
+    u32 s = glCreateShader(GL_COMPUTE_SHADER);
+    program = glCreateProgram();
+    unsafe {
+        u8* p = (u8*) whole;
+        glShaderSource(s, 1, &p, null);
+        glCompileShader(s);
+        int ok = 0;
+        glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
+        if (ok == 0) {
+            u8* log = alloc(4000);
+            int n = 0;
+            glGetShaderInfoLog(s, 4000, &n, log);
+            println("shader: ", (String) log);
+            free(log);
+        }
+    }
+    glAttachShader(program, s);
+    glLinkProgram(program);
+    return program;
+}
+priv bool asked = false; priv bool able = true;
+// Whether the graphics chip can do this at all (programs that only compute: OpenGL 4.3); if not, the pictures stay as they are.
+priv bool fit() {
+    if (asked) return able;
+    asked = true;
+    u32 p = maker();
+    unsafe {
+        int ok = 0;
+        glGetProgramiv(p, GL_LINK_STATUS, &ok);
+        able = ok != 0;
+    }
+    if (!able) {
+        while (glGetError() != 0) { }
+        println("no compute shaders: the pictures are not packed");
+    }
+    return able;
+}
+// A picture with one or more layers (RGBA8 or SRGB8_ALPHA8 = light, all levels there) packed; the picture itself is deleted.
+u32 pressed(u32 raw, u32 kind, int wide, int high, int layers, int levels, bool light) {
+    if (!fit()) return raw;
+    u32 t = 0;
+    u32 form = light ? (u32) GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM : (u32) GL_COMPRESSED_RGBA_BPTC_UNORM;
+    unsafe {
+        u32 bytes = 0;
+        glGenTextures(1, &bytes);
+        glTextureView(bytes, GL_TEXTURE_2D_ARRAY, raw, GL_RGBA8, 0, (u32) levels, 0, (u32) layers);
+        glCreateTextures(kind, 1, &t);
+        if (kind == GL_TEXTURE_2D) glTextureStorage2D(t, levels, form, wide, high);
+        else glTextureStorage3D(t, levels, form, wide, high, layers);
+        long need = (long) ((wide + 3) / 4) * ((high + 3) / 4) * 16 * layers;
+        if (store == 0) glCreateBuffers(1, &store);
+        if (room < need) {
+            glNamedBufferData(store, need, null, GL_DYNAMIC_COPY);
+            room = need;
+        }
+        glUseProgram(maker());
+        glBindTextureUnit(0, bytes);
+        glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, store);
+        int w = wide;
+        int h = high;
+        for (l : 0..levels - 1) {
+            int bw = (w + 3) / 4;
+            int bh = (h + 3) / 4;
+            glUniform4i(0, w, h, layers, l);
+            glDispatchCompute((u32) ((bw + 7) / 8), (u32) ((bh + 7) / 8), (u32) layers);
+            glMemoryBarrier(GL_PIXEL_BUFFER_BARRIER_BIT);
+            glBindBuffer(GL_PIXEL_UNPACK_BUFFER, store);
+            if (kind == GL_TEXTURE_2D) glCompressedTextureSubImage2D(t, l, 0, 0, w, h, form, bw * bh * 16, null);
+            else glCompressedTextureSubImage3D(t, l, 0, 0, 0, w, h, layers, form, bw * bh * 16 * layers, null);
+            glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+            glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
+            w = max(1, w / 2);
+            h = max(1, h / 2);
+        }
+        glDeleteTextures(1, &bytes);
+        glDeleteTextures(1, &raw);
+    }
+    return t;
+}
+u32 press(u32 raw, int wide, int high, int levels) { return pressed(raw, GL_TEXTURE_2D, wide, high, 1, levels, false); }
+// The buffer for it is only needed while pictures arrive.
+fun rest() {
+    if (store == 0) return;
+    unsafe { glDeleteBuffers(1, &store); }
+    store = 0;
+    room = 0;
+}

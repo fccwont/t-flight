@@ -1,0 +1,109 @@
+// Draws a recorded frame of the browser game and measures it:
+//   replay <file.tfc> [rounds] [folder for the pictures]
+// Does this computer's OpenGL take the shaders of the browser game, is the picture the same, and what does the same frame cost
+// without the browser? First with exactly the same calls, then sorted into steps with the matrices of the scene.
+pack frame;
+pack opengl;
+pack os;
+
+fun errors(String where) {
+    u32 e = glGetError();
+    int n = 0;
+    while (e != 0 && n < 5) {
+        println("OpenGL error {e} after {where}");
+        e = glGetError();
+        n++;
+    }
+}
+
+// How far the picture is from the browser's; keeps it as raw bytes when a file is given.
+fun compare(frame.Frame f, String name, String to) {
+    int size = f.wide * f.high * 4;
+    u8[] mine = new u8[size];
+    unsafe {
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, f.screen);
+        glReadPixels(0, 0, f.wide, f.high, GL_RGBA, GL_UNSIGNED_BYTE, &mine[0]);
+        if (f.shot != null) {
+            long sum = 0;
+            int off = 0;
+            int most = 0;
+            for (i : 0..size - 1) {
+                if (i % 4 == 3) cont;
+                int d = abs((int) mine[i] - (int) f.shot[i]);
+                sum += d;
+                if (d > most) most = d;
+                if (d > 8) off++;
+            }
+            double all = f.wide * f.high * 3.0;
+            println("{name}: {sum / all:3} of 255 away from the browser's picture on average, {off * 100.0 / all:2} % of the values by more than 8, most {most}");
+        }
+    }
+    if (to != "") os.writebytes("{to}/{name}.rgba", mine);
+}
+
+fun main() {
+    var words = os.args();
+    int rounds = words.length > 1 ? words[1].toint() : 100;
+    String to = words.length > 2 ? words[2] : "";
+    opengl.window("T-Flight", 960, 540);
+    double t0 = clock();
+    var f = new frame.Frame(words[0]);
+    errors("loading");
+    println("{f.bytes / 1000000} MB, {f.textures.length - 1} textures, {f.buffers.length - 1} buffers, {f.programs.length - 1} programs, {f.vaos.length - 1} vertex arrays, {f.targets.length - 1} targets, {f.nodes.length} nodes, {f.cams.length} cameras read in {clock() - t0:1} s, programs {f.compiling:1} s");
+    f.start();
+    errors("the first values");
+    if (to != "" && f.shot != null) {
+        u8[] browser = new u8[f.wide * f.high * 4];
+        unsafe { for (i : 0..browser.length - 1) browser[i] = f.shot[i]; }
+        os.writebytes("{to}/browser.rgba", browser);
+    }
+    unsafe {
+        u32* q = alloc(2);
+        glGenQueries(2, q);
+        for (way : 0..1) {
+            if (way == 1) {
+                double a = clock();
+                f.sort();
+                println("{f.steps.length} steps, {f.states.length} states, {f.values.length} lists of values, {f.odd} draws the scene does not explain, sorted in {(clock() - a) * 1000:1} ms");
+            }
+            double cpu = 0;
+            double gpu = 0;
+            double least = 1e9;
+            double t1 = clock();
+            double first = 0;
+            int warm = min(10, rounds / 3);
+            for (round : 1..rounds) {
+                if (round == warm + 1) {
+                    t1 = clock();
+                    cpu = 0;
+                    gpu = 0;
+                    least = 1e9;
+                }
+                if (way == 0) f.rewind();
+                glQueryCounter(q[0], GL_TIMESTAMP);
+                double a = clock();
+                if (way == 0) f.play();
+                else f.draw();
+                double b = clock();
+                glQueryCounter(q[1], GL_TIMESTAMP);
+                glFinish();
+                u64 g0 = 0;
+                u64 g1 = 0;
+                glGetQueryObjectui64v(q[0], GL_QUERY_RESULT, &g0);
+                glGetQueryObjectui64v(q[1], GL_QUERY_RESULT, &g1);
+                cpu += b - a;
+                least = min(least, b - a);
+                gpu += (g1 - g0) / 1e6;
+                if (round == 1) {
+                    first = clock() - a;
+                    errors("the first frame");
+                }
+            }
+            int counted = rounds - warm;
+            String name = way == 0 ? "calls" : "steps";
+            println("{name}: {f.wide} x {f.high}, {f.drawn} draws, processor {cpu * 1000 / counted:2} ms (best {least * 1000:2}), graphics {gpu / counted:2} ms, whole frame {(clock() - t1) * 1000 / counted:2} ms, first frame {first * 1000:0} ms, {f.skipped} calls unknown, {f.left} draws left out");
+            compare(f, name, to);
+        }
+    }
+    errors("the end");
+}

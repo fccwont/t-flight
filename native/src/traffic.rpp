@@ -1,0 +1,463 @@
+// Other aircraft in the sky: arrivals and departures at the airports around the player, airliners that cross at cruise height with their
+// contrails, and the warning of a collision (TCAS). Port of sim/world/traffic.js; the models are those of tools/native/fly.mjs mates b737:thy ...
+pack dust;
+pack fleet;
+pack kit;
+pack mx;
+pack numbers;
+
+priv final double NM = 1852; priv final double FT = 3.28084; priv final double RANGE = 45000; priv final double SPACING = 9500;     // airports in use, gap between two arrivals (m)
+final int ARRIVES = 0; final int LEAVES = 1; final int CROSSES = 2;
+
+// What flies: model, paint, the letters of its call sign, share.
+class Sort { String ac; String paint; String sign; int share; Sort(String a, String b, String c, int d) { ac = a; paint = b; sign = c; share = d; } }
+class Way { String key; double dx; double dz; double yaw; double tx; double tz; double length; double wind; }
+class Field { double arrives; double leaves; Way way; }
+class One {
+    int kind; String call; String model; double[] pos = {0, 0, 0}; double[] vel = {0, 0, 0}; double yaw; double pitch; double bank; double v; double moment; double age;
+    double[] right = {1, 0, 0}; double[] up = {0, 1, 0}; double[] back = {0, 0, 1};
+    bool roll; bool air; bool around; bool low; double stop; Way way; double d; double s; double gy; double vs; double flare; double climb; double hold; double rotate = 74; double out; double trail;
+    double rest; double half = 17; double long1 = 19; bool seen;                 // height of the middle over the wheels, half its width and length
+    fleet.Plane flies; fleet.Plane stands; bool taken;
+}
+
+class Traffic {
+    One[] all = {}; double density = 1; String state = ""; bool clear; double range; double dh;         // state = "", TA, climb, descend
+    double night; double visible = 30000; double windfrom; double wind; numbers.Airport[] fields = {};
+    fun(double, double) -> double ground;
+    priv fleet.Fleet models; priv kit.Glows lamps; priv dust.Puffs trails; priv double t; priv double next; priv bool started; priv bool first; priv double[] last = {0, 0}; priv double off;
+    priv Map<String, Field> busy = new Map(); priv Sort[] usual = {}; priv Sort[] high = {};
+
+    Traffic(fleet.Fleet what, kit.Glows points, dust.Puffs smoke) {
+        models = what;
+        lamps = points;
+        trails = smoke;
+        for (s : {new Sort("b737", "thy", "THY", 5), new Sort("a320", "thy", "THY", 4), new Sort("b737", "pgt", "PGT", 3), new Sort("a320", "pgt", "PGT", 4), new Sort("b737", "ajet", "TKJ", 3),
+            new Sort("b737", "sxs", "SXS", 2), new Sort("b737", "cai", "CAI", 1), new Sort("b779", "thy", "THY", 3), new Sort("b77f", "", "THY", 1)}) {
+            usual.add(s);
+            high.add(s);
+        }
+        for (s : {new Sort("b744", "", "KLM", 1), new Sort("a380", "", "SIA", 1), new Sort("b77f", "dhl", "BOX", 1), new Sort("b77f", "uae", "UAE", 1)}) high.add(s);
+    }
+    priv double some(double a, double b) { return a + mx.chance() * (b - a); }
+    priv Sort drawn(Sort[] list) {
+        double sum = 0;
+        for (s : list) sum += s.share;
+        double k = mx.chance() * sum;
+        for (s : list) {
+            k -= s.share;
+            if (k <= 0) return s;
+        }
+        return list[0];
+    }
+    // The end of a runway against the wind.
+    priv Way runway(numbers.Airport a) {
+        Way[] list = {};
+        double best = -1e9;
+        for (r : a.runways) if (r.surface != "grass" && r.length > 1700) for (e : 0..1) {
+            double h = (r.heading + e * 180) * mx.DEG;
+            var w = new Way();
+            w.dx = sin(h);
+            w.dz = -cos(h);
+            w.yaw = h;
+            w.key = "{a.code}/{r.low}";
+            w.tx = r.x - w.dx * r.length / 2;
+            w.tz = r.z - w.dz * r.length / 2;
+            w.length = r.length;
+            w.wind = cos(h - windfrom * mx.DEG) * wind;
+            best = max(best, w.wind);
+            list.add(w);
+        }
+        Way[] good = {};
+        for (w : list) if (w.wind > best - 2) good.add(w);
+        return good.length == 0 ? null : good[(int) (mx.chance() * (good.length - 0.001))];
+    }
+    priv One make(int kind, Sort s) {
+        var o = new One();
+        o.kind = kind;
+        o.call = "{s.sign}{(int) some(100, 9000)}";
+        o.model = s.paint == "" ? s.ac : "{s.ac}_{s.paint}";
+        if (!models.has("dn_{o.model}")) o.model = s.ac;
+        o.moment = mx.chance() * 1.2;
+        o.rotate = s.ac == "b737" || s.ac == "a320" ? 74 : 80;
+        var a = models.box("dn_{o.model}");
+        var b = models.box("up_{o.model}");
+        if (a.length == 6 && b.length == 6) {
+            o.rest = a[4] - b[4];
+            o.half = a[3];
+            o.long1 = (a[5] - a[2]) / 2;
+        }
+        models.soon("up_{o.model}");
+        models.soon("dn_{o.model}");
+        all.add(o);
+        return o;
+    }
+    priv fun arrival(Way w, double dist) {
+        var o = make(ARRIVES, drawn(usual));
+        o.way = w;
+        o.d = dist;
+        o.v = dist > 15000 ? 100 : 74;
+        o.yaw = w.yaw;
+        o.gy = ground(w.tx + w.dx * 320, w.tz + w.dz * 320);
+        arrives(o, 0);
+    }
+    priv fun departure(Way w) {
+        var o = make(LEAVES, drawn(usual));
+        o.way = w;
+        o.s = 60;
+        o.yaw = w.yaw;
+        o.hold = some(2, 12);
+        o.out = some(-1, 1) * 1.6;
+        leaves(o, 0);
+    }
+    priv fun crossing(double x, double z, bool any) {
+        var o = make(CROSSES, drawn(high));
+        o.low = !any && mx.chance() < 0.3;
+        double h = some(0, 2 * mx.PI);
+        double beside = some(-1, 1) * (o.low ? 6000 : 22000);
+        double behind = any ? some(-30000, 50000) : 58000.0;
+        o.yaw = h;
+        o.v = o.low ? 160.0 : some(225, 250);
+        double dx = sin(h);
+        double dz = -cos(h);
+        double[] lows = {150.0, 170, 190, 210};
+        double[] highs = {310.0, 330, 340, 350, 360, 370, 380, 390};
+        o.pos = {x - dx * behind - dz * beside, (o.low ? lows[(int) (mx.chance() * 3.999)] : highs[(int) (mx.chance() * 7.999)]) * 100 / FT, z - dz * behind + dx * beside};
+        o.vel = {dx * o.v, 0, dz * o.v};
+        if (!o.low) o.trail = some(2500, 9000);
+    }
+    priv fun drop(One o) {
+        if (o.flies != null) models.leave(o.flies);
+        if (o.stands != null) models.leave(o.stands);
+        o.flies = null;
+        o.stands = null;
+        all.remove(all.indexof(o));
+    }
+    fun stop() {
+        while (all.length > 0) drop(all[all.length - 1]);
+        busy = new Map();
+        started = false;
+        state = "";
+        if (lamps != null) {
+            lamps.begin(0, 0);
+            lamps.end();
+        }
+        if (trails != null) {
+            trails.begin();
+            trails.end(1, 60);
+        }
+    }
+
+    // Level, then 3 degrees down to the point 320 m behind the threshold, the flare, the roll to the far end.
+    priv fun arrives(One o, double dt) {
+        var w = o.way;
+        if (o.around) {                                        // away from an occupied runway
+            o.v = min(95.0, o.v + 1.5 * dt);
+            o.climb = min(12.0, o.climb + 3 * dt);
+            o.pos[0] += w.dx * o.v * dt;
+            o.pos[1] += o.climb * dt;
+            o.pos[2] += w.dz * o.v * dt;
+            o.pitch = 0.17;
+            o.vel = {w.dx * o.v, o.climb, w.dz * o.v};
+            return;
+        }
+        if (!o.roll) {
+            double want = o.d > 14000 ? 100 : 72;
+            o.v += mx.clamp(want - o.v, -0.9 * dt, 0.9 * dt);
+            o.d -= o.v * dt;
+            double x = w.tx - w.dx * o.d;
+            double z = w.tz - w.dz * o.d;
+            double high = min(900.0, (o.d + 320) * 0.0524078);
+            if (high > 14) {
+                o.pos = {x, o.gy + high, z};
+                o.pitch = 0.045;
+                o.vs = high >= 900 ? 0 : -o.v * 0.0524078;
+            } else {
+                o.pitch = min(0.085, o.pitch + 0.02 * dt);
+                double g = ground(x, z) + 0.06;
+                o.vs = min(-0.7, o.vs + 0.75 * dt);
+                o.pos = {x, max(g, o.pos[1] + o.vs * dt), z};
+                if (o.pos[1] <= g) {
+                    o.roll = true;
+                    o.s = -o.d;
+                }
+            }
+            o.vel = {w.dx * o.v, o.vs, w.dz * o.v};
+            return;
+        }
+        o.v = max(o.s > w.length - 160 ? 0.0 : 11.0, o.v - (o.v > 30 ? 1.9 : 1.0) * dt);
+        o.s += o.v * dt;
+        o.pitch = max(0.0, o.pitch - 0.03 * dt);
+        if (o.v == 0) o.stop += dt;
+        double x = w.tx + w.dx * o.s;
+        double z = w.tz + w.dz * o.s;
+        o.pos = {x, ground(x, z) + 0.06, z};
+        o.vel = {w.dx * o.v, 0, w.dz * o.v};
+    }
+    priv fun leaves(One o, double dt) {
+        var w = o.way;
+        if (!o.air) {
+            o.hold -= dt;
+            if (o.hold < 0) o.v += 2.1 * dt;
+            o.s += o.v * dt;
+            if (o.v > o.rotate) {
+                o.pitch = min(0.24, o.pitch + 0.05 * dt);
+                if (o.pitch > 0.13) {
+                    o.air = true;
+                    o.vs = 0;
+                }
+            }
+            double x = w.tx + w.dx * o.s;
+            double z = w.tz + w.dz * o.s;
+            o.pos = {x, ground(x, z) + 0.06, z};
+            o.vel = {w.dx * o.v, 0, w.dz * o.v};
+            o.gy = o.pos[1];
+            return;
+        }
+        double h = o.pos[1] - o.gy;
+        o.v = min(h > 450 ? 128.0 : 84.0, o.v + 0.9 * dt);
+        o.vs = min(h > 3000 ? 9.0 : 13.0, o.vs + 2.5 * dt);
+        if (o.pos[1] > 6000) o.vs = 0;
+        double left = w.yaw + o.out - o.yaw;
+        double turn = h > 400 && abs(left) > 0.01 ? mx.sign(left) * min(0.035, abs(left)) : 0.0;
+        o.yaw += turn * dt;
+        o.bank += (atan2(turn * o.v / 9.81, 1) - o.bank) * min(1.0, dt * 0.7);
+        o.pitch += (atan2(o.vs, o.v) + 0.05 - o.pitch) * min(1.0, dt * 0.6);
+        o.vel = {sin(o.yaw) * o.v, o.vs, -cos(o.yaw) * o.v};
+        for (i : 0..2) o.pos[i] += o.vel[i] * dt;
+    }
+    priv fun axes(One o) {
+        double c = cos(-o.yaw);
+        double s = sin(-o.yaw);
+        double cp = cos(o.pitch);
+        double sp = sin(o.pitch);
+        double cb = cos(-o.bank);
+        double sb = sin(-o.bank);
+        o.right = {cb * c + sb * sp * s, sb * cp, -cb * s + sb * sp * c};
+        o.up = {-sb * c + cb * sp * s, cb * cp, sb * s + cb * sp * c};
+        o.back = {cp * s, -sp, cp * c};
+    }
+    priv fun lamp(One o, double x, double y, double z, double r, double g, double b, double size, double k) {
+        double[] p = {0, 0, 0};
+        for (i : 0..2) p[i] = o.pos[i] + o.right[i] * x + o.up[i] * y + o.back[i] * z;
+        lamps.add(p[0], p[1], p[2], r, g, b, size, k);
+    }
+    // Lamps at the tips of the wings and the tail, flashes, landing lights when it comes towards the eye.
+    priv fun shine(One o, double[] eye, double far) {
+        double w = o.half;
+        double l = o.long1;
+        double y = o.rest + 0.5;
+        double nav = 0.5 + 1.5 * night;
+        double when = (t + o.moment) % 1.25;
+        bool flash = when < 0.05 || when > 0.14 && when < 0.19;
+        bool comes = (eye[0] - o.pos[0]) * o.vel[0] + (eye[1] - o.pos[1]) * o.vel[1] + (eye[2] - o.pos[2]) * o.vel[2] > 0;
+        if (comes || o.v < 1) {
+            lamp(o, -w, y, 1, 1, 0.02, 0.02, 0.35, nav);
+            lamp(o, w, y, 1, 0.02, 1, 0.15, 0.35, nav);
+        } else lamp(o, 0, y + 0.5, l, 1, 1, 1, 0.3, nav);
+        if (flash) for (s : {-1.0, 1.0}) lamp(o, s * w, y + 0.1, 1.5, 1, 1, 1, 0.9, 5 + 5 * night);
+        if ((t + o.moment) % 1 < 0.08) lamp(o, 0, max(0.6, o.rest - 1.8), 0, 1, 0.1, 0.05, 0.6, 3 + 3 * night);
+        if (o.kind != CROSSES && o.pos[1] < 3000 && comes && o.hold < 1) for (s : {-1.0, 1.0}) for (i : 0..1) lamp(o, s * w * (0.16 + 0.05 * i), o.rest - 0.6, -l * 0.25, 1, 0.97, 0.88, 1.2, 6);
+    }
+    priv fun ribbon(One o, double far) {
+        double k = 0.34 * mx.exp(-far / max(25000.0, visible * 1.3)) * (1 - 0.94 * night);
+        if (k < 0.01) return;
+        for (i : 0..119) {
+            double q = i / 119.0;
+            double s = 70 + o.trail * q * q;
+            double size = 14 + 60 * sqrt(q);
+            double a = k * (i < 6 ? (i + 1) / 7.0 : pow(1 - q, 0.8));
+            double bent = sin(i * 1.7 + o.moment * 40) * size * 0.08;
+            trails.add(o.pos[0] - o.vel[0] / o.v * s + bent, o.pos[1] + o.rest - q * 25, o.pos[2] - o.vel[2] / o.v * s + bent, 1, 1, 1, a, size, i * 2.4);
+        }
+    }
+
+    priv bool onrunway(double[] p, Way w) {
+        double x = p[0] - w.tx;
+        double z = p[2] - w.tz;
+        double s = x * w.dx + z * w.dz;
+        return s > -80 && s < w.length && abs(-x * w.dz + z * w.dx) < 45 && p[1] - ground(p[0], p[2]) < 40;
+    }
+    priv int count(int kind) {
+        int n = 0;
+        for (o : all) if (o.kind == kind) n++;
+        return n;
+    }
+    priv fun spawn(double[] p, bool down) {
+        while (count(CROSSES) < mx.round(4 * density)) crossing(p[0], p[2], first);
+        numbers.Airport[] near = {};
+        for (a : fields) {
+            String n = a.name.tolower();
+            if (a.kind != "small_airport" && !n.contains("air base") && !n.contains("hava üssü") && mx.hypot2(a.x - p[0], a.z - p[2]) < RANGE) near.add(a);
+        }
+        near.sortby((a, b) -> mx.hypot2(a.x - p[0], a.z - p[2]) < mx.hypot2(b.x - p[0], b.z - p[2]));
+        for (n : 0..min(3, near.length) - 1) {
+            var a = near[n];
+            bool big = a.kind == "large_airport";
+            if (!busy.has(a.code)) {
+                var made = new Field();
+                made.arrives = first ? 0.0 : some(0, 60);
+                made.leaves = some(10, 50);
+                made.way = runway(a);
+                busy[a.code] = made;
+            }
+            var st = busy[a.code];
+            if (st.way == null || all.length > mx.round(12 * density)) cont;
+            var w = st.way;
+            One[] mine = {};
+            for (o : all) if (o.way != null && o.way.key == w.key) mine.add(o);
+            double px = p[0] - w.tx;
+            double pz = p[2] - w.tz;
+            double ahead = -(px * w.dx + pz * w.dz);
+            bool final1 = !down && ahead > -w.length && ahead < 26000 && abs(-px * w.dz + pz * w.dx) < 1500;       // the player is about to land there
+            st.arrives -= 4;
+            if (st.arrives <= 0) {
+                if (first) {
+                    double[] list = {};
+                    if (big) list = {some(3500, 6500), some(14000, 17000)};
+                    else list = {some(5000, 12000)};
+                    for (d : list) if (!final1 || abs(ahead - d) > 6000) arrival(w, d);
+                    st.arrives = big ? 100 : 260;
+                    cont;
+                }
+                double farthest = 0;
+                for (o : mine) if (o.kind == ARRIVES && !o.roll) farthest = max(farthest, o.d);
+                if (farthest < 24000 - SPACING && !(final1 && ahead > 24000 - SPACING)) {
+                    arrival(w, 24000);
+                    st.arrives = big ? some(90, 150) : some(240, 480);
+                }
+            }
+            st.leaves -= 4;
+            if (st.leaves <= 0) {
+                // the runway is free, nobody is about to land, and it does not appear in front of the player
+                bool free = !onrunway(p, w) && !(final1 && ahead < 8000);
+                for (o : mine) if (o.kind == ARRIVES && !o.around && (o.roll || o.d < 6500) || o.kind == LEAVES && !o.air) free = false;
+                if (free && mx.hypot2(px, pz) > 1500) {
+                    departure(w);
+                    st.leaves = big ? some(80, 160) : some(260, 520);
+                }
+            }
+        }
+    }
+    // own = place and speed of the player, down = on the ground; eye, looks = the camera; light = of the surroundings, angle = of the camera
+    fun update(double dt, double[] own, double[] speed, bool down, double[] eye, double[] looks, double light, double angle) {
+        if (dt <= 0) return;
+        dt = min(dt, 0.5);
+        t += dt;
+        if (!started || mx.hypot2(own[0] - last[0], own[2] - last[1]) > 5000) {           // another place
+            while (all.length > 0) drop(all[all.length - 1]);
+            started = true;
+            next = 0;
+            first = true;
+            busy = new Map();
+        }
+        last = {own[0], own[2]};
+        next -= dt;
+        if (next <= 0 && density > 0) {
+            next = 4;
+            spawn(own, down);
+            first = false;
+        }
+        lamps.begin(eye[0], eye[2]);
+        trails.begin();
+        One[] gone = {};
+        for (o : all) {
+            o.age += dt;
+            if (o.kind == ARRIVES) {
+                arrives(o, dt);
+                if (!o.around && !o.roll && o.d < 1600 && o.d > 150 && onrunway(own, o.way)) o.around = true;
+            } else if (o.kind == LEAVES) leaves(o, dt);
+            else for (i : 0..2) o.pos[i] += o.vel[i] * dt;
+            double d = mx.hypot2(o.pos[0] - own[0], o.pos[2] - own[2]);
+            double far = mx.hypot3(o.pos[0] - eye[0], o.pos[1] - eye[1], o.pos[2] - eye[2]);
+            double before = (o.pos[0] - eye[0]) * looks[0] + (o.pos[1] - eye[1]) * looks[1] + (o.pos[2] - eye[2]) * looks[2];
+            bool watched = before > far * 0.5;
+            if (d > (o.kind == CROSSES ? 62000 : 50000) || o.stop > 4 && (!watched || far > 4000) || o.stop > 60) {
+                gone.add(o);
+                cont;
+            }
+            axes(o);
+            show(o, far);
+            if (o.trail > 0) ribbon(o, far);
+            if (far < 30000) shine(o, eye, far);
+        }
+        for (o : gone) drop(o);
+        lamps.end();
+        trails.end(light, angle);
+        warn(dt, own, speed, down);
+    }
+    priv fun show(One o, double far) {
+        if (!o.taken) {
+            String a = "up_{o.model}";
+            String b = "dn_{o.model}";
+            if (!models.arrived(a) || !models.arrived(b)) return;
+            o.taken = true;
+            if (models.has(a)) o.flies = models.take(a);
+            if (models.has(b)) o.stands = models.take(b);
+        }
+        bool wheels = o.kind == ARRIVES && !(o.around && o.climb > 8) && o.d < 11000 || o.kind == LEAVES && (!o.air || o.pos[1] - o.gy < 60);
+        if (o.flies != null && (wheels || far > 45000)) models.hide(o.flies);
+        if (o.stands != null && (!wheels || far > 45000)) models.hide(o.stands);
+        if (far > 45000) return;
+        var u = o.up;
+        if (wheels && o.stands != null) models.pose(o.stands, o.pos[0], o.pos[1], o.pos[2], o.right[0], o.right[1], o.right[2], u[0], u[1], u[2], o.back[0], o.back[1], o.back[2], far < 900);
+        else if (o.flies != null) models.pose(o.flies, o.pos[0] + u[0] * o.rest, o.pos[1] + u[1] * o.rest, o.pos[2] + u[2] * o.rest, o.right[0], o.right[1], o.right[2], u[0], u[1], u[2], o.back[0], o.back[1], o.back[2], far < 900);
+    }
+
+    // Is it (or will it be) closer than this? tau = seconds, dm = miles, zt = feet; TCAS II.
+    priv bool threat(double tau, double dm, double zt, double x, double z, double h, double vx, double vz, double vh, double r, double closing) {
+        double tm = closing > 0 ? (r - dm * dm / max(r, dm)) / closing : 1e9;
+        double tv = h * vh < 0 ? -h / vh : 1e9;
+        if (!(r < dm || tm < tau) || !(abs(h) < zt || tv < tau)) return false;
+        double cp = mx.clamp(-(x * vx + z * vz) / max(1e-9, vx * vx + vz * vz), 0, 60);
+        return mx.hypot2(x + vx * cp, z + vz * cp) < max(dm * 1.6, 0.6);
+    }
+    priv fun warn(double dt, double[] own, double[] speed, bool down) {
+        double alt = own[1] * FT;
+        double agl = (own[1] - ground(own[0], own[2])) * FT;
+        int lv = alt < 2350 ? 0 : alt < 5000 ? 1 : alt < 10000 ? 2 : alt < 20000 ? 3 : 4;
+        double[] taut = {20.0, 25, 30, 40, 45};
+        double[] taud = {0.3, 0.33, 0.48, 0.75, 1};
+        double[] rat = {0.0, 15, 20, 25, 30};
+        double[] rad = {0.0, 0.2, 0.35, 0.55, 0.8};
+        int most = 0;
+        double nearest = 1e9;
+        double high = 0;
+        double later = 0;
+        if (!down && agl > 400) for (o : all) {
+            if (o.roll || o.kind == LEAVES && !o.air) cont;
+            double x = (o.pos[0] - own[0]) / NM;
+            double z = (o.pos[2] - own[2]) / NM;
+            double h = (o.pos[1] - own[1]) * FT;
+            double r = mx.hypot2(x, z);
+            double vx = (o.vel[0] - speed[0]) / NM;
+            double vz = (o.vel[2] - speed[2]) / NM;
+            double vh = (o.vel[1] - speed[1]) * FT;
+            double closing = -(x * vx + z * vz) / max(r, 0.01);
+            int level = agl > 1000 && rat[lv] > 0 && threat(rat[lv], rad[lv], 600, x, z, h, vx, vz, vh, r, closing) ? 2 : threat(taut[lv], taud[lv], 850, x, z, h, vx, vz, vh, r, closing) ? 1 : 0;
+            if (level > 0 && (level > most || level == most && r < nearest)) {
+                most = level;
+                nearest = r;
+                high = h;
+                later = h + vh * 20;
+            }
+        }
+        if (most == 0) {
+            if (state != "") {
+                off += dt;
+                if (off > 3) {
+                    clear = state != "TA";
+                    state = "";
+                    off = 0;
+                }
+            }
+            return;
+        }
+        off = 0;
+        range = nearest;
+        dh = high;
+        if (most == 2) {
+            if (state != "climb" && state != "descend") state = later > 0 && agl > 1800 ? "descend" : "climb";
+        } else if (state == "") state = "TA";
+    }
+}

@@ -1,0 +1,1122 @@
+// Roads, bridges, houses, mosques and piers of the whole map from OpenStreetMap, square by square around the camera. Port of
+// sim/world/earth/osm.js. Data (c) OpenStreetMap contributors (ODbL).
+//   scenery/earth/<tile>/osm.bin.gz          roads and houses, made by tools/earth/bake_osm.mjs
+//   native/data/earth/<tile>.kit.gz          what tools/native/city.mjs has worked out: bridges, outlines, domes, piers, what is left out
+// The shaders are those of the recording: a house is one box that the shader stretches, paints and gives a roof.
+pack earth;
+pack files;
+pack frame;
+pack gz;
+pack kit;
+pack mx;
+pack opengl;
+
+// kinds of line in the maps
+priv final int SECONDARY = 4; priv final int RESIDENTIAL = 6; priv final int RAIL = 10; priv final int RIVER = 12; priv final int CANAL = 13;
+// what a piece of work makes
+final int MAJOR = 0; final int MINOR = 1; final int HOUSES = 2; final int LAMPS = 3;
+// what an outline is for
+final int NOTREES = 1; final int NOROADS = 2; final int ROUND = 4;
+
+priv struct Line { int at; int n; u8 kind; u8 flags; u8 wide; u8 layer; }       // at = its first point in the file
+class Ring { int what; double[] u = {}; double[] v = {}; }                      // corners in shares of the tile (ROUND: centre, radius in metres)
+// Something that tools/native/city.mjs has made.
+priv class Bit {
+    int kind; double u; double v; double y; double cx; double cy; double cz; double r;
+    int points; int words; int indices; long at; double x; double z; kit.Kind which; kit.Draw draw;
+}
+// A square with roads (16 x 16 per tile) or houses (64 x 64).
+// state: 0 nothing yet, 1 being made, 2 there, 3 empty; lit: the same for the street lamps, which are made when it gets dark
+priv class Cell { int number; int state; kit.Draw draw; int count; int unseen; int lit; kit.Draw lamps; }
+
+priv int half(u8* d, long at) { unsafe { return (int) d[at] + (int) d[at + 1] * 256; } }
+priv int word(u8* d, long at) { unsafe { return ((int*) &d[at])[0]; } }
+priv double real(u8* d, long at) { unsafe { return ((float*) &d[at])[0]; } }
+priv double wide(u8* d, long at) { unsafe { return ((double*) &d[at])[0]; } }
+priv long padded(long n) { return (n + 3) / 4 * 4; }
+
+// What the maps know about one tile.
+class Town {
+    earth.Tile tile; bool ready; bool failed; bool begun;
+    u8* map; long mapsize; priv gz.Unpacked city; gz.Unpacked extra;
+    int lines; Line* line; int* order; int* from;                   // lines by square: from[square * 2 + MAJOR or MINOR]
+    int houses; long offsets; long house;                           // places in the file
+    u8* out; u8* own; priv u8* gone;                                // bits: houses and lines left out, houses that are parts of their own
+    Ring[] rings = {}; Bit[] bits = {};
+    Cell[] roads = {}; Cell[] blocks = {}; int[] full = {};         // full = blocks with something in them
+    u32 store; long sent; int placed;                               // the parts on the graphics chip
+    double stretch = 1;                                             // the map is a little wider or narrower than the one the parts were made on
+
+    // On a thread of its own.
+    fun load(String scenery, String data) {
+        String a = "{scenery}/{tile.name}/osm.bin.gz";
+        String b = "{data}/{tile.name}.kit.gz";
+        if (!files.there(a) || !files.there(b)) {
+            failed = true;
+            return;
+        }
+        city = new gz.Unpacked(a);
+        extra = new gz.Unpacked(b);
+        unsafe { map = city.data; }
+        mapsize = city.size;
+        parts();
+        parse();
+        ready = true;
+    }
+    priv fun parse() {
+        unsafe {
+            u8* d = map;
+            long p = 6;
+            lines = word(d, p);
+            p += 4;
+            line = alloc(lines + 1);
+            from = alloc(515);
+            order = alloc(lines + 1);
+            int* square = alloc(lines + 1);
+            for (i : 0..lines - 1) {
+                line[i].kind = d[p];
+                line[i].flags = d[p + 1];
+                line[i].wide = d[p + 2];
+                line[i].layer = d[p + 3];
+                int n = half(d, p + 4);
+                p += 7 + (int) d[p + 6];
+                line[i].n = n;
+                line[i].at = (int) p;
+                int k = min(15, half(d, p + 2) >> 12) * 16 + min(15, half(d, p) >> 12);
+                int kind = line[i].kind;
+                bool big = kind <= SECONDARY || kind == RAIL || kind == RIVER || kind == CANAL && line[i].wide > 24;
+                square[i] = (gone[i >> 3] >> (i & 7) & 1) != 0 ? -1 : k * 2 + (big ? MAJOR : MINOR);
+                if (square[i] >= 0) from[square[i] + 1]++;
+                p += n * 4;
+            }
+            for (k : 0..511) from[k + 1] += from[k];
+            int* next = alloc(512);
+            for (k : 0..511) next[k] = from[k];
+            for (i : 0..lines - 1) {
+                if (square[i] < 0) cont;
+                order[next[square[i]]] = i;
+                next[square[i]]++;
+            }
+            free(next);
+            free(square);
+            free(gone);
+            houses = word(d, p);
+            offsets = p + 4;
+            house = offsets + 4 * 4097;
+            p = house + (long) houses * 12;
+            int outlines = word(d, p);
+            p += 4;
+            own = alloc(houses / 8 + 1);
+            for (i : 1..outlines) {
+                int h = word(d, p);
+                own[h >> 3] = (u8) ((int) own[h >> 3] | 1 << (h & 7));
+                p += 6 + half(d, p + 4) * 4;
+            }
+            for (k : 0..511) {
+                var c = new Cell();
+                c.number = k;
+                c.state = from[k + 1] > from[k] ? 0 : 3;
+                roads.add(c);
+            }
+            for (k : 0..4095) {
+                var c = new Cell();
+                c.number = k;
+                c.state = word(d, offsets + k * 4 + 4) > word(d, offsets + k * 4) ? 0 : 3;
+                blocks.add(c);
+            }
+        }
+    }
+    priv fun parts() {
+        unsafe {
+            u8* e = extra.data;
+            long p = 4;
+            for (what : 0..1) {
+                int n = word(e, p);
+                p += 4;
+                int bytes = (n + 7) / 8;
+                u8* list = alloc(bytes + 1);
+                for (i : 0..bytes - 1) list[i] = e[p + i];
+                if (what == 0) out = list;
+                else gone = list;
+                p += padded(bytes);
+            }
+            int many = word(e, p);
+            p += 4;
+            for (i : 1..many) {
+                var r = new Ring();
+                r.what = word(e, p);
+                int n = word(e, p + 4);
+                p += 8;
+                for (k : 1..n) {
+                    r.u.add(wide(e, p));
+                    r.v.add(wide(e, p + 8));
+                    p += 16;
+                }
+                rings.add(r);
+            }
+            many = word(e, p);
+            p += 4;
+            for (i : 1..many) {
+                var b = new Bit();
+                b.kind = word(e, p);
+                b.u = wide(e, p + 4);
+                b.v = wide(e, p + 12);
+                b.y = real(e, p + 20);
+                b.cx = real(e, p + 24);
+                b.cy = real(e, p + 28);
+                b.cz = real(e, p + 32);
+                b.r = real(e, p + 36);
+                b.points = word(e, p + 40);
+                b.words = word(e, p + 44);
+                b.indices = word(e, p + 48);
+                b.at = p + 52;
+                b.x = tile.x0 + b.u * tile.w;
+                b.z = tile.z0 + b.v * tile.h;
+                p = b.at + ((long) b.points * b.words + b.indices) * 4;
+                bits.add(b);
+            }
+        }
+        stretch = tile.w / (earth.METRES * cos((tile.lat + 0.5) * mx.DEG));
+    }
+    bool isout(int i) { unsafe { return (out[i >> 3] >> (i & 7) & 1) != 0; } }
+    bool isown(int i) { unsafe { return (own[i >> 3] >> (i & 7) & 1) != 0; } }
+    int first(int block) { return word(map, offsets + block * 4); }
+    fun drop() {
+        unsafe {
+            if (city != null) city.drop();
+            if (extra != null) extra.drop();
+            if (line != null) free(line);
+            if (order != null) free(order);
+            if (from != null) free(from);
+            if (out != null) free(out);
+            if (own != null) free(own);
+            line = null;
+            order = null;
+            from = null;
+            out = null;
+            own = null;
+            map = null;
+        }
+    }
+}
+
+// One square on its way: made on another thread, handed to the graphics chip by the game.
+class Job {
+    Town town; Cell cell; int what; double away;
+    u8* data; long bytes; int points; int indices;
+    double x; double y; double z; double cy; double r; bool done;
+}
+
+class City {
+    double far = 6500; double major = 20000; double minor = 5000;   // how far houses, big and small roads are drawn, metres
+    int missing; bool dark;                                         // squares that are not made yet; the street lamps burn
+    Town[] towns = {};
+    priv frame.Frame f; priv earth.Earth earth; priv String data;
+    priv kit.Kind road; priv kit.Kind block; priv kit.Kind lamp; priv kit.Kind[] kinds = {};    // kinds: by the number in the file
+    priv u32 box; priv u32 up; priv u32 shapes;                     // points that many share: the house, a normal that points up, minaret and dome
+    priv int[] shapeat = {0, 0}; priv int[] shapecount = {0, 0}; priv int domeindex;
+    priv frame.Live pixel; priv frame.Live built; priv float* reach; priv frame.Program blockprogram;
+    priv Job now; priv bool gather; priv Job[] wanted = {}; priv Job best; priv double gap;
+    priv int turn; priv double builtnow = 0;
+
+    bool good() { return road != null && block != null; }
+    City(frame.Frame scene, earth.Earth map, String folder) {
+        f = scene;
+        earth = map;
+        data = folder;
+        int root = f.find("earth-osm");
+        if (root < 0 || !files.there("{data}/shapes.kit.gz")) return;
+        var small = f.sample(f.nearpass, root, {"position"}, {"instanceMatrix", "aSet"});
+        var smallmany = f.sample(f.nearpass, root, {"instanceMatrix"}, {"aSet"});
+        block = kind(root, {"iA"}, {}, kit.MANY);
+        road = kind(root, {"aR"}, {}, kit.INDEXED);
+        if (road == null || block == null) return;
+        String[] plain = {"color", "instanceMatrix", "iA", "aFac", "aM", "aC", "aR", "uSunColor"};
+        kinds.add(road);
+        kinds.add(kind(root, {"position", "diffuse"}, plain, kit.INDEXED, small));
+        kinds.add(kind(root, {"color", "diffuse"}, {"instanceMatrix"}, kit.INDEXED, small));
+        kinds.add(kind(root, {"position", "uSunColor"}, {"aSize", "diffuse"}, kit.POINTS));
+        kinds.add(kind(root, {"aFac"}, {}, kit.POINTS, small));
+        kinds.add(kind(root, {"color", "instanceMatrix"}, {}, kit.MANY, smallmany));
+        kinds.add(kind(root, {"instanceMatrix"}, {"color", "aSet"}, kit.MANYINDEXED, smallmany));
+        kinds.add(kind(root, {"color", "diffuse"}, {"instanceMatrix"}, kit.POINTS, small));
+        kinds.add(kind(root, {"aM"}, {}, kit.POINTS, small));
+        if (kinds[3] != null) kinds[3].shape = GL_LINES;
+        lamp = kit.lights(f);
+        kinds.add(lamp);
+        pixel = f.live("uPixAng", 1);
+        built = f.live("uBuiltR", 1);
+        unsafe {
+            // houses end where the game wants it; the balconies are painted until they are real ones
+            blockprogram = block.p;
+            reach = (float*) f.own(block.list, block.p, "uFar", 1, 1);
+            if (reach != null) reach[0] = far;
+            float* near = (float*) f.own(block.list, block.p, "uNearB", 1, 1);
+            if (near != null) near[0] = 0.01;
+            if (kinds[4] != null) {
+                near = (float*) f.own(kinds[4].list, kinds[4].p, "uNearB", 1, 1);
+                if (near != null) near[0] = 0.01;
+            }
+            float* v = alloc(4);
+            v[1] = 1;
+            glCreateBuffers(1, &up);
+            glNamedBufferStorage(up, 16, v, 0);
+            free(v);
+        }
+        house();
+        shape();
+    }
+    priv kit.Kind kind(int root, String[] has, String[] hasnot, int how, frame.Step small = null) {
+        var s = f.sample(f.mainpass, root, has, hasnot);
+        return s == null ? null : new kit.Kind(f, s, how, small);
+    }
+    // The box of all houses: walls from the ground (0) to the eaves (1), a roof whose ridge the shader pulls up. The fourth number
+    // tells the shader what a point belongs to: 0 and 1 walls, 2 eaves, 3 ridge.
+    priv fun house() {
+        double[] p = {};
+        double[][] b = {{-0.5, 0, 0.5}, {0.5, 0, 0.5}, {0.5, 0, -0.5}, {-0.5, 0, -0.5}};
+        double[][] t = {{-0.5, 1, 0.5}, {0.5, 1, 0.5}, {0.5, 1, -0.5}, {-0.5, 1, -0.5}};
+        double[] r0 = {-0.5, 1, 0};
+        double[] r1 = {0.5, 1, 0};
+        for (i : 0..3) {
+            int k = (i + 1) % 4;
+            double side = i % 2;
+            for (q : {b[i], b[k], t[k], b[i], t[k], t[i]}) corner(p, q, side);
+        }
+        corner(p, t[0], 2);
+        corner(p, t[1], 2);
+        corner(p, r1, 3);
+        corner(p, t[0], 2);
+        corner(p, r1, 3);
+        corner(p, r0, 3);
+        corner(p, t[2], 2);
+        corner(p, t[3], 2);
+        corner(p, r0, 3);
+        corner(p, t[2], 2);
+        corner(p, r0, 3);
+        corner(p, r1, 3);
+        corner(p, t[1], 2);
+        corner(p, t[2], 2);
+        corner(p, r1, 3);
+        corner(p, t[3], 2);
+        corner(p, t[0], 2);
+        corner(p, r0, 3);
+        unsafe {
+            float* v = alloc(p.length);
+            for (i : 0..p.length - 1) v[i] = p[i];
+            glCreateBuffers(1, &box);
+            glNamedBufferStorage(box, (long) p.length * 4, v, 0);
+            free(v);
+        }
+    }
+    priv fun corner(double[] list, double[] at, double what) {
+        for (i : 0..2) list.add(at[i]);
+        list.add(what);
+    }
+    // Minaret and dome, drawn many times.
+    priv fun shape() {
+        var e = new gz.Unpacked("{data}/shapes.kit.gz");
+        unsafe {
+            glCreateBuffers(1, &shapes);
+            glNamedBufferStorage(shapes, e.size, e.data, 0);
+            long p = 20;
+            for (i : 0..1) {
+                int points = word(e.data, p + 40);
+                int words = word(e.data, p + 44);
+                int indices = word(e.data, p + 48);
+                shapeat[i] = (int) p + 52;
+                shapecount[i] = indices > 0 ? indices : points;
+                p += 52 + (long) points * words * 4;
+                if (indices > 0) domeindex = (int) p;
+                p += (long) indices * 4;
+            }
+        }
+        e.drop();
+    }
+
+    // ---- squares: the work ----
+    fun make(Job j) {
+        if (j.what == HOUSES) blocks(j);
+        else if (j.what == LAMPS) lanterns(j);
+        else ribbons(j);
+        j.town.tile.users--;
+        j.done = true;
+    }
+    // Roads, rails and rivers of a square as ribbons on the ground. Nine numbers per point: place, side (-1 or 1), metres along,
+    // kind, half the width, direction across.
+    priv fun ribbons(Job j) {
+        var t = j.town;
+        var tile = t.tile;
+        int k = j.cell.number;
+        double step = j.what == MAJOR ? 60.0 : 36.0;
+        double kx = tile.w / 65536;
+        double kz = tile.h / 65536;
+        j.x = tile.x0 + (k / 2 % 16 + 0.5) * tile.w / 16;
+        j.z = tile.z0 + (k / 32 + 0.5) * tile.h / 16;
+        j.y = max(0.0, tile.at(j.x, j.z));
+        // squares of a landmark that streets do not cross
+        Ring[] free_ = {};
+        for (r : t.rings) if ((r.what & NOROADS) != 0) free_.add(r);
+        unsafe {
+            u8* d = t.map;
+            int begin = t.from[k];
+            int end = t.from[k + 1] - 1;
+            int most = 0;
+            int longest = 0;
+            for (n : begin..end) {
+                Line* l = &t.line[t.order[n]];
+                int c = 1;
+                for (i : 1..l.n - 1) {
+                    long a = l.at + i * 4;
+                    double dx = (half(d, a) - half(d, a - 4)) * kx;
+                    double dz = (half(d, a + 2) - half(d, a - 2)) * kz;
+                    c += max(1, (int) ceil(sqrt(dx * dx + dz * dz) / step));
+                }
+                most += c;
+                longest = max(longest, c);
+            }
+            double* xs = alloc(longest + 2);
+            double* zs = alloc(longest + 2);
+            u8* all = alloc((long) most * 96 + 16);
+            float* v = (float*) all;
+            u32* ix = alloc(most * 6 + 6);
+            int nv = 0;
+            int ni = 0;
+            double x0 = 1e9;
+            double x1 = -1e9;
+            double y0 = 1e9;
+            double y1 = -1e9;
+            double z0 = 1e9;
+            double z1 = -1e9;
+            for (q : begin..end) {
+                Line* l = &t.line[t.order[q]];
+                int n = 0;
+                for (i : 0..l.n - 1) {
+                    long a = l.at + i * 4;
+                    double x = tile.x0 + half(d, a) * kx;
+                    double z = tile.z0 + half(d, a + 2) * kz;
+                    if (n > 0) {
+                        double px = xs[n - 1];
+                        double pz = zs[n - 1];
+                        double long_ = sqrt((x - px) * (x - px) + (z - pz) * (z - pz));
+                        if (long_ < 0.5) cont;
+                        int pieces = (int) ceil(long_ / step);
+                        for (s : 1..pieces - 1) {
+                            xs[n] = px + (x - px) * s / pieces;
+                            zs[n] = pz + (z - pz) * s / pieces;
+                            n++;
+                        }
+                    }
+                    xs[n] = x;
+                    zs[n] = z;
+                    n++;
+                }
+                if (n < 2) cont;
+                double hw = l.wide / 8.0;
+                int kind = l.kind;
+                int base = nv;
+                // the maps carry a river on as a line through lakes and its own wide reaches, where the ground is water already
+                bool flows = kind == RIVER || kind == CANAL;
+                double along = 0;
+                double wet = 0;
+                for (i : 0..n - 1) {
+                    double x = xs[i];
+                    double z = zs[i];
+                    int a = max(0, i - 1);
+                    int b = min(n - 1, i + 1);
+                    if (i > 0) along += sqrt((x - xs[i - 1]) * (x - xs[i - 1]) + (z - zs[i - 1]) * (z - zs[i - 1]));
+                    double dx = xs[b] - xs[a];
+                    double dz = zs[b] - zs[a];
+                    double dl = sqrt(dx * dx + dz * dz);
+                    if (dl == 0) dl = 1;
+                    double nx = -dz / dl;
+                    double nz = dx / dl;
+                    double k2 = 1;
+                    if (i > 0 && i < n - 1) {
+                        double ux = x - xs[a];
+                        double uz = z - zs[a];
+                        double ul = sqrt(ux * ux + uz * uz);
+                        if (ul == 0) ul = 1;
+                        k2 = 1 / max(0.5, -uz / ul * nx + ux / ul * nz);
+                    }
+                    double y = tile.at(x, z);
+                    double before = wet;
+                    if (flows) wet = min(1.0, max(0.0, (tile.watermix(x, z) - 0.45) * 4));
+                    x0 = min(x0, x);
+                    x1 = max(x1, x);
+                    y0 = min(y0, y);
+                    y1 = max(y1, y);
+                    z0 = min(z0, z);
+                    z1 = max(z1, z);
+                    for (side : 0..1) {
+                        float* o = &v[nv * 9];
+                        o[0] = x - j.x;
+                        o[1] = y - j.y;
+                        o[2] = z - j.z;
+                        o[3] = side * 2 - 1;
+                        o[4] = along;
+                        o[5] = kind + wet * 0.4;
+                        o[6] = hw;
+                        o[7] = nx * k2;
+                        o[8] = nz * k2;
+                        nv++;
+                    }
+                    if (i == 0 || wet == 1 && before == 1) cont;
+                    if (free_.length > 0 && within(free_, tile, (x + xs[i - 1]) / 2, (z + zs[i - 1]) / 2)) cont;
+                    int c = base + (i - 1) * 2;
+                    ix[ni] = (u32) c;
+                    ix[ni + 1] = (u32) (c + 1);
+                    ix[ni + 2] = (u32) (c + 2);
+                    ix[ni + 3] = (u32) (c + 1);
+                    ix[ni + 4] = (u32) (c + 3);
+                    ix[ni + 5] = (u32) (c + 2);
+                    ni += 6;
+                }
+            }
+            u32* to = (u32*) &all[(long) nv * 36];
+            for (i : 0..ni - 1) to[i] = ix[i];
+            free(ix);
+            free(xs);
+            free(zs);
+            j.data = all;
+            j.bytes = (long) nv * 36 + (long) ni * 4;
+            j.points = nv;
+            j.indices = ni;
+            if (ni > 0) {
+                j.cy = (y0 + y1) / 2 - j.y;
+                double rx = max(abs(x0 - j.x), abs(x1 - j.x));
+                double rz = max(abs(z0 - j.z), abs(z1 - j.z));
+                j.r = mx.hypot3(rx, (y1 - y0) / 2, rz) + 30;
+            }
+        }
+    }
+    // The street lamps of a square: nine metres above the ground, now on one side of the road, now on the other. Fourteen numbers each (kit.LIGHT).
+    priv fun lanterns(Job j) {
+        var t = j.town;
+        var tile = t.tile;
+        int k = j.cell.number;
+        double kx = tile.w / 65536;
+        double kz = tile.h / 65536;
+        j.x = tile.x0 + (k / 2 % 16 + 0.5) * tile.w / 16;
+        j.z = tile.z0 + (k / 32 + 0.5) * tile.h / 16;
+        j.y = max(0.0, tile.at(j.x, j.z));
+        double[] lo = {1e9, 1e9, 1e9};
+        double[] hi = {-1e9, -1e9, -1e9};
+        unsafe {
+            u8* d = t.map;
+            float* v = null;
+            int n = 0;
+            for (round1 : 0..1) {
+                // first only counted, then written
+                if (round1 == 1) {
+                    if (n == 0) return;
+                    v = alloc(n * 14);
+                    n = 0;
+                }
+                for (q : t.from[k]..t.from[k + 1] - 1) {
+                    Line* l = &t.line[t.order[q]];
+                    int kind = l.kind;
+                    if (kind > RESIDENTIAL) cont;
+                    double every = (k % 2 == MAJOR ? 42 : 55) * (kind <= 2 ? 1.0 : kind <= SECONDARY ? 1.1 : 1.5);
+                    double beside = l.wide / 8.0 + 0.5;
+                    double at = every / 2;
+                    for (i : 1..l.n - 1) {
+                        long a = l.at + i * 4;
+                        double x = tile.x0 + half(d, a - 4) * kx;
+                        double z = tile.z0 + half(d, a - 2) * kz;
+                        double ax = tile.x0 + half(d, a) * kx - x;
+                        double az = tile.z0 + half(d, a + 2) * kz - z;
+                        double far1 = sqrt(ax * ax + az * az);
+                        while (at < far1) {
+                            if (v != null) {
+                                double side = ((int) floor(at / every) & 1) != 0 ? beside : -beside;
+                                double px = x + ax * at / far1 - az / far1 * side;
+                                double pz = z + az * at / far1 + ax / far1 * side;
+                                double[] o = {px - j.x, tile.at(px, pz) + 9 - j.y, pz - j.z};
+                                float* w = &v[n * 14];
+                                for (c : 0..2) {
+                                    w[c] = o[c];
+                                    lo[c] = min(lo[c], o[c]);
+                                    hi[c] = max(hi[c], o[c]);
+                                }
+                                w[3] = 1;
+                                w[4] = kind <= 2 ? 0.78 : 0.62;
+                                w[5] = kind <= 2 ? 0.5 : 0.3;
+                                w[6] = 0.7;
+                                w[7] = kind <= 2 ? 1.6 : 1.1;
+                            }
+                            n++;
+                            at += every;
+                        }
+                        at -= far1;
+                    }
+                }
+            }
+            j.data = (u8*) v;
+            j.points = n;
+            j.bytes = (long) n * kit.LIGHT;
+        }
+        j.cy = (lo[1] + hi[1]) / 2;
+        j.r = mx.hypot3(max(abs(lo[0]), abs(hi[0])), (hi[1] - lo[1]) / 2, max(abs(lo[2]), abs(hi[2]))) + 30;
+    }
+    // The houses of a square, the biggest first. Twelve numbers each: place and angle; width, depth, height, roof; colour of walls and
+    // roof, a number of its own, use.
+    priv fun blocks(Job j) {
+        var t = j.town;
+        var tile = t.tile;
+        int k = j.cell.number;
+        double bw = tile.w / 64;
+        double bh = tile.h / 64;
+        double kx = tile.w / 65536;
+        double kz = tile.h / 65536;
+        j.x = tile.x0 + (k % 64 + 0.5) * bw;
+        j.z = tile.z0 + (k / 64 + 0.5) * bh;
+        j.y = max(0.0, tile.at(j.x, j.z));
+        int i0 = t.first(k);
+        int i1 = t.first(k + 1);
+        int room = i1 - i0 + 4;                     // (4: towers on blocks)
+        unsafe {
+            u8* d = t.map;
+            float* v = alloc((long) room * 12);
+            double* size = alloc(room);
+            int* id = alloc(room);
+            int m = 0;
+            double low = 1e9;
+            double high = -1e9;
+            for (i : i0..i1 - 1) {
+                if (t.isout(i) || t.isown(i)) cont;
+                long o = t.house + (long) i * 12;
+                int u = half(d, o);
+                int w = half(d, o + 2);
+                double wide = half(d, o + 4) / 10.0;
+                double deep = half(d, o + 6) / 10.0;
+                double angle = d[o + 8] / 256.0 * mx.PI;
+                int hb = d[o + 9];
+                int f1 = d[o + 10];
+                int f2 = d[o + 11];
+                double h = hb <= 200 ? hb / 2.0 : 100.0 + (hb - 200) * 4;
+                int roof = f1 & 3;
+                int tone = f1 >> 2 & 3;
+                int kind = f2 >> 3 & 7;
+                int sd = (int) (((long) u * 7919 + (long) w * 104729) % 1000);
+                int wall = f2 & 7;
+                if (h > 60 && wall < 5) wall = h > 100 && sd % 10 < 6 ? 5 : (sd & 1) != 0 ? 4 : 0;      // high-rises: glass or pale concrete
+                double x = tile.x0 + u * kx;
+                double z = tile.z0 + w * kz;
+                if (kind != 2 && m < room - 2 && (h > 90 && wide * deep > 5500 || h > 45 && wide * deep > 9000)) {
+                    // the maps give the outline of a complex the height of its tower: a low block with a slim tower on it
+                    double s = min(38.0, 0.8 * min(wide, deep));
+                    double y = max(0.3, tile.at(x, z));
+                    one(&v[m * 12], x - j.x, y - j.y - 0.3, z - j.z, angle, s, s, h, 0, wall, tone, sd / 1000.0, kind);
+                    size[m] = s * s * (1 + h / 30);
+                    high = max(high, y + h);
+                    low = min(low, y);
+                    m++;
+                    h = 18;
+                }
+                if (wide < deep) {
+                    double s = wide;
+                    wide = deep;
+                    deep = s;
+                    angle += mx.PI / 2;
+                }
+                // it stands on the lowest ground below it
+                double ca = cos(angle);
+                double sa = sin(angle);
+                double ex = ca * wide / 2;
+                double ez = -sa * wide / 2;
+                double fx = sa * deep / 2;
+                double fz = ca * deep / 2;
+                double y = min(min(tile.at(x, z), min(tile.at(x + ex + fx, z + ez + fz), tile.at(x - ex + fx, z - ez + fz))), min(tile.at(x + ex - fx, z + ez - fz), tile.at(x - ex - fx, z - ez - fz)));
+                if (y < -1) cont;
+                y = max(y, 0.3);
+                one(&v[m * 12], x - j.x, y - j.y - 0.3, z - j.z, angle, wide, deep, h, roof == 3 ? 0 : roof, wall, tone, sd / 1000.0, kind);
+                size[m] = wide * deep * (1 + h / 30);
+                high = max(high, y + h);
+                low = min(low, y);
+                m++;
+            }
+            for (i : 0..m - 1) id[i] = i;
+            order(id, size, m);
+            float* out = alloc((long) m * 12 + 4);
+            for (i : 0..m - 1) for (n : 0..11) out[i * 12 + n] = v[id[i] * 12 + n];
+            free(v);
+            free(size);
+            free(id);
+            j.data = (u8*) out;
+            j.bytes = (long) m * 48;
+            j.points = m;
+            j.cy = (low + high) / 2 - j.y;
+            j.r = mx.hypot2(bw, bh) / 2 + 60 + (high - low) / 2;
+        }
+    }
+    priv fun one(float* o, double x, double y, double z, double angle, double wide, double deep, double h, double roof, double wall, double tone, double seed, double kind) {
+        unsafe {
+            o[0] = x;
+            o[1] = y;
+            o[2] = z;
+            o[3] = angle;
+            o[4] = wide;
+            o[5] = deep;
+            o[6] = h;
+            o[7] = roof;
+            o[8] = wall;
+            o[9] = tone;
+            o[10] = seed;
+            o[11] = kind;
+        }
+    }
+    // Sorts numbers by what they stand for, the biggest first.
+    priv fun order(int* id, double* size, int n) {
+        unsafe {
+            int step = n / 2;
+            while (step > 0) {
+                for (i : step..n - 1) {
+                    int v = id[i];
+                    double s = size[v];
+                    int k = i;
+                    while (k >= step && size[id[k - step]] < s) {
+                        id[k] = id[k - step];
+                        k -= step;
+                    }
+                    id[k] = v;
+                }
+                step = step > 2 ? step * 5 / 11 : step / 2;
+            }
+        }
+    }
+    // The town of a tile; null = not read yet. (A tile without maps has one that is `failed`.)
+    Town of(earth.Tile tile) {
+        for (t : towns) if (t.tile == tile && (t.ready || t.failed)) return t;
+        return null;
+    }
+    // Marks the ground that roads and houses take: a square of n x n fields of 4 m from x, z. For the trees; on a thread of its own.
+    fun taken(Town t, double x, double z, int n, u8* m) {
+        if (t.failed) return;
+        var tile = t.tile;
+        double kx = tile.w / 65536;
+        double kz = tile.h / 65536;
+        double side = n * 4.0;
+        double u0 = (x - 20 - tile.x0) / kx;
+        double u1 = (x + side + 20 - tile.x0) / kx;
+        double v0 = (z - 20 - tile.z0) / kz;
+        double v1 = (z + side + 20 - tile.z0) / kz;
+        unsafe {
+            u8* d = t.map;
+            // (a road belongs to the square of its first point: the neighbours are looked at as well)
+            for (b : max(0, (int) floor(v0 / 4096) - 1)..min(15, (int) floor(v1 / 4096) + 1)) for (a : max(0, (int) floor(u0 / 4096) - 1)..min(15, (int) floor(u1 / 4096) + 1)) {
+                int k = (b * 16 + a) * 2;
+                for (q : t.from[k]..t.from[k + 2] - 1) {
+                    Line* l = &t.line[t.order[q]];
+                    if (l.kind == RIVER || l.kind == CANAL) cont;
+                    double r = l.wide / 8.0 + 2;
+                    int ua = half(d, l.at);
+                    int va = half(d, l.at + 2);
+                    for (i : 1..l.n - 1) {
+                        long p = l.at + i * 4;
+                        int ub = half(d, p);
+                        int vb = half(d, p + 2);
+                        if (!(ua < u0 && ub < u0 || ua > u1 && ub > u1 || va < v0 && vb < v0 || va > v1 && vb > v1)) {
+                            double xa = tile.x0 + ua * kx - x;
+                            double za = tile.z0 + va * kz - z;
+                            double dx = (ub - ua) * kx;
+                            double dz = (vb - va) * kz;
+                            int pieces = 1 + (int) (sqrt(dx * dx + dz * dz) / 3);
+                            for (s : 0..pieces) mark(m, n, xa + dx * s / pieces, za + dz * s / pieces, r);
+                        }
+                        ua = ub;
+                        va = vb;
+                    }
+                }
+            }
+            double far = 20 / kx;
+            for (b : max(0, (int) floor((v0 - far) / 1024))..min(63, (int) floor((v1 + far) / 1024))) for (a : max(0, (int) floor((u0 - far) / 1024))..min(63, (int) floor((u1 + far) / 1024))) {
+                int k = b * 64 + a;
+                for (i : t.first(k)..t.first(k + 1) - 1) {
+                    long o = t.house + (long) i * 12;
+                    int u = half(d, o);
+                    int v = half(d, o + 2);
+                    if (u < u0 - far || u > u1 + far || v < v0 - far || v > v1 + far) cont;
+                    mark(m, n, tile.x0 + u * kx - x, tile.z0 + v * kz - z, max(half(d, o + 4), half(d, o + 6)) / 20.0 + 2);
+                }
+            }
+        }
+    }
+    priv fun mark(u8* m, int n, double x, double z, double r) {
+        int a0 = max(0, (int) floor((x - r) / 4));
+        int a1 = min(n - 1, (int) floor((x + r) / 4));
+        int b0 = max(0, (int) floor((z - r) / 4));
+        int b1 = min(n - 1, (int) floor((z + r) / 4));
+        unsafe { for (b : b0..b1) for (a : a0..a1) m[b * n + a] = 1; }
+    }
+    // Is this place inside the outline?
+    bool inside(Ring r, earth.Tile t, double x, double z) {
+        double u = (x - t.x0) / t.w;
+        double v = (z - t.z0) / t.h;
+        if (r.what == ROUND) return mx.hypot2(x - t.x0 - r.u[0] * t.w, z - t.z0 - r.v[0] * t.h) < r.u[1];
+        bool c = false;
+        int k = r.u.length - 1;
+        for (i : 0..r.u.length - 1) {
+            if ((r.v[i] > v) != (r.v[k] > v) && u < (r.u[k] - r.u[i]) * (v - r.v[i]) / (r.v[k] - r.v[i]) + r.u[i]) c = !c;
+            k = i;
+        }
+        return c;
+    }
+    bool within(Ring[] rings, earth.Tile t, double x, double z) {
+        for (r : rings) if (inside(r, t, x, z)) return true;
+        return false;
+    }
+
+    // ---- squares: onto the graphics chip ----
+    priv fun finish(Job j) {
+        var c = j.cell;
+        if (j.what == LAMPS) {
+            c.lit = j.points == 0 ? 3 : c.state == 2 ? 2 : 0;       // (the roads may be gone meanwhile)
+            unsafe {
+                if (c.lit == 2) {
+                    c.lamps = lamp.take();
+                    lamp.fill(c.lamps, j.data, j.bytes);
+                    lamp.glow(c.lamps, 0, j.points);
+                    lamp.put(c.lamps, j.x, j.y, j.z, 1, 0, j.cy, 0, j.r);
+                }
+                if (j.data != null) free(j.data);
+                j.data = null;
+            }
+            return;
+        }
+        bool have = j.what == HOUSES ? j.points > 0 : j.indices > 0;
+        c.state = have ? 2 : 3;
+        unsafe {
+            if (have) {
+                var k = j.what == HOUSES ? block : road;
+                var d = k.take();
+                k.fill(d, j.data, j.bytes);
+                if (j.what == HOUSES) {
+                    k.stream(d, 0, 0, 16, 0, box);
+                    k.field(d, 0, k.place("position"), 3, GL_FLOAT, false, 0);
+                    k.field(d, 0, k.place("aF"), 1, GL_FLOAT, false, 12);
+                    k.stream(d, 1, 0, 48, 1);
+                    k.field(d, 1, k.place("iA"), 4, GL_FLOAT, false, 0);
+                    k.field(d, 1, k.place("iB"), 4, GL_FLOAT, false, 16);
+                    k.field(d, 1, k.place("iC"), 4, GL_FLOAT, false, 32);
+                    above(k, d);
+                    k.call(d, 0, 42, j.points);
+                } else {
+                    ribbon(k, d, 0);
+                    k.indexed(d);
+                    k.call(d, j.points * 36, j.indices);
+                }
+                k.put(d, j.x, j.y, j.z, 1, 0, j.cy, 0, j.r);
+                c.draw = d;
+                c.count = j.points;
+            }
+            if (j.data != null) free(j.data);
+            j.data = null;
+        }
+    }
+    priv fun ribbon(kit.Kind k, kit.Draw d, long at) {
+        k.stream(d, 0, at, 36);
+        k.field(d, 0, k.place("position"), 3, GL_FLOAT, false, 0);
+        k.field(d, 0, k.place("aR"), 4, GL_FLOAT, false, 12);
+        k.field(d, 0, k.place("aS"), 2, GL_FLOAT, false, 28);
+        above(k, d);
+    }
+    // All points look straight up.
+    priv fun above(kit.Kind k, kit.Draw d) {
+        k.stream(d, 2, 0, 0, 0, up);
+        k.field(d, 2, k.place("normal"), 3, GL_FLOAT, false, 0);
+    }
+    // A part of the tile's own file, which is already on the graphics chip.
+    priv fun place(Town t, Bit b) {
+        if (b.kind >= kinds.length || kinds[b.kind] == null) return;
+        var k = kinds[b.kind];
+        var d = k.take();
+        b.which = k;
+        b.draw = d;
+        k.borrow(d, t.store);
+        if (b.kind == 9) {                                              // the lamps of bridges
+            k.glow(d, b.at, b.points);
+            k.put(d, b.x, b.y, b.z, t.stretch, b.cx, b.cy, b.cz, b.r * max(1.0, t.stretch));
+            return;
+        }
+        int stride = b.words * 4;
+        bool many = b.kind == 5 || b.kind == 6;
+        if (many) {
+            int s = b.kind - 5;
+            k.stream(d, 0, shapeat[s], s == 0 ? 20 : 16, 0, shapes);
+            k.stream(d, 1, b.at, 64, 1);
+            int m = k.place("instanceMatrix");
+            for (i : 0..3) k.field(d, 1, m + i, 4, GL_FLOAT, false, i * 16);
+        } else if (b.kind == 0) ribbon(k, d, b.at);
+        else k.stream(d, 0, b.at, stride);
+        if (b.kind != 0) {
+            k.field(d, 0, k.place("position"), 3, GL_FLOAT, false, 0);
+            if (b.kind != 3) k.field(d, 0, k.place("normal"), 3, GL_BYTE, true, 12);
+        }
+        switch (b.kind) {
+            case 2: k.field(d, 0, k.place("color"), 3, GL_UNSIGNED_BYTE, true, 16);
+            case 5: k.field(d, 0, k.place("color"), 3, GL_UNSIGNED_BYTE, true, 16);
+            case 7: k.field(d, 0, k.place("color"), 3, GL_UNSIGNED_BYTE, true, 16);
+            case 4:
+                k.field(d, 0, k.place("aFac"), 4, GL_FLOAT, false, 16);
+                k.field(d, 0, k.place("aCol"), 4, GL_FLOAT, false, 32);
+            case 8: k.field(d, 0, k.place("aM"), 3, GL_FLOAT, false, 16);
+        }
+        if (b.kind == 5) k.call(d, 0, shapecount[0], b.points);
+        else if (b.kind == 6) {
+            k.indexed(d, shapes);
+            k.call(d, domeindex, shapecount[1], b.points);
+        } else if (b.indices > 0) {
+            k.indexed(d);
+            k.call(d, (int) (b.at + (long) b.points * stride), b.indices);
+        } else k.call(d, 0, b.points);
+        k.put(d, b.x, b.y, b.z, t.stretch, b.cx, b.cy, b.cz, b.r * max(1.0, t.stretch));
+    }
+
+    // ---- around the camera ----
+    priv fun want(Town t, Cell c, int what, double away) {
+        missing++;
+        if (!gather && best != null && best.away <= away) return;
+        var j = new Job();
+        j.town = t;
+        j.cell = c;
+        j.what = what;
+        j.away = away;
+        best = j;
+        if (gather) wanted.add(j);
+    }
+    priv fun leave(Cell c, kit.Kind k) {
+        if (c.lit == 2) {
+            lamp.leave(c.lamps);
+            c.lamps = null;
+            c.lit = 0;
+        }
+        k.leave(c.draw);
+        c.draw = null;
+        c.state = 0;
+    }
+    priv double beside(double a, double from, double size) { return max(max(from - a, 0.0), a - from - size); }
+    priv fun look(Town t, double[] eye) {
+        var tile = t.tile;
+        double x = eye[0];
+        double y = eye[1];
+        double z = eye[2];
+        double w = tile.w / 16;
+        double h = tile.h / 16;
+        double high = max(0.0, y - 300) * 0.5;
+        for (c : t.roads) {
+            if (c.state == 3) cont;
+            int q = c.number / 2;
+            int what = c.number % 2;
+            double dx = beside(x, tile.x0 + q % 16 * w, w);
+            double dz = beside(z, tile.z0 + q / 16 * h, h);
+            double d = sqrt(dx * dx + dz * dz + high * high);
+            double range = what == MAJOR ? major : minor;
+            if (c.state == 0 && d < range) want(t, c, what, d + (what == MAJOR ? 500 : 0));
+            if (dark && lamp != null && c.lit == 0 && (c.state == 2 || gather) && d < range) want(t, c, LAMPS, d + 1000);
+            if (c.state != 2) cont;
+            road.show(c.draw, d < range * 1.15);
+            if (c.lit == 2) lamp.show(c.lamps, dark && d < range * 1.15);
+            if (d > range * 1.5) leave(c, road);
+        }
+        w = tile.w / 64;
+        h = tile.h / 64;
+        high = max(0.0, y - 400) * 0.7;
+        int[] rest = {};
+        if (tile.away(x, z) < far) {
+            int x0 = max(0, (int) floor((x - far - tile.x0) / w));
+            int x1 = min(63, (int) floor((x + far - tile.x0) / w));
+            int z0 = max(0, (int) floor((z - far - tile.z0) / h));
+            int z1 = min(63, (int) floor((z + far - tile.z0) / h));
+            for (iz : z0..z1) for (ix : x0..x1) {
+                var c = t.blocks[iz * 64 + ix];
+                if (c.state == 3) cont;
+                double dx = beside(x, tile.x0 + ix * w, w);
+                double dz = beside(z, tile.z0 + iz * h, h);
+                double d = sqrt(dx * dx + dz * dz + high * high);
+                if (d > far) cont;
+                if (c.state != 2) gap = min(gap, d);
+                if (c.state == 0) want(t, c, HOUSES, d);
+                if (c.state != 2) cont;
+                c.unseen = turn;
+                // far away only the biggest: small houses are less than a point there
+                block.times(c.draw, max(1, (int) (c.count * (d < far * 0.45 ? 1 : d < far * 0.7 ? 0.55 : 0.3) + 0.5)));
+                block.show(c.draw, true);
+                if (!t.full.has(c.number)) t.full.add(c.number);
+            }
+        }
+        for (n : t.full) {
+            var c = t.blocks[n];
+            if (c.state != 2) cont;
+            if (c.unseen == turn) {
+                rest.add(n);
+                cont;
+            }
+            block.show(c.draw, false);
+            if (turn - c.unseen > 240) leave(c, block);
+            else rest.add(n);
+        }
+        t.full = rest;
+        if ((turn + t.tile.lon) % 8 != 0 && !gather) return;
+        for (b : t.bits) {
+            if (b.draw == null) cont;
+            double range = b.kind <= 3 || b.kind == 9 ? major : b.kind == 8 ? 13000.0 : far;
+            double dx = b.x - x;
+            double dz = b.z - z;
+            b.which.show(b.draw, (b.kind != 9 || dark) && sqrt(dx * dx + dz * dz + high * high) < range + b.r);
+        }
+    }
+    priv fun arrive(Town t, bool atonce) {
+        // the parts first go to the graphics chip as one piece, then every one becomes an object
+        if (t.placed >= t.bits.length) {
+            t.extra.drop();
+            return;
+        }
+        unsafe {
+            long size = t.extra.size;
+            if (t.store == 0) {
+                glCreateBuffers(1, &t.store);
+                glNamedBufferStorage(t.store, size, null, GL_DYNAMIC_STORAGE_BIT);
+            }
+            while (t.sent < size) {
+                long n = min(size - t.sent, (long) 1048576);
+                glNamedBufferSubData(t.store, t.sent, n, &t.extra.data[t.sent]);
+                t.sent += n;
+                if (!atonce) return;
+            }
+        }
+        int n = 0;
+        while (t.placed < t.bits.length && (atonce || n < 40)) {
+            place(t, t.bits[t.placed]);
+            t.placed++;
+            n++;
+        }
+        if (t.placed >= t.bits.length) t.extra.drop();
+    }
+    priv fun depart(Town t) {
+        for (c : t.roads) if (c.state == 2) leave(c, road);
+        for (n : t.full) if (t.blocks[n].state == 2) leave(t.blocks[n], block);
+        for (b : t.bits) if (b.draw != null) b.which.leave(b.draw);
+        unsafe { if (t.store != 0) glDeleteBuffers(1, &t.store); }
+        t.drop();
+    }
+    // Before the map gets another middle: what is being read or built comes to an end, everything goes.
+    fun clear() {
+        if (!good()) return;
+        while (now != null && !now.done) sleep(2);
+        if (now != null) finish(now);
+        now = null;
+        for (t : towns) {
+            while (t.begun && !t.ready && !t.failed) sleep(2);
+            depart(t);
+        }
+        towns = {};
+    }
+    // eye = the camera, angle = from the lower to the upper edge of the picture in degrees; atonce = nothing may be missing afterwards.
+    fun update(double[] eye, double angle, bool atonce = false) {
+        if (!good()) return;
+        turn++;
+        unsafe { pixel.data[0] = 2 * tan(angle * mx.DEG / 2) / max(1, f.nowhigh); }
+        pixel.stamp++;
+        // tiles that came or went
+        Town[] rest = {};
+        bool loading = false;
+        for (t : towns) {
+            bool gone = !t.tile.loaded || t.tile.away(eye[0], eye[2]) > major * 1.6;
+            bool busy = t.begun && !t.ready && !t.failed || t.tile.users > 0;
+            if (gone && !busy) {
+                depart(t);
+                cont;
+            }
+            loading = loading || t.begun && !t.ready && !t.failed;
+            rest.add(t);
+        }
+        towns = rest;
+        for (tile : earth.tiles) {
+            if (!tile.loaded || tile.away(eye[0], eye[2]) > major + 3000) cont;
+            bool known = false;
+            for (t : towns) if (t.tile == tile) known = true;
+            if (known) cont;
+            var t = new Town();
+            t.tile = tile;
+            towns.add(t);
+        }
+        if (atonce) {
+            Thread[] work = {};
+            for (t : towns) {
+                if (t.begun) cont;
+                t.begun = true;
+                var one = t;
+                var w = new Thread(() -> one.load(earth.scenery, data));
+                w.start();
+                work.add(w);
+            }
+            for (w : work) w.join();
+        } else if (!loading) {
+            Town next = null;
+            for (t : towns) if (!t.begun && (next == null || t.tile.away(eye[0], eye[2]) < next.tile.away(eye[0], eye[2]))) next = t;
+            if (next != null) {
+                next.begun = true;
+                var w = new Thread(() -> next.load(earth.scenery, data));
+                w.start();
+            }
+        }
+        // a square that is ready
+        if (now != null && now.done) {
+            finish(now);
+            now = null;
+        }
+        best = null;
+        missing = 0;
+        gap = far;
+        gather = atonce;
+        wanted = {};
+        for (t : towns) {
+            if (!t.ready || t.failed) cont;
+            arrive(t, atonce);
+            look(t, eye);
+        }
+        if (atonce) {
+            // several at the same time; the graphics chip gets them one after the other
+            Thread[] work = {};
+            int each = 6;
+            for (n : 0..each - 1) {
+                int mine = n;
+                Job[] all = wanted;
+                for (i : 0..all.length - 1) if (i % each == mine) all[i].town.tile.users++;
+                var w = new Thread(() -> several(all, mine, each));
+                w.start();
+                work.add(w);
+            }
+            for (w : work) w.join();
+            for (j : wanted) finish(j);
+            gather = false;
+            wanted = {};
+            best = null;
+            for (t : towns) if (t.ready && !t.failed) look(t, eye);
+            missing = 0;
+            gap = far;
+        } else if (now == null && best != null) {
+            now = best;
+            if (now.what == LAMPS) now.cell.lit = 1;
+            else now.cell.state = 1;
+            now.town.tile.users++;
+            var one = now;
+            var w = new Thread(() -> make(one));
+            w.start();
+        }
+        // the ground is paved like a city only where the houses stand
+        double high = max(0.0, eye[1] - 400) * 0.7;
+        double flat = sqrt(max(0.0, gap * gap - high * high));
+        builtnow += (flat - builtnow) * (atonce ? 1.0 : flat < builtnow ? 0.3 : 0.06);
+        unsafe { built.data[0] = builtnow; }
+        built.stamp++;
+    }
+    priv fun several(Job[] all, int first, int each) {
+        int i = first;
+        while (i < all.length) {
+            make(all[i]);
+            i += each;
+        }
+    }
+}

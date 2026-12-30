@@ -1,0 +1,326 @@
+// The trees of the whole map, square by square around the camera. A tree is a sheet that turns to the camera and shows a scanned tree
+// (Poly Haven, CC0) from where it is seen; two triangles each. Port of Trees in sim/world/scenery.js with the woods of the map.
+pack city;
+pack earth;
+pack frame;
+pack kit;
+pack mx;
+pack opengl;
+
+priv final double SIDE = 768;           // of a square, metres
+priv final double SPACING = 7.5;
+priv final int ACROSS = 16;             // squares that are kept: as many in each direction; must cover the range
+
+// Random numbers as in the browser game (sim/world/noise.js): the same seed gives the same trees.
+priv final u64 MASK = (u64) 4294967295;            // (whole numbers of 32 bits that start again from 0; u32 would complain)
+class Dice {
+    u64 s;
+    Dice(long seed) { s = (u64) (seed & 4294967295); }
+    double next() {
+        s = s + (u64) 1831565813 & MASK;
+        u64 t = (s ^ s >> 15) * ((u64) 1 | s) & MASK;
+        t = (t + ((t ^ t >> 7) * ((u64) 61 | t) & MASK) & MASK) ^ t;
+        return (long) (t ^ t >> 14) / 4294967296.0;
+    }
+}
+double hash(int x, int y, int seed) {
+    u64 h = (u64) (((long) x * 374761393 + (long) y * 668265263 + (long) seed * 1442695041) & 4294967295);
+    h = (h ^ h >> 13) * (u64) 1274126177 & MASK;
+    return (long) (h ^ h >> 16) / 4294967296.0;
+}
+
+priv class Patch { int x; int z; int state; kit.Draw draw; int count; }     // state: 0 nothing yet, 1 being planted, 2 there, 3 bare
+// One square being planted.
+priv class Planting {
+    Patch patch; double away; earth.Tile[] tiles = {}; city.Town[] towns = {}; bool done; double[] bare = {};
+    u8* data; int n; double y; double low = 1e9; double high = -1e9;
+}
+
+class Wood {
+    double far = 4800; int missing;
+    double[] bare = {};                                 // places without trees: x, z, radius (training targets)
+    priv frame.Frame f; priv earth.Earth earth; priv city.City maps;
+    priv kit.Kind tree; priv u32 sheet;
+    priv Patch[] patches = {}; priv Planting now; priv Planting[] wanted = {}; priv Planting best; priv bool gather;
+
+    bool good() { return tree != null; }
+    Wood(frame.Frame scene, earth.Earth map, city.City town) {
+        f = scene;
+        earth = map;
+        maps = town;
+        int root = f.find("trees");
+        var like = f.sample(f.mainpass, root, {"aSet", "instanceColor"}, {});
+        if (like == null) return;
+        tree = new kit.Kind(f, like, kit.MANY, f.sample(f.nearpass, root, {"aSet"}, {}), f.sample(f.farpass, root, {"aSet"}, {}));
+        for (i : 1..ACROSS * ACROSS) {
+            var p = new Patch();
+            p.x = 1000000;
+            patches.add(p);
+        }
+        unsafe {
+            float* v = alloc(36);
+            double[] at = {-1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1};
+            for (i : 0..5) {
+                v[i * 6] = at[i * 2];
+                v[i * 6 + 1] = at[i * 2 + 1];
+                v[i * 6 + 4] = 1;
+            }
+            glCreateBuffers(1, &sheet);
+            glNamedBufferStorage(sheet, 144, v, 0);
+            free(v);
+        }
+    }
+
+    // ---- planting: on a thread of its own ----
+    priv u16 half(float* one, double v) {
+        unsafe {
+            one[0] = v;
+            u32 b = ((u32*) one)[0];
+            int e = (int) (b >> 23 & (u32) 255) - 112;
+            if (e <= 0) return 0;
+            int sign = b >> 31 != 0 ? 32768 : 0;
+            return (u16) (sign + (e << 10) + (int) (b >> 13 & (u32) 1023) + (int) (b >> 12 & (u32) 1));
+        }
+    }
+    fun plant(Planting j) {
+        double x0 = j.patch.x * SIDE;
+        double z0 = j.patch.z * SIDE;
+        var r = new Dice((long) j.patch.x * 73856093 ^ (long) j.patch.z * 19349663);
+        int n = (int) (SIDE / 4);
+        int row = (int) ceil(SIDE / SPACING);
+        unsafe {
+            u8* busy = alloc(n * n);
+            for (t : j.towns) maps.taken(t, x0, z0, n, busy);
+            // outlines without trees that reach into this square
+            city.Ring[] rings = {};
+            earth.Tile[] ringtiles = {};
+            for (t : j.towns) for (o : t.rings) {
+                if ((o.what & city.NOTREES) == 0 && o.what != city.ROUND) cont;
+                rings.add(o);
+                ringtiles.add(t.tile);
+            }
+            float* one = alloc(1);
+            u16* v = alloc(row * row * 20);
+            int[] places = {};
+            int m = 0;
+            double xc = x0 + SIDE / 2;
+            double zc = z0 + SIDE / 2;
+            j.y = max(0.0, height(j, xc, zc));
+            double gz = 0;
+            while (gz < SIDE) {
+                double gx = 0;
+                while (gx < SIDE) {
+                    double x = x0 + gx + (r.next() - 0.5) * SPACING * 0.9;
+                    double z = z0 + gz + (r.next() - 0.5) * SPACING * 0.9;
+                    gx += SPACING;
+                    var t = tileof(j, x, z);
+                    if (t == null) cont;
+                    double wood = t.treeat(x, z);
+                    double wet = t.waterat(x, z);
+                    if (wet > 0.4) cont;
+                    if (wet >= 0.35) wood = 0;
+                    if (r.next() > wood * 0.95 + 0.0005) cont;
+                    double h = t.at(x, z);
+                    if (h < 2.5 || h > 1750 + 100 * sin(x / 700 + z / 900)) cont;
+                    int a = min(n - 1, max(0, (int) floor((x - x0) / 4)));
+                    int b = min(n - 1, max(0, (int) floor((z - z0) / 4)));
+                    if (busy[b * n + a] != 0) cont;
+                    bool free_ = true;
+                    for (i : 0..j.bare.length / 3 - 1) if (mx.hypot2(x - j.bare[i * 3], z - j.bare[i * 3 + 1]) < j.bare[i * 3 + 2]) free_ = false;
+                    if (!free_) cont;
+                    for (i : 0..rings.length - 1) if (free_ && maps.inside(rings[i], ringtiles[i], x, z)) free_ = false;
+                    if (!free_) cont;
+                    bool needles = r.next() < mx.smooth(250, 800, h + (hash((int) floor(x / 300), (int) floor(z / 300), 3) - 0.5) * 500) * 0.9 + 0.08;
+                    double s = needles ? 13 + r.next() * 13 : 9 + r.next() * 10;
+                    double turned = r.next() * 6.283;
+                    double sx = s * (0.8 + r.next() * 0.4);
+                    double sz = s * (0.8 + r.next() * 0.4);
+                    double k = 0.72 + r.next() * 0.5;
+                    double tone = r.next();
+                    u16* o = &v[m * 20];
+                    double co = cos(turned);
+                    double si = sin(turned);
+                    // three columns of the matrix and the place (the fourth number of the place is 1), colour, kind
+                    o[0] = half(one, co * sx);
+                    o[2] = half(one, -si * sx);
+                    o[5] = half(one, s);
+                    o[8] = half(one, si * sz);
+                    o[10] = half(one, co * sz);
+                    o[12] = half(one, x - xc);
+                    o[13] = half(one, h - 0.3 - j.y);
+                    o[14] = half(one, z - zc);
+                    o[15] = 15360;
+                    o[16] = half(one, k * (0.88 + 0.28 * tone));
+                    o[17] = half(one, k);
+                    o[18] = half(one, k * (1.08 - 0.25 * tone));
+                    o[19] = (u16) (needles ? 0 : 15360);
+                    j.low = min(j.low, h);
+                    j.high = max(j.high, h + s);
+                    m++;
+                }
+                gz += SPACING;
+            }
+            free(one);
+            free(busy);
+            // mixed, so that the first ones of the list are trees from everywhere
+            for (q : 1..m - 1) {
+                int i = m - q;
+                int k = (int) (r.next() * (i + 1));
+                u16* a = &v[i * 20];
+                u16* b = &v[k * 20];
+                for (c : 0..19) {
+                    u16 w = a[c];
+                    a[c] = b[c];
+                    b[c] = w;
+                }
+            }
+            j.data = (u8*) v;
+            j.n = m;
+        }
+        for (t : j.tiles) t.users--;
+        j.done = true;
+    }
+    priv earth.Tile tileof(Planting j, double x, double z) {
+        for (t : j.tiles) if (t.contains(x, z)) return t;
+        return null;
+    }
+    priv double height(Planting j, double x, double z) {
+        var t = tileof(j, x, z);
+        return t == null ? 0.0 : t.at(x, z);
+    }
+
+    // ---- onto the graphics chip ----
+    priv fun finish(Planting j) {
+        var p = j.patch;
+        p.state = j.n > 0 ? 2 : 3;
+        p.count = j.n;
+        unsafe {
+            if (j.n > 0) {
+                var d = tree.take();
+                tree.fill(d, j.data, (long) j.n * 40);
+                tree.stream(d, 0, 0, 24, 0, sheet);
+                tree.field(d, 0, tree.place("position"), 3, GL_FLOAT, false, 0);
+                tree.field(d, 0, tree.place("normal"), 3, GL_FLOAT, false, 12);
+                tree.stream(d, 1, 0, 40, 1);
+                int m = tree.place("instanceMatrix");
+                for (i : 0..3) tree.field(d, 1, m + i, 4, GL_HALF_FLOAT, false, i * 8);
+                tree.field(d, 1, tree.place("instanceColor"), 3, GL_HALF_FLOAT, false, 32);
+                tree.field(d, 1, tree.place("aSet"), 1, GL_HALF_FLOAT, false, 38);
+                tree.call(d, 0, 6, j.n);
+                double y = (j.low + j.high) / 2 - j.y;
+                tree.put(d, (p.x + 0.5) * SIDE, j.y, (p.z + 0.5) * SIDE, 1, 0, y, 0, mx.hypot3(SIDE / 2, SIDE / 2, (j.high - j.low) / 2) + 20);
+                p.draw = d;
+            }
+            if (j.data != null) free(j.data);
+            j.data = null;
+        }
+    }
+    priv fun clear(Patch p) {
+        if (p.draw != null) tree.leave(p.draw);
+        p.draw = null;
+        p.state = 0;
+    }
+    // All tiles a square touches with their maps; null = something of it is still on its way.
+    priv Planting whole(Patch p, double away) {
+        var j = new Planting();
+        j.patch = p;
+        j.away = away;
+        j.bare = bare;
+        for (b : 0..1) for (a : 0..1) {
+            var t = earth.tileat((p.x + a) * SIDE, (p.z + b) * SIDE);
+            if (t == null || j.tiles.has(t)) cont;
+            var town = maps.of(t);
+            if (town == null) return null;
+            j.tiles.add(t);
+            j.towns.add(town);
+        }
+        return j;
+    }
+    priv fun look(double[] eye) {
+        double high = eye[1] - max(0.0, earth.height(eye[0], eye[2]));
+        double range = far * (high > 2500 ? 0.0 : high > 1500 ? 0.6 : 1.0);
+        double up = max(0.0, high - 30);
+        int cx = (int) floor(eye[0] / SIDE);
+        int cz = (int) floor(eye[2] / SIDE);
+        int half_ = ACROSS / 2;
+        for (z : cz - half_..cz + half_ - 1) for (x : cx - half_..cx + half_ - 1) {
+            var p = patches[((z % ACROSS + ACROSS) % ACROSS) * ACROSS + (x % ACROSS + ACROSS) % ACROSS];
+            double dx = max(max(x * SIDE - eye[0], 0.0), eye[0] - (x + 1) * SIDE);
+            double dz = max(max(z * SIDE - eye[2], 0.0), eye[2] - (z + 1) * SIDE);
+            double d = sqrt(dx * dx + dz * dz + up * up);
+            if (p.x != x || p.z != z) {
+                if (p.state == 1) cont;                     // (the old one is being planted this moment)
+                clear(p);
+                p.x = x;
+                p.z = z;
+            }
+            if (p.state == 0 && d < range) {
+                missing++;
+                if (!gather && best != null && best.away <= d) cont;
+                var j = whole(p, d);
+                if (j == null) cont;
+                best = j;
+                if (gather) wanted.add(j);
+            }
+            if (p.state != 2) cont;
+            tree.show(p.draw, d < range);
+            if (d >= range) cont;
+            tree.times(p.draw, max(1, d > far * 0.7 ? p.count / 2 : p.count));
+            // the shadow pictures hug the aircraft: from some height on no tree reaches them
+            tree.shadows(p.draw, high < 300 && d < 400, high < 1500 && d < 1200);
+        }
+    }
+    // Before the map gets another middle.
+    fun leaveall() {
+        while (now != null && !now.done) sleep(2);
+        if (now != null) finish(now);
+        now = null;
+        for (p : patches) {
+            clear(p);
+            p.x = 1000000;
+        }
+    }
+    fun update(double[] eye, bool atonce = false) {
+        if (tree == null) return;
+        if (now != null && now.done) {
+            finish(now);
+            now = null;
+        }
+        best = null;
+        missing = 0;
+        gather = atonce;
+        wanted = {};
+        look(eye);
+        if (atonce) {
+            Thread[] work = {};
+            for (n : 0..5) {
+                int mine = n;
+                Planting[] all = wanted;
+                for (i : 0..all.length - 1) if (i % 6 == mine) for (t : all[i].tiles) t.users++;
+                var w = new Thread(() -> several(all, mine, 6));
+                w.start();
+                work.add(w);
+            }
+            for (w : work) w.join();
+            for (j : wanted) finish(j);
+            wanted = {};
+            gather = false;
+            best = null;
+            look(eye);
+        } else if (now == null && best != null) {
+            now = best;
+            now.patch.state = 1;
+            for (t : now.tiles) t.users++;
+            var one = now;
+            var w = new Thread(() -> plant(one));
+            w.start();
+        }
+    }
+    priv fun several(Planting[] all, int first, int each) {
+        int i = first;
+        while (i < all.length) {
+            plant(all[i]);
+            i += each;
+        }
+    }
+}

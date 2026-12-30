@@ -1,0 +1,141 @@
+// Programs of the graphics chip that are ready to run: the driver takes seconds to translate the shaders, so its result is kept in a
+// file and used again at the next start. Belongs to one driver version; when that changes everything is translated anew.
+pack files;
+pack opengl;
+
+class Kept { u32 form; int n; u8* data; bool used; }
+String path = "";               // where the file is; empty = nothing is kept
+priv Map<String, Kept> kept = new Map();
+priv bool changed = false;
+int found = 0;
+int made = 0;
+
+// The driver as a number: other driver, other programs.
+priv int driver() {
+    long h = 7;
+    unsafe {
+        u32[] what = {GL_VENDOR, GL_RENDERER, GL_VERSION};
+        for (k : what) {
+            u8* t = (u8*) glGetString(k);
+            int i = 0;
+            while (t[i] != 0) {
+                h = (h * 131 + (int) t[i]) % 2147483629;
+                i++;
+            }
+        }
+    }
+    return (int) h;
+}
+fun open(String file) {
+    path = file;
+    if (!files.there(path)) return;
+    var f = new files.File(path);
+    unsafe {
+        int* h = alloc(2);
+        if (f.read(h, 8) && h[0] == driver()) {
+            for (i : 1..h[1]) {
+                int* about = alloc(4);
+                if (!f.read(about, 16)) break;
+                var k = new Kept();
+                k.form = (u32) about[2];
+                k.n = about[3];
+                k.data = alloc(k.n);
+                if (!f.read(k.data, (long) k.n)) break;
+                kept["{about[0]} {about[1]}"] = k;
+                free(about);
+            }
+        }
+        free(h);
+    }
+    f.close();
+}
+// The words of a recorded program as a name.
+String key(u32* w, int n) {
+    long a = 17;
+    long b = 31;
+    unsafe {
+        // (not the first word, the number of the program: the same program in another file is the same)
+        for (i : 1..n - 1) {
+            long v = (long) w[i];
+            a = (a * 65599 + v) % 2147483629;
+            b = (b * 31321 + v) % 2147483587;
+        }
+    }
+    return "{(int) a} {(int) b}";
+}
+// The name of a program with changes in its text: again two numbers, as only these are kept in the file.
+String more(String key, String[] texts) {
+    var w = key.split(" ");
+    long a = w[0].tolong();
+    long b = w[1].tolong();
+    for (t : texts) unsafe {
+        u8* p = (u8*) t;
+        int i = 0;
+        while (true) {
+            long v = (long) p[i];
+            a = (a * 65599 + v) % 2147483629;
+            b = (b * 31321 + v) % 2147483587;
+            if (v == 0) break;
+            i++;
+        }
+    }
+    return "{(int) a} {(int) b}";
+}
+bool load(u32 program, String key) {
+    if (path == "" || !kept.has(key)) return false;
+    var k = kept[key];
+    int ok = 0;
+    unsafe {
+        glProgramBinary(program, k.form, k.data, k.n);
+        glGetProgramiv(program, GL_LINK_STATUS, &ok);
+        // (a refusal is no fault of the game)
+        glGetError();
+    }
+    if (ok == 0) return false;
+    k.used = true;
+    found++;
+    return true;
+}
+fun keep(u32 program, String key) {
+    made++;
+    if (path == "") return;
+    unsafe {
+        int n = 0;
+        glGetProgramiv(program, GL_PROGRAM_BINARY_LENGTH, &n);
+        if (n <= 0) return;
+        var k = new Kept();
+        k.data = alloc(n);
+        u32 form = 0;
+        int got = 0;
+        glGetProgramBinary(program, n, &got, &form, k.data);
+        k.form = form;
+        k.n = got;
+        k.used = true;
+        kept[key] = k;
+        changed = true;
+    }
+}
+// When everything has been read: writes the file if something is new.
+fun save() {
+    if (path == "" || !changed) return;
+    var f = new files.File(path, "wb");
+    unsafe {
+        int* h = alloc(4);
+        h[0] = driver();
+        h[1] = kept.length;
+        f.write(h, 8);
+        for (name : kept) {
+            var k = kept[name];
+            var two = name.split(" ");
+            h[0] = two[0].toint();
+            h[1] = two[1].toint();
+            h[2] = (int) k.form;
+            h[3] = k.n;
+            f.write(h, 16);
+            f.write(k.data, (long) k.n);
+        }
+        free(h);
+    }
+    f.close();
+    changed = false;
+}

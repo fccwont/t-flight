@@ -1,0 +1,87 @@
+// The A320's flight deck: puts its own systems, controls and displays (a320cockpit, a320deck, a320displays) into the cab.
+pack basics;
+pack a320cockpit;
+pack a320deck;
+pack a320displays;
+pack cab;
+pack captain;
+pack cockpit;
+pack mx;
+pack web;
+
+class Pit extends cab.Face {
+    a320cockpit.A320Cockpit pit; a320deck.A320Deck deck; a320displays.A320Displays pages = new a320displays.A320Displays(); captain.Captain who;
+    priv String[] slow = {};
+
+    Pit(captain.Captain flyer) {
+        who = flyer;
+        pit = new a320cockpit.A320Cockpit(who.outside, who.sys, who.f, who.world);
+        cp = pit;
+        common = new basics.Basics(pit);
+        deck = new a320deck.A320Deck(pit);
+        pit.deck = deck;
+        pit.da = deck;
+        pages.ctl = pit;
+        pages.pit = pit;
+        pages.fm = who.f;
+        pages.sys = who.sys;
+        pages.world = who.world;
+        who.automatic = () -> pit.athr.active;
+    }
+    fun ready() {
+        deck.feed();
+        pit.feed();
+        for (g : pit.grouped("pks", false)) {
+            if (g.box.length < 6 || cockpit.sizeof(g.box) > 0.5) cont;
+            var c = deck.ctl(g);
+            if (c != null) pit.zone(cockpit.padded(g.box, 0.003, 0.01), c);
+        }
+        var b = pit.box("", "^exped$");
+        if (b.length == 6) pit.zone(cockpit.padded(b, 0.003), new cockpit.Control(() -> pit.fcu.exped ? "EXPED: ON" : "EXPED", {"EXPED"}, null, (at, e) -> {
+            pit.fcuPress("EXPED");
+            pit.click();
+        }));
+        start();
+    }
+    // After every new start of the flight.
+    fun start() {
+        pit.mcp.hdg = mx.round(who.sys.st.hdgbug);
+        pit.fcu.hdg = pit.mcp.hdg;
+        pit.mcp.alt = who.sys.st.altgoal != 0 ? who.sys.st.altgoal : 5000.0;
+        pit.fcu.alt = pit.mcp.alt;
+        deck.setAb(0);
+    }
+    String told() {
+        String s = deck.msg;
+        deck.msg = "";
+        return s;
+    }
+    String[] due(String[] all, int n) {
+        String[] fast = {"pfdL", "pfdR", "fcu"};
+        if (slow.length == 0) for (x : all) if (fast.indexof(x) < 0) slow.add(x);
+        return {fast[n % 3], slow[n % slow.length]};
+    }
+    bool lit(String name) { return pit.powered() && pit.duOn(name); }
+    bool clear(String name) { return name == "fcu"; }
+    fun paint(String name, web.Web g, double w, double h) {
+        var r = pit.r;
+        if (name == "fcu") {
+            pages.fcu(g, w, h);
+            return;
+        }
+        double k = w / 512;
+        g.scale(k, k);
+        g.base(web.MIDDLE);
+        switch (name) {
+            case "pfdL": pages.pfdA(g, r, false);
+            case "pfdR": pages.pfdA(g, r, true);
+            case "ndL": pages.ndA(g, r, false);
+            case "ndR": pages.ndA(g, r, true);
+            case "ewd": pages.ewd(g, r);
+            case "sd": pages.sd(g, r);
+            case "isis": pages.isis(g, r);
+            case "mcduL": pages.mcduPage(g, r, 0, h / k);
+            case "mcduR": pages.mcduPage(g, r, 1, h / k);
+        }
+    }
+}
