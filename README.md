@@ -1,8 +1,11 @@
 # T-Flight
 
-Tarayıcıda çalışan uçuş simülatörü (Three.js). Sivil uçaklar `flight.html`, savaş uçakları `f22.html` sayfasında.
+Türkiye haritasında uçulan uçuş simülatörü: 30 uçak, 73 havalimanı, uçak gemisi, çok oyunculu mod. İki sürümü var:
 
-## Çalıştırma
+- **Masaüstü sürümü** (`native/`): [Rain Plus Plus](https://rowrain.com/rpp) ile yazıldı, OpenGL ile çizer, tarayıcı gerekmez. Yeni işler burada yapılıyor. Derlemek ve oynamak için: [native/README.md](native/README.md)
+- **Tarayıcı sürümü**: Three.js ile, aşağıda anlatılıyor. Sivil uçaklar `flight.html`, savaş uçakları `f22.html` sayfasında. Masaüstü sürümünün uçakları bu sürümden kaydediliyor, bu yüzden ikisi de gerekli.
+
+## Tarayıcı sürümünü çalıştırma
 
 1. [Node.js](https://nodejs.org) kur.
 2. `start.bat` dosyasına çift tıkla. Sivil uçaklar http://localhost:8080/flight.html adresinde açılır. Savaş uçakları için `f22.bat`.
@@ -18,6 +21,9 @@ Harita dosyaları (2,5 GB) bu depoda yok. `T-Flight-Earth-<Bölge>.zip` dosyalar
 
 | Klasör | İçinde ne var |
 |---|---|
+| `native/src/` | masaüstü sürümünün kodu (rpp) |
+| `native/linux/` | Debian için pencere, ses, klavye ve yazı katmanı (C, SDL 2) |
+| `tools/native/` | masaüstü sürümünü derleme ve verisini hazırlama betikleri |
 | `flight/` | uçuş fiziği ve uçakların verileri |
 | `sim/world/` | arazi, su, bulut, gökyüzü, havalimanları |
 | `sim/world/earth/` | Türkiye haritası |

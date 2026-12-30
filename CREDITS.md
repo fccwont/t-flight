@@ -30,6 +30,8 @@ Airbus A320-200 + flight deck - FlightGear A320-family authors (Josh Davidson / 
 dokular / HDRI - Poly Haven (CC0); Three.js (MIT). Ayrıntılar: app/assets/models/*LICENSE*.txt  
 Havayolu boyaları: FlightGear livery yazarları (GPL-2.0, app/assets/liveries/CREDITS.txt).  
 Kokpit sesleri: FlightGear A320-family / fgdata ve NikolaiVChr/f16 (GPL, app/assets/sounds/voice/CREDITS.txt). Ağaçlar: Poly Haven (CC0).  
+Masaüstü sürümü: Rain Plus Plus - RowRainDev (rowrain.com/rpp); glslang - Khronos Group (github.com/KhronosGroup/glslang, npm @webgpu/glslang, lisans: tools/native/glslang/LICENSE.txt).  
+Debian sürümü: SDL 2 - Sam Lantinga ve SDL katkıcıları (zlib lisansı); stb_truetype, stb_image - Sean Barrett (kamu malı / MIT); yazı tipleri Selawik (Microsoft), Barlow (The Barlow Project Authors), Liberation (Red Hat) - SIL OFL 1.1, DejaVu Fonts (Bitstream Vera lisansı), ayrıntılar: native/data/fonts/LICENSES.txt.  
   
 TÜRKİYE (gerçek dünya): menüde "Dünya: Türkiye". T-Flight-Setup.exe bütün Türkiye'yi kurar.  
 Taşınabilir sürümde (zip) yalnız Marmara vardır; diğer bölgeler  
