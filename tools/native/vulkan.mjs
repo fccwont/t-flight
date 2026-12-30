@@ -8,6 +8,7 @@ pack opengl;
 pack vulk;
 u32 pressed(u32 raw, u32 kind, int wide, int high, int layers, int levels, bool light) { return vulk.squeeze(raw, kind, wide, high, layers, levels, light); }
 u32 press(u32 raw, int wide, int high, int levels) { return vulk.squeeze(raw, GL_TEXTURE_2D, wide, high, 1, levels, false); }
+fun flood(u32 t, int level, bool depth, float* c) { unsafe { vulk.ClearTexImage(t, level, (u32) (depth ? GL_DEPTH_COMPONENT : GL_RGBA), GL_FLOAT, c); } }
 fun rest() { }
 `;
 fs.mkdirSync(to, { recursive: true });

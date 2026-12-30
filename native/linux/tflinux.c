@@ -109,7 +109,7 @@ __attribute__((constructor)) static void prepare(void) {
 static SDL_Window *win;
 static SDL_GLContext gl;
 static bool closed, focused = true, full, locked;
-static bool down[256], hit[256], hit_new[256], held[4], click[4], click_new[4];
+static bool down[256], hit[256], hit_new[256], held[4], click[4], click_new[4], let_go[256];
 static double wheel, wheel_new, moved[2], moved_new[2], began, last_t, delta;
 static int shown_w, shown_h, last_key;
 static char typed[256][32];
@@ -257,8 +257,12 @@ static int key_of(SDL_Keysym s) {
     return 0;
 }
 static int button_of(int b) { return b == SDL_BUTTON_LEFT ? 1 : b == SDL_BUTTON_RIGHT ? 2 : b == SDL_BUTTON_MIDDLE ? 3 : 0; }
+/* A key pressed and let go between two pictures stays down for one picture, so that nobody misses it. */
 static void pump(void) {
+    static bool spare;
+    bool turned = false;
     SDL_Event e;
+    for (int i = 0; i < 256; i++) if (let_go[i]) down[i] = let_go[i] = false;
     while (p_SDL_PollEvent(&e)) {
         int k;
         switch (e.type) {
@@ -278,9 +282,25 @@ static void pump(void) {
             if (!k) break;
             if (!e.key.repeat) { hit_new[k] = true; typed[k][0] = 0; }
             down[k] = true;
+            let_go[k] = false;
             break;
-        case SDL_KEYUP: k = key_of(e.key.keysym); if (k) down[k] = false; break;
-        case SDL_TEXTINPUT: snprintf(typed[last_key & 255], sizeof typed[0], "%s", e.text.text); break;
+        case SDL_KEYUP:
+            k = key_of(e.key.keysym);
+            if (k && hit_new[k]) let_go[k] = true;
+            else if (k) down[k] = false;
+            break;
+        /* What no key of its own has written (a composed letter, an input method, a key without a Windows number) comes as
+           key 0xE7 or 0xE8, taken in turns, so that every picture sees a new press. */
+        case SDL_TEXTINPUT: {
+            size_t n;
+            if (!last_key && !turned) { spare = !spare; turned = true; }
+            k = last_key ? last_key & 255 : 0xE7 + spare;
+            if (!last_key) down[k] = let_go[k] = true;
+            last_key = 0;
+            n = strlen(typed[k]);
+            snprintf(typed[k] + n, sizeof typed[0] - n, "%s", e.text.text);
+            break;
+        }
         case SDL_MOUSEBUTTONDOWN: k = button_of(e.button.button); if (k) held[k] = click_new[k] = true; break;
         case SDL_MOUSEBUTTONUP: k = button_of(e.button.button); if (k) held[k] = false; break;
         case SDL_MOUSEWHEEL: wheel_new += e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -e.wheel.y : e.wheel.y; break;

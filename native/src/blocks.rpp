@@ -57,6 +57,7 @@ u32 maker() {
     };
     String whole = text.join("\n");
     u32 s = glCreateShader(GL_COMPUTE_SHADER);
+    if (s == 0) return 0; // (a driver that only pretends to know OpenGL 4.6)
     program = glCreateProgram();
     unsafe {
         u8* p = (u8*) whole;
@@ -77,14 +78,59 @@ u32 maker() {
     return program;
 }
 priv bool asked = false; priv bool able = true;
+// Whether the driver names this extension. (A driver told to pretend a newer OpenGL names only what it really has.)
+priv bool knows(String name) {
+    int n = 0;
+    unsafe { glGetIntegerv(GL_NUM_EXTENSIONS, &n); }
+    for (i : 0..n - 1) {
+        String one = "";
+        unsafe { one = "" + (String) glGetStringi(GL_EXTENSIONS, (u32) i); }
+        if (one == name) return true;
+    }
+    return false;
+}
+// Fills one level of a picture with a colour (null = nothing); some drivers know no quick way for it, there a frame is put around it.
+priv int quick = -1;
+fun flood(u32 t, int level, bool depth, float* c) {
+    unsafe {
+        if (quick < 0) quick = knows("GL_ARB_clear_texture") ? 1 : 0;
+        if (quick == 1) {
+            glClearTexImage(t, level, (u32) (depth ? GL_DEPTH_COMPONENT : GL_RGBA), GL_FLOAT, c);
+            return;
+        }
+        bool cut = glIsEnabled(GL_SCISSOR_TEST);
+        bool* was = alloc(5);
+        glGetBooleanv(GL_COLOR_WRITEMASK, was);
+        glGetBooleanv(GL_DEPTH_WRITEMASK, was + 4);
+        glDisable(GL_SCISSOR_TEST);
+        glColorMask(true, true, true, true);
+        glDepthMask(true);
+        u32 frame = 0;
+        glCreateFramebuffers(1, &frame);
+        glNamedFramebufferTexture(frame, (u32) (depth ? GL_DEPTH_ATTACHMENT : GL_COLOR_ATTACHMENT0), t, level);
+        float* v = alloc(4);
+        for (i : 0..3) v[i] = c == null ? 0.0 : c[i];
+        glClearNamedFramebufferfv(frame, (u32) (depth ? GL_DEPTH : GL_COLOR), 0, v);
+        free(v);
+        glDeleteFramebuffers(1, &frame);
+        if (cut) glEnable(GL_SCISSOR_TEST);
+        glColorMask(was[0], was[1], was[2], was[3]);
+        glDepthMask(was[4]);
+        free(was);
+    }
+}
 // Whether the graphics chip can do this at all (programs that only compute: OpenGL 4.3); if not, the pictures stay as they are.
 priv bool fit() {
     if (asked) return able;
     asked = true;
-    u32 p = maker();
-    unsafe {
+    while (glGetError() != 0) { }
+    int most = 0;
+    unsafe { glGetIntegerv(GL_MAX_COMPUTE_SHADER_STORAGE_BLOCKS, &most); }
+    able = glGetError() == 0 && most > 0 && knows("GL_ARB_compute_shader") && knows("GL_ARB_texture_view");
+    if (able) {
+        u32 p = maker();
         int ok = 0;
-        glGetProgramiv(p, GL_LINK_STATUS, &ok);
+        if (p != 0) unsafe { glGetProgramiv(p, GL_LINK_STATUS, &ok); }
         able = ok != 0;
     }
     if (!able) {

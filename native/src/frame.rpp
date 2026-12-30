@@ -5,6 +5,7 @@
 //   draw()  draws the steps with the matrices of the scene
 // A part of the scene that was recorded on its own (an aircraft with its cockpit) comes in with add(); it takes what belongs to the
 // world (light, haze, shadows) from the scene.
+pack blocks;
 pack bones;
 pack files;
 pack opengl;
@@ -576,7 +577,7 @@ class Frame {
     priv fun wash(u32 t, u32 inner, int levels) {
         if (inner == 0x88F0 || inner == 0x8CAD) return;                         // depth with stencil: is wiped before every use
         bool depth = inner == 0x81A5 || inner == 0x81A6 || inner == 0x8CAC;
-        unsafe { for (i : 0..levels - 1) glClearTexImage(t, i, (u32) (depth ? GL_DEPTH_COMPONENT : GL_RGBA), GL_FLOAT, null); }
+        unsafe { for (i : 0..levels - 1) blocks.flood(t, i, depth, null); }
     }
     priv bool deep(int target) { return target == 0x806F || target == 0x8C1A; }
     // Pictures go to the graphics chip through one buffer of our own; the driver would keep a copy of every one of them.
@@ -763,7 +764,7 @@ class Frame {
             var near = vs.split("mvPosition.xyz *= max(0.0, ");
             if (near.length > 1) p.bias = near[1].substring(0, 7).todouble();
             if (!known) {
-                if (vs.contains("GL_ANGLE_multi_draw")) {
+                if (vs.contains("GL_ANGLE_multi_draw") || !vs.contains("#version")) {
                     vs = desktop(vs);
                     fs = desktop(fs);
                 }

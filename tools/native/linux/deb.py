@@ -1,6 +1,6 @@
 # deb.py <program file> <folder for the packages> [version]: the native game as packages for Debian (.deb), without any Debian tool.
 # t-flight = the program and what every flight needs, t-flight-aircraft = the aircraft, t-flight-map-west / -east = the map of Turkey.
-# ONLY=t-flight,...: only these. Z=-2: how hard xz tries.
+# ONLY=t-flight,...: only these. Z=-2: how hard xz tries, T=0: its threads (0 = as many as the processor has).
 import io, os, re, subprocess, sys, tarfile, time, hashlib
 os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..'))
 program, to = sys.argv[1], sys.argv[2]; version = sys.argv[3] if len(sys.argv) > 3 else time.strftime('1.%Y%m%d')
@@ -43,7 +43,7 @@ for name, (files, arch, needs, wants, hints, about) in PACKAGES.items():
     t0 = time.time(); out = os.path.join(to, '%s_%s_%s.deb' % (name, version, arch)); part = out + '.data'
     whole = 0; sums = []
     with open(part, 'wb') as f:
-        x = subprocess.Popen(['xz', '-T0', os.environ.get('Z', '-2'), '-c'], stdin=subprocess.PIPE, stdout=f)
+        x = subprocess.Popen(['xz', '-T' + os.environ.get('T', '0'), '-0' if 'map' in name else os.environ.get('Z', '-2'), '-c'], stdin=subprocess.PIPE, stdout=f)
         t = tarfile.open(fileobj=x.stdin, mode='w|', format=tarfile.GNU_FORMAT, bufsize=1 << 20); seen = set()
         for src, dst in sorted(files, key=lambda p: p[1]):
             at = ''

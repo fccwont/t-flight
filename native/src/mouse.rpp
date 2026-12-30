@@ -15,8 +15,8 @@ fun lead(String list) {
 fun look(double t) {
     double nx = opengl.mousex() * 1.0;
     double ny = opengl.mousey() * 1.0;
-    left = opengl.mouse(1);
-    right = opengl.mouse(2);
+    left = opengl.mouse(1) || opengl.clicked(1); // (pressed and let go between two pictures counts too)
+    right = opengl.mouse(2) || opengl.clicked(2);
     wheel = opengl.wheel() * 1.0;
     if (led.length > 0) {
         nx = -9;
