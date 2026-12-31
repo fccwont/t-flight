@@ -17,7 +17,7 @@ import * as THREE from 'three';
 import { extendStandard } from '../shaderlib.js';
 import { LightSet, MODE } from '../lights.js';
 import { fieldOffset } from './airports.js';
-import { liveryMaterials, carriersOf, getLiveryTexture } from '../../aircraft/liveries.js';
+import { liveryMaterials, liveryList, carriersOf, getLiveryTexture } from '../../aircraft/liveries.js';
 import { GSE_AC, placeGSE, buildGSE, gseLod, gseCheck } from './aptgse.js';
 import { loadFGSE } from './fgse.js';
 import { depotFrames, depotPads } from './depot.js';
@@ -1670,10 +1670,16 @@ export class AirportGen {
       LTAI: { sxs: 0.32, cai: 0.2, thy: 0.2, pgt: 0.08, '': 0.2 }, LTBS: { sxs: 0.3, cai: 0.25, thy: 0.15, '': 0.3 }, LTFE: { sxs: 0.3, cai: 0.25, thy: 0.15, '': 0.3 },
       LTFG: { sxs: 0.4, cai: 0.2, thy: 0.2, pgt: 0.1, '': 0.1 }, LTBJ: { sxs: 0.32, ajet: 0.25, thy: 0.2, pgt: 0.18, '': 0.05 }, LTAC: { ajet: 0.45, thy: 0.3, pgt: 0.2, '': 0.05 },
     };
-    const MIXD = MIXES[a.id] || { thy: 0.38, ajet: 0.34, pgt: 0.28 };
+    // Greece: Aegean and the airlines from abroad that fly there, charter flights on the islands
+    const GREEK = {
+      LGAV: { aee: 0.46, ryr: 0.1, ezy: 0.06, dlh: 0.06, baw: 0.05, wzz: 0.05, afr: 0.04, aza: 0.04, klm: 0.03, aua: 0.03, thy: 0.03, sas: 0.02, lot: 0.01, ein: 0.01, tap: 0.01 },
+      LGTS: { aee: 0.3, ryr: 0.25, wzz: 0.11, ezy: 0.08, ewe: 0.08, dlh: 0.06, aua: 0.05, tui: 0.04, thy: 0.03 }, '': { aee: 0.3, tui: 0.14, exs: 0.13, ryr: 0.12, ezy: 0.11, cfg: 0.06, ewe: 0.04, 'ph-hsc': 0.04, nax: 0.03, edw: 0.03 },
+    };
+    const MIXD = MIXES[a.id] || (/^LG/.test(a.id) ? GREEK[a.id] || GREEK[''] : { thy: 0.38, ajet: 0.34, pgt: 0.28 });
+    const ONLY = { ryr: 'b737', tui: 'b737', exs: 'b737', 'ph-hsc': 'b737', nax: 'b737', klm: 'b737', lot: 'b737', sas: 'b737', ajet: 'b737', sxs: 'b737', cai: 'b737' }; for (const k of ['aee', 'ezy', 'dlh', 'baw', 'wzz', 'afr', 'aza', 'aua', 'ein', 'tap', 'ewe', 'cfg', 'edw']) ONLY[k] = 'a320';
     const pickCarrier = () => { let r = rng(); for (const [k, v] of Object.entries(MIXD)) { if ((r -= v) < 0) return k; } return 'thy'; };
     // narrow-body stand: the carrier picks the type (AJet / SunExpress / Corendon fly 737s, THY / Pegasus both)
-    const narrow = () => { const c = pickCarrier(), m = c === 'ajet' || c === 'sxs' || c === 'cai' ? 'b737' : rng() < 0.5 ? 'a320' : 'b737'; return [M[m] ? m : 'a320', c]; };
+    const narrow = () => { const c = pickCarrier(), m = ONLY[c] || (rng() < 0.5 ? 'a320' : 'b737'); return [M[m] ? m : 'a320', c]; };
     const pickXp = (s) => {
       const r = rng(), cat = s.cat || (s.space >= 76 ? 'F' : s.space >= 64 ? 'E' : s.space >= 40 ? 'D' : 'C');
       if (cat === 'F') return r < 0.6 ? 'b779' : r < 0.78 && a.id === 'LTFM' ? 'a380' : r < 0.9 ? 'b744' : 'a320';
@@ -1809,6 +1815,8 @@ export class AirportGen {
     // rest foreign (default paint); a carrier the model has no livery for -> THY or the default paint
     for (const p of place) {
       if (p.cargoLiv) { p.liv = p.cargoLiv; continue; } // freighters: livery id (sim/aircraft/liveries.js b77f)
+      if (p.carrier == null && /^LG/.test(a.id)) p.carrier = p.m === 'b779' ? ['uae', 'qtr', 'etd'][(rng() * 2.999) | 0] : '';
+      if (p.carrier && liveryList(p.m).some((l) => l.id === p.carrier && !l.carrier)) { p.liv = p.carrier; continue; } // airlines from abroad: by the id of their paint
       if (p.carrier == null) p.carrier = p.m === 'b779' && rng() < (a.id === 'LTFM' || a.id === 'LTBA' ? 0.8 : 0.5) ? 'thy' : '';
       if (p.carrier && !carriersOf(p.m).includes(p.carrier)) p.carrier = carriersOf(p.m).includes('thy') && rng() < 0.5 ? 'thy' : '';
       p.liv = p.carrier;

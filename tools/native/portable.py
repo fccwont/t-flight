@@ -14,7 +14,7 @@ packs = json.load(open('scenery/earth/packs.json', encoding='utf-8'))['packs']; 
 if want not in ('all', 'none') and set(want.split(',')) - set(ids): sys.exit('regions: ' + ' '.join(ids))
 packs = [p for p in packs if want == 'all' or p['id'] in want.split(',')]; tiles = {t for p in packs for t in p['tiles']}
 files = [('native/build/T-Flight.exe', 'T-Flight.exe'), ('native/build/T-Flight-OpenGL.exe', 'T-Flight-OpenGL.exe')]
-files += [(p, p) for p in own(d['base']) + shaders + source + own(d['aircraft']) + own(d['map_'](lambda e: True)) if not p.startswith('scenery/earth/') or not d['tile'].match(p.split('/')[2]) or p.split('/')[2] in tiles]
+files += [(p, p) for p in own(d['base']) + shaders + source + own(d['aircraft']) + own(d['map_'](lambda t, e: True)) if not p.startswith('scenery/earth/') or not d['tile'].match(p.split('/')[2]) or p.split('/')[2] in tiles]
 MORE = '''Öbür bölgeler için T-Flight-Earth-Ege.zip gibi bölge zip'lerini bu klasöre kopyala,
    sonra "Harita ekle.cmd" dosyasına çift tıkla.'''
 READ = '''T-Flight (Windows 10/11, 64 bit)
@@ -24,7 +24,7 @@ READ = '''T-Flight (Windows 10/11, 64 bit)
 3. Windows "Kişisel bilgisayarınız korundu" derse: Ek bilgi, sonra Yine de çalıştır.
 4. Oyun açılmazsa T-Flight-OpenGL.exe dosyasını dene. O da açılmazsa bilgisayarın ekran kartı
    bu oyun için eski demektir (OpenGL 4.6 gerekir). Sebebi native/data/cache/log.txt dosyasında yazar.
-5. Bu zip'teki harita: ''' + ('bütün Türkiye.' if want == 'all' else (', '.join(p['name'] for p in packs) or 'yok') + '. Olmayan bölgeler deniz görünür.\n   ' + MORE) + '''
+5. Bu zip'teki harita: ''' + ('Türkiye ve Yunanistan.' if want == 'all' else (', '.join(p['name'] for p in packs) or 'yok') + '. Olmayan bölgeler deniz görünür.\n   ' + MORE) + '''
 
 Oyunun R++ kodu: native/src klasöründe.
 Kullanılan modellerin sahipleri ve lisansları: CREDITS.md ve docs/MODEL_SOURCES.md.

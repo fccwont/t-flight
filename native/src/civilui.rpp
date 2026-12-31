@@ -221,7 +221,7 @@ class Civil extends picker.Picker {
         h.turn("cover", !there);
         body.turn("athome", true);
         of("#home-resume").show(there);
-        of("#home-tag").say("{plate(ac)} · Türkiye");
+        of("#home-tag").say("{plate(ac)} · {nation()}");
         var w = now();
         var f = fact(ac);
         String s = "<div class=\"hc-img {ac}\"></div><div class=\"hc-body\"><div class=\"hc-kicker\">{there ? "Mevcut uçuş" : "Son ayarlar"}</div>";
@@ -550,7 +550,7 @@ class Civil extends picker.Picker {
         }
         of(".ld-img").wear("background-image:url(assets/ui/load/{id}.jpg)");
         String n = plate(id);
-        of("#load-tag").say("{n == id ? jets.of(id).name : n} · Türkiye");
+        of("#load-tag").say("{n == id ? jets.of(id).name : n} · {nation()}");
         if (what != "") of("#loadtext").say(what);
         int pc = (int) floor(mx.clamp(part, 0, 1) * 100 + 0.5);
         of("#ld-pct").say("{pc}%");

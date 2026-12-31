@@ -90,7 +90,7 @@ const bomber = isB2 || isF117; // bombing game (enemy bases)
 const save = () => localStorage.setItem('tflight.f22', JSON.stringify(settings));
 const progress = (f, t) => { const pc = Math.round(f * 100) + '%'; $('loading').querySelector('.ld-bar div').style.width = pc; $('ld-pct').textContent = pc; if (t) $('loadtext').textContent = t; };
 $('loading').querySelector('.ld-img').style.backgroundImage = `url(assets/ui/load/${settings.aircraft}.jpg)`;
-$('load-tag').textContent = { f22: 'F-22A Raptor', b2: 'B-2A Spirit', a400: 'A400M Atlas', f117: 'F-117A Nighthawk', sr71: 'SR-71A Blackbird', c17: 'C-17A Globemaster III', ...(FTR && { [settings.aircraft]: FTR.name }) }[settings.aircraft] + (EARTH ? ' · Türkiye' : ' · Tenby Takımadaları');
+$('load-tag').textContent = { f22: 'F-22A Raptor', b2: 'B-2A Spirit', a400: 'A400M Atlas', f117: 'F-117A Nighthawk', sr71: 'SR-71A Blackbird', c17: 'C-17A Globemaster III', ...(FTR && { [settings.aircraft]: FTR.name }) }[settings.aircraft] + (EARTH ? (/^LG/.test(settings.base || '') && settings.start !== 'cat' ? ' · Yunanistan' : ' · Türkiye') : ' · Tenby Takımadaları');
 
 async function main() {
   // ---------- renderer ----------

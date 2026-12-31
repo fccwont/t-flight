@@ -1,6 +1,6 @@
 # T-Flight
 
-Türkiye haritasında uçulan uçuş simülatörü: 32 uçak, 73 havalimanı, uçak gemisi, çok oyunculu mod. İki sürümü var:
+Türkiye ve Yunanistan haritasında uçulan uçuş simülatörü: 32 uçak, 116 havalimanı, uçak gemisi, çok oyunculu mod. İki sürümü var:
 
 - **Masaüstü sürümü** (`native/`): [Rain Plus Plus](https://rowrain.com/rpp) ile yazıldı, Windows'ta Vulkan, Debian'da OpenGL ile çizer, tarayıcı gerekmez. Yeni işler burada yapılıyor. Derlemek ve oynamak için: [native/README.md](native/README.md)
 - **Tarayıcı sürümü**: Three.js ile, aşağıda anlatılıyor. Sivil uçaklar `flight.html`, savaş uçakları `f22.html` sayfasında. Masaüstü sürümünün uçakları bu sürümden kaydediliyor, bu yüzden ikisi de gerekli.
@@ -13,9 +13,9 @@ Türkiye haritasında uçulan uçuş simülatörü: 32 uçak, 73 havalimanı, u�
 
 Derleme adımı yok: dosyayı değiştir, sayfayı yenile.
 
-## Türkiye haritası
+## Harita
 
-Harita dosyaları (2,5 GB) bu depoda yok. `T-Flight-Earth-<Bölge>.zip` dosyalarını `scenery/earth/` klasörüne çıkar. Harita yoksa oyun ada haritasıyla açılır.
+Türkiye'nin ve Yunanistan'ın tamamı, 160 kare. Harita dosyaları (3,3 GB) bu depoda yok. `T-Flight-Earth-<Bölge>.zip` dosyalarını `scenery/earth/` klasörüne çıkar. Harita yoksa oyun ada haritasıyla açılır.
 
 ## Klasörler
 
@@ -26,7 +26,7 @@ Harita dosyaları (2,5 GB) bu depoda yok. `T-Flight-Earth-<Bölge>.zip` dosyalar
 | `tools/native/` | masaüstü sürümünü derleme ve verisini hazırlama betikleri |
 | `flight/` | uçuş fiziği ve uçakların verileri |
 | `sim/world/` | arazi, su, bulut, gökyüzü, havalimanları |
-| `sim/world/earth/` | Türkiye haritası |
+| `sim/world/earth/` | Türkiye ve Yunanistan haritası |
 | `sim/aircraft/`, `sim/systems/` | sivil uçaklar, kokpitler, sistemler |
 | `sim/f22/` | savaş uçakları, uçak gemisi, silahlar |
 | `sim/net/`, `tools/mp/` | çok oyunculu mod ve sunucusu |

@@ -72,3 +72,19 @@ Atakule
   https://www.openstreetmap.org/way/401936664
   https://en.wikipedia.org/wiki/%C4%B0zmir_Clock_Tower
   https://commons.wikimedia.org/wiki/Category:%C4%B0zmir_Clock_Tower
+
+Akropolis
+  confirmed: plan of the walls, of the rock and of every building (OSM); Parthenon: steps, 58 standing columns and stumps, beams, triglyphs, gable ends and what is left of the inner walls, with their heights (OSM); Parthenon 69.5 x 30.9 m, columns 10.43 m; Erechtheion 22.8 x 11.6 m; Propylaea 6 + 6 Doric columns 8.8 / 8.5 m (Wikipedia)
+  estimated: heights of the plateau between known points, rock face, details of capitals; figures of the porch are simplified; reliefs left out; theatres: places and outlines (OSM); Odeon 38 m radius, 32 rows, stage 35 m, front 28 m (Wikipedia); it stands some metres higher than in reality because the ground of the map is coarse there
+  https://www.openstreetmap.org/way/910010406
+  https://en.wikipedia.org/wiki/Parthenon
+  https://en.wikipedia.org/wiki/Erechtheion
+  https://en.wikipedia.org/wiki/Propylaia_(Acropolis_of_Athens)
+  https://en.wikipedia.org/wiki/Odeon_of_Herodes_Atticus
+  https://en.wikipedia.org/wiki/Theatre_of_Dionysus
+
+Beyaz Kule
+  confirmed: body 22.1 m across and 26.5 m high, parapet with 37 merlons to 29 m, turret 11.9 m across, 27.5-31 m, 28 merlons to 32 m, ring wall round the lawn (OSM); 33.9 m high with its mast (Wikipedia)
+  estimated: place of the small windows, doorway (from Commons photos)
+  https://www.openstreetmap.org/way/730026417
+  https://en.wikipedia.org/wiki/White_Tower_of_Thessaloniki

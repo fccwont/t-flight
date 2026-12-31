@@ -1,7 +1,7 @@
 // Regional scenery packs for distribution (X-Plane style: install any subset), docs/EARTH_WORLD.md "Scenery packs".
 //   node tools/earth/pack_regions.mjs [--out dist/earth] [--only marmara,ege] [--list]
 // Every 1°x1° tile in scenery/earth/ (tile.json + photo + osm) is assigned to one of the seven geographic regions of
-// Turkey. Each region becomes dist/earth/T-Flight-Earth-<Region>.zip (stored, the tile files are already
+// Turkey or to Greece. Each region becomes dist/earth/T-Flight-Earth-<Region>.zip (stored, the tile files are already
 // compressed; < 1 GB for the itch.io web uploader) whose root is the content of scenery/earth/:
 //   <TILE>/...                    the tiles
 //   packs/<id>.json               { id, name, tiles, bytes } -> the runtime adds these tiles (tiles.js TileSet.index)
@@ -28,9 +28,11 @@ export const REGIONS = [
   { id: 'karadeniz', name: 'Karadeniz', file: 'T-Flight-Earth-Karadeniz.zip' },
   { id: 'dogu-anadolu', name: 'Doğu Anadolu', file: 'T-Flight-Earth-DoguAnadolu.zip' },
   { id: 'guneydogu-anadolu', name: 'Güneydoğu Anadolu', file: 'T-Flight-Earth-GuneydoguAnadolu.zip' },
+  { id: 'yunanistan', name: 'Yunanistan', file: 'T-Flight-Earth-Yunanistan.zip' },
 ];
 // tile (SW corner) -> region; 1° tiles follow the real region borders only roughly
 export function regionOf(lat, lon) {
+  if (lon <= 24 || (lon === 25 && lat !== 39 && lat !== 40) || (lon === 26 && lat <= 37) || (lat === 35 && lon === 27)) return 'yunanistan'; // (the Turkish coast's own tiles hold Midilli, Sakız, İstanköy and Rodos)
   if ((lat >= 40 && lon <= 30) || (lat === 39 && lon === 25)) return 'marmara';
   if (lat >= 41 && lon >= 31 && lon <= 41) return 'karadeniz';
   if (lat === 40 && lon >= 34 && lon <= 39) return 'karadeniz';

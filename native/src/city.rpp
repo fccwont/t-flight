@@ -604,7 +604,7 @@ class City {
                 int tone = f1 >> 2 & 3;
                 int kind = f2 >> 3 & 7;
                 int sd = (int) (((long) u * 7919 + (long) w * 104729) % 1000);
-                int wall = f2 & 7;
+                int wall = (f2 & 128) != 0 ? -1 : f2 & 7;                                              // -1 = whitewashed, walls and terrace
                 if (h > 60 && wall < 5) wall = h > 100 && sd % 10 < 6 ? 5 : (sd & 1) != 0 ? 4 : 0;      // high-rises: glass or pale concrete
                 double x = tile.x0 + u * kx;
                 double z = tile.z0 + w * kz;
@@ -632,9 +632,15 @@ class City {
                 double ez = -sa * wide / 2;
                 double fx = sa * deep / 2;
                 double fz = ca * deep / 2;
-                double y = min(min(tile.at(x, z), min(tile.at(x + ex + fx, z + ez + fz), tile.at(x - ex + fx, z - ez + fz))), min(tile.at(x + ex - fx, z + ez - fz), tile.at(x - ex - fx, z - ez - fz)));
+                double y0 = tile.at(x, z);
+                double y1 = tile.at(x + ex + fx, z + ez + fz);
+                double y2 = tile.at(x - ex + fx, z - ez + fz);
+                double y3 = tile.at(x + ex - fx, z + ez - fz);
+                double y4 = tile.at(x - ex - fx, z - ez - fz);
+                double y = min(min(y0, min(y1, y2)), min(y3, y4));
                 if (y < -1) cont;
                 y = max(y, 0.3);
+                h = max(h, min(max(max(y0, max(y1, y2)), max(y3, y4)) - y + 2.7, h + 8));      // one floor at least on the upper side of a slope
                 one(&v[m * 12], x - j.x, y - j.y - 0.3, z - j.z, angle, wide, deep, h, roof == 3 ? 0 : roof, wall, tone, sd / 1000.0, kind);
                 size[m] = wide * deep * (1 + h / 30);
                 high = max(high, y + h);

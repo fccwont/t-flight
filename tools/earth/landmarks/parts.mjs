@@ -76,6 +76,13 @@ export function flag(m, x, y0, z, H, w, dir = 0, hi = true) {
   m.set(M.METAL, 0xdedede, 0.3); m.lathe([[0.12 + H * 0.004, y0], [0.06, y0 + H]], hi ? 8 : 4, { cx: x, cz: z }); m.set(M.FLAG, 0xffffff, 0.7); const n = hi ? 14 : 2, c = Math.cos(dir), s = Math.sin(dir);
   m.grid((u, v) => { const l = u * w * 1.5, a = Math.sin(u * 7) * 0.10 * w * u; return [x + c * l - s * a, y0 + H - 0.2 - w + v * w - 0.10 * w * u * u, z + s * l + c * a]; }, n, hi ? 4 : 1, { uv: (u, v) => [u * 1.5, v] });
 }
+// the Greek flag: nine stripes, cross in the canton (the material FLAG draws the Turkish one)
+export function flagGR(m, x, y0, z, H, h, dir = 0, hi = true) {
+  m.set(M.METAL, 0xe4e4e4, 0.4); m.lathe([[0.07 + H * 0.004, y0], [0.07, y0 + H]], hi ? 8 : 4, { cx: x, cz: z }); const w = h * 1.5, n = hi ? 12 : 3, C = Math.cos(dir), S = Math.sin(dir), P = (u, v) => { const a = Math.sin(u * 7) * 0.11 * h * u, l = u * w + 0.1; return [x + l * C - a * S, y0 + H - 0.2 - h + v * h - 0.12 * h * u * u, z + l * S + a * C]; };
+  const blue = [0.004, 0.112, 0.43], white = [0.8, 0.8, 0.8], c = 10 / 27, part = (u0, u1, v0, v1, col) => { m.set(M.PLAIN, col, 0.7); const k = Math.max(1, Math.round((u1 - u0) * n)); for (let i = 0; i < k; i++) { const a = lerp(u0, u1, i / k), b = lerp(u0, u1, (i + 1) / k); m.quad(P(a, v0), P(b, v0), P(b, v1), P(a, v1)); } };
+  for (let s = 0; s < 9; s++) part(s < 5 ? c : 0, 1, 1 - (s + 1) / 9, 1 - s / 9, s % 2 ? white : blue);
+  for (let i = 0; i < 5; i++) { const v1 = 1 - i / 9, v0 = v1 - 1 / 9; if (i === 2) part(0, c, v0, v1, white); else { part(0, c * 0.4, v0, v1, blue); part(c * 0.4, c * 0.6, v0, v1, white); part(c * 0.6, c, v0, v1, blue); } }
+}
 // a wall ring with the same windows on every edge longer than minL
 export function ringWalls(m, ring, y0, y1, win, { hi = true, minL = 3, pitch = 4 } = {}) { const R = ccw(ring); for (let i = 0; i < R.length; i++) { const a = R[i], b = R[(i + 1) % R.length], L = Math.hypot(b[0] - a[0], b[1] - a[1]); if (L < 0.1) continue; const n = L > minL ? Math.max(1, Math.round(L / pitch)) : 0; wall(m, a, b, y0, y1, win && n ? win(L, n) : [], { hi }); } }
 // tree: simple rounded crown (stone pine / plane) for gardens

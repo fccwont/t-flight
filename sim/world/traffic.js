@@ -7,6 +7,9 @@ const NM = 1852, FT = 3.28084, G3 = Math.tan((3 * Math.PI) / 180), rnd = (a, b) 
 // what flies: [model, livery, callsign prefix, share]
 const FLEET = [['b737', 'thy', 'THY', 5], ['a320', 'thy', 'THY', 4], ['b737', 'pgt', 'PGT', 3], ['a320', 'pgt', 'PGT', 4], ['b737', 'ajet', 'TKJ', 3], ['b737', 'sxs', 'SXS', 2], ['b737', 'cai', 'CAI', 1], ['b779', 'thy', 'THY', 3], ['b77f', 'default', 'THY', 1]];
 const HIGH = [...FLEET, ['b744', '', 'KLM', 1], ['a380', '', 'SIA', 1], ['b77f', 'dhl', 'BOX', 1], ['b77f', 'uae', 'UAE', 1]];
+// around Greek airports: Aegean and the airlines from abroad that fly there
+const GREEK = [['a320', 'aee', 'AEE', 14], ['b737', 'ryr', 'RYR', 5], ['a320', 'ezy', 'EZY', 4], ['b737', 'exs', 'EXS', 3], ['b737', 'tui', 'TUI', 3], ['a320', 'dlh', 'DLH', 3], ['a320', 'baw', 'BAW', 2], ['a320', 'wzz', 'WZZ', 3], ['b737', 'thy', 'THY', 1]];
+const GREEKHIGH = [...GREEK, ['b744', '', 'KLM', 1], ['a380', '', 'SIA', 1], ['b77f', 'uae', 'UAE', 2], ['b779', 'thy', 'THY', 2]];
 const draw = (list) => { let k = Math.random() * list.reduce((s, f) => s + f[3], 0); for (const f of list) if ((k -= f[3]) <= 0) return f; return list[0]; };
 const RANGE = 45000, SPACING = 9500; // airports in use (m from the player), gap between two arrivals (m)
 
@@ -43,12 +46,13 @@ export class AirTraffic {
     this.list.push(t); return t;
   }
 
-  _arrival(w, dist) { const t = this._make('arr', FLEET); t.w = w; t.d = dist; t.v = dist > 15000 ? 100 : 74; t.yaw = w.yaw; t.gy = this._ground(w.tx + w.dx * 320, w.tz + w.dz * 320); this._arr(t, 0); return t; }
+  _arrival(w, dist) { const t = this._make('arr', /^LG/.test(w.a.id) ? GREEK : FLEET); t.w = w; t.d = dist; t.v = dist > 15000 ? 100 : 74; t.yaw = w.yaw; t.gy = this._ground(w.tx + w.dx * 320, w.tz + w.dz * 320); this._arr(t, 0); return t; }
 
-  _departure(w) { const t = this._make('dep', FLEET); t.w = w; t.s = 60; t.yaw = w.yaw; t.hold = rnd(2, 12); t.vr = t.m === 'b737' || t.m === 'a320' ? 74 : 80; t.out = rnd(-1, 1) * 1.6; t.h = 0; this._dep(t, 0); return t; }
+  _departure(w) { const t = this._make('dep', /^LG/.test(w.a.id) ? GREEK : FLEET); t.w = w; t.s = 60; t.yaw = w.yaw; t.hold = rnd(2, 12); t.vr = t.m === 'b737' || t.m === 'a320' ? 74 : 80; t.out = rnd(-1, 1) * 1.6; t.h = 0; this._dep(t, 0); return t; }
 
   _cruise(own, any) {
-    const t = this._make('crz', HIGH), low = !any && Math.random() < 0.3, h = rnd(0, 6.283), off = rnd(-1, 1) * (low ? 6000 : 22000), back = any ? rnd(-30000, 50000) : 58000;
+    let near = null, nd = Infinity; for (const a of this.world.airports || []) { const d = (a.x - own.x) ** 2 + (a.z - own.z) ** 2; if (d < nd) { nd = d; near = a; } }
+    const t = this._make('crz', near && /^LG/.test(near.id) ? GREEKHIGH : HIGH), low = !any && Math.random() < 0.3, h = rnd(0, 6.283), off = rnd(-1, 1) * (low ? 6000 : 22000), back = any ? rnd(-30000, 50000) : 58000;
     t.yaw = h; t.v = low ? 160 : rnd(225, 250); const dx = Math.sin(h), dz = -Math.cos(h);
     t.pos.set(own.x - dx * back - dz * off, (low ? pick([150, 170, 190, 210]) : pick([310, 330, 340, 350, 360, 370, 380, 390])) * 100 / FT, own.z - dz * back + dx * off);
     t.vel.set(dx * t.v, 0, dz * t.v); if (!low) this._trail(t); return t;

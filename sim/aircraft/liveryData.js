@@ -2,6 +2,7 @@
 export default {
  "a320": [
   [ "dlh", "Lufthansa", [ "Fuse-Main", "engine-CFM56" ] ],
+  [ "aee", "Aegean", [ "Fuse-Main", "engine-CFM56" ] ],
   [ "afr", "Air France", [ "Fuse-Main", "engine-CFM56" ] ],
   [ "baw", "British Airways", [ "Fuse-Main", "engine-CFM56" ] ],
   [ "qtr", "Qatar Airways", [ "Fuse-Main", "engine-CFM56" ] ],

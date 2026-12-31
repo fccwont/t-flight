@@ -1,5 +1,6 @@
 // OpenStreetMap layers for the installed earth tiles (docs/EARTH_WORLD.md, "OSM layers"):
-//   node tools/earth/bake_osm.mjs [--pbf _earthcache/turkey.osm.pbf] [--keep] [TILE ...]
+//   node tools/earth/bake_osm.mjs [--pbf _earthcache/turkey.osm.pbf[,greece.osm.pbf…]] [--keep] [TILE ...]
+// Several extracts (tiles on a border): what is in two of them is taken once.
 // Reads a Geofabrik extract (download: https://download.geofabrik.de/europe/turkey-latest.osm.pbf) in two passes
 // and writes per tile scenery/earth/<TILE>/osm.bin.gz (roads / rail / rivers / taxiways, buildings as oriented boxes
 // + footprints for large irregular ones, aprons, points of interest) and folds OSM land use into landcover.u8.gz.
@@ -8,12 +9,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { blocks, decodeBlock, tagMap } from './pbf.mjs';
+import { dressTile } from './greek.mjs';
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, '$1')), '..', '..');
 const OUT = path.join(ROOT, 'scenery', 'earth');
 const args = process.argv.slice(2);
 const val = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : null; };
-const PBF = val('--pbf') || path.join(ROOT, '_earthcache', 'turkey.osm.pbf');
+const PBFS = (val('--pbf') || path.join(ROOT, '_earthcache', 'turkey.osm.pbf')).split(','), SEEN = PBFS.length > 1 ? { rel: new Set(), way: new Set(), poi: new Set() } : null;
 const T0 = Date.now();
 const log = (...a) => console.log(`[${((Date.now() - T0) / 1000).toFixed(1)}s]`, ...a);
 const tileName = (lat, lon) => `${lat >= 0 ? 'N' : 'S'}${String(Math.abs(lat)).padStart(2, '0')}${lon >= 0 ? 'E' : 'W'}${String(Math.abs(lon)).padStart(3, '0')}`;
@@ -107,13 +109,15 @@ const POI = { minaret: 1, tower: 2, lighthouse: 3, mast: 4, chimney: 5, stand: 6
 const relWays = new Map(); // way id -> [{ rel, role }]
 const rels = [];
 async function pass1() {
-  for await (const { data, progress } of blocks(PBF)) {
+  for (const PBF of PBFS) for await (const { data, progress } of blocks(PBF)) {
     decodeBlock(data, {
       relation(id, tags, members) {
+        if (SEEN?.rel.has(id)) return;
         const t = tagMap(tags);
         if (t.type !== 'multipolygon' && t.type !== 'building') return;
         const ac = areaClass(t), bld = !!(t.building || t['building:part']), apron = t.aeroway === 'apron';
         if (!ac && !bld && !apron) return;
+        SEEN?.rel.add(id);
         const r = { id, ac, bld, apron, t: bld ? t : null, ways: [] };
         for (const m of members()) if (m.type === 1 && (m.role === 'outer' || m.role === 'inner' || m.role === '')) {
           r.ways.push({ ref: m.ref, inner: m.role === 'inner' });
@@ -176,7 +180,8 @@ function poiOf(t) {
   return 0;
 }
 
-async function pass2() {
+async function pass2() { for (const f of PBFS) { NC = 0; sorted = true; await readFile2(f); } assemble(); }
+async function readFile2(PBF) { // (the ways of an extract only use its own nodes)
   let wayPhase = false;
   for await (const { data, progress } of blocks(PBF)) {
     decodeBlock(data, {
@@ -185,7 +190,7 @@ async function pass2() {
         addNode(id, lat, lon);
         if (tags) {
           const t = tagMap(tags), p = poiOf(t);
-          if (p) pois.push({ type: p, lat, lon, h: num(t.height) || 0, name: t.name || '' });
+          if (p && !SEEN?.poi.has(id)) SEEN?.poi.add(id), pois.push({ type: p, lat, lon, h: num(t.height) || 0, name: t.name || '' });
         }
       },
       way(id, tagsFn, refsFn) {
@@ -197,8 +202,10 @@ async function pass2() {
         const t = tagMap(tags);
         const lc = lineClass(t), ac = areaClass(t), isB = !!(t.building || t['building:part']) && t.building !== 'no', apron = t.aeroway === 'apron', poi = poiOf(t);
         if (!lc && !ac && !isB && !apron && !member && !poi) return;
+        if (SEEN?.way.has(id)) return;
         const parts = coords(refsFn());
         if (!parts.length) return;
+        SEEN?.way.add(id);
         if (member) memberCoords.set(id, parts.length === 1 ? parts[0] : null);
         const closed = parts.length === 1 && refsClosed(parts[0]);
         if (lc && t.tunnel !== 'yes' && t.tunnel !== 'building_passage' && t.covered !== 'yes' && !(t.location === 'underground')) {
@@ -217,7 +224,8 @@ async function pass2() {
     if (Math.random() < 0.01) process.stdout.write(`\r  pass 2 ${(progress * 100).toFixed(0)}%  nodes ${NC}  ways ${stat.ways}  bld ${stat.bldWays}   `);
   }
   log(`\npass 2: ${NC} nodes in box (sorted ${sorted}), ${lines.length} lines, ${areas.length} areas, ${bld.length} buildings, ${pois.length} pois, ${aprons.length} aprons`);
-  // multipolygons
+}
+function assemble() { // multipolygons
   let nr = 0;
   for (const r of rels) {
     const outer = [], inner = [];
@@ -511,7 +519,7 @@ function clipLine(pts, T) {
 }
 
 // ------------------------------------------------------------------ main
-if (!fs.existsSync(PBF)) { console.error('missing ' + PBF + ' (download https://download.geofabrik.de/europe/turkey-latest.osm.pbf)'); process.exit(1); }
+for (const PBF of PBFS) if (!fs.existsSync(PBF)) { console.error('missing ' + PBF + ' (download https://download.geofabrik.de/europe/turkey-latest.osm.pbf)'); process.exit(1); }
 log('tiles', TILES.map((t) => t.name).join(' '));
 await pass1();
 await pass2();
@@ -662,7 +670,8 @@ for (const T of TILES) {
   for (const a of apts) if (a.T === T && (a.d.aprons.length || a.d.taxiways.length)) meta.osmAirports[a.A.ident] = a.d;
   meta.sources = Object.assign(meta.sources || {}, { osm: '© OpenStreetMap contributors, ODbL 1.0 (Geofabrik extract)' });
   fs.writeFileSync(tj, JSON.stringify(meta));
+  { const s = dressTile(T.name); if (s) log(s); } // the houses of Greece
   log(`${T.name}: ${D.lines.length} lines, ${nOsm} OSM + ${gen} generic buildings, ${D.aprons.length} aprons, ${D.pois.length} pois -> ${(sz / 1048576).toFixed(2)} MB`);
 }
 log(`done: ${(total / 1048576).toFixed(1)} MB OSM layers`);
-if (!args.includes('--keep')) { fs.unlinkSync(PBF); log('deleted ' + PBF); }
+if (!args.includes('--keep')) for (const PBF of PBFS) { fs.unlinkSync(PBF); log('deleted ' + PBF); }

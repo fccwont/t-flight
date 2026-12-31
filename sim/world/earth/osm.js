@@ -14,10 +14,14 @@ import { AERIAL_PARS } from './aerial.js';
 export const RC = { motorway: 1, trunk: 2, primary: 3, secondary: 4, tertiary: 5, residential: 6, service: 7, track: 8, rail: 10, tram: 11, river: 12, canal: 13, taxiway: 14 };
 const pipR = (r, x, z) => { let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) { const [xi, zi] = r[i], [xj, zj] = r[j]; if ((zi > z) !== (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi) c = !c; } return c; };
 // suspension bridges whose towers the maps do not hold: main span (m), tower tops above the sea, legs leaning together (A shape)
-const SPANS = [[/yavuz sultan selim/i, { span: 1408, top: 322, lean: 16, leg: 9 }]];
+// cable-stayed ones (stays): places of the pylons in metres from the northern end, deck above the sea
+const SPANS = [[/yavuz sultan selim/i, { span: 1408, top: 322, lean: 16, leg: 9 }], [/τρικούπης|trikoupis/i, { stays: [520, 1077, 1637, 2202], side: 286, top: 164, clear: 57 }]];
 const POI = { minaret: 1, tower: 2, lighthouse: 3, mast: 4, chimney: 5, stand: 6, windturbine: 7 };
 
 // ------------------------------------------------------------------ parsing
+// height of a house on a slope (its foot stands on the lowest ground): one floor at least shows on the upper side
+export const onSlope = (h, low, high) => Math.max(h, Math.min(high - low + 2.7, h + 8));
+
 export function parseOsm(buf) {
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
   let p = 0;
@@ -159,6 +163,7 @@ varying vec4 vFac; varying vec3 vFN; varying vec3 vTg; varying float vDist; unif
 // Turkish plaster / concrete tones: off-white, cream, light ochre, pale terracotta, grey concrete; 5 = office tower
 // frame, 6/7 = industrial cladding
 vec3 wallPal(float i) {
+  if (i < -0.5) return ${sl(0.93, 0.92, 0.89)}; // whitewash (tools/earth/greek.mjs)
   return i < 0.5 ? ${sl(0.80, 0.78, 0.73)} : i < 1.5 ? ${sl(0.81, 0.74, 0.60)} : i < 2.5 ? ${sl(0.79, 0.67, 0.48)} : i < 3.5 ? ${sl(0.79, 0.63, 0.53)}
     : i < 4.5 ? ${sl(0.66, 0.65, 0.62)} : i < 5.5 ? ${sl(0.56, 0.58, 0.59)} : i < 6.5 ? ${sl(0.70, 0.71, 0.71)} : ${sl(0.74, 0.70, 0.62)};
 }
@@ -194,7 +199,7 @@ const BLD_BEGIN = /* glsl */ `
     vec3 ln = aF < 0.5 ? vec3(0.0, 0.0, sign(position.z)) : vec3(sign(position.x), 0.0, 0.0), lt = aF < 0.5 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0);
     vFN = vec3(c * ln.x + s * ln.z, 0.0, -s * ln.x + c * ln.z); vTg = vec3(c * lt.x + s * lt.z, 0.0, -s * lt.x + c * lt.z); vDist = dist;
     vWall = wallPal(iC.x) * (0.9 + 0.2 * fract(iC.z * 7.31));
-    vRoofC = roofPal(iC.y, fract(iC.z * 5.13)) * (0.86 + 0.28 * fract(iC.z * 3.17));
+    vRoofC = (iC.x < -0.5 && iC.y > 1.5 ? ${sl(0.86, 0.85, 0.82)} : roofPal(iC.y, fract(iC.z * 5.13))) * (0.86 + 0.28 * fract(iC.z * 3.17));
     vSeed = iC.z; vH = h;
     vLoc = vec4(lp.x, lp.z, w, d);
     vTy = vec3(iC.x, iC.w, rt);
@@ -354,7 +359,7 @@ function buildingMaterial(noiseTex, instanced, aerial) {
       sh.fragmentShader = sh.fragmentShader.replace('wCloudShadow = cloudShadow(vWPos);', 'wCloudShadow = cloudShadow(vWPos) * bSun;');
       sh.vertexShader = sh.vertexShader.replace('#include <begin_vertex>', instanced ? BLD_BEGIN : /* glsl */ `
         vec3 transformed = vec3(position);
-        vFac = aFac; vFN = normal; vTg = vec3(normal.z, 0.0, -normal.x); vDist = length((modelMatrix * vec4(position, 1.0)).xyz - cameraPosition); vWall = wallPal(aCol.x) * (0.9 + 0.2 * fract(aCol.z * 7.31)); vRoofC = roofPal(aCol.y, fract(aCol.z * 5.13)); vSeed = aCol.z; vH = aCol.w; vLoc = vec4(0.0); vTy = vec3(aCol.x, -1.0, 0.0);`);
+        vFac = aFac; vFN = normal; vTg = vec3(normal.z, 0.0, -normal.x); vDist = length((modelMatrix * vec4(position, 1.0)).xyz - cameraPosition); vWall = wallPal(aCol.x) * (0.9 + 0.2 * fract(aCol.z * 7.31)); vRoofC = (aCol.x < -0.5 && aCol.y > 1.5 ? ${sl(0.86, 0.85, 0.82)} : roofPal(aCol.y, fract(aCol.z * 5.13))); vSeed = aCol.z; vH = aCol.w; vLoc = vec4(0.0); vTy = vec3(aCol.x, -1.0, 0.0);`);
     },
   });
   m.userData.uniforms = uniforms;
@@ -512,7 +517,10 @@ export class EarthOsm {
       const major = l.c <= 4 || l.c === RC.rail || l.c === RC.river || l.c === RC.taxiway || (l.c === RC.canal && l.w > 6);
       e.cells.get(k)[major ? 'major' : 'minor'].push(l);
     }
+    // masts without a height in the maps: several close together carry the lamps of a quay, a car park or a sports field, they stay away
+    const bare = d.pois.filter((p) => p.type === POI.mast && !(p.h > 10)), ux = t.rect.w / 65536, uz = t.rect.h / 65536;
     for (const p of d.pois) {
+      if (p.type === POI.mast && !(p.h > 10) && bare.some((q) => q !== p && Math.hypot((q.u - p.u) * ux, (q.v - p.v) * uz) < 150)) continue;
       const k = Math.min(63, p.v >> 10) * 64 + Math.min(63, p.u >> 10);
       if (!e.poiCells.has(k)) e.poiCells.set(k, []);
       e.poiCells.get(k).push(p);
@@ -718,11 +726,12 @@ export class EarthOsm {
       }
       const wetLen = best / NS * len;
       const big = wetLen > 700;
-      const clear = big ? (wetLen > 1300 ? 66 : 62) : wetLen > 150 ? (l.c <= RC.trunk ? 22 : l.c === RC.rail ? 13 : 9) : wetLen > 20 ? 9 : 6.5; // (town bridges are low)
+      const own = big ? SPANS.find(([re]) => re.test(l.name))?.[1] : null;
+      const clear = own?.clear ? own.clear : big ? (wetLen > 1300 ? 66 : 62) : wetLen > 150 ? (l.c <= RC.trunk ? 22 : l.c === RC.rail ? 13 : 9) : wetLen > 20 ? 9 : 6.5; // (town bridges are low)
       const f0 = bs / NS, f1 = be / NS;
       // suspension bridge: the towers stand where the maps show them, or by the known main span, else at the shore ends of the water
       let fa = Math.max(0.02, f0 + 0.02), fb = Math.min(0.98, f1 - 0.02), known = null, legs = [];
-      if (big) {
+      if (own?.stays) { known = own; const north = pts[0][1] < pts[pts.length - 1][1], F = own.stays.map((s) => (north ? s : len - s) / len).sort((a, b) => a - b); fa = F[0]; fb = F[F.length - 1]; } else if (big) {
         legs = e.legs.map((g) => ({ ...g, ...path.at(g.x, g.z) })).filter((g) => g.d < 45).sort((a, b) => a.s - b.s);
         if (legs.length > 1 && legs[legs.length - 1].s - legs[0].s > 500) { fa = legs[0].s / len; fb = legs[legs.length - 1].s / len; }
         else { legs = []; known = SPANS.find(([re]) => re.test(l.name))?.[1]; if (known) { const m = (f0 + f1) / 2, q = known.span / 2 / len; fa = Math.max(0.02, m - q); fb = Math.min(0.98, m + q); } }
@@ -755,6 +764,7 @@ export class EarthOsm {
           if (y - Math.max(gr, -15) > 3) pier(x, z, Math.max(gr, -20) - 2, y - 1.4, 1.3);
         }
       } else {
+        if (known?.stays) for (const [u, v] of [[0, fa - known.side / len], [fb + known.side / len, 1]]) { const n = Math.max(1, Math.round((v - u) * len / 60)); for (let k = v < 0.5 ? 1 : 0; k < n + (v < 0.5 ? 1 : 0); k++) { const f = u + (v - u) * k / n, [x, z] = sample(f), y = deckY(f), gr = hAt(x, z); if (y - Math.max(gr, -15) > 4) pier(x, z, Math.max(gr, -20) - 2, y - 3.4, 2); } }
         const a = sample(fa), b = sample(fb);
         towers.push({ a, b, ya: deckY(fa), yb: deckY(fb), dir: [b[0] - a[0], b[1] - a[1]], w: l.w, span: (fb - fa) * len, l, sample, deckY, fa, fb, len, known, legs });
       }
@@ -795,6 +805,19 @@ export class EarthOsm {
       const V = (x, y, z) => new THREE.Vector3(x, y, z);
       c.lamps = []; c.led = /temmuz|fatih sultan/i.test(name) ? [0.5, 0.32, 1] : [0.85, 0.92, 1];
       const tops = c.tops = [];
+      if (K.stays) { // pylons in the sea: round pier, widening head, four legs that meet in one mast; fans of stays to both edges of the deck
+        const tube = (x, z, y0, r0, y1, r1, n, a0, cc) => { for (let i = 0; i < n; i++) { const P = (k, r, y) => { const a = a0 + k / n * 2 * Math.PI; return V(x + (fx * Math.cos(a) + nx * Math.sin(a)) * r, y, z + (fz * Math.cos(a) + nz * Math.sin(a)) * r); }, q = [P(i, r0, y0), P(i + 1, r0, y0), P(i + 1, r1, y1), P(i, r1, y1)], m = new THREE.Vector3().subVectors(q[1], q[0]).cross(new THREE.Vector3().subVectors(q[3], q[0])).normalize(); if (m.dot(V(q[0].x + q[2].x - 2 * x, 0, q[0].z + q[2].z - 2 * z)) < 0) { q.reverse(); m.negate(); } const k = TP.length / 3; for (const p of q) { TP.push(p.x, p.y, p.z); TN.push(m.x, m.y, m.z); TC.push(...cc); } TI.push(k, k + 1, k + 2, k, k + 2, k + 3); } };
+        const con = [0.6, 0.595, 0.575], mid = (wmin + wmax) / 2, half = (wmax - wmin) / 2 + 0.6, north = t0.sample(0)[1] < t0.sample(1)[1], T = K.top; c.led = [0.62, 0.78, 1];
+        for (const s of K.stays) {
+          const f = (north ? s : t0.len - s) / t0.len, [px, pz] = t0.sample(f), x = px + nx * mid, z = pz + nz * mid, y = t0.deckY(f), h = y - 7, at = (u, v, yy) => V(x + fx * u + nx * v, yy, z + fz * u + nz * v);
+          tube(x, z, -14, 19, 3, 13.5, 16, 0, con); tube(x, z, 3, 13.5, h - 18, 12.5, 16, 0, con); tube(x, z, h - 18, 13.5 * 1.1, h, 20.5 * Math.SQRT2, 4, Math.PI / 4, con); beam(at(0, 0, h - 0.5), at(0, 0, h + 1.5), fx, fz, 20.5, 20.5, 20.5, 20.5, con);
+          for (const i of [-1, 1]) for (const j of [-1, 1]) beam(at(i * 18.4, j * 18.4, h), at(i * 2.2, j * 1.9, T - 35), fx, fz, 2.2, 2.0, 2.2, 2.0, con);
+          beam(at(0, 0, T - 37), at(0, 0, T), fx, fz, 4.2, 4.0, 3.6, 3.4, con); tops.push({ x, z, top: T, o: [0, 0] });
+          for (const sg of [-1, 1]) for (let k = 0; k < 23; k++) { const d = sg * (13 + 12 * k), g = f + d / t0.len, [ex, ez] = t0.sample(Math.min(1, Math.max(0, g))), yt = T - 32 + 29 * k / 22, yd = t0.deckY(g) + 1; for (const j of [-1, 1]) lineP.push(x + fx * sg * 3.6 + nx * j * 2.4, yt, z + fz * sg * 3.6 + nz * j * 2.4, ex + nx * (mid + j * half), yd, ez + nz * (mid + j * half)); }
+          for (let k = 0; k <= 5; k++) for (const j of [-1, 1]) { const q = k / 5, p = at(0, j * (18.4 + (1.9 - 18.4) * q), h + (T - 35 - h) * q); c.lamps.push([p.x, p.y, p.z]); }
+        }
+        continue;
+      }
       for (const [[x, z], y, f] of [[t0.a, t0.ya, t0.fa], [t0.b, t0.yb, t0.fb]]) {
         const own = t0.legs.filter((g) => Math.abs(g.s - f * t0.len) < 60), hw = K.leg ? K.leg / 2 : own.length ? Math.max(...own.map((g) => g.w)) / 2 : 3;
         const top = own.length ? Math.max(...own.map((g) => g.h)) : K.top || y + Math.max(60, t0.span * 0.1);
@@ -911,7 +934,7 @@ export class EarthOsm {
       const hb = rec[o + 9], f1 = rec[o + 10], f2 = rec[o + 11];
       let h = hb <= 200 ? hb / 2 : 100 + (hb - 200) * 4;
       const roof = f1 & 3, rc = (f1 >> 2) & 3, poly = (f1 >> 5) & 1, kind = (f2 >> 3) & 7, sd = (u * 7919 + v * 104729) % 1000;
-      let wall = f2 & 7;
+      let wall = f2 & 128 ? -1 : f2 & 7; // -1 = whitewashed, walls and terrace
       if (h > 60 && wall < 5) wall = h > 100 && sd % 10 < 6 ? 5 : sd & 1 ? 4 : 0; // high-rises: glass or pale concrete, no ochre and terracotta plaster
       if (e.pyl.has(i)) continue; // the towers of a suspension bridge (_bridges)
       const x = r.x0 + u * mx, z = r.z0 + v * mz;
@@ -930,18 +953,18 @@ export class EarthOsm {
       if (w < dd) { const tmp = w; w = dd; dd = tmp; ang += Math.PI / 2; }
       // base: lowest terrain under the footprint
       const ca = Math.cos(ang), sa = Math.sin(ang), ex = ca * w / 2, ez = -sa * w / 2, fx = sa * dd / 2, fz = ca * dd / 2;
-      let y = Math.min(t.heightAt(x, z), t.heightAt(x + ex + fx, z + ez + fz), t.heightAt(x - ex + fx, z - ez + fz), t.heightAt(x + ex - fx, z + ez - fz), t.heightAt(x - ex - fx, z - ez - fz));
+      const gr = [t.heightAt(x, z), t.heightAt(x + ex + fx, z + ez + fz), t.heightAt(x - ex + fx, z - ez + fz), t.heightAt(x + ex - fx, z + ez - fz), t.heightAt(x - ex - fx, z - ez - fz)]; let y = Math.min(...gr);
       if (y < -1) { // in the sea: only small buildings on a pier (ferry terminals), they stand on its deck
         if (w * dd > 2500 || w > 90 || !t.mole?.has(Math.floor((z - r.z0) / r.h * t.LN) * t.LN + Math.floor((x - r.x0) / r.w * t.LN))) continue;
         y = 1.5; h = Math.min(h, 7);
       }
-      y = Math.max(y, 0.3);
+      y = Math.max(y, 0.3); h = onSlope(h, y, Math.max(...gr));
       A[m * 4] = x - cx; A[m * 4 + 1] = y - oy - 0.3; A[m * 4 + 2] = z - cz; A[m * 4 + 3] = ang;
       B[m * 4] = w; B[m * 4 + 1] = dd; B[m * 4 + 2] = h; B[m * 4 + 3] = roof === 3 ? 0 : roof;
       C[m * 4] = wall; C[m * 4 + 1] = rc; C[m * 4 + 2] = sd / 1000; C[m * 4 + 3] = kind;
       area[m] = w * dd * (1 + h / 30);
       if (y + h > ymax) ymax = y + h; if (y < ymin) ymin = y;
-      if (roof === 3) domes.push([x - cx, y - oy + h, z - cz, Math.min(w, dd) * 0.42, kind === 3 ? 0.9 : 0.35]);
+      if (roof === 3) domes.push([x - cx, y - oy + h, z - cz, Math.min(w, dd) * 0.42, kind === 3 ? 0.9 : 0.35, wall < 0]);
       m++;
     }
     // biggest first: far cells draw a prefix (instanceCount)
@@ -979,9 +1002,10 @@ export class EarthOsm {
       const pts = [];
       for (let i = 0; i < b.ring.length; i += 2) pts.push(new THREE.Vector2(r.x0 + b.ring[i] * mx, r.z0 + b.ring[i + 1] * mz));
       if (pts.length < 3) continue;
-      let y = Infinity;
-      for (const p of pts) y = Math.min(y, t.heightAt(p.x, p.y));
+      let y = Infinity, up = -Infinity;
+      for (const p of pts) { const q = t.heightAt(p.x, p.y); y = Math.min(y, q); up = Math.max(up, q); }
       if (y < -1) continue;
+      b.h = onSlope(b.h, Math.max(0.3, y), up);
       y = Math.max(0.3, y) - o[1];
       const top = y + b.h;
       // walls (ring orientation independent: flat shading derives the normal from the winding; make it CCW from above)
@@ -1032,7 +1056,7 @@ export class EarthOsm {
         misc.push({ kind: galata ? 'galata' : 'tower', x: x - o[0], y: by, z: z - o[2], h: galata ? 63 : p.h > 5 ? p.h : 22 });
       } else if (p.type === POI.lighthouse) misc.push({ kind: 'light', x: x - o[0], y: by, z: z - o[2], h: p.h > 3 ? p.h : 14 });
       else if (p.type === POI.chimney) misc.push({ kind: 'chimney', x: x - o[0], y: by, z: z - o[2], h: p.h > 10 ? p.h : 45 });
-      else if (p.type === POI.mast) misc.push({ kind: 'mast', x: x - o[0], y: by, z: z - o[2], h: p.h > 10 ? p.h : 40 });
+      else if (p.type === POI.mast) misc.push({ kind: 'mast', x: x - o[0], y: by, z: z - o[2], h: p.h > 10 ? p.h : 24 });
     }
     const mtx = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), pv = new THREE.Vector3();
     if (minar.length) {
@@ -1041,6 +1065,8 @@ export class EarthOsm {
       im.castShadow = true; im.computeBoundingSphere();
       group.add(im);
     }
+    for (const [x, y, z, rr, ky, blue] of domes) if (blue) misc.push({ kind: 'blue', x, y, z, r: rr, h: rr * ky }); // whitewashed chapels have a blue dome
+    domes = domes.filter((q) => !q[5]);
     if (domes.length) {
       const im = new THREE.InstancedMesh(this.domeG, this.domeMat, domes.length);
       domes.forEach(([x, y, z, rr, ky], i) => { im.setMatrixAt(i, mtx.compose(pv.set(x, y - rr * 0.15 * ky, z), q, s.set(rr, rr * ky, rr))); });
@@ -1058,7 +1084,15 @@ export class EarthOsm {
       } else if (m.kind === 'tower') put(new THREE.CylinderGeometry(2.2, 3, m.h, 8).translate(0, m.h / 2, 0), m.x, m.y, m.z, [0.45, 0.45, 0.44]);
       else if (m.kind === 'light') { put(new THREE.CylinderGeometry(1.6, 2.4, m.h, 10).translate(0, m.h / 2, 0), m.x, m.y, m.z, [0.8, 0.8, 0.78]); put(new THREE.CylinderGeometry(1.7, 1.7, 2.5, 10).translate(0, m.h + 1.2, 0), m.x, m.y, m.z, [0.5, 0.06, 0.04]); }
       else if (m.kind === 'chimney') put(new THREE.CylinderGeometry(1.6, 3.2, m.h, 10).translate(0, m.h / 2, 0), m.x, m.y, m.z, [0.38, 0.36, 0.34]);
-      else put(new THREE.CylinderGeometry(0.5, 0.9, m.h, 5).translate(0, m.h / 2, 0), m.x, m.y, m.z, [0.5, 0.5, 0.5]);
+      else if (m.kind === 'blue') {
+        put(new THREE.CylinderGeometry(m.r, m.r, m.r * 0.35, 14, 1, true).translate(0, m.r * 0.17, 0), m.x, m.y, m.z, [0.78, 0.77, 0.72]);
+        put(new THREE.SphereGeometry(1, 14, 6, 0, Math.PI * 2, 0, Math.PI / 2).scale(m.r, m.h, m.r).translate(0, m.r * 0.35, 0), m.x, m.y, m.z, [0.028, 0.11, 0.36]);
+        put(new THREE.BoxGeometry(0.08, m.r * 0.35, 0.08).translate(0, m.r * 0.5 + m.h, 0), m.x, m.y, m.z, [0.7, 0.7, 0.68]);
+        put(new THREE.BoxGeometry(m.r * 0.22, 0.08, 0.08).translate(0, m.r * 0.55 + m.h, 0), m.x, m.y, m.z, [0.7, 0.7, 0.68]);
+      } else { // a thin pole, a tall one red and white
+        const n = m.h >= 45 ? 7 : 1, at = (f) => 0.3 + m.h * 0.009 - f * (0.12 + m.h * 0.006);
+        for (let i = 0; i < n; i++) put(new THREE.CylinderGeometry(at((i + 1) / n), at(i / n), m.h / n, 5, 1, i < n - 1).translate(0, (i + 0.5) * m.h / n, 0), m.x, m.y, m.z, n === 1 ? [0.42, 0.43, 0.44] : i % 2 ? [0.72, 0.72, 0.7] : [0.5, 0.05, 0.035]);
+      }
     }
     if (P.length) {
       const g = new THREE.BufferGeometry();

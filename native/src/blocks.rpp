@@ -170,7 +170,8 @@ u32 pressed(u32 raw, u32 kind, int wide, int high, int layers, int levels, bool 
             glMemoryBarrier(GL_PIXEL_BUFFER_BARRIER_BIT);
             glBindBuffer(GL_PIXEL_UNPACK_BUFFER, store);
             if (kind == GL_TEXTURE_2D) glCompressedTextureSubImage2D(t, l, 0, 0, w, h, form, bw * bh * 16, null);
-            else glCompressedTextureSubImage3D(t, l, 0, 0, 0, w, h, layers, form, bw * bh * 16 * layers, null);
+            // (one layer after the other: Intel's driver gives all of them the first one when it takes them from the buffer at once)
+            else for (i : 0..layers - 1) glCompressedTextureSubImage3D(t, l, 0, 0, i, w, h, 1, form, bw * bh * 16, (void*) ((long) bw * bh * 16 * i));
             glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
             glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
             w = max(1, w / 2);

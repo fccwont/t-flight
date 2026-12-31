@@ -38,6 +38,9 @@ b77f/  (FlightGear Boeing 777-200F by Franck VMD, https://github.com/franck-vmd/
 More airlines (2026-12, packed by tools/gltf/pack_liveries2.mjs; only airlines that fly / flew the type, for the 777-9
 airlines that have ordered it). The painters are the FlightGear contributors of these repositories, all GPL-2.0:
   a320/  legoboyvdlp/A320-family-liveries; Austrian, Qatar, Air New Zealand: Pilot2938/Pilot2938-FG-liveries
+         aee/ Aegean SX-DNC: drawn for this simulator (tools/gltf/a320_aegean.py) after photographs of the real aircraft;
+         panel lines, windows and placards = the Finnair skin, cowls = the easyJet engine skin of the same collection
+         (derivative, GPL-2.0)
   b737/  YV3399/737-800YV (Models/Liveries-800)
   b779/  franck-vmd/Boeing-777-Flightgear (777-300ER / 777-X9 repaints, same UV layout)
   a380/  LincolnWorks-FlightGear/A380-omega

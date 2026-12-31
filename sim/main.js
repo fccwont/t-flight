@@ -101,6 +101,7 @@ const saveSettings = () => {
   localStorage.setItem('tflight.settings2', JSON.stringify(settings));
   localStorage.setItem('tflight.prefs', JSON.stringify(prefs));
 };
+const worldName = () => (WORLD !== 'earth' ? 'Tenby Takımadaları' : /^LG[A-Z]{2}\b/.test(settings.startKey || '') ? 'Yunanistan' : 'Türkiye'); // where the chosen start lies
 function brandAircraft(kind) {
   const n = AIRCRAFT[kind].name;
   document.title = `T-Flight 3D — ${n}`;
@@ -124,7 +125,7 @@ function brandAircraft(kind) {
   document.body.classList.toggle('ac-g115', kind === 'g115');
   for (const k of ['cap10', 'ea300']) document.body.classList.toggle('ac-' + k, kind === k);
   document.body.classList.toggle('ac-an225', kind === 'an225');
-  for (const id of ['load-tag', 'home-tag']) if ($(id)) $(id).textContent = `${n} · ${WORLD === 'earth' ? 'Türkiye' : 'Tenby Takımadaları'}`;
+  for (const id of ['load-tag', 'home-tag']) if ($(id)) $(id).textContent = `${n} · ${worldName()}`;
   if ($('checktitle')) $('checktitle').textContent = AIRCRAFT[kind].checklist;
 }
 brandAircraft(settings.aircraft);
@@ -637,7 +638,7 @@ async function main() {
         paused = true;
         $('loaderr').textContent = '';
         loadingArt(menus.acSel);
-        $('load-tag').textContent = `${AIRCRAFT[menus.acSel].name} · ${WORLD === 'earth' ? 'Türkiye' : 'Tenby Takımadaları'}`;
+        $('load-tag').textContent = `${AIRCRAFT[menus.acSel].name} · ${worldName()}`;
         $('loading').classList.remove('hidden');
         progress(0, `${AIRCRAFT[menus.acSel].name} yükleniyor…`);
         reloadAndFly();

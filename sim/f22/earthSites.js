@@ -15,6 +15,18 @@ export const BASES = [
   { id: 'LTAU', name: 'Kayseri', lat: 38.7704, lon: 35.4954, range: 'C' },
   { id: 'LTAP', name: 'Merzifon', lat: 40.8294, lon: 35.522, range: 'E' },
   { id: 'LTAT', name: 'Erhaç', lat: 38.4353, lon: 38.091, range: 'D' },
+  // Greece (the nearest range is used)
+  { id: 'LGLR', name: 'Larisa', lat: 39.6502, lon: 22.4655 },
+  { id: 'LGBL', name: 'Nea Anhialos', lat: 39.2196, lon: 22.7943 },
+  { id: 'LGTG', name: 'Tanagra', lat: 38.3398, lon: 23.565 },
+  { id: 'LGEL', name: 'Elefsina', lat: 38.0638, lon: 23.556 },
+  { id: 'LGAD', name: 'Andravida', lat: 37.9207, lon: 21.2926 },
+  { id: 'LGRX', name: 'Araksos', lat: 38.1511, lon: 21.4256 },
+  { id: 'LGPZ', name: 'Aktion', lat: 38.9255, lon: 20.7653 },
+  { id: 'LGKL', name: 'Kalamata', lat: 37.0683, lon: 22.0255 },
+  { id: 'LGSY', name: 'Skiros', lat: 38.9676, lon: 24.4872 },
+  { id: 'LGLM', name: 'Limni', lat: 39.9171, lon: 25.2363 },
+  { id: 'LGSA', name: 'Suda (Hanya)', lat: 35.5312, lon: 24.1507 },
 ];
 // open deep sea, more than 65 km from any coast
 export const CARRIER_SITES = [

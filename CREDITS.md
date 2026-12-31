@@ -35,13 +35,13 @@ Kokpit sesleri: FlightGear A320-family / fgdata ve NikolaiVChr/f16 (GPL, app/ass
 Masaüstü sürümü: Rain Plus Plus - RowRainDev (rowrain.com/rpp); glslang - Khronos Group (github.com/KhronosGroup/glslang, npm @webgpu/glslang, lisans: tools/native/glslang/LICENSE.txt).  
 Debian sürümü: SDL 2 - Sam Lantinga ve SDL katkıcıları (zlib lisansı); stb_truetype, stb_image - Sean Barrett (kamu malı / MIT); yazı tipleri Selawik (Microsoft), Barlow (The Barlow Project Authors), Liberation (Red Hat) - SIL OFL 1.1, DejaVu Fonts (Bitstream Vera lisansı), ayrıntılar: native/data/fonts/LICENSES.txt.  
   
-TÜRKİYE (gerçek dünya): menüde "Dünya: Türkiye". T-Flight-Setup.exe bütün Türkiye'yi kurar.  
+TÜRKİYE ve YUNANİSTAN (gerçek dünya): menüde "Dünya: Türkiye". Yunanistan masaüstü sürümünde ve kaynak kodda vardır.  
 Taşınabilir sürümde (zip) yalnız Marmara vardır; diğer bölgeler  
-(Ege, Akdeniz, İç Anadolu, Karadeniz, Doğu Anadolu, Güneydoğu Anadolu) ayrı indirilir: T-Flight-Earth-<Bölge>.zip  
+(Ege, Akdeniz, İç Anadolu, Karadeniz, Doğu Anadolu, Güneydoğu Anadolu, Yunanistan) ayrı indirilir: T-Flight-Earth-<Bölge>.zip  
 dosyasını app/scenery/earth/ klasörüne çıkar, oyunu yeniden aç.  
 Harita verisi: © OpenStreetMap katkıcıları (ODbL 1.0); Copernicus DEM (© DLR / Airbus, Copernicus);  
 ESA WorldCover (CC-BY 4.0); Sentinel-2 cloudless 2017 - s2maps.eu, EOX IT Services GmbH (CC-BY 4.0, contains modified  
-Copernicus Sentinel data); havalimanları: OurAirports (kamu malı), X-Plane Scenery Gateway katkıcıları (GPL v2+).  
+Copernicus Sentinel data); Microsoft Global ML Building Footprints (CDLA-Permissive 2.0); havalimanları: OurAirports (kamu malı), X-Plane Scenery Gateway katkıcıları (GPL v2+).  
 ILS kimlik/frekansları uydurmadır; gerçek uçuşta kullanılmaz.  
   
 LİSANS: Oyun ücretsizdir. GPL lisanslı parçalar (FlightGear kokpit/uçak modelleri, X-Plane Gateway havalimanı  

@@ -4,6 +4,7 @@
 // The subclass gives: world, settings { startKey, state }, list() (starts: key, kind, a, title, sub, ri / end, pos,
 // heading), sync(), _cond(on), selApt; optional _drawMap(g, W, H, canvas) + _about(start) (starts without an airport:
 // they carry g = id of their list entry), _extra(query) (html below the regions), _firstKey(id), _rank(airport).
+import { fold } from './goto.js';
 const $ = (id) => document.getElementById(id);
 const FT = 3.28084, DEG = Math.PI / 180;
 const START_GROUPS = [['Pistler', ['runway']], ['Park yerleri', ['ramp']], ['Yaklaşma', ['ils', 'final']], ['Havada', ['cruise']], ['Görev', ['mission']], ['Uçak gemisi', ['sea']]];
@@ -86,10 +87,10 @@ export class AptPicker {
   // regions (one open at a time) with their airports; only airports the selected aircraft can start from
   _renderAirports() {
     this._renderWorld?.();
-    const q = $('fc-search').value.trim().toLocaleLowerCase('tr'), L = this.list(), ids = new Set(L.map((x) => this._idOf(x)));
+    const q = fold($('fc-search').value.trim()), L = this.list(), ids = new Set(L.map((x) => this._idOf(x)));
     const groups = new Map((this.world.isEarth ? REGIONS.map((r) => r[0]) : []).map((r) => [r, []]));
     const add = (r, it) => { if (!groups.has(r)) groups.set(r, []); groups.get(r).push(it); };
-    for (const a of this.world.airports) if (ids.has(a.id) && (!q || [a.id, a.name, a.city, a.town].some((t) => String(t || '').toLocaleLowerCase('tr').includes(q)))) add(this._region(a), a);
+    for (const a of this.world.airports) if (ids.has(a.id) && (!q || [a.id, a.name, a.city, a.town].some((t) => fold(String(t || '')).includes(q)))) add(this._region(a), a);
     let html = '';
     for (const [r, as] of groups) {
       if (!as.length) continue;

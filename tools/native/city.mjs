@@ -13,7 +13,7 @@ const { TileSet, EarthTile } = await import('../../sim/world/earth/tiles.js');
 const { buildEarthAirports } = await import('../../sim/world/earth/airports.js');
 const { loadAirportDetails, AirportGen } = await import('../../sim/world/earth/aptgen.js');
 const { Landmarks } = await import('../../sim/world/earth/landmarks.js');
-const { EarthOsm, parseOsm, RC } = await import('../../sim/world/earth/osm.js');
+const { EarthOsm, parseOsm, onSlope, RC } = await import('../../sim/world/earth/osm.js');
 const { Moles } = await import('../../sim/world/earth/moles.js');
 const { pathToFileURL } = await import('node:url');
 const BASE = pathToFileURL('scenery/earth/').href, OUT = 'native/data/earth';
@@ -88,15 +88,15 @@ for (const name of want) {
     for (let i = d.bld.off[k]; i < d.bld.off[k + 1]; i++) {
       const o = i * 12, u = dv.getUint16(o, true), v = dv.getUint16(o + 2, true), bw = dv.getUint16(o + 4, true) / 10, bd = dv.getUint16(o + 6, true) / 10, ang = rec[o + 8] / 256 * Math.PI, hb = rec[o + 9], f1 = rec[o + 10], f2 = rec[o + 11], x = r.x0 + u * mx, z = r.z0 + v * mz;
       if (e.pyl.has(i) || (apt.length && ag.inside(x, z, apt)) || (L && L.cleared(x, z)) || (M && M.inApt(x, z, bw, bd, ang))) { out[i >> 3] |= 1 << (i & 7); continue; }
-      const h0 = hb <= 200 ? hb / 2 : 100 + (hb - 200) * 4, kind = (f2 >> 3) & 7, roof = f1 & 3; let wall = f2 & 7, h = h0; const sd = (u * 7919 + v * 104729) % 1000;
+      const h0 = hb <= 200 ? hb / 2 : 100 + (hb - 200) * 4, kind = (f2 >> 3) & 7, roof = f1 & 3; let wall = f2 & 128 ? -1 : f2 & 7, h = h0; const sd = (u * 7919 + v * 104729) % 1000;
       if (h > 60 && wall < 5) wall = h > 100 && sd % 10 < 6 ? 5 : sd & 1 ? 4 : 0;
       if (kind !== 2 && ((h > 90 && bw * bd > 5500) || (h > 45 && bw * bd > 9000))) h = 18; // (the slim tower on it: city.rpp)
       if ((f1 >> 5) & 1 && d.polys.has(i)) { cell(k).polys.push({ ring: d.polys.get(i), h, wall, kind, roof }); continue; }
       if (roof === 3) {
         const W = Math.max(bw, bd), D = Math.min(bw, bd), a = bw < bd ? ang + Math.PI / 2 : ang, ca = Math.cos(a), sa = Math.sin(a), ex = ca * W / 2, ez = -sa * W / 2, fx = sa * D / 2, fz = ca * D / 2;
-        const y = Math.min(t.heightAt(x, z), t.heightAt(x + ex + fx, z + ez + fz), t.heightAt(x - ex + fx, z - ez + fz), t.heightAt(x + ex - fx, z + ez - fz), t.heightAt(x - ex - fx, z - ez - fz));
-        if (y < -1) continue;
-        cell(k).domes.push([x - cx, Math.max(y, 0.3) - oy + h, z - cz, D * 0.42, kind === 3 ? 0.9 : 0.35]);
+        const gr = [t.heightAt(x, z), t.heightAt(x + ex + fx, z + ez + fz), t.heightAt(x - ex + fx, z - ez + fz), t.heightAt(x + ex - fx, z + ez - fz), t.heightAt(x - ex - fx, z - ez - fz)], y = Math.min(...gr);
+        if (y < -1) continue; h = onSlope(h, Math.max(y, 0.3), Math.max(...gr));
+        cell(k).domes.push([x - cx, Math.max(y, 0.3) - oy + h, z - cz, D * 0.42, kind === 3 ? 0.9 : 0.35, wall < 0]);
       }
     }
   }
@@ -126,7 +126,11 @@ for (const name of want) {
   });
   for (const list of groups.values()) {
     const g = new THREE.Group(); E._bridges({ ...e, bridges: list, static: g });
-    for (const q of g.children) add(q.isPoints ? KIND.lamp : q.material.mark, [q.position.x, q.position.y, q.position.z], q.geometry, 5);
+    for (const q of g.children) {
+      // the slab goes with the towers: their program has a colour per corner, one with a single colour is not in the recording
+      if (!q.isPoints && q.material.mark === KIND.slab) q.geometry.setAttribute('color', new THREE.Float32BufferAttribute(Array(q.geometry.attributes.position.count).fill([0.254, 0.254, 0.238]).flat(), 3));
+      add(q.isPoints ? KIND.lamp : q.material.mark === KIND.slab ? KIND.tower : q.material.mark, [q.position.x, q.position.y, q.position.z], q.geometry, 5);
+    }
   }
   // ---- piers and breakwaters ----
   const ML = Object.create(Moles.prototype); ML.osm = E; ML.mat = mark(KIND.mole); ML.index(e);

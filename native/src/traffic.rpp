@@ -26,7 +26,7 @@ class Traffic {
     double night; double visible = 30000; double windfrom; double wind; numbers.Airport[] fields = {};
     fun(double, double) -> double ground;
     priv fleet.Fleet models; priv kit.Glows lamps; priv dust.Puffs trails; priv double t; priv double next; priv bool started; priv bool first; priv double[] last = {0, 0}; priv double off;
-    priv Map<String, Field> busy = new Map(); priv Sort[] usual = {}; priv Sort[] high = {};
+    priv Map<String, Field> busy = new Map(); priv Sort[] usual = {}; priv Sort[] high = {}; priv Sort[] greek = {}; priv Sort[] greekhigh = {};
 
     Traffic(fleet.Fleet what, kit.Glows points, dust.Puffs smoke) {
         models = what;
@@ -38,6 +38,13 @@ class Traffic {
             high.add(s);
         }
         for (s : {new Sort("b744", "", "KLM", 1), new Sort("a380", "", "SIA", 1), new Sort("b77f", "dhl", "BOX", 1), new Sort("b77f", "uae", "UAE", 1)}) high.add(s);
+        // around Greek airports: Aegean and the airlines from abroad that fly there
+        for (s : {new Sort("a320", "aee", "AEE", 14), new Sort("b737", "ryr", "RYR", 5), new Sort("a320", "ezy", "EZY", 4), new Sort("b737", "exs", "EXS", 3), new Sort("b737", "tui", "TUI", 3), new Sort("a320", "dlh", "DLH", 3),
+            new Sort("a320", "baw", "BAW", 2), new Sort("a320", "wzz", "WZZ", 3), new Sort("b737", "thy", "THY", 1)}) {
+            greek.add(s);
+            greekhigh.add(s);
+        }
+        for (s : {new Sort("b744", "", "KLM", 1), new Sort("a380", "", "SIA", 1), new Sort("b77f", "uae", "UAE", 2), new Sort("b779", "thy", "THY", 2)}) greekhigh.add(s);
     }
     priv double some(double a, double b) { return a + mx.chance() * (b - a); }
     priv Sort drawn(Sort[] list) {
@@ -93,7 +100,7 @@ class Traffic {
         return o;
     }
     priv fun arrival(Way w, double dist) {
-        var o = make(ARRIVES, drawn(usual));
+        var o = make(ARRIVES, drawn(w.key.startswith("LG") ? greek : usual));
         o.way = w;
         o.d = dist;
         o.v = dist > 15000 ? 100 : 74;
@@ -102,7 +109,7 @@ class Traffic {
         arrives(o, 0);
     }
     priv fun departure(Way w) {
-        var o = make(LEAVES, drawn(usual));
+        var o = make(LEAVES, drawn(w.key.startswith("LG") ? greek : usual));
         o.way = w;
         o.s = 60;
         o.yaw = w.yaw;
@@ -111,7 +118,16 @@ class Traffic {
         leaves(o, 0);
     }
     priv fun crossing(double x, double z, bool any) {
-        var o = make(CROSSES, drawn(high));
+        String near = "";
+        double least = 1e18;
+        for (a : fields) {
+            double d = (a.x - x) * (a.x - x) + (a.z - z) * (a.z - z);
+            if (d < least) {
+                least = d;
+                near = a.code;
+            }
+        }
+        var o = make(CROSSES, drawn(near.startswith("LG") ? greekhigh : high));
         o.low = !any && mx.chance() < 0.3;
         double h = some(0, 2 * mx.PI);
         double beside = some(-1, 1) * (o.low ? 6000 : 22000);

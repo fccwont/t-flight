@@ -472,6 +472,113 @@
    ]
   },
   {
+   "icao": "LGAV",
+   "name": "Atina Elefterios Venizelos",
+   "kind": "c",
+   "city": "Attika",
+   "town": "Spata-Artemida",
+   "type": "large_airport",
+   "sched": true,
+   "iata": "ATH",
+   "lat": 37.9364,
+   "lon": 23.9445,
+   "elevFt": 308,
+   "gateway": 113412,
+   "osm": false,
+   "runways": [
+    {
+     "ends": [
+      "03R",
+      "21L"
+     ],
+     "len": 4002,
+     "paved": true
+    },
+    {
+     "ends": [
+      "03L",
+      "21R"
+     ],
+     "len": 3801,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "03L",
+     "id": "IAV03L",
+     "freq": 110.3
+    },
+    {
+     "rwy": "03R",
+     "id": "IAV03R",
+     "freq": 110.95
+    },
+    {
+     "rwy": "21L",
+     "id": "IAV21L",
+     "freq": 108.3
+    },
+    {
+     "rwy": "21R",
+     "id": "IAV21R",
+     "freq": 108.9
+    }
+   ]
+  },
+  {
+   "icao": "LGKC",
+   "name": "Çuha Adası Onasis",
+   "kind": "c",
+   "city": "Attika",
+   "town": "Kithira Island",
+   "type": "small_airport",
+   "sched": true,
+   "iata": "KIT",
+   "lat": 36.27398,
+   "lon": 23.01672,
+   "elevFt": 1045,
+   "gateway": 111783,
+   "osm": false,
+   "runways": [
+    {
+     "ends": [
+      "02",
+      "20"
+     ],
+     "len": 1462,
+     "paved": true
+    }
+   ],
+   "ils": []
+  },
+  {
+   "icao": "LGEL",
+   "name": "Elefsina Hava Üssü",
+   "kind": "m",
+   "city": "Attika",
+   "town": "Elefsina",
+   "type": "medium_airport",
+   "sched": false,
+   "iata": "",
+   "lat": 38.0638,
+   "lon": 23.556,
+   "elevFt": 143,
+   "gateway": 110440,
+   "osm": false,
+   "runways": [
+    {
+     "ends": [
+      "18",
+      "36"
+     ],
+     "len": 3013,
+     "paved": true
+    }
+   ],
+   "ils": []
+  },
+  {
    "icao": "LTBD",
    "name": "Aydın Çıldır",
    "kind": "g",
@@ -614,6 +721,169 @@
     }
    ],
    "ils": []
+  },
+  {
+   "icao": "LGKA",
+   "name": "Kesriye Aristotelis",
+   "kind": "c",
+   "city": "Batı Makedonya",
+   "town": "Argos Orestiko",
+   "type": "small_airport",
+   "sched": true,
+   "iata": "KSO",
+   "lat": 40.4463,
+   "lon": 21.2822,
+   "elevFt": 2167,
+   "gateway": 86614,
+   "osm": false,
+   "runways": [
+    {
+     "ends": [
+      "12",
+      "30"
+     ],
+     "len": 2696,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "12",
+     "id": "IKA12",
+     "freq": 108.55
+    },
+    {
+     "rwy": "30",
+     "id": "IKA30",
+     "freq": 110.7
+    }
+   ]
+  },
+  {
+   "icao": "LGKZ",
+   "name": "Kozani Filippos",
+   "kind": "c",
+   "city": "Batı Makedonya",
+   "town": "Kozani",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "KZI",
+   "lat": 40.2861,
+   "lon": 21.8408,
+   "elevFt": 2059,
+   "gateway": 68304,
+   "osm": false,
+   "runways": [
+    {
+     "ends": [
+      "14",
+      "32"
+     ],
+     "len": 1819,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "14",
+     "id": "IKZ14",
+     "freq": 108.5
+    },
+    {
+     "rwy": "32",
+     "id": "IKZ32",
+     "freq": 110.5
+    }
+   ]
+  },
+  {
+   "icao": "LGAD",
+   "name": "Andravida Hava Üssü",
+   "kind": "m",
+   "city": "Batı Yunanistan",
+   "town": "Andravida",
+   "type": "medium_airport",
+   "sched": false,
+   "iata": "PYR",
+   "lat": 37.9207,
+   "lon": 21.2926,
+   "elevFt": 55,
+   "gateway": 77541,
+   "osm": false,
+   "runways": [
+    {
+     "ends": [
+      "16L",
+      "34R"
+     ],
+     "len": 3146,
+     "paved": true
+    },
+    {
+     "ends": [
+      "18",
+      "36"
+     ],
+     "len": 1603,
+     "paved": true
+    }
+   ],
+   "ils": []
+  },
+  {
+   "icao": "LGRX",
+   "name": "Patras Araksos",
+   "kind": "c",
+   "city": "Batı Yunanistan",
+   "town": "Patras",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "GPA",
+   "lat": 38.1511,
+   "lon": 21.4256,
+   "elevFt": 46,
+   "gateway": 107800,
+   "osm": false,
+   "runways": [
+    {
+     "ends": [
+      "18L",
+      "36R"
+     ],
+     "len": 3358,
+     "paved": true
+    },
+    {
+     "ends": [
+      "18R",
+      "36L"
+     ],
+     "len": 3358,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "18L",
+     "id": "IRX18L",
+     "freq": 111.75
+    },
+    {
+     "rwy": "18R",
+     "id": "IRX18R",
+     "freq": 109.7
+    },
+    {
+     "rwy": "36L",
+     "id": "IRX36L",
+     "freq": 109.9
+    },
+    {
+     "rwy": "36R",
+     "id": "IRX36R",
+     "freq": 110.55
+    }
+   ]
   },
   {
    "icao": "LTCJ",
@@ -856,6 +1126,80 @@
    ]
   },
   {
+   "icao": "LGAL",
+   "name": "Dedeağaç Dimokritos",
+   "kind": "c",
+   "city": "Doğu Makedonya ve Trakya",
+   "town": "Alexandroupolis",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "AXD",
+   "lat": 40.8559,
+   "lon": 25.9563,
+   "elevFt": 24,
+   "gateway": 111257,
+   "osm": false,
+   "runways": [
+    {
+     "ends": [
+      "07",
+      "25"
+     ],
+     "len": 2580,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "07",
+     "id": "IAL07",
+     "freq": 111.15
+    },
+    {
+     "rwy": "25",
+     "id": "IAL25",
+     "freq": 109.3
+    }
+   ]
+  },
+  {
+   "icao": "LGKV",
+   "name": "Kavala Büyük İskender",
+   "kind": "c",
+   "city": "Doğu Makedonya ve Trakya",
+   "town": "Kavala",
+   "type": "large_airport",
+   "sched": true,
+   "iata": "KVA",
+   "lat": 40.9133,
+   "lon": 24.6192,
+   "elevFt": 18,
+   "gateway": 111019,
+   "osm": false,
+   "runways": [
+    {
+     "ends": [
+      "05",
+      "23"
+     ],
+     "len": 2994,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "05",
+     "id": "IKV05",
+     "freq": 109.1
+    },
+    {
+     "rwy": "23",
+     "id": "IKV23",
+     "freq": 111.1
+    }
+   ]
+  },
+  {
    "icao": "LTCA",
    "name": "Elazığ Havalimanı",
    "kind": "c",
@@ -907,6 +1251,80 @@
      "rwy": "25R",
      "id": "ICA25R",
      "freq": 111.35
+    }
+   ]
+  },
+  {
+   "icao": "LGPZ",
+   "name": "Preveze Aktion",
+   "kind": "c",
+   "city": "Epir",
+   "town": "Preveza",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "PVK",
+   "lat": 38.9255,
+   "lon": 20.7653,
+   "elevFt": 11,
+   "gateway": 110253,
+   "osm": false,
+   "runways": [
+    {
+     "ends": [
+      "06",
+      "24"
+     ],
+     "len": 2863,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "06",
+     "id": "IPZ06",
+     "freq": 109.55
+    },
+    {
+     "rwy": "24",
+     "id": "IPZ24",
+     "freq": 111.55
+    }
+   ]
+  },
+  {
+   "icao": "LGIO",
+   "name": "Yanya Kral Pirus",
+   "kind": "c",
+   "city": "Epir",
+   "town": "Ioannina",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "IOA",
+   "lat": 39.6964,
+   "lon": 20.8225,
+   "elevFt": 1558,
+   "gateway": 111069,
+   "osm": false,
+   "runways": [
+    {
+     "ends": [
+      "14",
+      "32"
+     ],
+     "len": 2399,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "14",
+     "id": "IIO14",
+     "freq": 110.35
+    },
+    {
+     "rwy": "32",
+     "id": "IIO32",
+     "freq": 108.35
     }
    ]
   },
@@ -1143,6 +1561,562 @@
      "freq": 111.75
     }
    ]
+  },
+  {
+   "icao": "LGSA",
+   "name": "Hanya Daskaloyannis",
+   "kind": "c",
+   "city": "Girit",
+   "town": "Souda",
+   "type": "large_airport",
+   "sched": true,
+   "iata": "CHQ",
+   "lat": 35.53121,
+   "lon": 24.15067,
+   "elevFt": 490,
+   "gateway": 112416,
+   "osm": false,
+   "runways": [
+    {
+     "ends": [
+      "11L",
+      "29R"
+     ],
+     "len": 3342,
+     "paved": true
+    },
+    {
+     "ends": [
+      "11R",
+      "29L"
+     ],
+     "len": 3342,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "11L",
+     "id": "ISA11L",
+     "freq": 111.7
+    },
+    {
+     "rwy": "11R",
+     "id": "ISA11R",
+     "freq": 108.5
+    },
+    {
+     "rwy": "29L",
+     "id": "ISA29L",
+     "freq": 108.55
+    },
+    {
+     "rwy": "29R",
+     "id": "ISA29R",
+     "freq": 109.3
+    }
+   ]
+  },
+  {
+   "icao": "LGIR",
+   "name": "Kandiye Nikos Kazancakis",
+   "kind": "c",
+   "city": "Girit",
+   "town": "Heraklion",
+   "type": "large_airport",
+   "sched": true,
+   "iata": "HER",
+   "lat": 35.3397,
+   "lon": 25.1803,
+   "elevFt": 115,
+   "gateway": 107614,
+   "osm": false,
+   "runways": [
+    {
+     "ends": [
+      "09",
+      "27"
+     ],
+     "len": 2710,
+     "paved": true
+    },
+    {
+     "ends": [
+      "12",
+      "30"
+     ],
+     "len": 1565,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "09",
+     "id": "IIR09",
+     "freq": 108.15
+    },
+    {
+     "rwy": "27",
+     "id": "IIR27",
+     "freq": 109.95
+    }
+   ]
+  },
+  {
+   "icao": "LGST",
+   "name": "Sitia",
+   "kind": "c",
+   "city": "Girit",
+   "town": "Crete Island",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "JSH",
+   "lat": 35.2161,
+   "lon": 26.1013,
+   "elevFt": 376,
+   "gateway": 111256,
+   "osm": false,
+   "runways": [
+    {
+     "ends": [
+      "05",
+      "23"
+     ],
+     "len": 2077,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "05",
+     "id": "IST05",
+     "freq": 110.5
+    },
+    {
+     "rwy": "23",
+     "id": "IST23",
+     "freq": 108.95
+    }
+   ]
+  },
+  {
+   "icao": "LGPL",
+   "name": "Astipalya",
+   "kind": "c",
+   "city": "Güney Ege",
+   "town": "Astypalaia Island",
+   "type": "small_airport",
+   "sched": true,
+   "iata": "JTY",
+   "lat": 36.5799,
+   "lon": 26.3758,
+   "elevFt": 165,
+   "gateway": 87098,
+   "osm": false,
+   "runways": [
+    {
+     "ends": [
+      "15",
+      "33"
+     ],
+     "len": 989,
+     "paved": true
+    }
+   ],
+   "ils": []
+  },
+  {
+   "icao": "LGKO",
+   "name": "İstanköy İppokratis",
+   "kind": "c",
+   "city": "Güney Ege",
+   "town": "Kos Island",
+   "type": "large_airport",
+   "sched": true,
+   "iata": "KGS",
+   "lat": 36.79452,
+   "lon": 27.09115,
+   "elevFt": 412,
+   "gateway": 112897,
+   "osm": false,
+   "runways": [
+    {
+     "ends": [
+      "14",
+      "32"
+     ],
+     "len": 2392,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "14",
+     "id": "IKO14",
+     "freq": 109.15
+    },
+    {
+     "rwy": "32",
+     "id": "IKO32",
+     "freq": 110.75
+    }
+   ]
+  },
+  {
+   "icao": "LGKS",
+   "name": "Kaşot",
+   "kind": "c",
+   "city": "Güney Ege",
+   "town": "Kasos Island",
+   "type": "small_airport",
+   "sched": true,
+   "iata": "KSJ",
+   "lat": 35.4214,
+   "lon": 26.91,
+   "elevFt": 35,
+   "gateway": 111061,
+   "osm": false,
+   "runways": [
+    {
+     "ends": [
+      "09",
+      "27"
+     ],
+     "len": 979,
+     "paved": true
+    }
+   ],
+   "ils": []
+  },
+  {
+   "icao": "LGKP",
+   "name": "Kerpe",
+   "kind": "c",
+   "city": "Güney Ege",
+   "town": "Karpathos Island",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "AOK",
+   "lat": 35.4214,
+   "lon": 27.146,
+   "elevFt": 66,
+   "gateway": 111079,
+   "osm": false,
+   "runways": [
+    {
+     "ends": [
+      "12",
+      "30"
+     ],
+     "len": 2393,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "12",
+     "id": "IKP12",
+     "freq": 109.35
+    },
+    {
+     "rwy": "30",
+     "id": "IKP30",
+     "freq": 111.1
+    }
+   ]
+  },
+  {
+   "icao": "LGKY",
+   "name": "Kilimli",
+   "kind": "c",
+   "city": "Güney Ege",
+   "town": "Kalymnos Island",
+   "type": "small_airport",
+   "sched": true,
+   "iata": "JKL",
+   "lat": 36.9633,
+   "lon": 26.9406,
+   "elevFt": 771,
+   "gateway": 102505,
+   "osm": false,
+   "runways": [
+    {
+     "ends": [
+      "10",
+      "28"
+     ],
+     "len": 1011,
+     "paved": true
+    }
+   ],
+   "ils": []
+  },
+  {
+   "icao": "LGLE",
+   "name": "Leros",
+   "kind": "c",
+   "city": "Güney Ege",
+   "town": "Leros Island",
+   "type": "small_airport",
+   "sched": true,
+   "iata": "LRS",
+   "lat": 37.1849,
+   "lon": 26.8003,
+   "elevFt": 39,
+   "gateway": 111784,
+   "osm": false,
+   "runways": [
+    {
+     "ends": [
+      "14",
+      "32"
+     ],
+     "len": 1040,
+     "paved": true
+    }
+   ],
+   "ils": []
+  },
+  {
+   "icao": "LGKJ",
+   "name": "Meis",
+   "kind": "c",
+   "city": "Güney Ege",
+   "town": "Kastelorizo Island",
+   "type": "small_airport",
+   "sched": true,
+   "iata": "KZS",
+   "lat": 36.1417,
+   "lon": 29.5764,
+   "elevFt": 489,
+   "gateway": 111463,
+   "osm": false,
+   "runways": [
+    {
+     "ends": [
+      "13",
+      "31"
+     ],
+     "len": 883,
+     "paved": true
+    }
+   ],
+   "ils": []
+  },
+  {
+   "icao": "LGMK",
+   "name": "Mikonos",
+   "kind": "c",
+   "city": "Güney Ege",
+   "town": "Mykonos",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "JMK",
+   "lat": 37.4351,
+   "lon": 25.3481,
+   "elevFt": 405,
+   "gateway": 102496,
+   "osm": false,
+   "runways": [
+    {
+     "ends": [
+      "16",
+      "34"
+     ],
+     "len": 1907,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "16",
+     "id": "IMK16",
+     "freq": 111.3
+    },
+    {
+     "rwy": "34",
+     "id": "IMK34",
+     "freq": 109.75
+    }
+   ]
+  },
+  {
+   "icao": "LGML",
+   "name": "Milos",
+   "kind": "c",
+   "city": "Güney Ege",
+   "town": "Milos Island",
+   "type": "small_airport",
+   "sched": true,
+   "iata": "MLO",
+   "lat": 36.6969,
+   "lon": 24.4769,
+   "elevFt": 10,
+   "gateway": 111265,
+   "osm": false,
+   "runways": [
+    {
+     "ends": [
+      "08",
+      "26"
+     ],
+     "len": 1073,
+     "paved": true
+    }
+   ],
+   "ils": []
+  },
+  {
+   "icao": "LGNX",
+   "name": "Nakşa Apollon",
+   "kind": "c",
+   "city": "Güney Ege",
+   "town": "Naxos",
+   "type": "small_airport",
+   "sched": true,
+   "iata": "JNX",
+   "lat": 37.0811,
+   "lon": 25.3681,
+   "elevFt": 10,
+   "gateway": 109913,
+   "osm": false,
+   "runways": [
+    {
+     "ends": [
+      "18",
+      "36"
+     ],
+     "len": 900,
+     "paved": true
+    }
+   ],
+   "ils": []
+  },
+  {
+   "icao": "LGPA",
+   "name": "Paros",
+   "kind": "c",
+   "city": "Güney Ege",
+   "town": "Paros",
+   "type": "small_airport",
+   "sched": true,
+   "iata": "PAS",
+   "lat": 37.02049,
+   "lon": 25.1132,
+   "elevFt": 131,
+   "gateway": 109900,
+   "osm": false,
+   "runways": [
+    {
+     "ends": [
+      "17",
+      "35"
+     ],
+     "len": 1404,
+     "paved": true
+    }
+   ],
+   "ils": []
+  },
+  {
+   "icao": "LGRP",
+   "name": "Rodos Diagoras",
+   "kind": "c",
+   "city": "Güney Ege",
+   "town": "Rhodes",
+   "type": "large_airport",
+   "sched": true,
+   "iata": "RHO",
+   "lat": 36.4054,
+   "lon": 28.0862,
+   "elevFt": 17,
+   "gateway": 111581,
+   "osm": false,
+   "runways": [
+    {
+     "ends": [
+      "06",
+      "24"
+     ],
+     "len": 3299,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "06",
+     "id": "IRP06",
+     "freq": 108.3
+    },
+    {
+     "rwy": "24",
+     "id": "IRP24",
+     "freq": 110.35
+    }
+   ]
+  },
+  {
+   "icao": "LGSR",
+   "name": "Santorini",
+   "kind": "c",
+   "city": "Güney Ege",
+   "town": "Santorini Island",
+   "type": "large_airport",
+   "sched": true,
+   "iata": "JTR",
+   "lat": 36.40004,
+   "lon": 25.47864,
+   "elevFt": 127,
+   "gateway": 105057,
+   "osm": false,
+   "runways": [
+    {
+     "ends": [
+      "15",
+      "33"
+     ],
+     "len": 2197,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "15",
+     "id": "ISR15",
+     "freq": 110.7
+    },
+    {
+     "rwy": "33",
+     "id": "ISR33",
+     "freq": 108.75
+    }
+   ]
+  },
+  {
+   "icao": "LGSO",
+   "name": "Siros",
+   "kind": "c",
+   "city": "Güney Ege",
+   "town": "Syros Island",
+   "type": "small_airport",
+   "sched": true,
+   "iata": "JSY",
+   "lat": 37.4228,
+   "lon": 24.9509,
+   "elevFt": 236,
+   "gateway": 103260,
+   "osm": false,
+   "runways": [
+    {
+     "ends": [
+      "18",
+      "36"
+     ],
+     "len": 1071,
+     "paved": true
+    }
+   ],
+   "ils": []
   },
   {
    "icao": "LTCW",
@@ -1606,6 +2580,117 @@
    "ils": []
   },
   {
+   "icao": "LGKF",
+   "name": "Kefalonya",
+   "kind": "c",
+   "city": "İyon Adaları",
+   "town": "Kefallinia Island",
+   "type": "large_airport",
+   "sched": true,
+   "iata": "EFL",
+   "lat": 38.1201,
+   "lon": 20.5005,
+   "elevFt": 59,
+   "gateway": 106975,
+   "osm": false,
+   "runways": [
+    {
+     "ends": [
+      "14",
+      "32"
+     ],
+     "len": 2434,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "14",
+     "id": "IKF14",
+     "freq": 109.1
+    },
+    {
+     "rwy": "32",
+     "id": "IKF32",
+     "freq": 111.1
+    }
+   ]
+  },
+  {
+   "icao": "LGKR",
+   "name": "Korfu Kapodistrias",
+   "kind": "c",
+   "city": "İyon Adaları",
+   "town": "Kerkyra (Corfu)",
+   "type": "large_airport",
+   "sched": true,
+   "iata": "CFU",
+   "lat": 39.60145,
+   "lon": 19.91218,
+   "elevFt": 6,
+   "gateway": 111199,
+   "osm": false,
+   "runways": [
+    {
+     "ends": [
+      "16",
+      "34"
+     ],
+     "len": 2383,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "16",
+     "id": "IKR16",
+     "freq": 109.15
+    },
+    {
+     "rwy": "34",
+     "id": "IKR34",
+     "freq": 111.15
+    }
+   ]
+  },
+  {
+   "icao": "LGZA",
+   "name": "Zakintos Dionisios Solomos",
+   "kind": "c",
+   "city": "İyon Adaları",
+   "town": "Zakynthos",
+   "type": "large_airport",
+   "sched": true,
+   "iata": "ZTH",
+   "lat": 37.7509,
+   "lon": 20.8843,
+   "elevFt": 12,
+   "gateway": 102692,
+   "osm": false,
+   "runways": [
+    {
+     "ends": [
+      "16",
+      "34"
+     ],
+     "len": 2230,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "16",
+     "id": "IZA16",
+     "freq": 108.75
+    },
+    {
+     "rwy": "34",
+     "id": "IZA34",
+     "freq": 110.75
+    }
+   ]
+  },
+  {
    "icao": "LTBL",
    "name": "Çiğli Hava Üssü",
    "kind": "m",
@@ -1971,6 +3056,169 @@
    ]
   },
   {
+   "icao": "LGIK",
+   "name": "İkarya İkaros",
+   "kind": "c",
+   "city": "Kuzey Ege",
+   "town": "Ikaria Island",
+   "type": "small_airport",
+   "sched": true,
+   "iata": "JIK",
+   "lat": 37.6827,
+   "lon": 26.3471,
+   "elevFt": 79,
+   "gateway": 100829,
+   "osm": false,
+   "runways": [
+    {
+     "ends": [
+      "15",
+      "33"
+     ],
+     "len": 1387,
+     "paved": true
+    }
+   ],
+   "ils": []
+  },
+  {
+   "icao": "LGLM",
+   "name": "Limni İfestos",
+   "kind": "c",
+   "city": "Kuzey Ege",
+   "town": "Limnos Island",
+   "type": "small_airport",
+   "sched": true,
+   "iata": "LXS",
+   "lat": 39.9171,
+   "lon": 25.2363,
+   "elevFt": 14,
+   "gateway": 105826,
+   "osm": false,
+   "runways": [
+    {
+     "ends": [
+      "04R",
+      "22L"
+     ],
+     "len": 3013,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "04R",
+     "id": "ILM04R",
+     "freq": 110.55
+    },
+    {
+     "rwy": "22L",
+     "id": "ILM22L",
+     "freq": 111.5
+    }
+   ]
+  },
+  {
+   "icao": "LGMT",
+   "name": "Midilli Odisseas Elitis",
+   "kind": "c",
+   "city": "Kuzey Ege",
+   "town": "Mytilene",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "MJT",
+   "lat": 39.05741,
+   "lon": 26.59863,
+   "elevFt": 60,
+   "gateway": 106971,
+   "osm": true,
+   "runways": [
+    {
+     "ends": [
+      "14",
+      "32"
+     ],
+     "len": 2407,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "14",
+     "id": "IMT14",
+     "freq": 109.35
+    },
+    {
+     "rwy": "32",
+     "id": "IMT32",
+     "freq": 110.1
+    }
+   ]
+  },
+  {
+   "icao": "LGHI",
+   "name": "Sakız Omiros",
+   "kind": "c",
+   "city": "Kuzey Ege",
+   "town": "Chios Island",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "JKH",
+   "lat": 38.3432,
+   "lon": 26.1406,
+   "elevFt": 15,
+   "gateway": 86583,
+   "osm": false,
+   "runways": [
+    {
+     "ends": [
+      "01",
+      "19"
+     ],
+     "len": 1510,
+     "paved": true
+    }
+   ],
+   "ils": []
+  },
+  {
+   "icao": "LGSM",
+   "name": "Sisam Aristarhos",
+   "kind": "c",
+   "city": "Kuzey Ege",
+   "town": "Samos Island",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "SMI",
+   "lat": 37.69,
+   "lon": 26.9117,
+   "elevFt": 19,
+   "gateway": 103802,
+   "osm": false,
+   "runways": [
+    {
+     "ends": [
+      "09",
+      "27"
+     ],
+     "len": 2044,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "09",
+     "id": "ISM09",
+     "freq": 111.55
+    },
+    {
+     "rwy": "27",
+     "id": "ISM27",
+     "freq": 109.5
+    }
+   ]
+  },
+  {
    "icao": "LTBN",
    "name": "Kütahya Havaalanı",
    "kind": "g",
@@ -2249,6 +3497,43 @@
    ]
   },
   {
+   "icao": "LGKL",
+   "name": "Kalamata",
+   "kind": "c",
+   "city": "Mora",
+   "town": "Kalamata",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "KLX",
+   "lat": 37.0683,
+   "lon": 22.0255,
+   "elevFt": 26,
+   "gateway": 99441,
+   "osm": false,
+   "runways": [
+    {
+     "ends": [
+      "17R",
+      "35L"
+     ],
+     "len": 2674,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "17R",
+     "id": "IKL17R",
+     "freq": 108.7
+    },
+    {
+     "rwy": "35L",
+     "id": "IKL35L",
+     "freq": 110.15
+    }
+   ]
+  },
+  {
    "icao": "LTBV",
    "name": "Bodrum İmsık",
    "kind": "g",
@@ -2494,6 +3779,124 @@
      "freq": 110.7
     }
    ]
+  },
+  {
+   "icao": "LGTS",
+   "name": "Selanik Makedonya",
+   "kind": "c",
+   "city": "Orta Makedonya",
+   "town": "Thessaloniki",
+   "type": "large_airport",
+   "sched": true,
+   "iata": "SKG",
+   "lat": 40.51928,
+   "lon": 22.97001,
+   "elevFt": 22,
+   "gateway": 110789,
+   "osm": false,
+   "runways": [
+    {
+     "ends": [
+      "16",
+      "34"
+     ],
+     "len": 2426,
+     "paved": true
+    },
+    {
+     "ends": [
+      "10",
+      "28"
+     ],
+     "len": 3432,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "10",
+     "id": "ITS10",
+     "freq": 109.5
+    },
+    {
+     "rwy": "16",
+     "id": "ITS16",
+     "freq": 110.1
+    },
+    {
+     "rwy": "28",
+     "id": "ITS28",
+     "freq": 109.35
+    },
+    {
+     "rwy": "34",
+     "id": "ITS34",
+     "freq": 108.1
+    }
+   ]
+  },
+  {
+   "icao": "LGSY",
+   "name": "Skiros",
+   "kind": "c",
+   "city": "Orta Yunanistan",
+   "town": "Skiros Island",
+   "type": "small_airport",
+   "sched": true,
+   "iata": "SKU",
+   "lat": 38.9676,
+   "lon": 24.4872,
+   "elevFt": 44,
+   "gateway": 69824,
+   "osm": false,
+   "runways": [
+    {
+     "ends": [
+      "17",
+      "35"
+     ],
+     "len": 3007,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "17",
+     "id": "ISY17",
+     "freq": 110.75
+    },
+    {
+     "rwy": "35",
+     "id": "ISY35",
+     "freq": 109.15
+    }
+   ]
+  },
+  {
+   "icao": "LGTG",
+   "name": "Tanagra Hava Üssü",
+   "kind": "m",
+   "city": "Orta Yunanistan",
+   "town": "Tanagra",
+   "type": "medium_airport",
+   "sched": false,
+   "iata": "",
+   "lat": 38.3398,
+   "lon": 23.565,
+   "elevFt": 495,
+   "gateway": 107902,
+   "osm": false,
+   "runways": [
+    {
+     "ends": [
+      "10C",
+      "28C"
+     ],
+     "len": 2983,
+     "paved": true
+    }
+   ],
+   "ils": []
   },
   {
    "icao": "LTFO",
@@ -2788,6 +4191,103 @@
      "rwy": "22",
      "id": "IBU22",
      "freq": 110.5
+    }
+   ]
+  },
+  {
+   "icao": "LGLR",
+   "name": "Larisa Hava Üssü",
+   "kind": "m",
+   "city": "Teselya",
+   "town": "Larissa",
+   "type": "small_airport",
+   "sched": false,
+   "iata": "LRA",
+   "lat": 39.65025,
+   "lon": 22.4655,
+   "elevFt": 241,
+   "gateway": 107828,
+   "osm": false,
+   "runways": [
+    {
+     "ends": [
+      "08C",
+      "26C"
+     ],
+     "len": 3631,
+     "paved": true
+    },
+    {
+     "ends": [
+      "08R",
+      "26L"
+     ],
+     "len": 3595,
+     "paved": true
+    }
+   ],
+   "ils": []
+  },
+  {
+   "icao": "LGSK",
+   "name": "Skiathos Papadiamantis",
+   "kind": "c",
+   "city": "Teselya",
+   "town": "Skiathos",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "JSI",
+   "lat": 39.1771,
+   "lon": 23.5037,
+   "elevFt": 54,
+   "gateway": 111205,
+   "osm": false,
+   "runways": [
+    {
+     "ends": [
+      "01",
+      "19"
+     ],
+     "len": 1628,
+     "paved": true
+    }
+   ],
+   "ils": []
+  },
+  {
+   "icao": "LGBL",
+   "name": "Volos Nea Anhialos",
+   "kind": "c",
+   "city": "Teselya",
+   "town": "Nea Anchialos",
+   "type": "medium_airport",
+   "sched": true,
+   "iata": "VOL",
+   "lat": 39.2196,
+   "lon": 22.7943,
+   "elevFt": 83,
+   "gateway": 107679,
+   "osm": false,
+   "runways": [
+    {
+     "ends": [
+      "08",
+      "26"
+     ],
+     "len": 2743,
+     "paved": true
+    }
+   ],
+   "ils": [
+    {
+     "rwy": "08",
+     "id": "IBL08",
+     "freq": 108.95
+    },
+    {
+     "rwy": "26",
+     "id": "IBL26",
+     "freq": 110.9
     }
    ]
   },

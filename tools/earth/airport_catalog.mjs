@@ -37,7 +37,20 @@ const NAMES = {
   LTDB: ['Çukurova Uluslararası', 'c'], LTFB: ['Selçuk Efes', 'g'], LTFC: ['Isparta Süleyman Demirel', 'c'], LTFD: ['Balıkesir Koca Seyit', 'c'],
   LTFE: ['Milas-Bodrum Havalimanı', 'c'], LTFG: ['Gazipaşa-Alanya', 'c'], LTFH: ['Samsun Çarşamba', 'c'], LTFJ: ['İstanbul Sabiha Gökçen', 'c'],
   LTFM: ['İstanbul Havalimanı', 'c'], LTFO: ['Rize-Artvin Havalimanı', 'c'],
+  // Greece: every airport with scheduled service + the large air bases
+  LGAV: ['Atina Elefterios Venizelos', 'c'], LGTS: ['Selanik Makedonya', 'c'], LGIR: ['Kandiye Nikos Kazancakis', 'c'], LGRP: ['Rodos Diagoras', 'c'],
+  LGKR: ['Korfu Kapodistrias', 'c'], LGKO: ['İstanköy İppokratis', 'c'], LGSA: ['Hanya Daskaloyannis', 'c'], LGSR: ['Santorini', 'c'],
+  LGMK: ['Mikonos', 'c'], LGZA: ['Zakintos Dionisios Solomos', 'c'], LGKF: ['Kefalonya', 'c'], LGPZ: ['Preveze Aktion', 'c'],
+  LGKV: ['Kavala Büyük İskender', 'c'], LGAL: ['Dedeağaç Dimokritos', 'c'], LGMT: ['Midilli Odisseas Elitis', 'c'], LGSM: ['Sisam Aristarhos', 'c'],
+  LGSK: ['Skiathos Papadiamantis', 'c'], LGKP: ['Kerpe', 'c'], LGLM: ['Limni İfestos', 'c'], LGHI: ['Sakız Omiros', 'c'],
+  LGRX: ['Patras Araksos', 'c'], LGIO: ['Yanya Kral Pirus', 'c'], LGKL: ['Kalamata', 'c'], LGBL: ['Volos Nea Anhialos', 'c'],
+  LGST: ['Sitia', 'c'], LGPA: ['Paros', 'c'], LGNX: ['Nakşa Apollon', 'c'], LGML: ['Milos', 'c'], LGSO: ['Siros', 'c'],
+  LGIK: ['İkarya İkaros', 'c'], LGLE: ['Leros', 'c'], LGPL: ['Astipalya', 'c'], LGKY: ['Kilimli', 'c'], LGKS: ['Kaşot', 'c'], LGKJ: ['Meis', 'c'],
+  LGKC: ['Çuha Adası Onasis', 'c'], LGSY: ['Skiros', 'c'], LGKA: ['Kesriye Aristotelis', 'c'], LGKZ: ['Kozani Filippos', 'c'],
+  LGLR: ['Larisa Hava Üssü', 'm'], LGTG: ['Tanagra Hava Üssü', 'm'], LGEL: ['Elefsina Hava Üssü', 'm'], LGAD: ['Andravida Hava Üssü', 'm'],
 };
+// Greek regions (OurAirports iso_region GR-x)
+const GREEK = { A: 'Doğu Makedonya ve Trakya', B: 'Orta Makedonya', C: 'Batı Makedonya', D: 'Epir', E: 'Teselya', F: 'İyon Adaları', G: 'Batı Yunanistan', H: 'Orta Yunanistan', I: 'Attika', J: 'Mora', K: 'Kuzey Ege', L: 'Güney Ege', M: 'Girit' };
 // province by plate code (OurAirports iso_region TR-xx)
 const PROV = ',Adana,Adıyaman,Afyonkarahisar,Ağrı,Amasya,Ankara,Antalya,Artvin,Aydın,Balıkesir,Bilecik,Bingöl,Bitlis,Bolu,Burdur,Bursa,Çanakkale,Çankırı,Çorum,Denizli,Diyarbakır,Edirne,Elazığ,Erzincan,Erzurum,Eskişehir,Gaziantep,Giresun,Gümüşhane,Hakkari,Hatay,Isparta,Mersin,İstanbul,İzmir,Kars,Kastamonu,Kayseri,Kırklareli,Kırşehir,Kocaeli,Konya,Kütahya,Malatya,Manisa,Kahramanmaraş,Mardin,Muğla,Muş,Nevşehir,Niğde,Ordu,Rize,Sakarya,Samsun,Siirt,Sinop,Sivas,Tekirdağ,Tokat,Trabzon,Tunceli,Şanlıurfa,Uşak,Van,Yozgat,Zonguldak,Aksaray,Bayburt,Karaman,Kırıkkale,Batman,Şırnak,Bartın,Ardahan,Iğdır,Yalova,Karabük,Kilis,Osmaniye,Düzce'.split(',');
 
@@ -72,8 +85,8 @@ for (const [icao, [name, kind]] of Object.entries(NAMES)) {
   } else {
     for (const r of rws.filter((q) => q.airport_ident === icao && q.closed !== '1')) runways.push({ ends: [r.le_ident, r.he_ident], len: Math.round(+r.length_ft * 0.3048), paved: /asp|con|pem|bit/i.test(r.surface) });
   }
-  const plate = +(A.iso_region || '').split('-')[1];
-  out.push({ icao, name, kind, city: PROV[plate] || A.municipality, town: A.municipality, type: A.type, sched: A.scheduled_service === 'yes', iata: A.iata_code || '',
+  const [land, code] = (A.iso_region || '').split('-'), plate = +code;
+  out.push({ icao, name, kind, city: land === 'GR' ? GREEK[code] || 'Yunanistan' : PROV[plate] || A.municipality, town: A.municipality, type: A.type, sched: A.scheduled_service === 'yes', iata: A.iata_code || '',
     lat: +(+A.latitude_deg).toFixed(5), lon: +(+A.longitude_deg).toFixed(5), elevFt: +A.elevation_ft || 0, gateway: xp ? xp.sceneryId : null, osm, runways, ils: [] });
 }
 
@@ -90,7 +103,8 @@ for (const a of out) {
 }
 // big airports first (they get the cleanest channels)
 const rank = { large_airport: 0, medium_airport: 1, small_airport: 2 };
-ends.sort((p, q) => rank[p.a.type] - rank[q.a.type] || p.a.icao.localeCompare(q.a.icao) || p.e.localeCompare(q.e));
+const later = (e) => (e.a.icao.startsWith('LT') ? 0 : 1); // (the Turkish channels stay as they were)
+ends.sort((p, q) => later(p) - later(q) || rank[p.a.type] - rank[q.a.type] || p.a.icao.localeCompare(q.a.icao) || p.e.localeCompare(q.e));
 for (const { a, e } of ends) {
   let best = null;
   const h0 = [...(a.icao + e)].reduce((s, c) => (s * 31 + c.charCodeAt(0)) % 9973, 7) % 40;

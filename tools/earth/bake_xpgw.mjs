@@ -16,9 +16,9 @@ import zlib from 'node:zlib';
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, '$1')), '..', '..');
 const OUT = path.join(ROOT, 'scenery', 'earth', 'airports', 'xp');
 const IDS = { LTBA: 83544, LTFM: 105504, LTFJ: 108112, LTAC: 110310 };
-const args = process.argv.slice(2);
-const list = args.length ? args.map((a) => { const [k, v] = a.split('='); if (v) IDS[k] = +v; return k; }) : Object.keys(IDS);
-const UA = { 'User-Agent': 'T-Engine-earth-baker/1.0 (offline flight sim scenery bake)' };
+const args = process.argv.slice(2).filter((a) => a !== '--index'), indexOnly = process.argv.includes('--index'); // --index: only write the lists again, no download
+const list = indexOnly ? [] : args.length ? args.map((a) => { const [k, v] = a.split('='); if (v) IDS[k] = +v; return k; }) : Object.keys(IDS);
+const UA = { 'User-Agent': 'generic-client' };
 fs.mkdirSync(OUT, { recursive: true });
 
 // ---------------------------------------------------------------- zip (stored / deflate), central directory

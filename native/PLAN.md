@@ -26,7 +26,7 @@ released one until this one has a setup of its own.
 - `chip.rpp`/`vulk.rpp`: Vulkan moves pictures out of half-empty blocks of memory while nothing else happens (`--talk` reports it).
 
 ## Places at the airports
-- `node tools/native/airports.mjs` writes `native/data/airports.txt`; runways of the 73 drawn airports are those of the drawing.
+- `node tools/native/airports.mjs` writes `native/data/airports.txt`; runways of the 116 drawn airports are those of the drawing.
 - `node tools/native/stands.mjs` measures for every aircraft where it fits between buildings, posts and parked aircraft, with its nose wheel on
   the point (`native/data/fields/stands.txt`); **run it again for every new aircraft**. `chooser.rpp` shows only these places,
   `fields.keep()` clears the place of parked aircraft, `solids.rpp` keeps the ground vehicles out of the terminals, `ramp.rpp` sends vehicles
@@ -65,7 +65,7 @@ released one until this one has a setup of its own.
   (`tools/native/capture.js` → `native/data/frames` → `pack.rpp` → `native/data/packed`). `frame.rpp` plays them back with its own camera;
   `craft.rpp`, `liner.rpp`, `rig.rpp`, `cab.rpp` move the parts.
 - Everything else is native: terrain (`land`, `ground`, `photo`, `far`), cities and roads (`city`), trees (`wood`), landmarks (`marks`),
-  73 airports (`fields`), sky and sea (`sky`, `air`, `around`, `rain`), lights, traffic, ground services, fights, carrier, refuelling,
+  116 airports (`fields`), sky and sea (`sky`, `air`, `around`, `rain`, `wake`, `spray`), lights, traffic, ground services, fights, carrier, refuelling,
   multiplayer (`room`, `wire`), windows and pages.
 - Flight: `flight.rpp` (all aircraft), `fcs.rpp` (military control laws), `systems.rpp`, `small.rpp` (civil systems), `engine.rpp`.
 - The flight decks of the civil aircraft are translated from JavaScript by `tools/native/port/*.cjs`; the generated files
@@ -81,6 +81,12 @@ released one until this one has a setup of its own.
 4. Copies for others and for the pages, in this order after every change of the model: `tools/showbake.mjs <id>` (once more with `FLY=1`),
    `tools/cardthumb.mjs <id>`, `fly.mjs mates <id>`, `show.mjs <id>`, `paints.mjs`, `matecoats.mjs <id>`, `stands.mjs`.
 5. Vulkan: run it once with the aircraft, `spirv.mjs`, run it again.
+
+## After a change of the map or of an airport
+In this order; `[tiles]` and `[codes]` = only these, without them everything:
+`earth.mjs [tiles]` (ground), `city.mjs [tiles]` (houses, roads, bridges; needs `--max-old-space-size=3500`), `fields.mjs [codes]` (airports; opens Chrome),
+`airports.mjs`, `stands.mjs` (which aircraft fits which parking place), `marks.mjs` (landmarks and terminals), `navaids.sh` (radio stations; opens the browser
+game), `places.py`, `paves.mjs` (airport plans of the pages), `webui.mjs` (pages). All in `tools/native/`.
 
 ## The language, as far as this program needs it
 - Statically typed; classes are references (counted), `struct`s are values. `float`, `i8`, `u16` … only as fields of a `struct`, behind

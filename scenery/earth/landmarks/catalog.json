@@ -1678,6 +1678,240 @@
      "bytes": 25575
     }
    }
+  },
+  {
+   "id": "akropolis",
+   "name": "Akropolis",
+   "lat": 37.97153,
+   "lon": 23.72674,
+   "heading": 347,
+   "near": 2600,
+   "noRoads": true,
+   "ground": "center",
+   "shadowR": 262,
+   "flood": [
+    0.86,
+    0.66,
+    0.42
+   ],
+   "aoDist": 22,
+   "confirmed": [
+    "plan of the walls, of the rock and of every building (OSM)",
+    "Parthenon: steps, 58 standing columns and stumps, beams, triglyphs, gable ends and what is left of the inner walls, with their heights (OSM)",
+    "Parthenon 69.5 x 30.9 m, columns 10.43 m; Erechtheion 22.8 x 11.6 m; Propylaea 6 + 6 Doric columns 8.8 / 8.5 m (Wikipedia)"
+   ],
+   "estimated": [
+    "heights of the plateau between known points, rock face, details of capitals",
+    "figures of the porch are simplified; reliefs left out",
+    "theatres: places and outlines (OSM); Odeon 38 m radius, 32 rows, stage 35 m, front 28 m (Wikipedia); it stands some metres higher than in reality because the ground of the map is coarse there"
+   ],
+   "sources": [
+    "https://www.openstreetmap.org/way/910010406",
+    "https://en.wikipedia.org/wiki/Parthenon",
+    "https://en.wikipedia.org/wiki/Erechtheion",
+    "https://en.wikipedia.org/wiki/Propylaia_(Acropolis_of_Athens)",
+    "https://en.wikipedia.org/wiki/Odeon_of_Herodes_Atticus",
+    "https://en.wikipedia.org/wiki/Theatre_of_Dionysus"
+   ],
+   "clear": [
+    [
+     37.9714786,
+     23.7245305
+    ],
+    [
+     37.9717415,
+     23.7244535
+    ],
+    [
+     37.9719262,
+     23.724657
+    ],
+    [
+     37.9721487,
+     23.7252709
+    ],
+    [
+     37.972297,
+     23.7255787
+    ],
+    [
+     37.9723543,
+     23.7261473
+    ],
+    [
+     37.9724117,
+     23.726716
+    ],
+    [
+     37.9723349,
+     23.7272068
+    ],
+    [
+     37.9719817,
+     23.7281064
+    ],
+    [
+     37.9717849,
+     23.728445
+    ],
+    [
+     37.9712821,
+     23.728522
+    ],
+    [
+     37.9711809,
+     23.7279662
+    ],
+    [
+     37.9701995,
+     23.7282536
+    ],
+    [
+     37.9700579,
+     23.7274755
+    ],
+    [
+     37.9704347,
+     23.7273652
+    ],
+    [
+     37.9704589,
+     23.7268898
+    ],
+    [
+     37.9706145,
+     23.7251582
+    ],
+    [
+     37.9704878,
+     23.7251719
+    ],
+    [
+     37.9702572,
+     23.7248179
+    ],
+    [
+     37.9703246,
+     23.7240723
+    ],
+    [
+     37.9708503,
+     23.7239183
+    ],
+    [
+     37.9711496,
+     23.7243458
+    ],
+    [
+     37.9711996,
+     23.724823
+    ],
+    [
+     37.9709515,
+     23.7250829
+    ],
+    [
+     37.9707325,
+     23.7251471
+    ],
+    [
+     37.9705816,
+     23.7268538
+    ],
+    [
+     37.9705641,
+     23.7273156
+    ],
+    [
+     37.9710373,
+     23.727177
+    ],
+    [
+     37.9709813,
+     23.7266665
+    ],
+    [
+     37.9710231,
+     23.726186
+    ],
+    [
+     37.9711821,
+     23.7254369
+    ],
+    [
+     37.971387,
+     23.7248383
+    ]
+   ],
+   "lod": {
+    "near": {
+     "tris": 162430,
+     "verts": 200555,
+     "bytes": 847545
+    },
+    "far": {
+     "tris": 8998,
+     "verts": 15154,
+     "bytes": 73173
+    }
+   }
+  },
+  {
+   "id": "beyaz-kule",
+   "name": "Beyaz Kule",
+   "lat": 40.6263273,
+   "lon": 22.948381,
+   "heading": 0,
+   "near": 1500,
+   "ground": "center",
+   "flood": [
+    0.85,
+    0.66,
+    0.42
+   ],
+   "aoDist": 16,
+   "shadowR": 45,
+   "confirmed": [
+    "body 22.1 m across and 26.5 m high, parapet with 37 merlons to 29 m, turret 11.9 m across, 27.5-31 m, 28 merlons to 32 m, ring wall round the lawn (OSM)",
+    "33.9 m high with its mast (Wikipedia)"
+   ],
+   "estimated": [
+    "place of the small windows, doorway (from Commons photos)"
+   ],
+   "sources": [
+    "https://www.openstreetmap.org/way/730026417",
+    "https://en.wikipedia.org/wiki/White_Tower_of_Thessaloniki"
+   ],
+   "clear": [
+    [
+     40.6264442,
+     22.9482152
+    ],
+    [
+     40.6264442,
+     22.9485351
+    ],
+    [
+     40.6262104,
+     22.9485351
+    ],
+    [
+     40.6262104,
+     22.9482152
+    ]
+   ],
+   "lod": {
+    "near": {
+     "tris": 10408,
+     "verts": 16838,
+     "bytes": 70711
+    },
+    "far": {
+     "tris": 1230,
+     "verts": 2376,
+     "bytes": 11750
+    }
+   }
   }
  ]
 }

@@ -15,7 +15,7 @@ import { readTiff, readTiffHeader, readTiffWindow } from './tiff.mjs';
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, '$1')), '..', '..');
 const CACHE = process.argv.includes('--cache') ? path.resolve(process.argv[process.argv.indexOf('--cache') + 1]) : path.join(ROOT, '_earthcache'); // --cache DIR: private raw cache (parallel bakes)
-const OUT = path.join(ROOT, 'scenery', 'earth');
+const OUT = process.env.EARTH_OUT ? path.resolve(process.env.EARTH_OUT) : path.join(ROOT, 'scenery', 'earth');
 const GN = 2049; // elevation samples per tile edge (corner-inclusive grid, ~54 m N-S)
 const LN = 2048; // land-cover cells per tile edge
 const H_OFF = 500, H_Q = 5; // uint16 = (h + 500) * 5  -> 0.2 m steps, -500 .. 12607 m

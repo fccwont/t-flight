@@ -25,7 +25,8 @@ pack viewer;
 pack weather;
 
 // The airports with an air base; they come first in the lists, and loads fly from one to another.
-final String[] BASES = {"LTAG", "LTAN", "LTCC", "LTBI", "LTBG", "LTBF", "LTBL", "LTAE", "LTAU", "LTAP", "LTAT"};
+final String[] BASES = {"LTAG", "LTAN", "LTCC", "LTBI", "LTBG", "LTBF", "LTBL", "LTAE", "LTAU", "LTAP", "LTAT",
+    "LGLR", "LGBL", "LGTG", "LGEL", "LGAD", "LGRX", "LGPZ", "LGKL", "LGSY", "LGLM", "LGSA"};
 priv final String[] SEA = {"cat=Katapultta, motor çalışıyor", "deck=Güvertede park, motor kapalı", "final3=Gemiye iniş, 3 NM", "final8=Gemiye iniş, 8 NM", "air=Havada, 15.000 ft, gemiye 20 NM"};
 // How the first flight of an aircraft begins; the others on the runway.
 priv final String[] FIRST = {"f22=cat", "f14=cat", "a400=cargo", "c17=cargo", "f117=strike", "sr71=recon"};
@@ -418,7 +419,7 @@ class Jets extends picker.Picker {
             of("#menu").show(false);
         }
         of(".ld-img").wear("background-image:url(assets/ui/load/{id}.jpg)");
-        of("#load-tag").say("{jets.of(id).name} · Türkiye");
+        of("#load-tag").say("{jets.of(id).name} · {nation()}");
         if (what != "") of("#loadtext").say(what);
         int pc = (int) floor(mx.clamp(part, 0, 1) * 100 + 0.5);
         of("#ld-pct").say("{pc}%");

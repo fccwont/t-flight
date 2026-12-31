@@ -11,6 +11,7 @@ pack files;
 pack flow;
 pack font;
 pack gz;
+pack journey;
 pack jpeg;
 pack mouse;
 pack mx;
@@ -422,6 +423,7 @@ abstract class Picker extends doc.Doc {
         for (w : mine) if (w.key == start) return w;
         return null;
     }
+    String nation() { return start.startswith("LG") ? "Yunanistan" : "Türkiye"; } // where the chosen start lies
     chooser.Place find(String code) {
         for (p : logic.places) if (p.code == code && !p.ship) return p;
         return null;
@@ -443,13 +445,13 @@ abstract class Picker extends doc.Doc {
         return l.length > 0 ? l[0].key : "";
     }
     fun regions() {
-        String q = low(of("#fc-search").typed.trim());
+        String q = journey.fold(of("#fc-search").typed.trim()); // ("atina" is also found when the keyboard writes "atına")
         String[] names = {};
         for (r : REGIONS) names.add(r);
         Map<String, chooser.Place[]> groups = new Map();
         for (p : logic.places) {
             if (p.ship || !reaches(p)) cont;
-            if (q != "" && !low(p.code).contains(q) && !low(p.name).contains(q) && !low(p.city).contains(q)) cont;
+            if (q != "" && !journey.fold(p.code).contains(q) && !journey.fold(p.name).contains(q) && !journey.fold(p.city).contains(q)) cont;
             if (names.indexof(p.region) < 0) names.add(p.region);
             if (!groups.has(p.region)) {
                 chooser.Place[] l = {};

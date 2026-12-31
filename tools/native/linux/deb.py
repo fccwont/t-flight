@@ -1,7 +1,7 @@
 # deb.py <program file> <folder for the packages> [version]: the native game as packages for Debian (.deb), without any Debian tool.
-# t-flight = the program and what every flight needs, t-flight-aircraft = the aircraft, t-flight-map-west / -east = the map of Turkey.
+# t-flight = the program and what every flight needs, t-flight-aircraft = the aircraft, t-flight-map-west / -east = the map of Turkey, -greece = Greece.
 # ONLY=t-flight,...: only these. Z=-2: how hard xz tries, T=0: its threads (0 = as many as the processor has).
-import io, os, re, subprocess, sys, tarfile, time, hashlib
+import io, json, os, re, subprocess, sys, tarfile, time, hashlib
 os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..'))
 program, to = sys.argv[1], sys.argv[2]; version = sys.argv[3] if len(sys.argv) > 3 else time.strftime('1.%Y%m%d')
 os.makedirs(to, exist_ok=True); only = [w for w in os.environ.get('ONLY', '').split(',') if w]
@@ -34,12 +34,14 @@ for f in sorted(os.listdir('assets/models')):
     if f.endswith('-LICENSE.txt'): base.append(('assets/models/' + f, 'usr/share/doc/t-flight/models/' + f))
 aircraft = tree('native/data/packed', lambda p: os.path.basename(p).startswith('ac_')) + named('native/data/paints/list.txt')
 tiles = sorted(d for d in os.listdir('scenery/earth') if tile.match(d))
-def map_(want): return [x for d in tiles if want(int(tile.match(d).group(1))) for x in tree('scenery/earth/' + d)]
+greece = {t for p in json.load(open('scenery/earth/packs.json', encoding='utf-8'))['packs'] if p['id'] == 'yunanistan' for t in p['tiles']}
+def map_(want): return [x for d in tiles if want(d, int(tile.match(d).group(1))) for x in tree('scenery/earth/' + d)]
 PACKAGES = {
-    't-flight': (base, 'amd64', 'libc6 (>= 2.31), libsdl2-2.0-0, libgl1, libgl1-mesa-dri | nvidia-driver-libs, t-flight-aircraft', 't-flight-map-west, t-flight-map-east', 'curl', 'Uçuş simülatörü: program ve ortak veriler'),
+    't-flight': (base, 'amd64', 'libc6 (>= 2.31), libsdl2-2.0-0, libgl1, libgl1-mesa-dri | nvidia-driver-libs, t-flight-aircraft', 't-flight-map-west, t-flight-map-east, t-flight-map-greece', 'curl', 'Uçuş simülatörü: program ve ortak veriler'),
     't-flight-aircraft': (aircraft, 'all', '', '', '', 'T-Flight: uçaklar ve kokpitleri'),
-    't-flight-map-west': (map_(lambda e: e < 33), 'all', '', '', '', 'T-Flight: Türkiye haritası, batı'),
-    't-flight-map-east': (map_(lambda e: e >= 33), 'all', '', '', '', 'T-Flight: Türkiye haritası, doğu')}
+    't-flight-map-west': (map_(lambda d, e: d not in greece and e < 33), 'all', '', '', '', 'T-Flight: Türkiye haritası, batı'),
+    't-flight-map-east': (map_(lambda d, e: d not in greece and e >= 33), 'all', '', '', '', 'T-Flight: Türkiye haritası, doğu'),
+    't-flight-map-greece': (map_(lambda d, e: d in greece), 'all', '', '', '', 'T-Flight: Yunanistan haritası')}
 def entry(t, name, size, mode, kind=tarfile.REGTYPE):
     i = tarfile.TarInfo('./' + name); i.size = size; i.mode = mode; i.type = kind; i.mtime = stamp; i.uname = i.gname = 'root'; return i
 stamp = int(time.time())

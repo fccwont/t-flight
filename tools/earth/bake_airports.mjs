@@ -28,7 +28,7 @@ async function overpass(q) {
   for (let attempt = 0; attempt < 14; attempt++) {
     const url = ENDPOINTS[attempt % ENDPOINTS.length];
     try {
-      const r = await fetch(url, { method: 'POST', headers: { 'User-Agent': 'T-Engine-earth-baker/1.0 (offline flight sim scenery bake)', 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'data=' + encodeURIComponent(q) });
+      const r = await fetch(url, { method: 'POST', headers: { 'User-Agent': 'generic-client', 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'data=' + encodeURIComponent(q) });
       const txt = await r.text();
       if (r.ok && txt.trimStart().startsWith('{')) return JSON.parse(txt);
       log(`  overpass ${url.split('/')[2]} ${r.status}: ${txt.slice(0, 60).replace(/\s+/g, ' ')}`);

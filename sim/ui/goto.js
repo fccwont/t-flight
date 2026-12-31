@@ -2,7 +2,7 @@
 // click on the map, and a banner under the heading tape that says in plain words where the place is (distance, course,
 // turn left / right, time). On the ground it names the runway the aircraft stands on.
 const NM = 1852, DEG = Math.PI / 180, pad = (h) => String(Math.round((h % 360 + 360) % 360) % 360).padStart(3, '0');
-const fold = (s) => s.toLocaleLowerCase('tr').replace(/ı/g, 'i').replace(/ş/g, 's').replace(/ğ/g, 'g').replace(/ç/g, 'c').replace(/ö/g, 'o').replace(/ü/g, 'u').replace(/â/g, 'a');
+export const fold = (s) => s.toLocaleLowerCase('tr').replace(/ı/g, 'i').replace(/ş/g, 's').replace(/ğ/g, 'g').replace(/ç/g, 'c').replace(/ö/g, 'o').replace(/ü/g, 'u').replace(/â/g, 'a');
 const esc = (s) => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
 
 export class GoTo {

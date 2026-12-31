@@ -8,6 +8,8 @@ Yapı;Bursa Ulu Cami;40.183922;29.0618821;0
 Yapı;Çamlıca Kulesi;41.0163726;29.0655405;0
 Yapı;Atakule;39.8861359;32.8561371;0
 Yapı;İzmir Saat Kulesi;38.4188851;27.1287187;0
+Yapı;Akropolis;37.97153;23.72674;0
+Yapı;Beyaz Kule;40.6263273;22.948381;0
 Şehir;İstanbul;41.01;28.96;1
 Şehir;Ankara;39.93;32.86;1
 Şehir;İzmir;38.42;27.14;1
@@ -51,3 +53,24 @@ Yapı;İzmir Saat Kulesi;38.4188851;27.1287187;0
 Şehir;Kars;40.60;43.10;0
 Şehir;Ağrı;39.72;43.05;0
 Şehir;Hakkari;37.57;43.74;0
+Şehir;Atina;37.98;23.73;1
+Şehir;Selanik;40.64;22.94;1
+Şehir;Kandiye;35.34;25.13;1
+Şehir;Patras;38.25;21.73;1
+Şehir;Larisa;39.64;22.42;0
+Şehir;Volos;39.36;22.94;0
+Şehir;Yanya;39.66;20.85;0
+Şehir;Kavala;40.94;24.41;0
+Şehir;Gümülcine;41.12;25.40;0
+Şehir;Dedeağaç;40.85;25.87;0
+Şehir;Kozani;40.30;21.79;0
+Şehir;Serez;41.09;23.55;0
+Şehir;Tripoli;37.51;22.37;0
+Şehir;Kalamata;37.04;22.11;0
+Şehir;Korint;37.94;22.93;0
+Şehir;Halkida;38.46;23.60;0
+Şehir;Hanya;35.51;24.02;0
+Şehir;Rodos;36.44;28.22;0
+Şehir;Korfu;39.62;19.92;0
+Şehir;Midilli;39.11;26.55;0
+Şehir;Sakız;38.37;26.14;0

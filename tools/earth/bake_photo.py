@@ -54,7 +54,7 @@ def grade(a):
 def fetch(z, r, c):
     for k in range(9):
         try:
-            req = urllib.request.Request(URL.format(z=z, r=r, c=c), headers={'User-Agent': 'T-Engine earth baker'})
+            req = urllib.request.Request(URL.format(z=z, r=r, c=c), headers={'User-Agent': 'generic-client'})
             with urllib.request.urlopen(req, timeout=30) as f:
                 return np.asarray(Image.open(io.BytesIO(f.read())).convert('RGB'))
         except urllib.error.HTTPError as e:

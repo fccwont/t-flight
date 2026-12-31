@@ -59,6 +59,6 @@ export function bakeOne(id, S = SPEC[id]) {
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   let bad = 0; if (!args.includes('--index')) for (const id of only.length ? only : Object.keys(SPEC)) try { bakeOne(id); } catch (e) { bad++; console.log(id, 'HATA', e.stack.split('\n').slice(0, 3).join(' | ')); }
-  const items = fs.readdirSync(OUT).filter((f) => /^LT\w\w\.json$/.test(f)).map((f) => JSON.parse(fs.readFileSync(path.join(OUT, f)))).filter((d) => SPEC[d.id]);
+  const items = fs.readdirSync(OUT).filter((f) => /^L[TG]\w\w\.json$/.test(f)).map((f) => JSON.parse(fs.readFileSync(path.join(OUT, f)))).filter((d) => SPEC[d.id]);
   fs.writeFileSync(path.join(OUT, 'catalog.json'), JSON.stringify({ version: 1, note: 'Airport models: own work of the T-Engine project; footprints from OpenStreetMap (ODbL).', airports: items })); console.log('catalog', items.length, bad ? bad + ' HATA' : '');
 }

@@ -464,3 +464,22 @@ Phase 2: a scenery manager in the menu lists regions (`regions.json`: name, bbox
 4. Airport detail from OSM `aeroway=*` (real taxiways, aprons, terminals, gates), real ILS from a navdata source,
    displaced thresholds, per-runway slopes.
 5. Bathymetry (GEBCO) instead of the distance-based fake depth; seasonal snow lines.
+
+## Greece (2027-01-01)
+
+* **Tiles**: 43 new ones, N34E024 … N41E026 (list in `scenery/earth/index.json`, now 160 tiles). Ten border tiles that existed before (Rodos, Kos,
+  Lesvos, Chios, Evros …) got the streets and houses of the other side. Same sources and same bakers as Turkey; OSM from the Geofabrik extracts of Greece,
+  Albania, North Macedonia and Bulgaria, houses missing there from Microsoft's footprints.
+* **Look of the houses**: `tools/earth/greek.mjs` (called by `bake_osm.mjs`, or by hand for finished tiles). Region by region: share of clay tiles, of
+  whitewashed houses, greatest height on the islands. Whitewash = bit 7 of `f2` in the building record (`wall` = −1 in the shaders: white walls and terrace,
+  domes blue). `node tools/earth/greek.mjs` works once per tile (`osm.dress` in `tile.json`); other shares need the undressed file, i.e. `bake_osm.mjs` again.
+* **Airports**: 43, all with their own terminal (`tools/earth/landmarks/apt/specs4.mjs`) and layout from the X-Plane Gateway. `bake_xpgw.mjs` writes
+  `airports/xp/index.json` only at its very end: after a crash run it with `--index`, otherwise the airports silently fall back to the plain OSM ground.
+* **Landmarks**: `akropolis` (rock, Parthenon, Erechtheion, Propylaea, Nike, both theatres, Stoa of Eumenes), `beyaz-kule` (Thessaloniki). The bridge
+  Rio–Antirrio is a cable-stayed entry of `SPANS` in `osm.js`.
+* **Overview map**: latitude 34–43, longitude 19–45, 3328 × 1152; its extent is read from `overview.json`, never written into code.
+* **ILS**: the lists number the Turkish airports first and Greece after them; otherwise new airports would change the frequencies of the old ones.
+* **Airlines**: parked aircraft (`GREEK` in `aptgen.js`) and traffic (`sim/world/traffic.js`, `native/src/traffic.rpp`) of airports that start with LG: Aegean and the
+  airlines from abroad that really fly there. The Aegean paint of the A320 is our own drawing (`tools/gltf/a320_aegean.py`, `tools/gltf/texels.py`).
+* Houses on slopes (`onSlope` in `osm.js`, same rule in `native/src/city.rpp`): their foot stands on the lowest ground below them, the height grows until
+  one floor shows on the upper side.

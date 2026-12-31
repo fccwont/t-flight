@@ -11,8 +11,9 @@ Kod bu depoda. Uçak kayıtları, harita ve modeller büyük olduğu için (8 GB
 | Paket | İçinde ne var |
 |---|---|
 | `t-flight` | program (Debian), havalimanları, sesler, ortak veriler |
-| `t-flight-aircraft` | 31 uçak ve kokpitleri |
+| `t-flight-aircraft` | 32 uçak ve kokpitleri |
 | `t-flight-map-west`, `t-flight-map-east` | Türkiye haritası, batı ve doğu |
+| `t-flight-map-greece` | Yunanistan haritası |
 
 Depoda çalışmak için paketleri bir klasöre indir, sonra verileri yerlerine çıkar. Windows'ta da olur, yalnız Python 3 ister:
 
@@ -46,7 +47,7 @@ OpenGL sürümü yedektir: Vulkan 1.3 açılamazsa `T-Flight.exe` yanındaki `T-
 
 İki exe'den ve veriden, ayıklanıp açılan tek bir zip yapmak için:
 
-    python tools/native/portable.py dist/T-Flight.zip --map=marmara    # --map=all: bütün Türkiye
+    python tools/native/portable.py dist/T-Flight.zip --map=marmara    # --map=all: bütün harita
 
 **Debian sürümü** (Windows'ta Git Bash + [zig](https://ziglang.org/download) 0.15 ile, ya da Debian'da gcc ile):
 

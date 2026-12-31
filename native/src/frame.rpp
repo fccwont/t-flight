@@ -717,6 +717,17 @@ class Frame {
                 }
                 change = more;
             }
+            // Whitewashed houses with a white terrace, as on the Greek islands (tools/earth/greek.mjs marks them; colour of the wall = -1).
+            if (vs.contains("vec3 wallPal(float i)")) {
+                String[] more = change.copy();
+                more.add("vec3 wallPal(float i) \{");
+                more.add("vec3 wallPal(float i) \{\n  if (i < -0.5) return vec3(0.8525, 0.8324, 0.7739);");
+                for (q : {"iC", "aCol"}) {
+                    more.add("vRoofC = roofPal(" + q + ".y, fract(" + q + ".z * 5.13))");
+                    more.add("vRoofC = (" + q + ".x < -0.5 && " + q + ".y > 1.5 ? vec3(0.7176, 0.6994, 0.6462) : roofPal(" + q + ".y, fract(" + q + ".z * 5.13)))");
+                }
+                change = more;
+            }
             // The shrubs painted on open ground are cut off when they are seen at a flat angle (dark bowls), and from near they are blots:
             // there they fade away, with their shadows.
             if (fs.contains("vec4 scrub(vec2 P")) {

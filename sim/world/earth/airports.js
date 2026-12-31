@@ -290,7 +290,7 @@ export function buildEarthAirports(metas, geo, details = null) {
       for (const q of flat) rad = Math.max(rad, Math.hypot(q.cx - a.x, q.cz - a.z) + Math.hypot(q.length, q.width) / 2);
       osmPavedMask(a);
       a._stands = xp && xp.starts.length
-        ? xp.starts.filter((st) => st.type !== 'misc' || !xp.starts.some((q) => q.type !== 'misc')).map((st) => { const [x, z] = geo.toXZ(st.lat, st.lon); return { x, z, name: st.name, heading: st.hdg, clear: 60, cat: st.cat || '', gate: st.type === 'gate' }; })
+        ? xp.starts.filter((st) => st.type !== 'misc' || xp.starts.filter((q) => q.type !== 'misc').length < 3).map((st) => { const [x, z] = geo.toXZ(st.lat, st.lon); return { x, z, name: st.name, heading: st.hdg, clear: 60, cat: st.cat || '', gate: st.type === 'gate' }; })
         : osmStands(a, osmA, osm.taxiways.length);
       pickStartStands(a._stands);
       { const jet = ((xp && xp.facs) || []).filter((f) => /Jetway/i.test(f.d)), T = (jet.length ? jet.map((f) => f.ring) : det?.jetbridges || []).flatMap((r) => [geo.toXZ(r[0], r[1])].concat(jet.length ? [] : [geo.toXZ(r[r.length - 2], r[r.length - 1])])); pickGates(a._stands, T); }
