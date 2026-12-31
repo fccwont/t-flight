@@ -4,10 +4,12 @@
 // Model: "Towing Tractor" by Swissport Academy, CC-BY-4.0 (tools/native/fly.mjs tug): front = +z.
 pack captain;
 pack fleet;
+pack flight;
 pack kit;
 pack mx;
 pack ramp;
 pack routes;
+pack spec;
 
 priv final double CX = -0.5; priv final double CZ = -3.32;                          // where the nose wheel sits in the tug
 priv final double SPEED = 1.3; priv final double MOST = 60 * mx.DEG; priv final double SHEAR = 2.2;     // m/s backwards, angle of the nose wheel, m/s forwards that open the clamps
@@ -183,11 +185,15 @@ class Tug {
         }
         if (state == IDLE) {
             if (!f.onground || f.crashed != "") {
-                say("Pushback sadece yerde yapılabilir", 2);
+                say("!Pushback sadece yerde yapılabilir", 2);
                 return;
             }
             if (mx.hypot2(f.vel[0], f.vel[2]) > 0.5) {
-                say("Pushback için önce dur", 2);
+                say("!Pushback için önce dur", 2);
+                return;
+            }
+            if (f.state[spec.NOSEGEAR] != flight.FINE) {
+                say("!Burun iniş takımı hasarlı — pushback yok", 2.5);
                 return;
             }
             hitch();
@@ -260,7 +266,7 @@ class Tug {
             f.towed = true;
             f.towsteer = 0;
             f.towspeed = 0;
-            say(f.parking ? "Tug bağlandı. Park frenini bırak (V) · Q / E: kuyruğu çevir · Shift+P: dur" : "Tug bağlandı, pushback başlıyor · Q / E: kuyruğu çevir · Shift+P: dur", 6);
+            say((f.parking ? "^~Tug bağlandı. Park frenini bırak (V), pushback başlasın" : "^~Tug bağlandı, pushback başlıyor") + "\nQ / E: kuyruğu sola / sağa · Shift+P: dur", 5);
             return;
         }
         if (state == LEAVES) {
@@ -291,7 +297,7 @@ class Tug {
                 leave("Pushback tamam, tug ayrılıyor. Motorları çalıştırıp taksiye başlayabilirsin");
                 return;
             }
-            if (!asked) say("Pushback durdu. Park frenini çek (V), tug ayrılsın", 4);
+            if (!asked) say("^Pushback durdu. Park frenini çek (V), tug ayrılsın", 4);
             asked = true;
         }
         double[] before = last;

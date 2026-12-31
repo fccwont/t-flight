@@ -648,6 +648,11 @@ class Cab extends office.Office {
         f.click(e, e);
         p.clicked = "click";
     }
+    // How the mouse pointer shall look: "" = as always.
+    String pointer() {
+        var c = grip != null ? grip : aimed;
+        return c == null ? "" : c.cursor == null ? "pointer" : c.cursor;
+    }
     fun hands(views.Views eye, bool use) {
         bool down = mouse.left;
         if (!use || p.stickonmouse || t.moving.cockpit < 0) {

@@ -576,7 +576,7 @@ export class Refuel {
       if (!tp.behind && td > 60) { font(11); g.fillStyle = CY; g.fillText(`TANKER ${td > 1000 ? (td / 1000).toFixed(1) + ' km' : Math.round(td) + ' m'}`, tp.x, tp.y - 30 * u); }
       let txt = `TANKER: ${names[st.phase] || st.phase}`;
       if (st.phase === 'join' && st.anchor) txt += ` · buluşmaya ${(Math.hypot(st.anchor.x - st.pos.x, st.anchor.z - st.pos.z) / 1000).toFixed(1)} km`;
-      font(13, 700); g.fillStyle = CY; g.fillText(txt, W / 2, H - 118 * u);
+      font(13, 700); g.fillStyle = CY; g.fillText(txt, W / 2, H - 152 * u);
     } else if (this.mode === 'receiver' && this.tanker) {
       for (let i = 0; i < 2; i++) {
         const p = proj(this.tanker.drogueWorld(i));
@@ -589,7 +589,7 @@ export class Refuel {
       const fp = this.fm.pos, td = Math.hypot(this.tfm.pos[0] - fp[0], this.tfm.pos[1] - fp[1], this.tfm.pos[2] - fp[2]);
       if (!tp.behind && td > 60) { font(11); g.fillStyle = CY; g.fillText(`TANKER ${td > 1000 ? (td / 1000).toFixed(1) + ' km' : Math.round(td) + ' m'}`, tp.x, tp.y - 30 * u); }
       const gd = this.guide;
-      let y = H - 118 * u;
+      let y = H - 152 * u;
       if (gd) {
         font(15, 700);
         g.fillStyle = gd.conn ? OK : CY;
@@ -617,7 +617,7 @@ export class Refuel {
         font(11); g.fillStyle = r.state === 'refuel' ? OK : CY;
         g.fillText(`${r.name} · ${names[r.state]}${r.state === 'refuel' ? ` ${Math.round(r.got)}/${r.want}` : ''}`, p.x, p.y - 16 * u);
       }
-      let y = H - 118 * u;
+      let y = H - 152 * u;
       font(14, 700); g.fillStyle = this.ac.hoseOut > 0.98 ? OK : AMB;
       g.fillText(this.ac.hoseOut > 0.98 ? 'Hortumlar AÇIK' : this.hose ? 'Hortumlar uzatılıyor…' : 'Hortumlar KAPALI — Shift+M ile aç', W / 2, y);
       font(12, 600); g.fillStyle = this.steady ? '#e8ecef' : AMB;

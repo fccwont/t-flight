@@ -1,0 +1,431 @@
+// The water answers an aircraft that flies low over it. The air that its wings push down runs out to both sides over the surface and roughens it,
+// the jets of its engines beat the water white behind it, slow rings of waves come out of both, and spray stands in the air for a while.
+// The way flown is kept as a row of points and drawn as a ribbon into a small picture of the sea around the aircraft: how far across from the
+// way, how long ago, strength of the wings, strength of the jets. The shader of the sea (seaLight, see SEA) makes waves and foam out of that.
+pack flight;
+pack frame;
+pack mx;
+pack opengl;
+pack paint;
+pack spray;
+
+final int UNIT = 18;                    // the picture's place in the shaders of the sea
+priv final int SIDE = 1024;
+priv final int FIELDS = 7;              // of a point of the way: x, z, direction x, z, when, wings, jets
+priv final int WORDS = 6;               // of a corner of the ribbon: x, z, across, age, wings, jets
+priv final int MOST = 200;
+priv final double KEEPS = 16;           // seconds until the water is calm again
+
+// Pairs of texts: what is changed in the shaders of the sea (frame.rpp).
+final String[] SEA = {
+"vec3 seaLight(vec3 wp, vec2 gx, vec2 gy, vec3 body, float open, float surf) {",
+"""// Water that an aircraft has stirred up (native/src/wake.rpp). uStirA: middle of the picture, 1 / its side, 1 = there is something; uStirB: half the
+// span, how far the engines are from the middle, height, width of a jet where it strikes the water; uStirC: the aircraft's place, half its length;
+// uStirD: its direction, depth of the wing at the body, tangent of its sweep
+uniform highp sampler2D uStir; uniform vec4 uStirA; uniform vec4 uStirB; uniform vec4 uStirC; uniform vec4 uStirD;
+// the aircraft seen from below, q = metres from its middle, blur = how wide its edge is
+float stirShape(vec2 q, float blur) {
+  float al = dot(q, uStirD.xy), ac = abs(dot(q, vec2(-uStirD.y, uStirD.x))), L = uStirC.w, S = uStirB.x, e = blur + 0.06;
+  if (max(abs(al) - L, ac - S) > e) return 0.0;
+  float wf = 0.5 + 0.09 * L, dw = uStirD.z * (1.0 - 0.62 * ac / S), le = 0.42 * S * uStirD.w + 0.35 * uStirD.z - ac * uStirD.w, lt = -0.68 * L - ac * uStirD.w, dt = 0.2 * L;
+  float body = smoothstep(wf + e, wf - e, ac) * smoothstep(L + e, L - e - 0.1 * L, abs(al)) * wf / (wf + 0.4 * blur);
+  float wing = smoothstep(S + e, S - e, ac) * smoothstep(le + e, le - e, al) * smoothstep(le - dw - e, le - dw + e, al) * dw / (dw + 0.7 * blur);
+  float tail = smoothstep(0.36 * S + e, 0.36 * S - e, ac) * smoothstep(lt + e, lt - e, al) * smoothstep(lt - dt - e, lt - dt + e, al) * dt / (dt + 0.7 * blur);
+  return max(body, max(wing, tail));
+}
+// noise drawn out along dir (k = 1 / length, 1 / width): two fixed directions mixed, a turning one would tear the pattern where the way bends
+vec4 seaDrawn(vec2 p, vec2 gx, vec2 gy, vec2 dir, vec2 k) {
+  float a = atan(dir.y, dir.x) * 2.5464791, i = floor(a), f = smoothstep(0.2, 0.8, a - i); vec4 s = vec4(0.0);
+  for (int n = 0; n < 2; n++) {
+    float b = (i + float(n)) * 0.39269908; vec2 u = vec2(cos(b), sin(b)); mat2 m = mat2(u.x * k.x, -u.y * k.y, u.y * k.x, u.x * k.y);
+    s += textureGrad(uNoise, m * p + b, m * gx, m * gy) * (n == 0 ? 1.0 - f : f);
+  }
+  return s;
+}
+// near by the glitter of the sun is made of single flashes: only one small facet in a hundred stands the right way
+float seaSpark(vec2 p, vec2 gx, vec2 gy) {
+  float l = log2(max(sqrt(length(gx) * length(gy)), 0.006)) + 1.5, i = floor(l), f = l - i, s = 0.0;
+  for (int n = 0; n < 2; n++) {
+    float c = exp2(i + float(n)); vec2 q = p / c, id = floor(q), h = hash22(id + float(n) * 19.0);
+    float tw = fract(h.x * 13.0 + uTime * (0.7 + 0.9 * h.y));
+    s += (n == 0 ? 1.0 - f : f) * smoothstep(0.80, 0.90, tw) * smoothstep(1.0, 0.92, tw) * smoothstep(0.42, 0.08, length(q - id - 0.5 - (h - 0.5) * 0.3));
+  }
+  return s;
+}
+void stir(vec2 p, vec2 gx, vec2 gy, float pix, inout vec2 s, inout float v, inout float foam) {
+  vec2 uv = (p - uStirA.xy) * uStirA.z + 0.5;
+  if (any(lessThan(uv, vec2(0.004))) || any(greaterThan(uv, vec2(0.996)))) return;
+  vec4 a = textureLod(uStir, uv, 0.0);
+  if (a.z + a.w < 0.004) return;
+  const float e = 1.0 / 1024.0;
+  vec2 o = vec2(textureLod(uStir, uv + vec2(e, 0.0), 0.0).x - textureLod(uStir, uv - vec2(e, 0.0), 0.0).x, textureLod(uStir, uv + vec2(0.0, e), 0.0).x - textureLod(uStir, uv - vec2(0.0, e), 0.0).x);
+  o /= max(length(o), 1e-5);
+  float sn = a.x < 0.0 ? -1.0 : 1.0, d = abs(a.x), t = max(a.y, 0.02), root = uStirB.x * 0.75, near = 1.0 - smoothstep(0.6, 3.0, pix);
+  vec2 out1 = o * sn;
+  float gone = 14.0 * (1.0 - exp(-t / 1.3)) + 1.6 * t; // the gust runs out over the surface: cat's paws with fingers
+  vec2 q = p - out1 * gone;
+  vec4 f1 = seaDrawn(q, gx, gy, o, vec2(1.0 / 310.0, 1.0 / 90.0));
+  float torn = clamp((f1.r * 0.6 + f1.a * 0.4 - 0.5) * 2.8 + 0.5, 0.0, 1.0);
+  float rim = (root + 4.0 + gone) * (0.7 + 0.6 * torn);
+  float paw = a.z * exp(-t / 4.5) * smoothstep(rim, rim * 0.5, d) * (0.35 + 1.2 * torn);
+  vec4 c1 = seaTap(q, gx, gy, mat2(0.76484, 0.64422, -0.64422, 0.76484), uWaveK.z * 1.7, 2.0), c2 = seaTap(q, gx, gy, mat2(0.92106, -0.38942, 0.38942, 0.92106), uWaveK.z * 0.45, 2.0);
+  s += (c1.xy + c2.xy * 1.3) * paw * 1.7;
+  v += paw * (0.004 + 0.02 * smoothstep(0.2, 1.5, pix) + max(c1.z - dot(c1.xy, c1.xy), 0.0) * 1.5);
+  // rings of waves: the long ones run ahead
+  float dd = d - root, w0 = 0.55 + 0.03 * uStirB.z, r = abs(dd) + 0.4, ph = 2.4525 * t * t / r, k = ph / r;
+  float am = 0.3 * a.z * exp(-t / 7.0) * exp(-0.5 * k * k * (w0 * w0 + pix * pix)) * k / (k + 0.8) * smoothstep(0.15, 0.7, t);
+  s += out1 * (dd < 0.0 ? -1.0 : 1.0) * am * cos(ph);
+  // white water: where the jets strike, and flecks of it below the wings
+  vec4 f2 = seaDrawn(p, gx, gy, vec2(-o.y, o.x), vec2(1.0 / 120.0, 1.0 / 26.0));
+  float wide = uStirB.w * (0.9 + 0.55 * sqrt(t)), edge = wide * (0.45 + 1.1 * clamp((f2.r * 0.5 + f2.g * 0.5 - 0.5) * 2.6 + 0.5, 0.0, 1.0));
+  float core = min(a.w, 1.0) * 1.05 * exp(-t / 5.0) * smoothstep(edge * 1.7, edge * 0.15, abs(d - uStirB.y));
+  float f3 = clamp((seaNoise(q, gx, gy, 61.0, vec2(0.3)).g * 0.6 + seaNoise(q, gx, gy, 17.0, vec2(0.1)).a * 0.4 - 0.5) * 3.0 + 0.4, 0.0, 1.0);
+  float blown = clamp(a.z * 0.9 - 0.35, 0.0, 0.42) * exp(-t / 3.0) * smoothstep(rim, rim * 0.3, d) * f3;
+  seaMilk = max(core * (1.0 - 0.4 * exp(-t)), blown * 0.6);
+  core = max(core, blown);
+  if (core > 0.01) {
+    foam = max(foam, mix(core * core * 0.7, seaLace(p - out1 * gone * 0.4, gx, gy, core), near));
+    v += core * 0.02;
+  }
+}
+vec3 seaLight(vec3 wp, vec2 gx, vec2 gy, vec3 body, float open, float surf) {""",
+// foam seen from close by is a net of bubbles, not a white patch; hardly any of it in a light wind
+"float seaCaps(vec2 p, vec2 gx, vec2 gy, float pix, vec2 dr, float crest) {",
+"""float seaMilk = 0.0; // air in the water: it becomes lighter and green
+// nearest and second nearest point of a random scatter, one per square
+vec2 seaCell(vec2 p) {
+  vec2 i = floor(p), f = p - i; float a = 8.0, b = 8.0;
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    vec2 g = vec2(float(x), float(y)), r = g + hash22(i + g) * 0.9 + 0.05 - f; float d = dot(r, r);
+    if (d < a) { b = a; a = d; } else if (d < b) b = d;
+  }
+  return sqrt(vec2(a, b));
+}
+// foam: a net of bubbles, closed where there is much of it. k = share that it covers
+float seaLace(vec2 p, vec2 gx, vec2 gy, float k) {
+  float fine = 1.0 - smoothstep(0.1, 0.55, sqrt(length(gx) * length(gy)));
+  vec4 a = seaNoise(p, gx, gy, 23.0, vec2(0.6)), b = seaNoise(p, gx, gy, 7.0, vec2(0.2));
+  float c = clamp(k * (0.2 + 1.6 * clamp((a.a * 0.5 + b.r * 0.5 - 0.5) * 2.6 + 0.5, 0.0, 1.0)), 0.0, 1.0);
+  if (c < 0.01) return 0.0;
+  if (fine <= 0.0) return c * c * 0.8;
+  vec2 q = p + (a.rg - 0.5) * 5.0 + (b.ga - 0.5) * 1.3, u = seaCell(q * 0.9), w = seaCell(q * 2.6 + 5.7);
+  float h = 0.05 + 0.6 * c;
+  float net = max(smoothstep(h, h * 0.3, u.y - u.x), smoothstep(h, h * 0.3, w.y - w.x) * smoothstep(0.12, 0.5, c));
+  return mix(c * c * 0.8, clamp(max(net * smoothstep(0.0, 0.3, c) * 0.9, smoothstep(0.55, 0.95, c + (b.g - 0.5) * 0.5)), 0.0, 1.0), fine);
+}
+float seaCaps(vec2 p, vec2 gx, vec2 gy, float pix, vec2 dr, float crest) {""",
+"  if (f < 0.02) return 0.0;",
+"  f *= smoothstep(1e-4, 1.6e-3, uSeaF.x);\n  if (f < 0.02) return 0.0;",
+"  float n = seaNoise(p - dr * 0.15, gx, gy, 9.0, vec2(0.6)).a * 0.6 + seaNoise(p - dr * 0.15, gx, gy, 2.9, vec2(0.2)).r * 0.4;",
+"",
+"  float solid = smoothstep(0.55, 1.0, f + (n - 0.5) * 1.5), lace = smoothstep(1.0 - f, 1.35 - f, n + 0.05) * smoothstep(0.04, 0.35, f);",
+"",
+"  return mix(rough, max(solid * 0.9, lace * 0.45), fine);",
+"  return mix(rough, seaLace(p - dr * 0.15, gx, gy, f * 0.85), fine);",
+"  float vc = uSeaV.z;",
+"  vec2 s0 = s; float vc = uSeaV.z;",
+"  // ---- mirror\n  vec3 n = normalize(vec3(-s.x, 1.0, -s.y));",
+"  float stirred = 0.0;\n  if (uStirA.w > 0.0) stir(p, gx, gy, pix, s, v, stirred);\n  // ---- mirror\n  vec3 n = normalize(vec3(-s.x, 1.0, -s.y));",
+// clouds in the mirror: the smallest waves smear them, they do not cut them into specks
+"  vec3 up = skyColor(vec3(0.0, 1.0, 0.0)), refl = skyColor(R);",
+"""  vec2 sm = mix(s0, s, 0.3);
+  vec3 Rc = reflect(-V, normalize(vec3(-sm.x, 1.0, -sm.y) + vec3(V.x, 0.0, V.z) * sg * 0.9 * g4)); Rc.y = abs(Rc.y) + 0.008; Rc = normalize(Rc);
+  vec3 up = skyColor(vec3(0.0, 1.0, 0.0)), refl = skyColor(R);""",
+"    float tb = (mix(uCloudA.x, uCloudA.y, 0.25) - wp.y) / R.y;",
+"    float tb = (mix(uCloudA.x, uCloudA.y, 0.25) - wp.y) / Rc.y;",
+"cloudPot(p + R.xz * tb)",
+"cloudPot(p + Rc.xz * tb)",
+"      vec3 cl = up * 1.5 + uSunColor * (0.25",
+"      vec3 cl = up * 1.5 + mix(uSunColor, vec3(dot(uSunColor, vec3(0.3333))), 0.7) * (0.25",
+// the aircraft itself in the mirror, and its shadow
+"  float cs = cloudShadow(wp);",
+"""  float cs = cloudShadow(wp), shut = 0.0;
+  if (uStirA.w > 0.0) {
+    float hh = max(uStirC.y - wp.y, 0.5);
+    refl = mix(refl, up * 0.32, stirShape(p + R.xz / R.y * hh - uStirC.xz, hh * (0.05 + sg * 1.3)) * 0.9);
+    if (uSunDir.y > 0.08) shut = stirShape(p + uSunDir.xz / uSunDir.y * hh - uStirC.xz, 0.12 + hh * 0.012) * smoothstep(400.0, 120.0, hh);
+    cs *= 1.0 - shut;
+  }""",
+// the glitter of the sun near by, and the water that the jets have filled with air
+"  // ---- the water itself, and foam",
+"""  float gb = max(glit.r, max(glit.g, glit.b));
+  if (gb > 0.004 && pix < 5.0) glit *= mix(0.22 + 16.0 * seaSpark(p, gx, gy), 1.0, smoothstep(1.2, 5.0, pix));
+  // ---- the water itself, and foam""",
+"  vec3 c = mix(body * light, refl, fr) + glit;",
+"  body += vec3(0.012, 0.050, 0.052) * seaMilk;\n  vec3 c = mix(body * light, refl, fr) + glit;",
+"  return mix(c, light * 0.8, clamp(foam, 0.0, 1.0));",
+"  foam = max(foam, stirred);\n  return mix(c, light * 0.95, clamp(foam, 0.0, 1.0)) * (1.0 - 0.3 * shut);"};
+
+priv final String CORNERS = """#version 460 core
+layout(location = 0) in vec2 at; layout(location = 1) in vec4 what; uniform vec4 uPlace; out vec4 v;
+void main() { v = what; gl_Position = vec4((at - uPlace.xy) * uPlace.z * 2.0, 0.0, 1.0); }
+""";
+priv final String INK = """#version 460 core
+in vec4 v; out vec4 o;
+void main() { o = v; }
+""";
+
+priv double between(double a, double b) { return a + mx.chance() * (b - a); }
+
+class Wake {
+    double wings; double jets;          // how strongly the water is struck now, 0 = not at all
+    fun(double, double) -> bool wet;    // is there water at x, z?
+    fun(double, double) -> double floor1;       // how high its surface is there
+    priv frame.Frame f; priv u32 picture; priv u32 target; priv u32 program; priv u32 vao; priv u32 buffer; priv float* data;
+    priv u32[] seas = {}; priv int[] places = {}; priv bool on;
+    priv spray.Spray mist; priv double[] way = {}; priv double now; priv double half = 5; priv double out1; priv double owed; priv double[] was = {};
+    priv double front = -5; priv double tail = 5; priv double root = 2; priv double sweep;      // the aircraft's outline: ends (z), wing
+
+    bool good() { return seas.length > 0; }
+    Wake(frame.Frame what, flight.Flight a) {
+        f = what;
+        for (p : f.programs) {
+            if (p.id == 0) cont;
+            int at = glGetUniformLocation(p.id, "uStir");
+            if (at < 0) cont;
+            glProgramUniform1i(p.id, at, UNIT);
+            seas.add(p.id);
+            places.add(glGetUniformLocation(p.id, "uStirA"));
+            for (n : {"uStirB", "uStirC", "uStirD"}) places.add(glGetUniformLocation(p.id, n));
+        }
+        if (seas.length == 0) return;
+        for (h : a.s.hull) {
+            half = max(half, abs(h.x));
+            front = min(front, h.z);
+            tail = max(tail, h.z);
+        }
+        // the shape of the wing after the proportions: slender = swept and deep, wide = straight and narrow
+        double slim = 2 * half / (tail - front);
+        root = (tail - front) / 2 * mx.clamp(1.25 - 0.95 * slim, 0.33, 0.85);
+        sweep = mx.clamp(1.5 - 1.1 * slim, 0, 1);
+        double sum = 0;
+        for (m : a.s.motors) sum += abs(m.x);
+        if (a.s.motors.length > 0) out1 = sum / a.s.motors.length;
+        program = glCreateProgram();
+        glAttachShader(program, f.shader(GL_VERTEX_SHADER, CORNERS, "wake"));
+        glAttachShader(program, f.shader(GL_FRAGMENT_SHADER, INK, "wake"));
+        glLinkProgram(program);
+        unsafe {
+            glCreateTextures(GL_TEXTURE_2D, 1, &picture);
+            glTextureStorage2D(picture, 1, GL_RGBA16F, SIDE, SIDE);
+            glCreateFramebuffers(1, &target);
+            glCreateVertexArrays(1, &vao);
+            glCreateBuffers(1, &buffer);
+            glNamedBufferStorage(buffer, (long) MOST * 2 * WORDS * 4, null, GL_DYNAMIC_STORAGE_BIT);
+            data = alloc(MOST * 2 * WORDS);
+            glBindVertexArray(vao);
+            glBindBuffer(GL_ARRAY_BUFFER, buffer);
+            for (i : 0..1) glEnableVertexAttribArray((u32) i);
+            glVertexAttribPointer(0, 2, GL_FLOAT, false, WORDS * 4, (void*) (u64) 0);
+            glVertexAttribPointer(1, 4, GL_FLOAT, false, WORDS * 4, (void*) (u64) 8);
+            glBindVertexArray(0);
+        }
+        for (k : {GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER}) glTextureParameteri(picture, (u32) k, GL_LINEAR);
+        for (k : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T}) glTextureParameteri(picture, (u32) k, GL_CLAMP_TO_EDGE);
+        glNamedFramebufferTexture(target, GL_COLOR_ATTACHMENT0, picture, 0);
+        glBindSampler((u32) UNIT, 0);
+        glBindTextureUnit((u32) UNIT, picture);
+        tell(0, 0, 1, 0, 0);
+        mist = new spray.Spray(f, 2600);
+        f.unknown();
+    }
+    priv fun tell(double x, double z, double side, double some, double high) {
+        for (i : 0..seas.length - 1) {
+            glProgramUniform4f(seas[i], places[i * 4], x, z, 1 / side, some);
+            glProgramUniform4f(seas[i], places[i * 4 + 1], half, out1, high, 1.8 + 0.07 * high);
+        }
+    }
+    // How hard the air of the wings and of the jets strikes the water below, for an aircraft h metres above it that carries n newtons.
+    priv fun strength(flight.Flight a, double h, double n) {
+        double speed = mx.hypot3(a.vel[0], a.vel[1], a.vel[2]);
+        wings = 0;
+        jets = 0;
+        if (h > 400 || speed < 15 || n <= 0) return;
+        double turns = n / (1.2 * speed * 1.571 * half);                // circulation of its two vortices, m2/s
+        wings = mx.clamp((turns / (mx.PI * max(h, 2.5)) * 1.6 - 0.25) / 2.6, 0, 1.2);
+        double thrust = max(0.0, a.thrust);
+        double reach = strikes(a, h);
+        jets = mx.clamp((7 * sqrt(thrust / 1.2) / reach - 5) / 24, 0, 1.2);
+        // just below and above the speed of sound the air itself strikes like a hammer
+        if (a.mach > 0.9) wings = max(wings, mx.clamp((a.mach - 0.9) * 12, 0, 1) * mx.clamp(1.25 - h / 110, 0, 1.2));
+    }
+    // How far behind the engines their jets meet the water.
+    priv double strikes(flight.Flight a, double h) {
+        double[] v = {0, 0, 0};
+        mx.turn(a.q, 0, 0, 1, v);                                       // backwards
+        return max(h, 2) / mx.clamp(0.13 - v[1], 0.05, 0.6);
+    }
+    // For every picture, before it is drawn. load = how many g the aircraft pulls, light = how bright the day is.
+    fun update(double dt, flight.Flight a, double load, double light) {
+        if (seas.length == 0) return;
+        now += dt;
+        double x = a.pos[0];
+        double z = a.pos[2];
+        double level = floor1(x, z);
+        double h = a.pos[1] - level;
+        bool here = h < 400 && a.crashed == "" && !a.onground && wet(x, z);
+        if (here) strength(a, h, a.s.mass * 9.81 * mx.clamp(load, 0, 6));
+        else {
+            wings = 0;
+            jets = 0;
+        }
+        double speed = mx.hypot2(a.vel[0], a.vel[2]);
+        int n = way.length / FIELDS;
+        if (was.length == 2 && mx.hypot2(x - was[0], z - was[1]) > 300 + speed * dt * 2) {
+            way = {};
+            n = 0;
+        }
+        was = {x, z};
+        bool some = wings > 0.004 || jets > 0.004;
+        // the old end of the way is forgotten
+        while (n > 0 && (now - way[4] > KEEPS || n > MOST - 6)) {
+            for (i : 1..FIELDS) way.remove(0);
+            n--;
+        }
+        double fx = speed > 1 ? a.vel[0] / speed : 1.0;
+        double fz = speed > 1 ? a.vel[2] / speed : 0.0;
+        double since = n == 0 ? 1e9 : mx.hypot2(x - way[(n - 1) * FIELDS], z - way[(n - 1) * FIELDS + 1]);
+        bool struck = n > 0 && (way[(n - 1) * FIELDS + 5] > 0 || way[(n - 1) * FIELDS + 6] > 0);
+        if (dt > 0 && since > max(2.5, speed * 0.1) && (some || struck)) {
+            for (v : {x, z, fx, fz, now, wings, jets}) way.add(v);
+            n++;
+        }
+        bool any = n > 1;
+        if (any) draw(a, h, x, z, fx, fz, n);
+        else if (on) tell(0, 0, 1, 0, 0);
+        on = any;
+        if (dt > 0 && some) splash(dt, a, h, level, fx, fz, speed);
+        if (mist != null && (mist.n > 0 || some)) mist.update(dt, level, light * 1.15, x, z);
+    }
+    // The ribbon: from a little ahead of the aircraft back to where the water has become calm.
+    priv fun draw(flight.Flight a, double h, double x, double z, double fx, double fz, int n) {
+        int m = 0;
+        double lx = 1e12;
+        double hx = -1e12;
+        double lz = 1e12;
+        double hz = -1e12;
+        double far = 0;
+        double hit = tail + min(strikes(a, h), 4 + h * 1.6);            // (sooner than the jets alone would: the air under the aircraft helps)
+        double px = x;
+        double pz = z;
+        double ahead = min(70.0, 8 + h * 1.5) - front;
+        for (i : -3..n - 1) {
+            double cx = x;
+            double cz = z;
+            double dx = fx;
+            double dz = fz;
+            double age = 0;
+            double s1 = 0;
+            double s2 = 0;
+            if (i < -1) {
+                cx += fx * ahead * (i == -3 ? 1.0 : 0.5);
+                cz += fz * ahead * (i == -3 ? 1.0 : 0.5);
+                if (i == -2) s1 = wings * 0.6;
+            } else if (i == -1) s1 = wings;
+            else {
+                int k = (n - 1 - i) * FIELDS;
+                cx = way[k];
+                cz = way[k + 1];
+                dx = way[k + 2];
+                dz = way[k + 3];
+                age = now - way[k + 4];
+                far += mx.hypot2(cx - px, cz - pz);
+                px = cx;
+                pz = cz;
+                if (far > 1350) break;
+                double fades = min(1.0, (KEEPS - age) / 3) * mx.clamp((1350 - far) / 200, 0, 1);
+                if (i < n - 1) {
+                    s1 = way[k + 5] * fades;
+                    s2 = way[k + 6] * fades * mx.smooth(hit * 0.55, hit * 1.25, far);
+                }
+            }
+            double wide = half + 16 + 3.4 * age;
+            unsafe {
+                for (e : 0..1) {
+                    double side = e == 0 ? -wide : wide;
+                    float* o = &data[(m * 2 + e) * WORDS];
+                    double vx = cx - dz * side;
+                    double vz = cz + dx * side;
+                    // (counted from the aircraft: exact enough far from the middle of the map)
+                    o[0] = vx - x;
+                    o[1] = vz - z;
+                    o[2] = side;
+                    o[3] = age;
+                    o[4] = s1;
+                    o[5] = s2;
+                    lx = min(lx, vx - x);
+                    hx = max(hx, vx - x);
+                    lz = min(lz, vz - z);
+                    hz = max(hz, vz - z);
+                }
+            }
+            m++;
+        }
+        if (m < 2) return;
+        double size = max(hx - lx, hz - lz) * 1.02 + 4;
+        double mx1 = (lx + hx) / 2;
+        double mz1 = (lz + hz) / 2;
+        for (k : {GL_BLEND, GL_DEPTH_TEST, GL_CULL_FACE, GL_SCISSOR_TEST, GL_STENCIL_TEST}) glDisable((u32) k);
+        glColorMask(true, true, true, true);
+        glBindFramebuffer(GL_FRAMEBUFFER, target);
+        glViewport(0, 0, SIDE, SIDE);
+        glClearColor(500, 0, 0, 0);                                     // (far away from the way: nothing)
+        glClear(GL_COLOR_BUFFER_BIT);
+        glUseProgram(program);
+        glUniform4f(glGetUniformLocation(program, "uPlace"), mx1, mz1, 1 / size, 0);
+        unsafe { glNamedBufferSubData(buffer, 0, (long) m * 2 * WORDS * 4, data); }
+        glBindVertexArray(vao);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, m * 2);
+        f.unknown();
+        tell(x + mx1, z + mz1, size, 1, h);
+        double[] v = {0, 0, 0};
+        mx.turn(a.q, 0, 0, -1, v);
+        double flat = max(mx.hypot2(v[0], v[2]), 0.01);
+        double mid = (front + tail) / 2;
+        for (i : 0..seas.length - 1) {
+            glProgramUniform4f(seas[i], places[i * 4 + 2], x - v[0] * mid, a.pos[1], z - v[2] * mid, (tail - front) / 2);
+            glProgramUniform4f(seas[i], places[i * 4 + 3], v[0] / flat, v[2] / flat, root, sweep);
+        }
+    }
+    // What is thrown up: a cloud of mist behind the engines, drops in it, and at the sides where the air of strong wings runs out.
+    priv fun splash(double dt, flight.Flight a, double h, double level, double fx, double fz, double speed) {
+        if (mist == null || !mist.good()) return;
+        double hit = 3 + h * 0.6;
+        double back = max(0.0, 90 - speed) * 0.35;                      // a slow aircraft blows it backwards, a fast one drags it along
+        double fast = mx.clamp(speed / 160, 0.3, 1.4);
+        double[] many = {jets * jets * 420 * fast, jets * jets * 120 * fast, max(0.0, wings - 0.25) * 330 * fast};      // each second: mist, drops, sides
+        double all = many[0] + many[1] + many[2];
+        owed = min(120.0, owed + all * dt);
+        while (owed >= 1) {
+            owed--;
+            double which = mx.chance() * all;
+            int kind = which < many[0] ? 0 : which < many[0] + many[1] ? 1 : 2;
+            double side = mx.chance() < 0.5 ? -1.0 : 1.0;
+            double bell = mx.chance() + mx.chance() + mx.chance() - 1.5;
+            double along = 0.3 * tail - mx.chance() * speed * dt - (kind == 2 ? mx.chance() * 1.8 * tail : tail * 0.5 + hit * 1.5 * mx.chance());
+            double across = side * (kind == 2 ? half * between(0.3, 1.5) + h * 0.15 : out1 + bell * (2 + 0.2 * h));
+            double px = a.pos[0] + fx * along - fz * across;
+            double pz = a.pos[2] + fz * along + fx * across;
+            double force = kind == 2 ? wings : jets;
+            double high = mx.chance();
+            double up = (kind == 0 ? 1.5 + 12 * high * high : kind == 1 ? between(4, 13) : between(0.4, 3)) * force;
+            double drift = kind == 2 ? side * between(5, 15) : bell * side * 7;
+            double go = kind == 2 ? between(0.02, 0.09) * speed : -back + speed * between(0.03, 0.2);
+            double vx = fx * go - fz * drift;
+            double vz = fz * go + fx * drift;
+            if (kind == 1) {
+                double s = between(0.5, 1.3);
+                mist.spawn(px, level + 0.3, pz, vx, up, vz, between(0.5, 1.4), s, s * 1.8, 0.75, true);
+            } else {
+                double s = kind == 0 ? between(0.9, 2.2) : between(1.0, 2.6);
+                double thick = kind == 0 ? between(0.16, 0.34) * (0.5 + 0.6 * force) : between(0.05, 0.13);
+                mist.spawn(px, level + 0.2 + s * 0.4, pz, vx, up, vz, between(0.9, 2.9), s, s * between(2, 3.6), thick, false);
+            }
+        }
+    }
+    fun clear() {
+        way = {};
+        was = {};
+        if (mist != null) mist.clear();
+    }
+}

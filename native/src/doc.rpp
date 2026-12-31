@@ -1,0 +1,1030 @@
+// Shows a page of the browser game: reads its HTML and style sheet (native/data/ui), draws it and tells what the mouse does with it.
+//   var d = new Doc("civil", painter);   every picture: d.look(seconds since the last one), then d.draw(target, wide, high)
+//   d.clicked = the element that was clicked, d.changed = the field that got another value; null = nothing.
+pack css;
+pack dom;
+pack flow;
+pack font;
+pack jpeg;
+pack mouse;
+pack mx;
+pack opengl;
+pack paint;
+pack typing;
+
+extern "gdi32" void* CreateCompatibleDC(void* dc);
+extern "gdi32" int DeleteDC(void* dc);
+extern "gdi32" int GetDeviceCaps(void* dc, int what);
+
+// Points of the screen for one of the page, as the user has set it in Windows (1.25 = 125 %).
+double screenscale() {
+    double k = 1;
+    unsafe {
+        void* dc = CreateCompatibleDC(null);
+        k = GetDeviceCaps(dc, 88) / 96.0;
+        DeleteDC(dc);
+    }
+    return mx.clamp(k, 1, 4);
+}
+
+// ---- pictures ----
+class Shot { u32 name; int wide; int high; }
+priv Map<String, Shot> shots = new Map();
+String folder = "";                                                 // of the game
+Shot shot(String path) {
+    if (shots.has(path)) return shots[path];
+    var s = new Shot();
+    shots[path] = s;
+    String real = path;
+    if (path.startswith("assets/ui/cards/")) real = "native/data/show/card_" + path.substring(16).replace(".webp", ".png");
+    if (!fileexists(folder + real)) return s;
+    var i = jpeg.read(folder + real);
+    if (!i.there()) return s;
+    s.wide = i.wide;
+    s.high = i.high;
+    unsafe {
+        u32 t = 0;
+        glCreateTextures(GL_TEXTURE_2D, 1, &t);
+        int steps = 1;
+        while (max(i.wide, i.high) >> steps > 0) steps++;
+        glTextureStorage2D(t, steps, GL_RGBA8, i.wide, i.high);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+        glTextureSubImage2D(t, 0, 0, 0, i.wide, i.high, GL_BGRA, GL_UNSIGNED_BYTE, i.points);
+        glGenerateTextureMipmap(t);
+        s.name = t;
+    }
+    glTextureParameteri(s.name, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTextureParameteri(s.name, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTextureParameteri(s.name, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTextureParameteri(s.name, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    i.drop();
+    return s;
+}
+// ---- icons: lines on a field of 24 x 24 ----
+class Icon { double[][] x = {}; double[][] y = {}; bool[] shut = {}; }
+priv Map<String, Icon> icons = null;
+Icon icon(String name) {
+    if (icons == null) {
+        icons = new Map();
+        for (l : readfile(folder + "native/data/ui/icons.txt").split("\n")) {
+            int at = l.indexof("|");
+            if (at < 0) cont;
+            var i = new Icon();
+            for (part : l.substring(at + 1).split(";")) {
+                if (part.length < 2) cont;
+                i.shut.add(part.startswith("z"));
+                double[] xs = {};
+                double[] ys = {};
+                for (q : part.substring(1).split(" ")) {
+                    var c = q.split(",");
+                    if (c.length < 2) cont;
+                    xs.add(c[0].todouble());
+                    ys.add(c[1].todouble());
+                }
+                i.x.add(xs);
+                i.y.add(ys);
+            }
+            icons[l.substring(0, at)] = i;
+        }
+    }
+    return icons.getor(name, null);
+}
+
+class Spot { dom.Node node; double x0; double y0; double x1; double y1; }       // where an element can be hit, in the order of drawing
+
+class Doc {
+    dom.Node root; dom.Node body; css.Sheet sheet; paint.Paint p;
+    dom.Node over; dom.Node held; dom.Node focus; dom.Node clicked; dom.Node changed; dom.Node dragged; dom.Node open;     // below the mouse, pressed, being typed into, just clicked, just changed, pressed and moved, a field whose choices are shown
+    double wheel; bool entered; bool twice;                         // of the wheel what no scrolled list has used; Enter in a field; clicked for the second time in a row
+    double x; double y;                                             // the mouse
+    double time; bool whole = true;                                 // whole: the look of everything is worked out again
+    typing.Typing keys = new typing.Typing(40);
+    priv Spot[] spots = {}; priv Spot[] marks = {}; priv int saw = 0; priv int set = 0; priv int sawwide = 0; priv int sawhigh = 0;
+    priv double cx0; priv double cy0; priv double cx1; priv double cy1;                 // what may be drawn on now
+    priv double sx0 = -1; priv double sy0; priv double sx1; priv double sy1;            // and what the graphics chip is told
+    priv bool was; priv double still; priv dom.Node tipped; priv double lastclick = -9; priv dom.Node lastnode; priv double grabbed = -1; priv dom.Node grab; priv double pulled; priv int light = -1; priv double listscroll; priv bool wasright; priv dom.Node carried; priv double offx; priv double offy;
+
+    Doc(String name, paint.Paint painter) {
+        p = painter;
+        jpeg.start();
+        sheet = new css.Sheet(folder + "native/data/ui/" + name + ".css");
+        root = new dom.Node("html");
+        body = new dom.Node("body");
+        root.add(body);
+        body.html(readfile(folder + "native/data/ui/" + name + ".html"));
+    }
+    dom.Node of(String sel) { return body.find(sel); }
+    // How the mouse pointer shall look (mouse.shape).
+    int pointer() {
+        var n = held != null ? held : over;
+        return n == null || open != null ? 0 : (int) n.style.n[css.CURSOR];
+    }
+    // A canvas of the page: whoever uses the page draws it.
+    fun canvas(dom.Node n, double x, double y, double w, double h) {}
+    fun(dom.Node, double, double, double, double) paints;                               // and somebody else, for canvases of their own
+
+    // ---- looks and places ----
+    fun tidy(int w, int h) {
+        if (w != sawwide || h != sawhigh) {
+            sawwide = w;
+            sawhigh = h;
+            css.wide = w;
+            css.high = h;
+            css.fresh();
+            whole = true;
+        }
+        bool again = false;
+        if (whole) {
+            whole = false;
+            saw = dom.dressed;
+            sheet.dress(root, null);
+            root.style.display = css.BLOCK;
+            dress(root);
+            sorted(true);
+            again = true;
+        } else if (saw != dom.dressed) {
+            saw = dom.dressed;
+            again = sorted(false);
+        }
+        if (again || set != dom.placed) {
+            set = dom.placed;
+            flow.pass++;
+            flow.barwide = floor(10 * css.scale + 0.5);
+            flow.lay(root, w, h);
+            root.x = 0;
+            root.y = 0;
+            flow.floats(root, root, 0, 0, 0, 0);
+        }
+    }
+    // Only what has changed is looked at again. done = all of it has just been looked at. Gives whether something of this page has another look.
+    priv bool sorted(bool done) {
+        dom.Node[] mine = {};
+        dom.Node[] others = {};
+        for (n : dom.torn) {
+            var t = n.top();
+            if (t == root) mine.add(n);
+            else if (t.tag == "html") others.add(n);
+            else n.stale = false;                                   // (it hangs nowhere any more)
+        }
+        dom.torn = others;
+        bool did = false;
+        if (!done) for (n : mine) {
+            bool shown = n.style != null || n.up != null && n.up.style != null;
+            var u = n.up;
+            while (u != null && shown) {
+                if (u.stale || u.style == null || u.style.display == css.NONE) shown = false;       // (comes along with that one, or when that one is shown)
+                u = u.up;
+            }
+            if (!shown) cont;
+            did = true;
+            if (n.up == null) {
+                sheet.dress(root, null);
+                root.style.display = css.BLOCK;
+                dress(root);
+                cont;
+            }
+            sheet.dress(n, n.up.style);
+            if (n.style.display != css.NONE) dress(n);
+            collect(n.up);
+        }
+        for (n : mine) n.stale = false;
+        return did;
+    }
+    priv fun dress(dom.Node n) {
+        for (k : n.kids) if (!k.letters) {
+            sheet.dress(k, n.style);
+            if (k.style.display != css.NONE) dress(k);
+        }
+        collect(n);
+    }
+    // What is to be seen in an element.
+    priv fun collect(dom.Node n) {
+        dom.Node[] l = {};
+        if (n.before != null && n.before.style.display != css.NONE) l.add(n.before);
+        for (k : n.kids) {
+            if (k.letters) {
+                k.style = n.style;
+                k.inner = {};
+                l.add(k);
+            } else if (k.style.display != css.NONE) l.add(k);
+        }
+        if (n.after != null && n.after.style.display != css.NONE) l.add(n.after);
+        for (e : {n.before, n.after}) if (e != null) {
+            e.inner = {};
+            for (k : e.kids) e.inner.add(k);
+        }
+        // spaces between the pieces of a row or a table are nothing; and what is in a row is a block
+        var s = n.style;
+        bool rows = s.display == css.FLEX || s.display == css.INFLEX || s.display == css.GRID;
+        if (rows || s.display == css.TABLE || s.display == css.TABLEROW) {
+            dom.Node[] m = {};
+            for (k : l) if (!k.letters || k.text.trim() != "") m.add(k);
+            l = m;
+        }
+        for (k : l) if (!k.letters && (rows || k.style.position >= 2)) {
+            var t = k.style;
+            if (t.display == css.INLINE || t.display == css.INBLOCK) t.display = css.BLOCK;
+            else if (t.display == css.INFLEX) t.display = css.FLEX;
+        }
+        n.inner = l;
+    }
+
+    // ---- drawing ----
+    // Is there something to see of this rectangle? Then the chip is told what may be drawn on, if that is needed.
+    priv bool seen(double x0, double y0, double x1, double y1) {
+        if (x1 <= cx0 || y1 <= cy0 || x0 >= cx1 || y0 >= cy1) return false;
+        bool all = x0 >= cx0 && y0 >= cy0 && x1 <= cx1 && y1 <= cy1;
+        if (all && (sx0 < 0 || x0 >= sx0 && y0 >= sy0 && x1 <= sx1 && y1 <= sy1)) return true;
+        if (all && cx0 <= 0 && cy0 <= 0 && cx1 >= css.wide && cy1 >= css.high) {
+            p.only(0, 0, -1, 0);
+            sx0 = -1;
+            return true;
+        }
+        if (sx0 == cx0 && sy0 == cy0 && sx1 == cx1 && sy1 == cy1) return true;
+        sx0 = max(0.0, cx0);
+        sy0 = max(0.0, cy0);
+        sx1 = cx1;
+        sy1 = cy1;
+        p.only((int) sx0, (int) sy0, (int) max(0.0, sx1 - sx0), (int) max(0.0, sy1 - sy0));
+        return true;
+    }
+    fun draw(u32 target, int w, int h) {
+        tidy(w, h);
+        p.begin(target, w, h, false);
+        spots = {};
+        marks = {};
+        cx0 = 0;
+        cy0 = 0;
+        cx1 = w;
+        cy1 = h;
+        sx0 = -1;
+        element(body, body.x, body.y);
+        cx0 = 0;
+        cy0 = 0;
+        cx1 = w;
+        cy1 = h;
+        if (open != null) choices();
+        tip();
+        if (sx0 >= 0) p.only(0, 0, -1, 0);
+        p.end();
+    }
+    priv double snap(double v) { return floor(v + 0.5); }
+    priv fun element(dom.Node n, double ox, double oy) {
+        var s = n.style;
+        if (s.n[css.VISIBLE] != 0) return;
+        double x = ox;
+        double y = oy;
+        double turned = 0;
+        double mx1 = 0;
+        double my1 = 0;
+        for (m : s.moves) {
+            if (m.turns) turned += m.angle;
+            else {
+                mx1 += m.x.now(s.n[css.SIZE]) + m.x.pc * n.w / 100;
+                my1 += m.y.now(s.n[css.SIZE]) + m.y.pc * n.h / 100;
+            }
+        }
+        if (s.eases != "" && s.eases.startswith("transform")) my1 = slowly(n, my1, s.eases.substring(10).todouble());
+        x += mx1 + n.slide * css.scale;
+        y += my1 + n.sink * css.scale;
+        double x0 = snap(x);
+        double y0 = snap(y);
+        double long1 = n.share >= 0 && n.up != null ? n.share * n.up.w : n.w;
+        if (s.eases.startswith("width")) long1 = slowly(n, long1, s.eases.substring(6).todouble());
+        double x1 = snap(x + long1);
+        double y1 = snap(y + n.h);
+        double before = p.alpha;
+        p.alpha *= s.n[css.OPACITY] * n.fade;
+        if (p.alpha <= 0.002) {
+            p.alpha = before;
+            return;
+        }
+        if (turned != 0) {
+            p.save();
+            double mx2 = x + n.w / 2;
+            double my2 = y + n.h / 2;
+            p.shift(mx2, my2);
+            p.turn(turned);
+            p.shift(-mx2, -my2);
+        }
+        bool plate = n != body && (n.tag != "::" || n.w > 0 && n.h > 0);          // (what lies behind the page itself: the flight)
+        if (plate) box(s, x0, y0, x1, y1);
+        bool felt = s.n[css.POINTER] == 0 && n.tag != "::";
+        if ((felt || n.marked) && x1 > cx0 && y1 > cy0 && x0 < cx1 && y0 < cy1) {
+            var spot = new Spot();
+            spot.node = n;
+            spot.x0 = max(x0, cx0);
+            spot.y0 = max(y0, cy0);
+            spot.x1 = min(x1, cx1);
+            spot.y1 = min(y1, cy1);
+            if (felt) spots.add(spot);
+            else marks.add(spot);
+        }
+        // what sticks out of it may be hidden
+        double kx0 = cx0;
+        double ky0 = cy0;
+        double kx1 = cx1;
+        double ky1 = cy1;
+        if (s.n[css.OVERX] > 0 || s.n[css.OVERY] > 0) {
+            cx0 = max(cx0, x0 + s.n[css.EDGELEFT]);
+            cy0 = max(cy0, y0 + s.n[css.EDGETOP]);
+            cx1 = min(cx1, x1 - s.n[css.EDGERIGHT]);
+            cy1 = min(cy1, y1 - s.n[css.EDGEBOTTOM]);
+        }
+        if (cx1 > cx0 && cy1 > cy0) {
+            if (n.tag == "svg") drawing(n, x, y);
+            else if (n.tag == "canvas") {
+                cx0 = max(cx0, x0);
+                cy0 = max(cy0, y0);
+                cx1 = min(cx1, x1);
+                cy1 = min(cy1, y1);
+                if (cx1 > cx0 && cy1 > cy0) {
+                    seen(cx0 - 1, cy0 - 1, cx1 + 1, cy1 + 1);
+                    canvas(n, x0, y0, x1 - x0, y1 - y0);
+                    if (paints != null) paints(n, x0, y0, x1 - x0, y1 - y0);
+                }
+            }
+            else if (n.tag == "input") field(n, x0, y0, x1, y1);
+            else if (n.tag == "select") select(n, x0, y0, x1, y1);
+            else inside(n, x, y - n.scroll);
+        }
+        if (n.bar) {
+            cx0 = kx0;
+            cy0 = ky0;
+            cx1 = kx1;
+            cy1 = ky1;
+            slide(n, x1 - s.n[css.EDGERIGHT], y0 + s.n[css.EDGETOP], y1 - s.n[css.EDGEBOTTOM]);
+        }
+        cx0 = kx0;
+        cy0 = ky0;
+        cx1 = kx1;
+        cy1 = ky1;
+        if (turned != 0) p.restore();
+        p.alpha = before;
+    }
+    priv fun inside(dom.Node n, double x, double y) {
+        bool floats = false;
+        for (r : n.plates) {
+            var t = r.style;
+            box(t, snap(x + r.x), snap(y + r.y - r.up), snap(x + r.x + r.w), snap(y + r.y + r.down));
+        }
+        for (k : n.inner) {
+            if (k.letters) {
+                if (k.runs.length > 0) write(k, x + k.x, y + k.y);
+                cont;
+            }
+            if (k.style.position > 0) floats = true;
+            else if (k.style.display == css.INLINE && !(k.tag == "svg" || k.tag == "canvas" || k.tag == "input" || k.tag == "select")) nested(k, x, y);
+            else element(k, x + k.x, y + k.y);
+        }
+        write(n, x, y);
+        if (!floats) return;
+        dom.Node[] l = {};
+        for (k : n.inner) if (!k.letters && k.style.position > 0) l.add(k);
+        if (l.length > 1) {
+            // those with a higher number lie above the others
+            bool sorted = true;
+            for (i : 1..l.length - 1) if (l[i].style.n[css.LAYER] < l[i - 1].style.n[css.LAYER]) sorted = false;
+            if (!sorted) {
+                dom.Node[] m = {};
+                for (k : l) {
+                    int at = m.length;
+                    while (at > 0 && m[at - 1].style.n[css.LAYER] > k.style.n[css.LAYER]) at--;
+                    m.insert(at, k);
+                }
+                l = m;
+            }
+        }
+        for (k : l) element(k, x + k.x, y + k.y);
+    }
+    // boxes in inline elements; these have no corner of their own
+    priv fun nested(dom.Node n, double x, double y) {
+        for (r : n.up.runs) if (r.from.up == n || r.from == n) {
+            var spot = new Spot();
+            spot.node = n;
+            spot.x0 = max(cx0, x + r.x);
+            spot.y0 = max(cy0, y + r.y - r.up);
+            spot.x1 = min(cx1, x + r.x + r.w);
+            spot.y1 = min(cy1, y + r.y + r.down);
+            if (spot.x1 > spot.x0 && spot.y1 > spot.y0) spots.add(spot);
+        }
+        for (k : n.inner) if (!k.letters) {
+            if (k.style.display == css.INLINE && k.tag != "svg" && k.tag != "input" && k.tag != "select" && k.tag != "canvas") nested(k, x, y);
+            else element(k, x + k.x, y + k.y);
+        }
+    }
+    priv fun write(dom.Node n, double x, double y) {
+        for (r : n.runs) if (seen(x + r.x - 4, y + r.y - r.up - 4, x + r.x + r.w + 6, y + r.y + r.down + 6)) letters(r.style, r.type, r.text, x + r.x, y + r.y);
+    }
+    fun letters(css.Style s, font.Type t, String text, double x, double y) {
+        for (i : s.lettershades) signs(t, text, x + i.x * css.scale, y + i.y * css.scale, i.colour, s.n[css.LETTERS], i.soft * css.scale / 2);
+        signs(t, text, x, y, s.colour(css.COLOUR), s.n[css.LETTERS], 0);
+    }
+    fun signs(font.Type t, String text, double x, double y, u32 colour, double apart, double soft) {
+        double at = x;
+        double line = snap(y);
+        int last = 0;
+        for (i : 0..text.length - 1) {
+            int c = text.code(i);
+            var l = soft > 0 ? t.blurred(c, soft) : t.sign(c);
+            if (last > 0) at += t.between(last, c);
+            last = c;
+            if (l.w > 0) p.image(l.picture, snap(at) + l.left, line - l.up, l.w, l.h, l.u0, l.v0, l.u1, l.v1, colour);
+            at += (t.rule == null ? l.step : t.step(c)) + apart;
+        }
+    }
+    double round(css.Style s, double w, double h) { return min(s.of(css.RADIUS, w), min(w, h) / 2); }
+    // the background, the edge and the shadows of an element
+    priv fun box(css.Style s, double x0, double y0, double x1, double y1) {
+        double w = x1 - x0;
+        double h = y1 - y0;
+        if (w <= 0 || h <= 0) return;
+        double r = round(s, w, h);
+        double k = css.scale;
+        for (i : s.shades) if (!i.inside) {
+            double far = i.soft * k * 1.6 + i.grow * k + 2;
+            if (!seen(x0 + i.x * k - far, y0 + i.y * k - far, x1 + i.x * k + far, y1 + i.y * k + far)) cont;
+            p.shade(x0 + (i.x - i.grow) * k, y0 + (i.y - i.grow) * k, w + 2 * i.grow * k, h + 2 * i.grow * k, i.soft * k, i.colour);
+            p.spare(x0, y0, x1, y1);
+        }
+        if (!seen(x0, y0, x1, y1)) return;
+        u32 back = s.colour(css.BACK);
+        if (back >> 24 != 0) {
+            p.area = back;
+            if (r > 0.3) p.panel(x0, y0, w, h, r, back);
+            else p.fillbox(x0, y0, w, h);
+        }
+        for (i : 0..s.layers.length - 1) {
+            var l = s.layers[s.layers.length - 1 - i];
+            // some pictures only have the room inside of the padding
+            bool within = l.path != "" && s.n[css.ORIGIN] == 1;
+            double ax = within ? s.n[css.EDGELEFT] + s.n[css.PADLEFT] : 0.0;
+            double ay = within ? s.n[css.EDGETOP] + s.n[css.PADTOP] : 0.0;
+            layer(s, l, x0 + ax, y0 + ay, within ? w - s.sides() : w, within ? h - s.caps() : h, within ? 0.0 : r);
+        }
+        double a = s.n[css.EDGETOP];
+        double b = s.n[css.EDGERIGHT];
+        double c = s.n[css.EDGEBOTTOM];
+        double d = s.n[css.EDGELEFT];
+        for (i : s.shades) if (i.inside) {
+            // only hard ones: the rest of the box when a smaller one is cut out of it
+            double g = i.grow * k;
+            double ix0 = x0 + d;
+            double iy0 = y0 + a;
+            double ix1 = x1 - b;
+            double iy1 = y1 - c;
+            p.area = i.colour;
+            double l0 = max(0.0, snap(i.x * k + g));
+            double t0 = max(0.0, snap(i.y * k + g));
+            double r0 = max(0.0, snap(g - i.x * k));
+            double b0 = max(0.0, snap(g - i.y * k));
+            if (g > 0 && r > 0.3 && l0 == t0 && l0 == r0 && l0 == b0) {
+                p.panel(ix0, iy0, ix1 - ix0, iy1 - iy0, max(0.0, r - a), (u32) 0, i.colour, l0);
+                cont;
+            }
+            if (t0 > 0) p.fillbox(ix0, iy0, ix1 - ix0, t0);
+            if (b0 > 0) p.fillbox(ix0, iy1 - b0, ix1 - ix0, b0);
+            if (l0 > 0) p.fillbox(ix0, iy0 + t0, l0, iy1 - iy0 - t0 - b0);
+            if (r0 > 0) p.fillbox(ix1 - r0, iy0 + t0, r0, iy1 - iy0 - t0 - b0);
+        }
+        if (a + b + c + d == 0) return;
+        u32 ta = s.colour(css.INKTOP);
+        u32 ra = s.colour(css.INKRIGHT);
+        u32 ba = s.colour(css.INKBOTTOM);
+        u32 la = s.colour(css.INKLEFT);
+        bool dots = s.n[css.DOTTED] > 0;
+        if (!dots && r > 0.3 && a == b && a == c && a == d && ta == ra && ta == ba && ta == la) {
+            if (ta >> 24 != 0) p.panel(x0, y0, w, h, r, (u32) 0, ta, a);
+            return;
+        }
+        line(x0, y0, w, a, ta, dots);
+        line(x0, y1 - c, w, c, ba, dots);
+        line(x0, y0 + a, d, h - a - c, la, dots);
+        line(x1 - b, y0 + a, b, h - a - c, ra, dots);
+    }
+    priv fun line(double x, double y, double w, double h, u32 colour, bool dots) {
+        if (w <= 0 || h <= 0 || colour >> 24 == 0) return;
+        p.area = colour;
+        if (!dots) {
+            p.fillbox(x, y, w, h);
+            return;
+        }
+        double t = min(w, h);
+        double at = 0;
+        while (at < max(w, h)) {
+            if (w > h) p.fillbox(x + at, y, min(t, w - at), h);
+            else p.fillbox(x, y + at, w, min(t, h - at));
+            at += t * 2;
+        }
+    }
+    priv fun layer(css.Style s, css.Layer l, double x, double y, double w, double h, double r) {
+        if (l.colours.length > 1) {
+            // straight slopes only: downwards (180), up (0), to the right (90), to the left (270)
+            bool side = abs(l.turn - 90) < 45 || abs(l.turn - 270) < 45;
+            bool back = l.turn < 45 || l.turn > 225;
+            int n = l.colours.length;
+            double from = 0;
+            for (i : 0..n) {
+                // before the first colour and behind the last one it stays the same
+                double to = i == n ? 1.0 : l.at[i];
+                u32 a = l.colours[max(0, i - 1)];
+                u32 b = l.colours[min(n - 1, i)];
+                if (to > from) {
+                    double f = back ? 1 - to : from;
+                    double q = to - from;
+                    if (side) {
+                        double x0 = snap(x + w * f);
+                        p.slope(x0, y, snap(x + w * (f + q)) - x0, h, (u32) (back ? b : a), (u32) (back ? a : b), true);
+                    } else {
+                        double y0 = snap(y + h * f);
+                        p.slope(x, y0, w, snap(y + h * (f + q)) - y0, (u32) (back ? b : a), (u32) (back ? a : b), false);
+                    }
+                }
+                from = to;
+            }
+            return;
+        }
+        double k = css.scale;
+        if (l.icon != "") {
+            double z = s.fit != null && s.how[css.PICTURESIZE] == 3 ? s.fit.now(s.n[css.SIZE]) : 14 * k;
+            double ax = s.atx == null ? 0.0 : s.atx.now(s.n[css.SIZE]) + s.atx.pc * (w - z) / 100;
+            double ay = s.aty == null ? 0.0 : s.aty.now(s.n[css.SIZE]) + s.aty.pc * (h - z) / 100;
+            strokes(l.icon, x + ax, y + ay, z, l.colour);
+            return;
+        }
+        var i = shot(l.path);
+        if (i.name == 0) return;
+        int how = s.how[css.PICTURESIZE];
+        double z = how == 1 ? max(w / i.wide, h / i.high) : how == 2 ? min(w / i.wide, h / i.high) : how == 3 && s.fit != null ? (s.fit.now(s.n[css.SIZE]) + s.fit.pc * w / 100) / i.wide : k;
+        double pw = i.wide * z;
+        double ph = i.high * z;
+        double ax = s.atx == null ? 0.0 : s.atx.now(s.n[css.SIZE]) + s.atx.pc * (w - pw) / 100;
+        double ay = s.aty == null ? 0.0 : s.aty.now(s.n[css.SIZE]) + s.aty.pc * (h - ph) / 100;
+        double x0 = max(0.0, ax);
+        double y0 = max(0.0, ay);
+        double x1 = min(w, ax + pw);
+        double y1 = min(h, ay + ph);
+        if (x1 <= x0 || y1 <= y0) return;
+        double u0 = (x0 - ax) / pw;
+        double v0 = (y0 - ay) / ph;
+        double u1 = (x1 - ax) / pw;
+        double v1 = (y1 - ay) / ph;
+        if (r > 0.3) p.rounded(i.name, x + x0, y + y0, x1 - x0, y1 - y0, r, u0, v0, u1, v1);
+        else p.image(i.name, x + x0, y + y0, x1 - x0, y1 - y0, u0, v0, u1, v1);
+    }
+    // ---- icons ----
+    priv fun drawing(dom.Node n, double x, double y) { if (seen(x, y, x + n.w, y + n.h)) strokes(n.get("icon"), x, y, n.w, n.style.colour(css.COLOUR)); }
+    fun strokes(String name, double x, double y, double z, u32 colour) {
+        var i = icon(name);
+        if (i == null || i.shut.length == 0) return;
+        p.save();
+        p.shift(x, y);
+        p.scale(z / 24, z / 24);
+        p.width = name == "locate" ? 2.25 : 1.7;
+        p.round = name != "locate";
+        p.pen = colour;
+        p.start();
+        for (k : 0..i.shut.length - 1) {
+            var xs = i.x[k];
+            var ys = i.y[k];
+            for (j : 0..xs.length - 1) if (j == 0) p.move(xs[0], ys[0]); else p.line(xs[j], ys[j]);
+            if (i.shut[k]) p.close();
+        }
+        p.stroke();
+        p.round = true;
+        p.restore();
+    }
+    // ---- a change that takes a moment ----
+    priv double slowly(dom.Node n, double to, double seconds) {
+        if (n.ease == null) {
+            n.ease = {to, to, time - 9};
+            return to;
+        }
+        var e = n.ease;
+        double t = mx.clamp((time - e[2]) / max(0.01, seconds), 0, 1);
+        double k = t * t * (3 - 2 * t);
+        double now = e[0] + (e[1] - e[0]) * k;
+        if (abs(e[1] - to) > 0.01) {
+            e[0] = now;
+            e[1] = to;
+            e[2] = time;
+        }
+        return now;
+    }
+    // ---- fields ----
+    priv fun field(dom.Node n, double x0, double y0, double x1, double y1) {
+        if (!seen(x0, y0, x1, y1)) return;
+        var s = n.style;
+        double k = css.scale;
+        String kind = n.get("type");
+        if (kind == "range") {
+            bool day = n.near(".fc-day") != null;
+            double part = n.highest > n.lowest ? mx.clamp((n.value - n.lowest) / (n.highest - n.lowest), 0, 1) : 0.0;
+            double w = snap(k * (day ? 8 : 12));
+            double h = snap(k * (day ? 26 : 16));
+            double mid = (y0 + y1) / 2;
+            double at = snap(x0 + (x1 - x0 - w) * part);
+            if (!day) p.panel(x0, snap(mid - 2 * k), x1 - x0, snap(mid + 2 * k) - snap(mid - 2 * k), 2 * k, paint.ink(52, 54, 58));
+            bool lit = (n.state & css.HOVER) != 0;
+            if (day) p.panel(at, snap(mid - h / 2), w, h, 2 * k, 0xFFFFFFFF, paint.ink(0, 0, 0, 0.6), max(1.0, floor(k)));
+            else p.panel(at, snap(mid - h / 2), w, h, 2 * k, (u32) (lit ? 0xFFFFFFFF : paint.ink(217, 219, 222)));
+            return;
+        }
+        if (kind == "checkbox") {
+            double z = min(x1 - x0, y1 - y0);
+            bool on = n.given("checked");
+            if (on) {
+                p.panel(x0, y0, z, z, 2 * k, paint.ink(61, 143, 209));
+                p.pen = 0xFFFFFFFF;
+                p.width = 2 * k;
+                p.round = false;
+                p.start();
+                p.move(x0 + z * 0.2, y0 + z * 0.53);
+                p.line(x0 + z * 0.42, y0 + z * 0.74);
+                p.line(x0 + z * 0.8, y0 + z * 0.28);
+                p.stroke();
+                p.round = true;
+            } else p.panel(x0, y0, z, z, 2 * k, paint.ink(59, 59, 59), paint.ink(133, 133, 133), max(1.0, floor(k)));
+            return;
+        }
+        double left = s.n[css.EDGELEFT] + s.n[css.PADLEFT];
+        double right = s.n[css.EDGERIGHT] + s.n[css.PADRIGHT];
+        var t = flow.typeof(s);
+        double base = y0 + n.base;
+        String said = n.typed;
+        double a0 = cx0;
+        double a1 = cx1;
+        cx0 = max(cx0, x0 + left - 1);
+        cx1 = min(cx1, x1 - right + 1);
+        double w = flow.wideof(s, t, said);
+        double at = x0 + left - (focus == n ? max(0.0, w + 2 * k - (x1 - x0 - left - right)) : 0.0);
+        if (seen(x0 + left - 1, y0, x1 - right + 1, y1)) {
+            if (said == "" && n.given("placeholder")) letters(n.hint != null ? n.hint : s, t, n.get("placeholder"), at, base);
+            else if (said != "") letters(s, t, said, at, base);
+            if (focus == n && time % 1.06 < 0.53) {
+                p.area = s.colour(css.COLOUR);
+                p.fillbox(snap(at + w), snap(base) - t.up, max(1.0, floor(k)), t.up + t.down);
+            }
+        }
+        cx0 = a0;
+        cx1 = a1;
+    }
+    priv fun select(dom.Node n, double x0, double y0, double x1, double y1) {
+        if (!seen(x0, y0, x1, y1)) return;
+        var s = n.style;
+        double k = css.scale;
+        var o = n.picked();
+        double room = x1 - x0 - s.n[css.EDGELEFT] - s.n[css.EDGERIGHT] - s.n[css.PADLEFT] - s.n[css.PADRIGHT] - 20 * k;
+        double left = x0 + s.n[css.EDGELEFT] + s.n[css.PADLEFT] + 4 * k;
+        double a1 = cx1;
+        cx1 = min(cx1, left + room + 4 * k);
+        if (o != null && seen(left, y0, left + room, y1)) letters(s, flow.typeof(s), o.words().trim(), left, y0 + n.base);
+        cx1 = a1;
+        if (!seen(x0, y0, x1, y1)) return;
+        // the arrow at its right end
+        double mid = (y0 + y1) / 2 + 0.8 * k;
+        double at = x1 - s.n[css.EDGERIGHT] - 8 * k;
+        p.pen = s.colour(css.COLOUR);
+        p.width = 1.45 * k;
+        p.round = false;
+        p.start();
+        p.move(at - 4 * k, mid - 2 * k);
+        p.line(at, mid + 2 * k);
+        p.line(at + 4 * k, mid - 2 * k);
+        p.stroke();
+        p.round = true;
+    }
+    // ---- scroll bars ----
+    priv double[] thumb(dom.Node n, double y0, double y1) {
+        double all = max(1.0, n.deep);
+        double h = max(20 * css.scale, (y1 - y0) * n.room / all);
+        return {y0 + (y1 - y0 - h) * (n.deep > n.room ? n.scroll / (n.deep - n.room) : 0.0), h};
+    }
+    priv fun slide(dom.Node n, double x1, double y0, double y1) {
+        double w = flow.barwide;
+        if (!seen(x1 - w, y0, x1, y1)) return;
+        var t = thumb(n, y0, y1);
+        double e = floor(2 * css.scale);
+        bool lit = grab == n || x >= x1 - w && x < x1 && y >= t[0] && y < t[0] + t[1];
+        p.panel(x1 - w + e, snap(t[0]) + e, w - 2 * e, snap(t[1]) - 2 * e, 2 * css.scale, (u32) (lit ? paint.ink(86, 89, 94) : paint.ink(52, 54, 58)));
+    }
+    // where an element is in the window
+    double[] corner(dom.Node n) {
+        for (s : n.marked ? marks : spots) if (s.node == n) return {s.x0, s.y0, s.x1 - s.x0, s.y1 - s.y0};
+        return {0.0, 0, 0, 0};
+    }
+    // ---- the choices of an open field ----
+    priv double rowhigh() { return snap(open.style.n[css.SIZE] * 1.5); }
+    priv double[] listbox() {
+        var c = corner(open);
+        int many = 0;
+        for (o : open.all("option")) many++;
+        for (o : open.all("optgroup")) many++;
+        double most1 = 0;
+        var t = flow.typeof(open.style);
+        for (o : open.all("option")) most1 = max(most1, t.wide(o.words().trim()));
+        double w = max(c[2], most1 + 40 * css.scale);
+        double h = min(many * rowhigh() + 2, css.high * 0.6);
+        double yy = c[1] + c[3];
+        if (yy + h > css.high) yy = max(0.0, c[1] - h);
+        return {min(c[0], css.wide - w), yy, w, h};
+    }
+    priv dom.Node[] rows() {
+        dom.Node[] l = {};
+        for (k : open.kids) {
+            if (k.letters) cont;
+            l.add(k);
+            if (k.tag == "optgroup") for (o : k.kids) if (!o.letters) l.add(o);
+        }
+        return l;
+    }
+    priv fun choices() {
+        var b = listbox();
+        double k = css.scale;
+        var s = open.style;
+        var t = flow.typeof(s);
+        double rh = rowhigh();
+        if (!seen(b[0] - 24 * k, b[1] - 24 * k, b[0] + b[2] + 24 * k, b[1] + b[3] + 24 * k)) return;
+        p.shade(b[0], b[1], b[2], b[3], 12 * k, paint.ink(0, 0, 0, 0.5));
+        p.area = paint.ink(27, 28, 30);
+        p.fillbox(b[0], b[1], b[2], b[3]);
+        double a0 = cy0;
+        double a1 = cy1;
+        cy0 = b[1] + 1;
+        cy1 = b[1] + b[3] - 1;
+        double yy = b[1] + 1 - listscroll;
+        int i = 0;
+        var now = open.picked();
+        for (o : rows()) {
+            if (seen(b[0], yy, b[0] + b[2], yy + rh)) {
+                bool group = o.tag == "optgroup";
+                if (!group && (light == i || light < 0 && o == now)) {
+                    p.area = paint.ink(61, 143, 209);
+                    p.fillbox(b[0], yy, b[2], rh);
+                }
+                u32 ink = (u32) (group ? paint.ink(154, 157, 162) : s.colour(css.COLOUR));
+                bool deep = o.up != null && o.up.tag == "optgroup";
+                signs(group ? font.type("Segoe UI", t.size, 700) : t, group ? o.get("label") : o.words().trim(), b[0] + (deep ? 20 : 6) * k, yy + floor((rh - t.up - t.down) / 2) + t.up, ink, 0, 0);
+            }
+            yy += rh;
+            i++;
+        }
+        cy0 = a0;
+        cy1 = a1;
+        if (seen(b[0], b[1], b[0] + b[2], b[1] + b[3])) p.panel(b[0], b[1], b[2], b[3], 0, (u32) 0, paint.ink(62, 64, 68), max(1.0, floor(k)));
+    }
+    // ---- what a button is for, when the mouse rests on it ----
+    priv fun tip() {
+        if (over == null || held != null || open != null) return;
+        var n = over.near("[title]");
+        if (n == null || n.get("title") == "" || n.tag == "canvas" || time - still < 0.7) return;
+        var t = font.type("Segoe UI", (int) floor(12 * css.scale + 0.5), 400);
+        double k = css.scale;
+        String[] l = n.get("title").split("\n");
+        double w = 0;
+        for (s : l) w = max(w, t.wide(s));
+        w += 16 * k;
+        double h = l.length * (t.up + t.down) + 8 * k;
+        double tx = mx.clamp(x, 0, max(0.0, css.wide - w - 2));
+        double ty = y + 20 * k;
+        if (ty + h > css.high) ty = y - h - 4 * k;
+        if (!seen(tx - 8 * k, ty - 8 * k, tx + w + 8 * k, ty + h + 8 * k)) return;
+        p.shade(tx, ty + 2 * k, w, h, 6 * k, paint.ink(0, 0, 0, 0.4));
+        p.panel(tx, ty, w, h, 4 * k, paint.ink(43, 44, 48), paint.ink(70, 72, 77), max(1.0, floor(k)));
+        for (i : 0..l.length - 1) signs(t, l[i], tx + 8 * k, ty + 4 * k + t.up + i * (t.up + t.down), paint.ink(230, 231, 232), 0, 0);
+    }
+
+    // ---- the mouse and the keys: once before every picture (after mouse.look) ----
+    priv fun lit(dom.Node n, int bit, bool on) {
+        var k = n;
+        while (k != null) {
+            int s = on ? k.state | bit : k.state & ~bit;
+            if (s != k.state) {
+                k.state = s;
+                if (sheet.moody(k, bit)) k.stir();
+            }
+            k = k.up;
+        }
+    }
+    fun look(double dt) {
+        time += dt;
+        clicked = null;
+        changed = null;
+        dragged = null;
+        entered = false;
+        twice = false;
+        wheel = mouse.wheel;
+        if (mouse.x != x || mouse.y != y || mouse.left) still = time;
+        x = mouse.x;
+        y = mouse.y;
+        bool down = mouse.left;
+        bool press = down && !was;
+        bool let = !down && was;
+        was = down;
+        if (open != null) {
+            pick(press);
+            wheel = 0;
+            return;
+        }
+        dom.Node now = null;
+        for (s : spots) if (x >= s.x0 && x < s.x1 && y >= s.y0 && y < s.y1) now = s.node;
+        if (now != over && held == null) {
+            if (over != null) lit(over, css.HOVER, false);
+            over = now;
+            if (over != null) lit(over, css.HOVER, true);
+        }
+        if (press) {
+            // a scroll bar?
+            var n = now;
+            while (n != null && grab == null) {
+                if (n.bar) {
+                    var c = corner(n);
+                    if (x >= c[0] + c[2] - flow.barwide) {
+                        var t = thumb(n, c[1], c[1] + c[3]);
+                        grab = n;
+                        if (y >= t[0] && y < t[0] + t[1]) grabbed = y - t[0];
+                        else grabbed = t[1] / 2;
+                    }
+                    break;
+                }
+                n = n.up;
+            }
+            if (grab == null) {
+                held = now;
+                // a window goes with its title
+                var t = now == null ? null : now.near(".title");
+                if (t != null && now.near(".x") == null) {
+                    carried = t.near(".win");
+                    if (carried != null) {
+                        var c = corner(carried);
+                        offx = x - c[0];
+                        offy = y - c[1];
+                    }
+                }
+                pulled = 0;
+                if (held != null) lit(held, css.ACTIVE, true);
+                var f = now != null && now.tag == "input" && now.get("type") != "range" && now.get("type") != "checkbox" && now.able() ? now : null;
+                enter(f);
+                if (now != null && now.tag == "select" && now.able()) {
+                    open = now;
+                    listscroll = 0;
+                    light = -1;
+                    lit(held, css.ACTIVE, false);
+                    held = null;
+                    // the chosen one has to be seen
+                    int i = 0;
+                    var chosen = open.picked();
+                    for (o : rows()) {
+                        if (o == chosen) listscroll = max(0.0, (i + 2) * rowhigh() - listbox()[3]);
+                        i++;
+                    }
+                }
+            }
+        }
+        if (grab != null) {
+            var c = corner(grab);
+            var t = thumb(grab, c[1], c[1] + c[3]);
+            double free = c[3] - t[1];
+            grab.wants = mx.clamp(free > 0 ? (y - grabbed - c[1]) / free * (grab.deep - grab.room) : 0.0, 0, grab.deep - grab.room);
+            grab.scroll = grab.wants;
+            if (!down) grab = null;
+        }
+        if (!down) carried = null;
+        if (carried != null && (mouse.dx != 0 || mouse.dy != 0)) {
+            double k = css.scale;
+            if (!carried.given("place")) carried.set("place", carried.get("style"));
+            carried.set("style", "{carried.get("place")};transform:none;right:auto;left:{mx.clamp((x - offx) / k, 0, css.wide / k - 80)}px;top:{mx.clamp((y - offy) / k, 0, css.high / k - 40)}px");
+        }
+        if (held != null) {
+            pulled += abs(mouse.dx) + abs(mouse.dy);
+            if (down) dragged = held;
+            if (held.tag == "input" && held.get("type") == "range" && held.able() && (down || let)) {
+                var c = corner(held);
+                double w = snap(css.scale * (held.near(".fc-day") != null ? 8 : 12));
+                double v = held.lowest + mx.clamp((x - c[0] - w / 2) / max(1.0, c[2] - w), 0, 1) * (held.highest - held.lowest);
+                double st = held.step > 0 ? held.step : held.given("step") ? 0.0 : 1.0;
+                if (st > 0) v = held.lowest + floor((v - held.lowest) / st + 0.5) * st;
+                v = mx.clamp(v, held.lowest, held.highest);
+                if (v != held.value && down) {
+                    held.move(v);
+                    changed = held;
+                }
+            }
+            if (let) {
+                lit(held, css.ACTIVE, false);
+                if (now != null) {
+                    var n = held;
+                    while (n != null && !now.within(n)) n = n.up;
+                    if (n != null && n.near("[disabled]") == null) {
+                        clicked = n;
+                        if (n.tag == "input" && n.get("type") == "checkbox") toggle(n);
+                        else {
+                            // the words beside a box belong to it
+                            var l = n.near("label");
+                            var b = l == null ? null : l.find("[type=checkbox]");
+                            if (b != null && b.able()) toggle(b);
+                        }
+                        twice = lastnode == n && time - lastclick < 0.4;
+                        lastnode = n;
+                        lastclick = time;
+                        var q = n.near("[data-close]");
+                        if (q != null) of("#" + q.get("data-close")).show(false);
+                    }
+                }
+                held = null;
+            }
+        }
+        // the wheel turns the nearest list below the mouse that has more than fits
+        if (wheel != 0) {
+            var n = now;
+            while (n != null) {
+                if (n.bar) {
+                    double to = mx.clamp(n.wants - wheel * 100 * css.scale, 0, n.deep - n.room);
+                    if (to != n.wants) {
+                        n.wants = to;
+                        wheel = 0;
+                    }
+                    if (n.wants == to) wheel = 0;
+                    break;
+                }
+                n = n.up;
+            }
+        }
+        for (s : spots) if (s.node.bar && s.node.scroll != s.node.wants) {
+            double d = s.node.wants - s.node.scroll;
+            s.node.scroll = abs(d) < 0.6 ? s.node.wants : s.node.scroll + d * min(1.0, dt * 18);
+        }
+        if (focus != null) {
+            keys.look();
+            if (keys.text != focus.typed) {
+                focus.typed = keys.text;
+                changed = focus;
+            }
+            if (keys.done) {
+                entered = true;
+                enter(null);
+            }
+        }
+        wasright = mouse.right;
+    }
+    priv fun toggle(dom.Node b) {
+        if (b.given("checked")) b.drop("checked");
+        else b.set("checked", "");
+        changed = b;
+    }
+    // Starts typing into a field, or ends it (null).
+    fun enter(dom.Node n) {
+        if (focus == n) return;
+        if (focus != null) {
+            focus.state &= ~css.FOCUS;
+            focus.stir();
+            changed = focus;
+        }
+        focus = n;
+        if (n != null) n.stir();
+        keys.on = n != null;
+        if (n == null) return;
+        n.state |= css.FOCUS;
+        keys.most = n.given("maxlength") ? n.get("maxlength").toint() : 40;
+        keys.text = n.typed;
+        keys.look();
+    }
+    priv fun pick(bool press) {
+        var b = listbox();
+        var l = rows();
+        double rh = rowhigh();
+        listscroll = mx.clamp(listscroll - mouse.wheel * rh * 3, 0, max(0.0, l.length * rh + 2 - b[3]));
+        bool in = x >= b[0] && x < b[0] + b[2] && y >= b[1] && y < b[1] + b[3];
+        int at = in ? (int) floor((y - b[1] - 1 + listscroll) / rh) : -1;
+        if (at >= 0 && at < l.length && l[at].tag == "option") light = at;
+        if (!press) return;
+        if (in) {
+            if (at < 0 || at >= l.length || l[at].tag != "option" || !l[at].able()) return;
+            String v = l[at].get("value");
+            if (v != open.typed) {
+                open.pick(v);
+                changed = open;
+            }
+        }
+        open = null;
+    }
+    // Is the mouse on something of the page (and not on the world behind it)?
+    bool busy() { return open != null || grab != null || held != null && held != body || over != null && over != body && over != root && over.id != "view"; }
+    // Closes the window that is open and lies above the others; false = there was none.
+    bool shut() {
+        dom.Node top = null;
+        for (w : body.all(".win")) if (w.shown() && corner(w)[2] > 0) top = w;
+        if (top == null) return false;
+        top.show(false);
+        return true;
+    }
+    // Everything is let go (another page is shown).
+    fun leave() {
+        enter(null);
+        open = null;
+        grab = null;
+        if (held != null) lit(held, css.ACTIVE, false);
+        held = null;
+        still = time;
+    }
+}

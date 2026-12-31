@@ -435,6 +435,11 @@ abstract class Office {
         if (!down && held == null && mouse.wheel == 0) taken = false;
         was = down;
     }
+    // How the mouse pointer shall look: "" = as always.
+    String pointer() {
+        var z = held != null ? held : over;
+        return z == null ? "" : z.drag ? "ns-resize" : "pointer";
+    }
     priv fun point(Zone z) {
         if (over != z) {
             if (over != null) rig.light(over.part, false);

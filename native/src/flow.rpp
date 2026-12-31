@@ -1,0 +1,964 @@
+// Where the elements of a page go: blocks, lines of text, rows and columns, grids, tables, things that float above the page. As a
+// browser does it, for what the pages of this game use. Works out x, y, w, h (points of the screen) of every element.
+pack css;
+pack dom;
+pack font;
+pack mx;
+
+int pass = 1;                                                       // one more for every time the page is laid out
+double barwide = 12;                                                // of a scroll bar
+
+// ---- helpers ----
+priv bool flows(dom.Node k) { return k.letters || k.style.position < 2; }
+priv bool inline(dom.Node k) { return k.letters || k.style.display == css.INLINE || k.style.display == css.INBLOCK || k.style.display == css.INFLEX; }
+priv bool leaf(dom.Node n) { return n.tag == "svg" || n.tag == "canvas" || n.tag == "input" || n.tag == "select"; }
+priv bool springs(css.Style s) { return s.display == css.FLEX || s.display == css.INFLEX; }
+priv double margin(dom.Node k, int p) { return k.letters ? 0.0 : k.style.n[p]; }
+priv double across(dom.Node k) { return k.letters ? 0.0 : k.style.n[css.MARGINLEFT] + k.style.n[css.MARGINRIGHT]; }
+priv double along(dom.Node k) { return k.letters ? 0.0 : k.style.n[css.MARGINTOP] + k.style.n[css.MARGINBOTTOM]; }
+priv double held(css.Style s, double v, int low, int high, double room) {
+    double r = v;
+    if (s.given(high) && (s.pc[high] == 0 || room >= 0)) r = min(r, s.of(high, room));
+    if (s.given(low) && (s.pc[low] == 0 || room >= 0)) r = max(r, s.of(low, room));
+    return r;
+}
+priv double heldhigh(css.Style s, double v, double room) {
+    double r = v;
+    if (s.given(css.MAXHEIGHT) && (s.pc[css.MAXHEIGHT] == 0 || room >= 0)) r = min(r, s.of(css.MAXHEIGHT, room));
+    if (s.given(css.MINHEIGHT) && (s.pc[css.MINHEIGHT] == 0 || room >= 0)) r = max(r, s.of(css.MINHEIGHT, room));
+    return r;
+}
+// the height that the style sheet asks for, -1 = as much as it needs
+priv double tall(dom.Node k, double room) {
+    if (k.letters || !k.style.given(css.HEIGHT)) return -1;
+    if (k.style.pc[css.HEIGHT] != 0 && room < 0) return -1;
+    return heldhigh(k.style, k.style.of(css.HEIGHT, room), room);
+}
+final String[] FACES = {"Segoe UI", "Bahnschrift", "Cascadia Mono", "Consolas"};
+font.Type typeof(css.Style s) {
+    int f = (int) s.n[css.FAMILY];
+    int w = (int) s.n[css.WEIGHT];
+    int px = max(1, (int) floor(s.n[css.SIZE] + 0.5));
+    return font.type(FACES[f], px, w, s.n[css.SIZE]);
+}
+double lineof(css.Style s, font.Type t) {
+    int k = s.how[css.LINE];
+    return k == 0 ? t.up + t.down + t.gap : k == 1 ? s.n[css.LINE] * s.n[css.SIZE] : s.n[css.LINE];
+}
+double wideof(css.Style s, font.Type t, String text) { return t.wide(text) + s.n[css.LETTERS] * text.length; }
+
+// ---- pieces of a line ----
+priv final int WORD = 0; priv final int GAP = 1; priv final int BOX = 2; priv final int BREAK = 3; priv final int OPENS = 4; priv final int SHUTS = 5;
+class Bit { int kind; String text = ""; dom.Node from; css.Style style; font.Type type; double w; bool cut; }
+priv bool spaced = false;
+priv fun bit(Bit[] out, int kind, String text, dom.Node from, css.Style s, font.Type t, double w, bool cut) {
+    var b = new Bit();
+    b.kind = kind;
+    b.text = text;
+    b.from = from;
+    b.style = s;
+    b.type = t;
+    b.w = w;
+    b.cut = cut;
+    out.add(b);
+}
+priv bool abc(int c) { return c >= 65 && c <= 90 || c >= 97 && c <= 122 || c > 191; }
+priv fun gather(dom.Node k, Bit[] out) {
+    if (k.letters) {
+        var s = k.style;
+        var t = typeof(s);
+        int how = (int) s.n[css.SPACES];
+        double space = -1;
+        if (how >= 2) {
+            bool first = true;
+            for (l : k.text.split("\n")) {
+                if (!first) bit(out, BREAK, "", k, s, t, 0, false);
+                first = false;
+                bool some = false;
+                for (w : l.split(" ")) {
+                    if (some) bit(out, how == 3 ? GAP : WORD, " ", k, s, t, wideof(s, t, " "), false);
+                    some = true;
+                    if (w != "") bit(out, WORD, w, k, s, t, wideof(s, t, w), false);
+                }
+            }
+            spaced = false;
+            return;
+        }
+        bool some = false;
+        for (w : k.text.replace("\n", " ").replace("\t", " ").split(" ")) {
+            if (some && !spaced) {
+                if (space < 0) space = wideof(s, t, " ");
+                bit(out, GAP, " ", k, s, t, space, true);
+                spaced = true;
+            }
+            some = true;
+            if (w == "") cont;
+            spaced = false;
+            // a line may also end behind a hyphen
+            int at = w.indexof("-");
+            if (at > 0 && at < w.length - 1 && abc(w.code(at - 1)) && abc(w.code(at + 1))) {
+                var p = w.split("-");
+                for (i : 0..p.length - 1) {
+                    String q = i < p.length - 1 ? p[i] + "-" : p[i];
+                    if (q != "") bit(out, WORD, q, k, s, t, wideof(s, t, q), i < p.length - 1);
+                }
+            } else bit(out, WORD, w, k, s, t, wideof(s, t, w), false);
+        }
+        return;
+    }
+    if (!flows(k)) return;
+    var s = k.style;
+    if (k.tag == "br") {
+        bit(out, BREAK, "", k, s, null, 0, false);
+        spaced = true;
+        return;
+    }
+    if (s.display != css.INLINE || leaf(k)) {
+        bit(out, BOX, "", k, s, null, 0, true);
+        spaced = false;
+        return;
+    }
+    double a = s.n[css.MARGINLEFT] + s.n[css.EDGELEFT] + s.n[css.PADLEFT];
+    double b = s.n[css.MARGINRIGHT] + s.n[css.EDGERIGHT] + s.n[css.PADRIGHT];
+    bool plate = a != 0 || b != 0 || s.colour(css.BACK) != 0;
+    if (plate) bit(out, OPENS, "", k, s, typeof(s), a, false);
+    for (c : k.inner) gather(c, out);
+    if (plate) bit(out, SHUTS, "", k, s, typeof(s), b, false);
+}
+priv bool wraps(css.Style s) { return s.n[css.SPACES] == 0 || s.n[css.SPACES] == 3; }
+
+// Sets the inline elements `kids` in lines and gives the height of these. The pieces of text belong to `box` afterwards.
+priv double lines(dom.Node box, dom.Node[] kids, double left, double top, double room, bool alone) {
+    Bit[] bits = {};
+    spaced = true;
+    for (k : kids) gather(k, bits);
+    while (bits.length > 0 && bits[bits.length - 1].kind == GAP) bits.remove(bits.length - 1);
+    if (bits.length == 0) return 0;
+    for (b : bits) if (b.kind == BOX) {
+        double most1 = most(b.from);
+        double w = b.style.given(css.WIDTH) ? held(b.style, b.style.of(css.WIDTH, room), css.MINWIDTH, css.MAXWIDTH, room) : min(most1, max(least(b.from), room - across(b.from)));
+        lay(b.from, w, tall(b.from, -1));
+        b.w = w + across(b.from);
+    }
+    bool wrap = wraps(box.style);
+    double y = 0;
+    int start = 0;
+    int good = -1;
+    double w = 0;
+    int n = bits.length;
+    int i = 0;
+    while (i < n) {
+        var b = bits[i];
+        if (b.kind == BREAK) {
+            y += set(box, bits, start, i - 1, left, top + y, room);
+            start = i + 1;
+            good = -1;
+            w = 0;
+            i++;
+            cont;
+        }
+        if (wrap && b.kind != GAP && w + b.w > room + 0.02 && good >= start) {
+            y += set(box, bits, start, good, left, top + y, room);
+            start = good + 1;
+            while (start < i && bits[start].kind == GAP) start++;
+            good = -1;
+            w = 0;
+            for (j : start..i - 1) {
+                w += bits[j].w;
+                if (bits[j].kind == GAP || bits[j].cut) good = j;
+            }
+        }
+        w += b.w;
+        if (b.kind == GAP || b.cut || i + 1 < n && bits[i + 1].kind == BOX) good = i;
+        i++;
+    }
+    if (start < n) y += set(box, bits, start, n - 1, left, top + y, room);
+    return y;
+}
+// One line: the pieces first .. last. Gives how high it is.
+priv double set(dom.Node box, Bit[] bits, int first, int last, double left, double top, double room) {
+    var s = box.style;
+    var strut = typeof(s);
+    int from = first;
+    int to = last;
+    while (to >= from && bits[to].kind == GAP) to--;
+    while (from <= to && bits[from].kind == GAP && s.n[css.SPACES] < 2) from++;
+    // how far above and below the line things reach
+    double line = lineof(s, strut);
+    double lead = floor((line - strut.up - strut.down) / 2);
+    double up = strut.up + lead;
+    double down = line - up;
+    double w = 0;
+    for (i : from..to) {
+        var b = bits[i];
+        w += b.w;
+        double raise = b.style != s && b.style.how[css.RAISED] == 1 ? b.style.n[css.RAISED] : 0.0;
+        if (b.kind == BOX) {
+            double h = b.from.h + along(b.from);
+            double base = b.from.base >= 0 ? b.from.base + b.style.n[css.MARGINTOP] : h;
+            up = max(up, base + raise);
+            down = max(down, h - base - raise);
+        } else if (b.type != null) {
+            double l = lineof(b.style, b.type);
+            double e = floor((l - b.type.up - b.type.down) / 2);
+            up = max(up, b.type.up + e + raise);
+            down = max(down, l - b.type.up - e - raise);
+        }
+    }
+    // too wide for its box: three points at the end
+    bool short = w > room + 0.5 && s.n[css.CUT] == 1 && s.n[css.OVERX] > 0;
+    double x = left;
+    int side = (int) s.n[css.ALIGN];
+    if (w < room) x += side == 1 ? (room - w) / 2 : side == 2 ? room - w : 0.0;
+    double y = top + up;
+    dom.Run now = null;
+    dom.Run[] open = {};
+    double end = left + room;
+    bool full = false;
+    for (i : from..to) {
+        var b = bits[i];
+        if (full) break;
+        double raise = b.style != s && b.style.how[css.RAISED] == 1 ? b.style.n[css.RAISED] : 0.0;
+        if (b.kind == BOX) {
+            double base = b.from.base >= 0 ? b.from.base + b.style.n[css.MARGINTOP] : b.from.h + along(b.from);
+            // (the box is a child of `box` or of an inline element in it, whose own corner is that of `box`)
+            b.from.x = x + b.style.n[css.MARGINLEFT];
+            b.from.y = y - raise - base + b.style.n[css.MARGINTOP];
+            now = null;
+        } else if (b.kind == OPENS) {
+            var r = new dom.Run();
+            r.x = x + b.style.n[css.MARGINLEFT];
+            r.y = y - raise;
+            r.up = b.type.up + b.style.n[css.PADTOP] + b.style.n[css.EDGETOP];
+            r.down = b.type.down + b.style.n[css.PADBOTTOM] + b.style.n[css.EDGEBOTTOM];
+            r.style = b.style;
+            r.from = b.from;
+            r.w = -1;
+            box.plates.add(r);
+            open.add(r);
+            now = null;
+        } else if (b.kind == SHUTS) {
+            for (r : open) if (r.from == b.from) r.w = x + b.w - b.style.n[css.MARGINRIGHT] - r.x;
+            now = null;
+        } else {
+            String t = b.text;
+            if (short && x + b.w > end - wideof(b.style, b.type, "…") && (i < to || x + b.w > end + 0.5)) {
+                double free = end - x - wideof(b.style, b.type, "…");
+                while (t != "" && wideof(b.style, b.type, t) > free) t = t.substring(0, t.length - 1);
+                // (what still fits of this word, only when not everything after it fits)
+                double rest = 0;
+                for (j : i..to) rest += bits[j].w;
+                if (x + rest > end + 0.5) {
+                    t = t.trim() + "…";
+                    full = true;
+                } else t = b.text;
+            }
+            if (now != null && now.from == b.from) {
+                now.text += t;
+                now.w += b.w;
+            } else {
+                now = new dom.Run();
+                now.x = x;
+                now.y = y - raise;
+                now.w = b.w;
+                now.up = b.type.up;
+                now.down = b.type.down;
+                now.text = t;
+                now.type = b.type;
+                now.style = b.style;
+                now.from = b.from;
+                box.runs.add(now);
+            }
+        }
+        x += b.w;
+    }
+    for (r : open) if (r.w < 0) r.w = x - r.x;
+    if (box.base < 0 || box.style.display == css.INBLOCK) box.base = y;
+    return up + down;
+}
+
+// ---- how wide something wants to be ----
+priv double inlinewide(dom.Node[] kids, bool all, css.Style s) {
+    Bit[] bits = {};
+    spaced = true;
+    for (k : kids) gather(k, bits);
+    while (bits.length > 0 && bits[bits.length - 1].kind == GAP) bits.remove(bits.length - 1);
+    double best = 0;
+    double w = 0;
+    bool whole = all || !wraps(s);
+    for (b : bits) {
+        if (b.kind == BREAK || !whole && b.kind == GAP) {
+            best = max(best, w);
+            w = 0;
+            cont;
+        }
+        w += b.kind == BOX ? (all ? most(b.from) : least(b.from)) + across(b.from) : b.w;
+        if (!whole && (b.cut || b.kind == BOX)) {
+            best = max(best, w);
+            w = 0;
+        }
+    }
+    return max(best, w);
+}
+priv double own(dom.Node n) {                                       // of an element that has nothing in it
+    if (n.tag == "svg") return css.scale * 16;
+    if (n.tag == "canvas") return css.scale * 300;
+    if (n.tag == "select") {
+        var t = typeof(n.style);
+        double w = 0;
+        for (o : n.options()) w = max(w, wideof(n.style, t, o.words()));
+        return w + 20 * css.scale;
+    }
+    return (n.get("type") == "checkbox" ? 13 : n.get("type") == "range" ? 129 : 153) * css.scale;
+}
+priv double wish(dom.Node n, bool all) {
+    var s = n.style;
+    if (n.letters) return inlinewide({n}, all, s);
+    if (s.given(css.WIDTH) && s.pc[css.WIDTH] == 0) return held(s, s.n[css.WIDTH], css.MINWIDTH, css.MAXWIDTH, -1);
+    if (!all && s.given(css.WIDTH) && leaf(n)) return 0;
+    double w = 0;
+    if (leaf(n)) w = own(n);
+    else if (springs(s) && s.n[css.DIRECTION] == 0) {
+        int many = 0;
+        for (k : n.inner) if (flows(k)) {
+            double one = (all ? most(k) : least(k)) + across(k);
+            if (all || s.n[css.WRAP] == 0) w += one;
+            else w = max(w, one);
+            many++;
+        }
+        if (many > 1 && (all || s.n[css.WRAP] == 0)) w += (many - 1) * s.n[css.COLUMNGAP];
+    } else if (s.display == css.GRID) {
+        var g = arrange(n);
+        for (c : 0..g.columns.length - 1) {
+            var t = g.columns[c];
+            double one = 0;
+            if (t.kind == 0) one = t.wide.now(s.n[css.SIZE]);
+            else for (q : g.items) if (q.column == c && q.across == 1 && (all || t.kind != 2)) one = max(one, (all ? most(q.node) : least(q.node)) + across(q.node));
+            w += one;
+        }
+        w += max(0, g.columns.length - 1) * s.n[css.COLUMNGAP];
+    } else if (s.display == css.TABLE) {
+        for (r : n.all("tr")) {
+            double one = 0;
+            for (k : r.inner) if (flows(k) && !k.letters) one += (all ? most(k) : least(k)) + across(k);
+            w = max(w, one);
+        }
+    } else {
+        bool blocks = springs(s);
+        for (k : n.inner) if (flows(k) && !inline(k)) blocks = true;
+        if (!blocks) {
+            dom.Node[] l = {};
+            for (k : n.inner) if (flows(k)) l.add(k);
+            w = inlinewide(l, all, s);
+        } else for (k : n.inner) if (flows(k)) w = max(w, (all ? most(k) : least(k)) + across(k));
+    }
+    return held(s, w + s.sides(), css.MINWIDTH, css.MAXWIDTH, -1);
+}
+double most(dom.Node n) {
+    if (n.mostpass != pass) {
+        n.most = wish(n, true);
+        n.mostpass = pass;
+    }
+    return n.most;
+}
+double least(dom.Node n) {
+    if (n.leastpass != pass) {
+        n.least = wish(n, false);
+        n.leastpass = pass;
+    }
+    return n.least;
+}
+
+// ---- one element: w = its width with everything, h = its height or -1 ----
+fun lay(dom.Node n, double w, double h) {
+    if (n.pass == pass && n.askw == w && n.askh == h) return;
+    n.pass = pass;
+    n.askw = w;
+    n.askh = h;
+    n.w = w;
+    n.bar = false;
+    fillin(n, w, h);
+    var s = n.style;
+    if (n.letters) return;
+    // more in it than there is room for: a scroll bar takes some of the width
+    if (s.n[css.OVERY] == 2 && n.h > 0 && n.deep > n.h - s.caps() + 0.5) {
+        n.bar = true;
+        fillin(n, w, n.h);
+    }
+    n.room = n.h - s.caps();
+    n.scroll = mx.clamp(n.scroll, 0, max(0.0, n.deep - n.room));
+    n.wants = mx.clamp(n.wants, 0, max(0.0, n.deep - n.room));
+}
+priv fun fillin(dom.Node n, double w, double h) {
+    n.runs = {};
+    n.plates = {};
+    n.base = -1;
+    if (n.letters) {
+        n.deep = lines(n, {n}, 0, 0, w, true);
+        n.h = h >= 0 ? h : n.deep;
+        return;
+    }
+    var s = n.style;
+    double left = s.n[css.EDGELEFT] + s.n[css.PADLEFT];
+    double top = s.n[css.EDGETOP] + s.n[css.PADTOP];
+    double inw = max(0.0, w - s.sides() - (n.bar ? barwide : 0.0));
+    double inh = h >= 0 ? max(0.0, h - s.caps()) : -1.0;
+    double used = inside(n, left, top, inw, inh);
+    if (h < 0) {
+        double high = heldhigh(s, used + s.caps(), -1);
+        if (abs(high - used - s.caps()) > 0.01) {
+            n.runs = {};
+            n.plates = {};
+            used = inside(n, left, top, inw, max(0.0, high - s.caps()));
+        }
+        n.h = high;
+    } else n.h = h;
+    n.deep = used;
+    // what a button says stands in the middle of it
+    if (n.tag == "button" && s.display != css.GRID && !springs(s) && n.h - s.caps() > used + 0.01) {
+        double by = (n.h - s.caps() - used) / 2;
+        for (k : n.inner) if (flows(k) && !k.letters) k.y += by;
+        for (r : n.runs) r.y += by;
+        for (r : n.plates) r.y += by;
+        if (n.base >= 0) n.base += by;
+    }
+    if (n.base < 0 && (springs(s) || s.display == css.GRID)) for (k : n.inner) if (n.base < 0 && flows(k) && k.base >= 0) n.base = k.y + k.base;
+}
+priv double inside(dom.Node n, double left, double top, double inw, double inh) {
+    var s = n.style;
+    if (leaf(n)) {
+        if (n.tag == "select" || n.tag == "input" && n.get("type") != "range" && n.get("type") != "checkbox") {
+            var t = typeof(s);
+            double line = lineof(s, t);
+            double all = inh >= 0 ? inh : line;
+            n.base = top + (all - line) / 2 + floor((line - t.up - t.down) / 2) + t.up;
+            return line;
+        }
+        return (n.tag == "svg" ? 16 : n.tag == "canvas" ? 150 : 13) * css.scale;
+    }
+    if (springs(s)) return s.n[css.DIRECTION] == 0 ? row(n, left, top, inw, inh) : column(n, left, top, inw, inh);
+    if (s.display == css.GRID) return grid(n, left, top, inw, inh);
+    if (s.display == css.TABLE) return table(n, left, top, inw);
+    return block(n, left, top, inw, inh);
+}
+// ---- one below the other ----
+priv double block(dom.Node n, double left, double top, double inw, double inh) {
+    dom.Node[] kids = {};
+    bool blocks = false;
+    for (k : n.inner) if (flows(k)) {
+        kids.add(k);
+        if (!inline(k)) blocks = true;
+    }
+    if (!blocks) return lines(n, kids, left, top, inw, false);
+    double y = 0;
+    double open = 0;                                                // the margin below the last one
+    dom.Node[] run = {};
+    for (k : kids) {
+        if (inline(k)) {
+            run.add(k);
+            cont;
+        }
+        if (run.length > 0) {
+            double h = lines(n, run, left, top + y + open, inw, false);
+            if (h > 0) {
+                y += open + h;
+                open = 0;
+            }
+            run = {};
+        }
+        var s = k.style;
+        double above = s.n[css.MARGINTOP];
+        y += above >= 0 && open >= 0 ? max(above, open) : above + open;
+        double room = inw - across(k);
+        double w = s.given(css.WIDTH) ? held(s, s.of(css.WIDTH, inw), css.MINWIDTH, css.MAXWIDTH, inw) : leaf(k) ? min(room, own(k)) : held(s, room, css.MINWIDTH, css.MAXWIDTH, inw);
+        lay(k, w, tall(k, inh));
+        double x = s.n[css.MARGINLEFT];
+        if (s.how[css.MARGINLEFT] == css.AUTO) x = max(0.0, (inw - w) / (s.how[css.MARGINRIGHT] == css.AUTO ? 2 : 1));
+        k.x = left + x;
+        k.y = top + y;
+        y += k.h;
+        open = s.n[css.MARGINBOTTOM];
+        if (n.base < 0 && k.base >= 0) n.base = k.y + k.base;
+    }
+    if (run.length > 0) {
+        double h = lines(n, run, left, top + y + open, inw, false);
+        if (h > 0) {
+            y += open + h;
+            open = 0;
+        }
+    }
+    return y + open;
+}
+// ---- side by side ----
+class Item { dom.Node node; double size; double main; double low; double high = 1e9; double grow; double shrink = 1; bool set; int column; int row; int across = 1; int down = 1; double base; }
+priv int turned(css.Style up, dom.Node k) {
+    int a = k.letters ? 0 : (int) k.style.n[css.SELF];
+    return a != 0 ? a : (int) up.n[css.ITEMS];
+}
+priv bool gives(css.Style s, int p) { return s.n[p] == 0; }
+priv fun share(Item[] l, double room, double gaps, bool wide) {
+    double used = gaps;
+    for (i : l) {
+        i.main = mx.clamp(i.size, i.low, i.high);
+        i.set = false;
+        used += i.main + (wide ? across(i.node) : along(i.node));
+    }
+    bool more = room > used;
+    if (abs(room - used) < 0.001) return;
+    // those that grow, or shrink, get their share; who comes to a limit stays there and the others share again
+    for (turn : 1..8) {
+        double weight = 0;
+        double free = room - gaps;
+        for (i : l) {
+            free -= wide ? across(i.node) : along(i.node);
+            if (i.set) free -= i.main;
+            else {
+                free -= i.size;
+                weight += more ? i.grow : i.shrink * i.size;
+            }
+        }
+        if (weight <= 0) {
+            for (i : l) if (!i.set) i.main = mx.clamp(i.size, i.low, i.high);
+            return;
+        }
+        double part = more && weight < 1 ? free * weight : free;
+        double off = 0;
+        for (i : l) if (!i.set) {
+            double v = i.size + part * (more ? i.grow : i.shrink * i.size) / weight;
+            i.main = mx.clamp(v, i.low, i.high);
+            off += i.main - v;
+        }
+        bool done = true;
+        for (i : l) if (!i.set) {
+            double v = i.size + part * (more ? i.grow : i.shrink * i.size) / weight;
+            bool hit = off > 0.0001 ? i.main > v + 0.00001 : off < -0.0001 ? i.main < v - 0.00001 : i.main != v;
+            if (hit) {
+                i.set = true;
+                done = false;
+            }
+        }
+        if (done) return;
+    }
+}
+priv double row(dom.Node n, double left, double top, double inw, double inh) {
+    var s = n.style;
+    Item[] all = {};
+    for (k : n.inner) if (flows(k)) {
+        var i = new Item();
+        i.node = k;
+        if (k.letters) {
+            i.size = most(k);
+            i.low = least(k);
+        } else {
+            var t = k.style;
+            i.grow = t.n[css.GROW];
+            i.shrink = t.n[css.SHRINK];
+            bool wide = t.given(css.WIDTH);
+            i.size = t.given(css.BASIS) ? t.of(css.BASIS, inw) : wide ? t.of(css.WIDTH, inw) : most(k);
+            if (t.given(css.MAXWIDTH)) i.high = t.of(css.MAXWIDTH, inw);
+            if (t.given(css.MINWIDTH)) i.low = t.of(css.MINWIDTH, inw);
+            else if (gives(t, css.OVERX)) i.low = min(i.high, wide ? min(least(k), t.of(css.WIDTH, inw)) : least(k));
+            else i.low = t.sides();
+            i.size = max(i.size, t.sides());
+        }
+        all.add(i);
+    }
+    double gap = s.n[css.COLUMNGAP];
+    double y = 0;
+    int at = 0;
+    bool first = true;
+    while (at < all.length) {
+        Item[] l = {};
+        double used = 0;
+        while (at < all.length) {
+            var i = all[at];
+            double need = mx.clamp(i.size, i.low, i.high) + across(i.node) + (l.length > 0 ? gap : 0.0);
+            if (s.n[css.WRAP] == 1 && l.length > 0 && used + need > inw + 0.02) break;
+            used += need;
+            l.add(i);
+            at++;
+        }
+        if (!first) y += s.n[css.ROWGAP];
+        bool single = first && at >= all.length;
+        first = false;
+        double gaps = (l.length - 1) * gap;
+        share(l, inw, gaps, true);
+        // how high is the row
+        double high = 0;
+        double up = 0;
+        double down = 0;
+        double sum = gaps;
+        for (i : l) {
+            lay(i.node, i.main, tall(i.node, inh));
+            sum += i.main + across(i.node);
+            if (turned(s, i.node) == css.BASELINE) {
+                i.base = i.node.base >= 0 ? i.node.base + margin(i.node, css.MARGINTOP) : i.node.h + along(i.node);
+                up = max(up, i.base);
+                down = max(down, i.node.h + along(i.node) - i.base);
+            } else high = max(high, i.node.h + along(i.node));
+        }
+        high = max(high, up + down);
+        if (single && inh >= 0) high = inh;
+        double free = inw - sum;
+        int springy = 0;
+        for (i : l) if (!i.node.letters) springy += (i.node.style.how[css.MARGINLEFT] == css.AUTO ? 1 : 0) + (i.node.style.how[css.MARGINRIGHT] == css.AUTO ? 1 : 0);
+        int just = (int) s.n[css.CONTENT];
+        double x = springy > 0 ? 0.0 : just == css.MIDDLE ? free / 2 : just == css.END ? free : 0.0;
+        double between = springy == 0 && just == css.APART && l.length > 1 && free > 0 ? free / (l.length - 1) : 0.0;
+        for (i : l) {
+            var k = i.node;
+            int turn = turned(s, k);
+            if (!k.letters) {
+                x += k.style.n[css.MARGINLEFT];
+                if (springy > 0 && free > 0 && k.style.how[css.MARGINLEFT] == css.AUTO) x += free / springy;
+                if (turn < 2 && !k.style.given(css.HEIGHT)) lay(k, i.main, heldhigh(k.style, high - along(k), inh));
+            }
+            k.x = left + x;
+            double spare = high - k.h - along(k);
+            k.y = top + y + margin(k, css.MARGINTOP) + (turn == css.MIDDLE ? spare / 2 : turn == css.END ? spare : turn == css.BASELINE ? up - i.base : 0.0);
+            if (!k.letters && k.style.how[css.MARGINTOP] == css.AUTO) k.y = top + y + (k.style.how[css.MARGINBOTTOM] == css.AUTO ? spare / 2 : spare);
+            x += i.main;
+            if (!k.letters) {
+                x += k.style.n[css.MARGINRIGHT];
+                if (springy > 0 && free > 0 && k.style.how[css.MARGINRIGHT] == css.AUTO) x += free / springy;
+            }
+            x += gap + between;
+        }
+        y += high;
+    }
+    return y;
+}
+priv double column(dom.Node n, double left, double top, double inw, double inh) {
+    var s = n.style;
+    Item[] l = {};
+    for (k : n.inner) if (flows(k)) {
+        var i = new Item();
+        i.node = k;
+        int turn = turned(s, k);
+        double room = inw - across(k);
+        double w = room;
+        if (!k.letters && k.style.given(css.WIDTH)) w = held(k.style, k.style.of(css.WIDTH, inw), css.MINWIDTH, css.MAXWIDTH, inw);
+        else if (turn >= 2) w = min(most(k), max(least(k), room));
+        else if (!k.letters) w = held(k.style, room, css.MINWIDTH, css.MAXWIDTH, inw);
+        i.base = w;
+        lay(k, w, tall(k, inh));
+        i.size = k.h;
+        if (!k.letters) {
+            var t = k.style;
+            i.grow = t.n[css.GROW];
+            i.shrink = t.n[css.SHRINK];
+            double full = k.h;
+            if (t.given(css.BASIS) && (t.pc[css.BASIS] == 0 || inh >= 0)) i.size = max(t.of(css.BASIS, inh), t.caps());
+            if (t.given(css.MAXHEIGHT)) i.high = heldhigh(t, 1e9, inh);
+            if (t.given(css.MINHEIGHT)) i.low = t.of(css.MINHEIGHT, max(0.0, inh));
+            else i.low = gives(t, css.OVERY) ? min(full, i.high) : t.caps();
+        } else i.low = k.h;
+        l.add(i);
+    }
+    double gap = s.n[css.ROWGAP];
+    double gaps = max(0, l.length - 1) * gap;
+    double sum = gaps;
+    if (inh >= 0) share(l, inh, gaps, false);
+    else for (i : l) i.main = mx.clamp(i.size, i.low, i.high);
+    for (i : l) {
+        if (abs(i.main - i.node.h) > 0.001) lay(i.node, i.base, i.main);
+        sum += i.main + along(i.node);
+    }
+    double free = inh >= 0 ? inh - sum : 0.0;
+    int springy = 0;
+    for (i : l) if (!i.node.letters) springy += (i.node.style.how[css.MARGINTOP] == css.AUTO ? 1 : 0) + (i.node.style.how[css.MARGINBOTTOM] == css.AUTO ? 1 : 0);
+    int just = (int) s.n[css.CONTENT];
+    double y = springy > 0 ? 0.0 : just == css.MIDDLE ? free / 2 : just == css.END ? free : 0.0;
+    double between = springy == 0 && just == css.APART && l.length > 1 && free > 0 ? free / (l.length - 1) : 0.0;
+    for (i : l) {
+        var k = i.node;
+        y += margin(k, css.MARGINTOP);
+        if (!k.letters && springy > 0 && free > 0 && k.style.how[css.MARGINTOP] == css.AUTO) y += free / springy;
+        k.y = top + y;
+        int turn = turned(s, k);
+        double spare = inw - k.w - across(k);
+        k.x = left + margin(k, css.MARGINLEFT) + (turn == css.MIDDLE ? spare / 2 : turn == css.END ? spare : 0.0);
+        if (!k.letters && k.style.how[css.MARGINLEFT] == css.AUTO) k.x = left + (k.style.how[css.MARGINRIGHT] == css.AUTO ? spare / 2 : spare);
+        y += k.h + margin(k, css.MARGINBOTTOM);
+        if (!k.letters && springy > 0 && free > 0 && k.style.how[css.MARGINBOTTOM] == css.AUTO) y += free / springy;
+        y += gap + between;
+    }
+    return sum;
+}
+// ---- fields in lines and columns ----
+class Grid { css.Track[] columns = {}; Item[] items = {}; int rows; }
+priv css.Track loose = null;
+priv Grid arrange(dom.Node n) {
+    if (loose == null) {
+        loose = new css.Track();
+        loose.kind = 3;
+    }
+    var g = new Grid();
+    g.columns = n.style.columns.copy();
+    if (g.columns.length == 0) g.columns.add(loose);
+    int wide = g.columns.length;
+    Set<int> taken = new Set();
+    int r = 0;
+    int c = 0;
+    for (k : n.inner) if (flows(k)) {
+        var i = new Item();
+        i.node = k;
+        int col = -1;
+        int line = -1;
+        if (!k.letters) {
+            var t = k.style;
+            int a = (int) t.n[css.COLUMN];
+            int b = (int) t.pc[css.COLUMN];
+            if (a > 0) {
+                col = a - 1;
+                if (b != 0) i.across = max(1, (b < 0 ? wide + b + 1 : b - 1) - col);
+            }
+            a = (int) t.n[css.ROW];
+            b = (int) t.pc[css.ROW];
+            if (a > 0) {
+                line = a - 1;
+                if (b > 0) i.down = max(1, b - 1 - line);
+            }
+        }
+        if (col >= 0 && line >= 0) {
+            i.column = col;
+            i.row = line;
+        } else {
+            if (col >= 0 && col < c) {
+                r++;
+                c = 0;
+            }
+            if (col >= 0) c = col;
+            while (true) {
+                if (c + i.across > wide) {
+                    if (c == 0) i.across = wide;
+                    else {
+                        r++;
+                        c = col >= 0 ? col : 0;
+                        cont;
+                    }
+                }
+                bool free = true;
+                for (q : c..c + i.across - 1) if (taken.has(r * 1000 + q)) free = false;
+                if (free) break;
+                c++;
+            }
+            i.column = c;
+            i.row = r;
+            c += i.across;
+        }
+        for (y : i.row..i.row + i.down - 1) for (x : i.column..i.column + i.across - 1) taken.add(y * 1000 + x);
+        g.rows = max(g.rows, i.row + i.down);
+        g.items.add(i);
+    }
+    return g;
+}
+priv double[] sized(css.Track[] t, double[] low, double[] high, double room, double gap, double letter, bool stretch) {
+    double[] w = {};
+    double fixed = max(0, t.length - 1) * gap;
+    double shares = 0;
+    int soft = 0;
+    for (i : 0..t.length - 1) {
+        w.add(t[i].kind == 0 ? t[i].wide.now(letter) + t[i].wide.pc * max(0.0, room) / 100 : t[i].kind == 3 ? high[i] : 0.0);
+        if (t[i].kind == 3) soft++;
+        if (t[i].kind == 1 || t[i].kind == 2) shares += t[i].part;
+        else fixed += w[i];
+    }
+    if (room < 0) {
+        for (i : 0..t.length - 1) if (t[i].kind == 1 || t[i].kind == 2) w[i] = high[i];
+        return w;
+    }
+    if (shares > 0) {
+        bool[] stays = {};
+        for (i : t) stays.add(false);
+        for (turn : 1..t.length + 1) {
+            double part = max(0.0, room - fixed) / max(1.0, shares);
+            bool again = false;
+            for (i : 0..t.length - 1) if (t[i].kind == 1 && !stays[i] && part * t[i].part < low[i] - 0.001) {
+                stays[i] = true;
+                w[i] = low[i];
+                fixed += low[i];
+                shares -= t[i].part;
+                again = true;
+                break;
+            }
+            if (again) cont;
+            for (i : 0..t.length - 1) if ((t[i].kind == 1 || t[i].kind == 2) && !stays[i]) w[i] = part * t[i].part;
+            break;
+        }
+    } else if (soft > 0) {
+        double free = room - fixed;
+        if (free > 0 && stretch) for (i : 0..t.length - 1) if (t[i].kind == 3) w[i] += free / soft;
+        if (free < 0) {
+            double can = 0;
+            for (i : 0..t.length - 1) if (t[i].kind == 3) can += high[i] - low[i];
+            if (can > 0) for (i : 0..t.length - 1) if (t[i].kind == 3) w[i] -= min(1.0, -free / can) * (high[i] - low[i]);
+        }
+    }
+    return w;
+}
+priv double grid(dom.Node n, double left, double top, double inw, double inh) {
+    var s = n.style;
+    var g = arrange(n);
+    double gx = s.n[css.COLUMNGAP];
+    double gy = s.n[css.ROWGAP];
+    double[] low = {};
+    double[] high = {};
+    for (c : g.columns) {
+        low.add(0.0);
+        high.add(0.0);
+    }
+    for (i : g.items) if (i.across == 1 && g.columns[i.column].kind != 0) {
+        low[i.column] = max(low[i.column], least(i.node) + across(i.node));
+        high[i.column] = max(high[i.column], most(i.node) + across(i.node));
+    }
+    var w = sized(g.columns, low, high, inw, gx, s.n[css.SIZE], s.n[css.CONTENT] < 2);
+    double[] xs = {0.0};
+    for (i : 0..w.length - 1) xs.add(xs[i] + w[i] + gx);
+    css.Track[] lines = {};
+    for (r : 0..max(g.rows, s.rows.length) - 1) lines.add(r < s.rows.length ? s.rows[r] : s.morerows.length > 0 ? s.morerows[0] : loose);
+    low = {};
+    high = {};
+    for (r : lines) {
+        low.add(0.0);
+        high.add(0.0);
+    }
+    // the widths first, they decide the heights
+    for (i : g.items) {
+        var k = i.node;
+        double cell = xs[i.column + i.across] - gx - xs[i.column] - across(k);
+        int just = k.letters ? 0 : (int) k.style.n[css.CELL];
+        if (just == 0) just = (int) s.n[css.CELLS];
+        double wide = cell;
+        if (!k.letters && k.style.given(css.WIDTH)) wide = held(k.style, k.style.of(css.WIDTH, cell), css.MINWIDTH, css.MAXWIDTH, cell);
+        else if (just >= 2) wide = min(most(k), max(least(k), cell));
+        else if (!k.letters) wide = held(k.style, cell, css.MINWIDTH, css.MAXWIDTH, cell);
+        i.size = wide;
+        i.main = xs[i.column] + (just == css.MIDDLE ? (cell - wide) / 2 : just == css.END ? cell - wide : 0.0);
+        bool known = i.down == 1 && lines[i.row].kind == 0;
+        lay(k, wide, tall(k, known ? lines[i.row].wide.now(s.n[css.SIZE]) : -1.0));
+        if (i.down == 1) {
+            high[i.row] = max(high[i.row], k.h + along(k));
+            low[i.row] = high[i.row];
+        }
+    }
+    var h = sized(lines, low, high, inh, gy, s.n[css.SIZE], true);
+    double[] ys = {0.0};
+    for (i : 0..h.length - 1) ys.add(ys[i] + h[i] + gy);
+    for (i : g.items) {
+        var k = i.node;
+        double cell = ys[min(h.length, i.row + i.down)] - gy - ys[i.row] - along(k);
+        int turn = turned(s, k);
+        if (turn < 2 && !k.letters && !k.style.given(css.HEIGHT)) lay(k, i.size, heldhigh(k.style, cell, cell));
+        else if (!k.letters && k.style.given(css.HEIGHT) && k.style.pc[css.HEIGHT] != 0) lay(k, i.size, tall(k, cell));
+        k.x = left + i.main + margin(k, css.MARGINLEFT);
+        k.y = top + ys[i.row] + margin(k, css.MARGINTOP) + (turn == css.MIDDLE ? (cell - k.h) / 2 : turn == css.END ? cell - k.h : 0.0);
+    }
+    return h.length == 0 ? 0.0 : ys[h.length] - gy;
+}
+// ---- tables ----
+priv double table(dom.Node n, double left, double top, double inw) {
+    dom.Node[] rows = {};
+    for (r : n.inner) if (!r.letters && r.style.display == css.TABLEROW) rows.add(r);
+        else if (!r.letters) for (q : r.inner) if (!q.letters && q.style.display == css.TABLEROW) rows.add(q);
+    int many = 0;
+    for (r : rows) {
+        int c = 0;
+        for (k : r.inner) if (!k.letters && flows(k)) c += k.given("colspan") ? k.get("colspan").toint() : 1;
+        many = max(many, c);
+    }
+    double[] w = {};
+    double[] want = {};
+    bool[] set = {};
+    for (c : 1..many) {
+        w.add(0.0);
+        want.add(0.0);
+        set.add(false);
+    }
+    for (r : rows) {
+        int c = 0;
+        for (k : r.inner) if (!k.letters && flows(k)) {
+            int span = k.given("colspan") ? k.get("colspan").toint() : 1;
+            if (span == 1) {
+                if (k.style.given(css.WIDTH)) {
+                    w[c] = max(w[c], k.style.of(css.WIDTH, inw));
+                    set[c] = true;
+                }
+                want[c] = max(want[c], most(k));
+            }
+            c += span;
+        }
+    }
+    double free = inw;
+    double all = 0;
+    for (c : 0..many - 1) if (set[c]) {
+        if (w[c] < 1) w[c] = want[c];
+        free -= w[c];
+    } else all += want[c];
+    for (c : 0..many - 1) if (!set[c]) w[c] = all > 0 ? free * want[c] / all : 0.0;
+    double y = 0;
+    for (r : rows) {
+        double high = 0;
+        double x = 0;
+        int c = 0;
+        for (k : r.inner) if (!k.letters && flows(k)) {
+            int span = k.given("colspan") ? k.get("colspan").toint() : 1;
+            double wide = 0;
+            for (q : c..min(many, c + span) - 1) wide += w[q];
+            lay(k, wide, -1);
+            k.x = x;
+            k.y = 0;
+            x += wide;
+            high = max(high, k.h);
+            c += span;
+        }
+        for (k : r.inner) if (!k.letters && flows(k)) lay(k, k.w, high);
+        r.x = left;
+        r.y = top + y;
+        r.w = inw;
+        r.h = high;
+        r.pass = pass;
+        y += high;
+    }
+    return y;
+}
+
+// ---- things that float above the page: `over` is the element they are measured from, ax ay = where n is in it, gx gy = where n is in the window ----
+fun floats(dom.Node n, dom.Node over, double ax, double ay, double gx, double gy) {
+    for (k : n.inner) {
+        if (k.letters) cont;
+        var s = k.style;
+        if (s.position >= 2) {
+            bool window = s.position == 3;
+            var o = over.style;
+            double cx = window ? 0.0 : o.n[css.EDGELEFT];
+            double cy = window ? 0.0 : o.n[css.EDGETOP];
+            double cw = window ? css.wide : over.w - o.n[css.EDGELEFT] - o.n[css.EDGERIGHT];
+            double ch = window ? css.high : over.h - o.n[css.EDGETOP] - o.n[css.EDGEBOTTOM];
+            bool l = s.given(css.LEFT);
+            bool r = s.given(css.RIGHT);
+            bool t = s.given(css.TOP);
+            bool b = s.given(css.BOTTOM);
+            double ml = s.n[css.MARGINLEFT];
+            double mr = s.n[css.MARGINRIGHT];
+            double free = cw - s.of(css.LEFT, cw) - s.of(css.RIGHT, cw) - ml - mr;
+            double w = s.given(css.WIDTH) ? held(s, s.of(css.WIDTH, cw), css.MINWIDTH, css.MAXWIDTH, cw)
+                : l && r && s.how[css.WIDTH] != css.CONTENTWIDE && !leaf(k) ? held(s, free, css.MINWIDTH, css.MAXWIDTH, cw)
+                : held(s, s.how[css.WIDTH] == css.CONTENTWIDE ? most(k) : min(most(k), max(least(k), free)), css.MINWIDTH, css.MAXWIDTH, cw);
+            double h = tall(k, ch);
+            if (h < 0 && t && b) h = heldhigh(s, ch - s.of(css.TOP, ch) - s.of(css.BOTTOM, ch) - along(k), ch);
+            lay(k, w, h);
+            if (h < 0 && s.given(css.MAXHEIGHT)) {
+                double top = heldhigh(s, k.h, ch);
+                if (top < k.h - 0.01) lay(k, w, top);
+            }
+            double x = l ? cx + s.of(css.LEFT, cw) + ml : r ? cx + cw - s.of(css.RIGHT, cw) - mr - w : ax + n.style.n[css.PADLEFT] + ml;
+            if (l && r && s.how[css.MARGINLEFT] == css.AUTO) x = cx + s.of(css.LEFT, cw) + (free - w) / (s.how[css.MARGINRIGHT] == css.AUTO ? 2 : 1);
+            double y = t ? cy + s.of(css.TOP, ch) + s.n[css.MARGINTOP] : b ? cy + ch - s.of(css.BOTTOM, ch) - s.n[css.MARGINBOTTOM] - k.h : ay + s.n[css.MARGINTOP];
+            k.x = window ? x - gx : x - ax;
+            k.y = window ? y - gy : y - ay;
+            floats(k, k, 0, 0, gx + k.x, gy + k.y);
+        } else if (s.position == 1) floats(k, k, 0, 0, gx + k.x, gy + k.y);
+        else floats(k, over, ax + k.x, ay + k.y, gx + k.x, gy + k.y);
+    }
+}

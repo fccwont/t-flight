@@ -31,9 +31,11 @@ class Pilot {
     double fold; double foldgoal; bool folds;       // the outer wings of the F/A-18 stand up on the deck
     double gear = 1; double slow; double trim; double canopy; double canopygoal; double hook; double hookgoal; double bay; double baygoal;
     bool lights = true; bool landinglight; bool stickonmouse; bool paused;
+    String target = "";                             // where the pilot wants to go ("Nereye?"): the autopilot says it
     double pitch; double roll; double yaw;          // what the stick does now
     double time; double[] wind = {0, 0, 0}; double windfrom = 40; double windspeed = 6;     // degrees, knots
-    String bayname = "Silah yuvası"; double fastest = 2.05; double slowest = 140;        // of this aircraft (jets.rpp)
+    String bayname = "Silah yuvası";              // "": this one has none
+    double fastest = 2.05; double slowest = 140;        // of this aircraft (jets.rpp)
     // transports: a lever for the flaps (-1 = they come with the gear), one for the spoilers, reversers, the crew's door
     bool hauls; double baytime = 2.6; double notch = -1; double reverse; double door;
     String said = ""; double sayuntil;
@@ -100,6 +102,10 @@ class Pilot {
         landinglight = false;
         f.parking = true;
     }
+    fun pause() {
+        paused = !paused;
+        if (!paused) say("Devam", 0.6);
+    }
     fun say(String text, double seconds = 1.2) {
         said = text;
         sayuntil = time + seconds;
@@ -126,7 +132,7 @@ class Pilot {
     // Switches that a key and a click have in common.
     fun act(String what) {
         if (what == "gear") {
-            if (gear > 0 && (f.wow || f.onground)) say("Yerdeyken iniş takımı toplanamaz", 1.5);
+            if (gear > 0 && (f.wow || f.onground)) say("!Yerdeyken iniş takımı toplanamaz", 1.5);
             else {
                 gear = 1 - gear;
                 say(gear > 0 ? "İniş takımı AŞAĞI" : "İniş takımı YUKARI");
@@ -141,7 +147,7 @@ class Pilot {
             lights = !lights;
             say(lights ? "Dış ışıklar AÇIK" : "Dış ışıklar KAPALI", 1);
         } else if (what == "hook") {
-            if (!s.hooked) say("{name}: kuyruk kancası yok", 1.5);
+            if (!s.hooked) say("!{name}: kuyruk kancası yok", 1.5);
             else {
                 hookgoal = 1 - hookgoal;
                 say(hookgoal > 0 ? "Kanca AŞAĞI" : "Kanca YUKARI");
@@ -151,26 +157,31 @@ class Pilot {
             say(slow == 0 ? "Spoiler RET" : slow < 1 ? "Spoiler 1/2" : "Spoiler FULL", 1);
         } else if (what == "slow") {
             if (drag != null && slow == 0 && drag.locked(dials.ias)) {
-                say("Paraşüt 200 kt üstünde açılmaz", 1.5);
+                say("!Paraşüt 200 kt üstünde açılmaz", 1.5);
                 return;
             }
             slow = slow > 0 ? 0 : 1;
             String t = drag != null ? drag.said(slow > 0, dials.ias) : "";
             if (t != "") say(t, 1.5);
-            else if (sail != null && f.onground) say(slow > 0 ? "Fren paraşütü AÇIK" : "Fren paraşütü BIRAKILDI", 1);
+            else if (sail != null && f.onground) say(slow > 0 ? "Sürükleme paraşütü AÇILDI" : "Paraşüt BIRAKILDI", 1.5);
             else say(slow > 0 ? "Hava freni AÇIK" : "Hava freni KAPALI", 1);
         } else if (what == "bay") {
+            if (bayname == "") {
+                say("{name}: silah yuvası yok, füzeler kanat ve gövde altında", 1.8);
+                return;
+            }
             baygoal = 1 - baygoal;
             say("{bayname} " + (baygoal > 0 ? "AÇIK" : "KAPALI"));
         } else if (what == "canopy") {
-            if (hauls) say("{name}: açılır kanopi yok, kargo rampası için M", 2);
-            else if (!f.onground && canopygoal == 0) say("Uçuşta kanopi açılmaz");
+            if (name.startswith("B-2")) say("!B-2'nin açılır kanopisi yok — mürettebat alttaki kapaktan girer", 2);
+            else if (hauls) say("!{name}'de açılır kanopi yok — kargo rampası için M", 2);
+            else if (!f.onground && canopygoal == 0) say("!Uçuşta kanopi açılmaz");
             else {
                 canopygoal = 1 - canopygoal;
                 say(canopygoal > 0 ? "Kanopi AÇILIYOR" : "Kanopi KAPANIYOR");
             }
         } else if (what == "fold") {
-            if (foldgoal == 0 && (!f.onground || tied || mx.hypot2(f.vel[0], f.vel[2]) > 8)) say("Kanatlar yalnız yerde, yavaşken katlanır", 2);
+            if (foldgoal == 0 && (!f.onground || tied || mx.hypot2(f.vel[0], f.vel[2]) > 8)) say("!Kanatlar yalnız yerde, yavaşken katlanır", 2);
             else {
                 foldgoal = 1 - foldgoal;
                 say(foldgoal > 0 ? "Kanatlar KATLANIYOR" : "Kanatlar AÇILIYOR", 1.5);
@@ -181,17 +192,17 @@ class Pilot {
         else if (what == "ap") {
             if (ap.on) {
                 ap.reset();
-                say("Otopilot kapalı", 2);
-            } else if (f.onground) say("Otopilot yerde açılmaz, önce kalk", 2);
+                say("OTOPİLOT KAPALI", 2);
+            } else if (f.onground) say("!Otopilot yerde açılmaz — önce kalk", 2);
             else {
                 ap.engage(dials);
                 if (!ap.at && gear < 0.5) ap.hold(dials);
-                say("Otopilot açık\n{ap.alt:0} ft yüksekliği ve yönü tutar. Lövyeye dokununca kapanır.", 4);
+                say("Otopilot açık\n{ap.alt:0} ft yüksekliği{target != "" ? " tutar, seni {target} üstüne götürür" : " ve yönünü tutar"}. Lövyeye dokununca kapanır.", 4);
             }
         } else if (what == "at") {
             if (ap.at) ap.at = false;
             else if (!f.onground) ap.hold(dials);
-            say(ap.at ? "Otomatik gaz açık, {ap.spd:0} kt" : f.onground ? "Otomatik gaz yerde açılmaz" : "Otomatik gaz kapalı", 2);
+            say(ap.at ? "OTOMATİK GAZ AÇIK · {ap.spd:0} kt" : f.onground ? "Otomatik gaz yerde devreye girmez" : "OTOMATİK GAZ KAPALI", 2);
         }
     }
     // Keys that do something once.
@@ -199,7 +210,7 @@ class Pilot {
         bool shift = opengl.key("shift");
         bool ctrl = opengl.key("ctrl");
         if (!shift && (opengl.pressed("r") || opengl.pressed("pageup") || opengl.pressed("f3"))) pastmil = !e.burner || f.throttle >= MIL - 0.002;
-        if (opengl.pressed("p")) paused = !paused;
+        if (opengl.pressed("p")) pause();
         if (wing != null && shift && opengl.pressed("w")) say(wing.key(), 1.5);
         if (folds && shift && opengl.pressed("w")) act("fold");
         if (opengl.pressed("g")) act("gear");
@@ -208,7 +219,7 @@ class Pilot {
         if (opengl.pressed("e") && (ctrl || shift)) {
             bool empty = e.fuel <= 1;
             bool starts = e.toggle();
-            say(starts ? "Otomatik marş: AKÜ → {e.starter} → motorlar sırayla" : empty ? "Yakıt yok" : "Motorlar KAPATILDI", 2.5);
+            say(starts ? "Otomatik marş: AKÜ → {e.starter} → motorlar sırayla (≈{e.e.length > 2 ? 55 : 35} sn)" : empty ? "Yakıt yok" : "Motorlar KAPATILDI", 2.5);
         }
         if (opengl.pressed("o")) act(shift ? "ap" : "canopy");
         if (opengl.pressed("k")) act("hook");
@@ -281,7 +292,7 @@ class Pilot {
             if (steered && (abs(pitch) > 0.3 || abs(roll) > 0.3)) grabbed = true;
             if (ap.on && (abs(pitch) > 0.3 || abs(roll) > 0.3)) {
                 ap.on = false;
-                say("Lövye hareketi: otopilot kapandı", 3);
+                say("Lövye hareketi — OTOPİLOT ayrıldı", 3);
             }
         }
         if (ap.on && f.onground) ap.reset();
@@ -299,7 +310,7 @@ class Pilot {
         if (folds) fold = mx.approach(fold, foldgoal, dt / 9);
         if (fold > 0 && foldgoal > 0 && f.throttle > 0.6) {               // nobody takes off like this
             f.throttle = 0.6;
-            say("Kanatlar katlı: önce Shift+W ile aç", 2);
+            say("!Kanatlar katlı: önce Shift+W ile aç", 2);
         }
         if (hauls) {
             double fast = mx.hypot2(f.vel[0], f.vel[2]);

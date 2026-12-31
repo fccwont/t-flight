@@ -1,0 +1,175 @@
+<canvas id="view"></canvas>
+<div id="gfx"></div>
+<canvas id="jhud"></canvas>
+<canvas id="combat"></canvas>
+<div id="topbar">
+<div class="brand">T-Flight</div>
+<div class="dock">
+<button data-cmd="home" data-icon="menu" data-key="Esc" title="Menü: uçak, üs, görev, hava"><i></i><span>Menü</span></button>
+<span class="sep"></span>
+<button data-cmd="goto" data-icon="pin" data-key="F6" title="Gideceğin yeri seç (F6)"><i></i><span>Nereye?</span></button>
+<button data-cmd="autopilot" data-icon="compass" data-key="⇧O" title="Otopilot: yüksekliği ve yönü tutar, hedef seçiliyse oraya götürür"><i></i><span>Otopilot</span></button>
+<button data-cmd="map" data-icon="map" data-key="F9" title="Harita"><i></i><span>Harita</span></button>
+<button data-cmd="checklist" data-icon="list" data-key="⇧C" title="Motor çalıştırma adımları"><i></i><span>Kontrol listesi</span></button>
+<button data-cmd="view" data-icon="camera" data-key="C" title="Görünüm"><i></i><span id="viewname">Kokpit</span></button>
+<span class="sep"></span>
+<button data-cmd="help" data-icon="keyboard" data-key="H" title="Tuşlar"><i></i><span>Tuşlar</span></button>
+<button data-cmd="pause" data-icon="pause" data-key="P" title="Duraklat"><i></i><span>Duraklat</span></button>
+</div>
+<div class="status" id="topstatus"></div>
+</div>
+<div id="hud" class="hidden"></div>
+<div id="gobar" class="hidden"></div>
+<div id="msg" class="hidden"></div>
+<div id="lso" class="hidden"></div>
+<div id="tip" class="hidden"></div>
+<div id="acls" class="hidden"></div>
+<div id="ck" class="hidden"></div>
+<div id="stick" class="hidden"><i></i></div>
+<div id="fps"></div>
+<div id="gotowin" class="win hidden" style="top:60px;left:50%;transform:translateX(-50%);width:420px">
+<div class="title"><i data-icon="pin"></i>Nereye? <span class="x" data-close="gotowin">×</span></div>
+<div class="body"></div>
+</div>
+<div id="mapwin" class="win hidden" style="top:60px;right:16px;width:560px;height:560px">
+<div class="title"><i data-icon="map"></i>Harita <span class="sub">Tekerlek: yakınlaş · sürükle: kaydır · tık: hedef seç · çift tık: ortala</span><span class="x" data-close="mapwin">×</span></div>
+<canvas id="map"></canvas>
+</div>
+<div id="menu" class="hidden" data-step="ac">
+<div class="fc-head">
+<a class="fc-link" href="flight.html">‹ Sivil uçaklar</a>
+<div class="fc-steps">
+<button data-step="ac"><i>1</i><span><b>Uçak</b><em id="st-ac"></em></span></button>
+<button data-step="loc"><i>2</i><span><b>Pist ve park yeri</b><em id="fc-st-loc"></em></span></button>
+</div>
+<div class="fc-tools"><span class="fc-room">Çok oyunculu · Askeri</span><span id="menu-sub"></span><button id="btn-help" data-icon="info" title="Tuşlar (H)"><i></i></button><button id="btn-x" data-icon="x" title="Uçuşa dön (Esc)"><i></i></button></div>
+</div>
+<div class="fc-page fc-page-ac">
+<div class="fc-stage">
+<canvas id="ac-view"></canvas>
+<div class="fc-info"><h2 id="ac-title"></h2><dl class="fc-spec" id="ac-spec"></dl></div>
+<div class="fc-condwin hidden" id="optwin">
+<div class="fc-row"><span>Grafik</span><div class="seg small" id="opt-quality"><button data-v="auto">Oto</button><button data-v="low">Düşük</button><button data-v="medium">Orta</button><button data-v="high">Yüksek</button><button data-v="ultra">Ultra</button></div></div>
+<div class="fc-row"><span>Çözünürlük</span><div class="seg small" id="opt-rscale" title="Oto: kare hızına göre %60–100"><button data-v="auto">Oto</button><button data-v="1">%100</button><button data-v="0.85">%85</button><button data-v="0.7">%70</button><button data-v="0.5">%50</button></div></div>
+<div class="fc-row"><span>FPS sayacı</span><div class="seg small" id="opt-fps"><button data-v="true">Göster</button><button data-v="false">Gizle</button></div></div>
+<div class="fc-row"><span>Ses</span><input type="range" id="opt-vol" min="0" max="1" step="0.05" /><em id="opt-vol-l"></em></div>
+</div>
+</div>
+<div class="fc-skins"><span>Kaplama</span><div id="fc-livs"></div></div>
+<div class="fc-cards" id="opt-ac">
+<button class="acard" data-v="f22"><div class="ac-name"><b>F-22A Raptor</b></div><div class="aimg f22"></div><span>Avcı · uçak gemisi</span></button>
+<button class="acard" data-v="f15"><div class="ac-name"><b>F-15C Eagle</b></div><div class="aimg f15"></div><span>Avcı · 2 motor, Mach 2,5</span></button>
+<button class="acard" data-v="f14"><div class="ac-name"><b>F-14B Tomcat</b></div><div class="aimg f14"></div><span>Avcı · uçak gemisi, oynar kanat</span></button>
+<button class="acard" data-v="f18"><div class="ac-name"><b>F/A-18C Hornet</b></div><div class="aimg f18"></div><span>Blue Angels · uçak gemisi</span></button>
+<button class="acard" data-v="a10"><div class="ac-name"><b>A-10A Warthog</b></div><div class="aimg a10"></div><span>Yer taarruzu · 30 mm top, 12 bomba</span></button>
+<button class="acard" data-v="mig29"><div class="ac-name"><b>MiG-29</b></div><div class="aimg mig29"></div><span>Avcı · 2 motor, kısa pist</span></button>
+<button class="acard" data-v="su35"><div class="ac-name"><b>Su-35S</b></div><div class="aimg su35"></div><span>Avcı · itki vektörlü, Mach 2,25</span></button>
+<button class="acard" data-v="b2"><div class="ac-name"><b>B-2A Spirit</b></div><div class="aimg b2"></div><span>Bombardıman · uçan kanat</span></button>
+<button class="acard" data-v="f117"><div class="ac-name"><b>F-117A Nighthawk</b></div><div class="aimg f117"></div><span>Gizli taarruz uçağı</span></button>
+<button class="acard" data-v="sr71"><div class="ac-name"><b>SR-71A Blackbird</b></div><div class="aimg sr71"></div><span>Keşif · Mach 3</span></button>
+<button class="acard" data-v="a400"><div class="ac-name"><b>A400M Atlas</b></div><div class="aimg a400"></div><span>Nakliye · 4 pervaneli</span></button>
+<button class="acard" data-v="c17"><div class="ac-name"><b>C-17A Globemaster III</b></div><div class="aimg c17"></div><span>Ağır nakliye · 4 motorlu jet</span></button>
+</div>
+</div>
+<div class="fc-page fc-page-loc">
+<aside class="fc-apts">
+<div class="fc-bar col">
+<div class="seg small" id="opt-world"><button data-v="earth">Türkiye</button><button data-v="island">Tenby</button></div>
+<input id="fc-search" class="fc-q" placeholder="Havalimanı ara" spellcheck="false" />
+</div>
+<div class="apt-list" id="fc-apts"></div>
+</aside>
+<section class="fc-canvas"><canvas id="fc-diagram"></canvas>
+<div class="fc-info"><h2 id="fc-locname"></h2><p id="fc-locsub"></p></div>
+<div class="fc-zoom"><button data-z="1" title="Yakınlaştır">+</button><button data-z="-1" title="Uzaklaştır">−</button><button data-z="0" title="Tümünü göster">⤢</button></div>
+<div class="fc-hint" id="fc-hint"></div>
+</section>
+<div class="fc-condwin fc-cond hidden" id="fc-condwin">
+<h3>Motorlar</h3>
+<div class="seg" id="opt-state"><button data-v="ready"><b>Çalışıyor</b><span>Kalkışa hazır</span></button><button data-v="cold"><b>Kapalı</b><span>Sen çalıştırırsın</span></button></div>
+<h3>Saat <em><b id="opt-time-l"></b></em></h3>
+<div class="fc-day"><input type="range" id="opt-time" min="0" max="24" step="0.25" /></div>
+<div class="fc-ticks"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
+<h3>Bulut</h3>
+<div class="seg small" id="opt-clouds"><button data-v="clear">Açık</button><button data-v="few">Az</button><button data-v="scattered">Parçalı</button><button data-v="broken">Çok</button></div>
+<label>Rüzgâr hızı <em id="opt-wind-l"></em></label><input type="range" id="opt-wind" min="0" max="35" step="1" />
+<h3 class="ai">Düşman</h3>
+<div class="seg small ai" id="opt-combat"><button data-v="off">Yok</button><button data-v="easy">Kolay</button><button data-v="normal">Orta</button><button data-v="hard">Zor</button></div>
+</div>
+</div>
+<div class="fc-foot">
+<button class="btn" id="btn-opt">Grafik ve ses</button>
+<label class="fc-startrow"><span>Başlangıç</span><select id="fc-startsel"></select></label>
+<button class="btn" id="fc-condbtn"></button>
+<i></i>
+<button class="btn" id="btn-prev">‹ Uçaklar</button>
+<button class="btn primary" id="btn-next">Devam</button>
+<button class="btn primary" id="btn-fly">Uçuşa başla</button>
+<button class="btn primary" id="btn-resume">Uçuşa dön</button>
+</div>
+</div>
+<div id="help" class="hidden">
+<div class="help-card">
+<div class="help-head">Tuşlar <span class="x" data-close="help">×</span></div>
+<div class="help-body">
+<table>
+<tr><th colspan="2">Uçuş</th></tr>
+<tr><td>W / S · ↑ / ↓ · Num8 / Num2</td><td>Lövye ileri / geri (g komutu: uçağın g ve hücum açısı sınırında durur; F-22 ve Su-35'te itki yönlendirmeli)</td></tr>
+<tr><td>A / D · ← / → · Num4 / Num6</td><td>Yatış (yatış hızı komutu)</td></tr>
+<tr><td>Q / E · Z / X · Num0 / NumEnter</td><td>Rudder pedalları, yerde burun tekeri</td></tr>
+<tr><td>R / F · PgUp / PgDn · F3 / F2</td><td>Gaz artır / azalt (MIL'de durur; AB için tuşa tekrar bas)</td></tr>
+<tr><td>F1 · F4 · Shift+R</td><td>Rölanti · tam afterburner · MIL</td></tr>
+<tr><td>T / Y · Home / End · Num1 / Num7</td><td>Trim burun yukarı / aşağı</td></tr>
+<tr><td>Space</td><td>Fare lövye modu (farenin yeri = lövye)</td></tr>
+<tr><th colspan="2">Uçak</th></tr>
+<tr><td>G</td><td>İniş takımı (yerdeyken toplanmaz)</td></tr>
+<tr><td>N · /</td><td>Hava freni aç / kapa (F-22: dümenler açılır · F-15: sırttaki büyük kapak · B-2: kanat uçları ikiye ayrılır)</td></tr>
+<tr><td>Shift+W</td><td>F-14: kanatları geriye al / otomatik açıya dön (havada); yerde dururken katla / aç</td></tr>
+<tr><td>M</td><td>Silah yuvaları aç / kapa (F-22: alt yuva + yan yuvalar · B-2: iki bomba yuvası, 4 kapak)</td></tr>
+<tr><td>B · . (basılı)</td><td>Tekerlek freni</td></tr>
+<tr><td>V · Ctrl+.</td><td>Park freni</td></tr>
+<tr><td>Ctrl+E · Shift+E</td><td>Otomatik marş (akü → JFS/APU → motorlar sırayla) / hepsini kapat</td></tr>
+<tr><td>Ctrl+M · F9</td><td>Harita: havalimanları, gemi, düşman üsleri ve uçaksavar menzilleri, haydutlar, ikmal bölgeleri, tanker, hedefe yön / mesafe</td></tr>
+<tr><td>Shift+C</td><td>Startup kontrol listesi (Cold &amp; Dark). Kokpitte BATT, JFS/APU ve her motorun şalterine tıklayarak elle de çalıştırılır</td></tr>
+<tr><td>O</td><td>Kanopi aç / kapa (yerde; motor kapalı ve kanopi açıkken merdiven iner)</td></tr>
+<tr><td>L · Shift+L</td><td>Dış ışıklar · iniş / taksi farı</td></tr>
+<tr><th colspan="2">Muharebe (oyun — silahlar tamamen hayalî)</th></tr>
+<tr><td>Tab</td><td>Silah seç: KM-2 kısa menzil ısı güdümlü · OM-7 orta menzil radar güdümlü · top. Sayıları uçağa göre değişir (F-22: 2 + 6, F-15: 4 + 4)</td></tr>
+<tr><td>J · fare lövyede sol tık</td><td>Ateş (top: basılı tut). KM-2: hedefi burundaki daireye al, ton yükselince kilit · OM-7: radar kilidi gerekir</td></tr>
+<tr><td>Shift+Tab</td><td>Radar hedefi değiştir (burun önündeki 60° koni)</td></tr>
+<tr><td>6 · ` (Esc'in altı)</td><td>Flare + chaff salvosu (füze uyarısında at ve sert dön)</td></tr>
+<tr><td>B-2: M, sonra J</td><td>Bomba yuvalarını aç, GB-500 bırak (basılı tut: iki yuvadan sırayla seri). Yerdeki daire bombanın düşeceği yer; hedefin üstündeyken kırmızı olur</td></tr>
+<tr><td>B-2: Shift+A</td><td>Otopilot (irtifa + başlık tutma; orta paneldeki A/P · A/T otomatik gaz, ALT / HDG / SPD seçicileri, konsoldaki DEP tuş takımıyla değer gir: rakam + ALT/HDG/SPD). Kokpitte gaz kollarını sürükle: dördü birlikte · Shift+sürükle: tek motor. MASTER ARM SAFE iken bomba bırakılmaz</td></tr>
+<tr><td>F-117: M, sonra J</td><td>Silah yuvalarını aç, bomba bırak (2 adet). Ortadaki IRADS ekranı (kızılötesi) yuvalar açıkken bombanın düşeceği yere bakar; tıkla: beyaz / siyah sıcak</td></tr>
+<tr><td>A400M: M, sonra J</td><td>Kargo rampasını aç (havada düz durur), palet at (basılı tut: seri). Yerdeki halka paletin düşeceği yer; ikmal bölgesinin içine girince yeşil olur. Her bölgeye 2 isabetli palet</td></tr>
+<tr><td>Shift+T · Shift+A</td><td>F-22: istediğin an tanker çağır (4 km önüne gelir) / gönder · tanker varken Shift+A otomatik yaklaşma ve ikmal (yoksa gemiye ACLS iniş)</td></tr>
+<tr><td>Havada yakıt ikmali</td><td>F-22: probu tankerin sepetine sok (1-2 m/s ile yaklaş; hızlı girersen sepet seker). A400M tanker: Shift+M hortumlar, sabit uç</td></tr>
+<tr><td>Yerde / güvertede dur</td><td>4 sn sonra yeniden silahlanma ve onarım</td></tr>
+<tr><th colspan="2">Uçak gemisi</th></tr>
+<tr><td>Enter</td><td>Katapulta bağlan (ön teker mekiğin üstünde) · tekrar Enter = selam, 2 sn sonra fırlatma</td></tr>
+<tr><td>Shift+A</td><td>ACLS otomatik gemi inişi (yalnız F-22): her yerden gemiye götürür, takım/kanca/flap indirir, süzülüş yolunu ve hücum açısını tutup tele indirir. Bolter / wave-off'ta tekrar dener. Lövyeye dokunmak ayırır</td></tr>
+<tr><td>K</td><td>Kuyruk kancası aşağı / yukarı (tel yakalamak için aşağıda; durunca kaldır = teli bırak)</td></tr>
+<tr><th colspan="2">Görünüm</th></tr>
+<tr><td>1 2 3 4 5 · C</td><td>Kokpit · takip · dış · LSO platformu · geçiş · sıradaki görünüm</td></tr>
+<tr><td>Sağ tık sürükle · tekerlek</td><td>Etrafa bak · zoom</td></tr>
+<tr><td>Shift+Home</td><td>Bakışı sıfırla</td></tr>
+<tr><td>F6 · Shift+O</td><td>Nereye? (hedef seç) · otopilot: yüksekliği ve yönü tutar, hedef seçiliyse oraya götürür</td></tr>
+<tr><td>I · U</td><td>Alttaki gösterge şeridi aç / kapa · takip görünümünde yeşil HUD aç / kapa</td></tr>
+<tr><td>P · Esc · Backspace · H</td><td>Duraklat · menü · baştan başla · bu pencere</td></tr>
+<tr><td>Gamepad</td><td>Sol çubuk lövye · sağ çubuk X rudder · tetikler gaz · A fren · X kanca · Y görünüm · LB ateş · Start menü</td></tr>
+</table>
+<p class="credits" id="credits"></p>
+<p class="credits earth-only">Türkiye sahnesi: eksik binaların planları Microsoft Global ML Building Footprints (CDLA-Permissive-2.0) · © OpenStreetMap katkıcıları (ODbL 1.0) · X-Plane Scenery Gateway contributors (GPL v2+) · Sentinel-2 cloudless – s2maps.eu, EOX IT Services GmbH (Copernicus Sentinel 2017, CC BY 4.0) · Copernicus DEM GLO-30 © DLR / Airbus · ESA WorldCover 2021 (CC BY 4.0) · OurAirports. Eğitim sahaları ve hedefler hayalîdir.</p>
+</div>
+</div>
+</div>
+<div id="loading">
+<div class="ld-img"></div>
+<div class="ld-brand">T-Flight</div>
+<div class="ld-foot">
+<div id="loaderr"></div>
+<h3 id="load-tag"></h3>
+<div class="ld-stat"><span id="loadtext">Başlatılıyor…</span><b id="ld-pct">0%</b></div>
+<div class="ld-bar"><div></div></div>
+</div>
+</div>

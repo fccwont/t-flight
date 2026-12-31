@@ -15,13 +15,13 @@ def tree(folder, want=lambda p: True):
             if want(p): out.append((p, SHARE + p))
     return out
 # what every flight needs
-SMALL = ['aircraft', 'earth', 'fields', 'fly', 'fonts', 'paints', 'show']
+SMALL = ['aircraft', 'earth', 'fields', 'fly', 'fonts', 'paints', 'show', 'ui']
 base = [(program, 'usr/lib/t-flight/T-Flight'), ('tools/native/linux/t-flight.sh', 'usr/games/t-flight'), ('tools/native/linux/t-flight.desktop', 'usr/share/applications/t-flight.desktop'),
         ('native/data/fonts/icon.png', 'usr/share/icons/hicolor/256x256/apps/t-flight.png'), ('docs/MODEL_SOURCES.md', 'usr/share/doc/t-flight/MODEL_SOURCES.md'), ('CREDITS.md', 'usr/share/doc/t-flight/copyright')]
 for d in SMALL: base += tree('native/data/' + d)
 base += [('native/data/' + f, SHARE + 'native/data/' + f) for f in ('airports.txt', 'gse.jpg', 'marks.txt', 'navaids.txt', 'places.txt')]
 base += [('native/data/packed/' + f, SHARE + 'native/data/packed/' + f) for f in ('ltba.tfc', 'ltba.skip')]
-base += [(p, SHARE + p) for p in ('discord.json', 'assets/models/static/gse.bin')] + tree('assets/sounds/voice')
+base += [(p, SHARE + p) for p in ('discord.json', 'assets/models/static/gse.bin', 'assets/ui/cover.jpg')] + tree('assets/sounds/voice') + tree('assets/ui/load')
 tile = re.compile(r'^[NS]\d\d[EW](\d\d\d)$')
 base += tree('scenery/earth', lambda p: not tile.match(p.split('/')[2]))
 # pictures outside native/data that a list there names: paints of the parked airliners, paints of the player's aircraft

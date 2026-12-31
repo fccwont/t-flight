@@ -1,0 +1,351 @@
+// A-10A Thunderbolt II "Warthog": outside and office from the FlightGear A-10 (GPL-2.0, github.com/l0k1/A-10).
+// Port of sim/f22/{a10aircraft,a10cockpit}.js.
+pack canvas;
+pack engine;
+pack jet;
+pack jetpages;
+pack mx;
+pack numbers;
+pack office;
+pack state;
+
+priv final String A = "sim/model/A-10/"; priv final String N = "sim/model/A-10/A-10-nav/"; priv final String Y = "systems/A-10-"; priv final String S = "surface-positions/";
+priv final String T = "instrumentation/tacan/frequencies/selected-channel";
+
+class Body extends jet.Jet {
+    // elevators 30 up .. 10 degrees down, ailerons 25 up .. 15 down, both rudders 25
+    priv double tab(double x) { return x * (x > 0 ? 15 : 25); }
+    fun law() {
+        var s = p.f;
+        double e = -s.elevator * (s.elevator > 0 ? 30 : 10);
+        turn("elevL", e);
+        turn("elevR", e);
+        turn("ailL", tab(s.aileron));
+        turn("ailR", tab(-s.aileron));
+        turn("rudder", s.rudder * 25);
+    }
+    // flaps 20 of 30 degrees; the ailerons split into air brakes; the inner slats come out by themselves at a high angle of attack
+    fun values(double dt) {
+        set(S + "left-flap-pos-norm", p.f.flap * 0.67);
+        set(S + "left-spoiler-pos-norm", p.f.brakepos);
+        set(S + "right-spoiler-pos-norm", p.f.brakepos);
+        set("orientation/alpha-deg", ease("slat", !p.f.onground && p.c.alpha > 9 ? 7 : 6, 4));
+        set(A + "engines/engine/n1", p.e.n2() * 0.03);
+        set(A + "engines/engine[1]/n1", p.e.n2() * 0.03);
+    }
+}
+
+// Three bombs hang on each of the stations 3, 4, 8 and 9; the middle ones of the inner racks go first.
+priv int[] ORDER = {3, 7, 2, 8};
+
+class Pit extends office.Office {
+    priv Map<String, fun(state.State) -> bool> cautions = new Map();
+    priv String page = "arm"; priv double miles = 20; priv String[] lit = {}; priv bool seen = true; priv double turbine; priv double heat = 15; priv double bug; priv bool hot1 = true;
+    priv u32 green = canvas.rgb(0x79f7a4); priv u32 white = canvas.rgb(0xe9f2ec); priv u32 cyan = canvas.rgb(0x76d4ff); priv u32 yellow = canvas.rgb(0xffe06a);
+
+    fun ready() { hudstyle = "hog"; }
+    priv bool feeds(int i) { return c.n2[i] > 50 && c.sw(i == 0 ? "controls/electric/engine/generator" : "controls/electric/engine[1]/generator"); }
+    priv double course() { return c.get("instrumentation/nav[1]/radials/selected-deg"); }
+    priv double aside() { return state.rel(c.brg - course()); }
+    priv int channel() { return (int) mx.clamp(numbers.round(c.get(T)) + numbers.round(c.get(T + "[3]")), 0, 129); }
+    priv double pressure(double n) { return 3000 * mx.clamp((n - 18) / 34, 0, 1); }
+    priv double oily(double p) { return p < 5 ? 0 : p < 43 ? 0.0214 * p / 43 : 0.0214 + (p - 43) / 17 * 0.12; }
+    priv double warm(double t) { return t < 60 ? 0 : mx.clamp(0.231 + (t - 60) / 1000, 0, 1.1); }
+    // Fuel of one side in pounds: the wing tanks run dry first, the main tanks in the body hold 3300 each.
+    priv double mains() { return min(c.fuel / 2, 3300.0); }
+    priv double wing() { return max(0.0, c.fuel / 2 - 3300); }
+    priv double shown() {
+        if (c.sw(A + "controls/fuel/fuel-test-ind")) return 3000;
+        int k = numbers.round(c.get(A + "controls/fuel/fuel-dsp-sel"));
+        return k == 1 ? mains() : k == 2 ? wing() : k == 3 ? 0 : c.fuel / 2;
+    }
+    priv int hung(int n) {
+        int k = ORDER.indexof(n);
+        int q = 0;
+        for (i : 0..c.bombmax - 1) if (i % 4 == k && i >= c.bombmax - c.bombs) q++;
+        return q;
+    }
+    fun values() {
+        var a = props;
+        cautions["gen0"] = c -> !feeds(0);
+        cautions["gen1"] = c -> !feeds(1);
+        cautions["oil"] = c -> c.lowoil() <= 27;
+        cautions["hyd"] = c -> c.cold() < 28;
+        cautions["fuel"] = c -> mains() < 660;
+        cautions["hot"] = c -> max(c.egt[0], c.egt[1]) > 990;
+        cautions["seat"] = c -> !c.sw(Y + "ejectable-seat/armed");
+        cautions["canopy"] = c -> c.canopy > 0.02 && !c.wow;
+
+        a.on("engines/engine/egt-degf", c -> warm(c.egt[0]));
+        a.on("engines/engine[1]/egt-degf", c -> warm(c.egt[1]));
+        a.on("engines/engine/oil-pressure-psi", c -> oily(c.oil[0]));
+        a.on("engines/engine[1]/oil-pressure-psi", c -> oily(c.oil[1]));
+        a.on("engines/engine/oilp-norm", c -> c.oil[0] > 27 ? 0.6 : 0);
+        a.on("engines/engine[1]/oilp-norm", c -> c.oil[1] > 27 ? 0.6 : 0);
+        a.on("engines/engine/itt-norm", c -> c.egt[0] / 1000);
+        a.on("engines/engine[1]/itt-norm", c -> c.egt[1] / 1000);
+        a.on(Y + "hydraulics/hyd-psi", c -> pressure(c.n2[0]));
+        a.on(Y + "hydraulics/hyd-psi[1]", c -> pressure(c.n2[1]));
+        a.on(Y + "fuel/feed-line-press", c -> c.n2[0] > 15 ? 22 : 0);
+        a.on(Y + "fuel/feed-line-press[1]", c -> c.n2[1] > 15 ? 22 : 0);
+        a.on("consumables/fuel/tank/level-gal_us", c -> wing() / 6.5);
+        a.on("consumables/fuel/tank[1]/level-gal_us", c -> mains() / 6.5);
+        a.on("consumables/fuel/tank[2]/level-gal_us", c -> mains() / 6.5);
+        a.on("consumables/fuel/tank[3]/level-gal_us", c -> wing() / 6.5);
+        a.on(A + "consumables/fuel/fuel-dsp-drum", c -> floor(c.fuel / 10 + 0.5) * 10);
+        a.on(A + "consumables/fuel/fuel-dsp-left", c -> shown());
+        a.on(A + "consumables/fuel/fuel-dsp-right", c -> shown());
+        a.on(A + "consumables/fuel/diff-lbs", c -> 0);
+        a.on(Y + "electrical/l-generator-caution-light", c -> c.power && !feeds(0) ? 1 : 0);
+        a.on(Y + "electrical/r-generator-caution-light", c -> c.power && !feeds(1) ? 1 : 0);
+        a.on(Y + "electrical/apu-gen-caution-light", c -> c.power && c.apu != engine.OFF && !c.sw("controls/APU/generator") ? 1 : 0);
+        a.on(Y + "electrical/instrument-inverter-caution-light", c -> c.power && !feeds(0) && !feeds(1) && c.get(A + "controls/switches/inverter") <= 0 ? 1 : 0);
+        a.on(A + "systems/apu/rpm-norm", c -> turbine);
+        a.on(A + "systems/apu/temp", c -> heat);
+        a.on("controls/APU/off-start-switch", c -> c.apu != engine.OFF ? 1 : 0);
+        a.on("controls/electric/battery-switch", c -> c.battery ? 1 : 0);
+        a.on("systems/bleed-air/ats-valve", c -> c.engstates[0] == engine.CRANK || c.engstates[0] == engine.LIGHT ? 1 : 0);
+        a.on("systems/bleed-air/ats-valve[1]", c -> c.engstates[1] == engine.CRANK || c.engstates[1] == engine.LIGHT ? 1 : 0);
+        a.on(A + "controls/engines/engine/throttle", c -> c.engstates[0] == engine.OFF ? 0 : 0.1 + 0.9 * c.throttle);
+        a.on(A + "controls/engines/engine[1]/throttle", c -> c.engstates[1] == engine.OFF ? 0 : 0.1 + 0.9 * c.throttle);
+        a.on(A + "controls/engines/engine/starter-switch-position", c -> 1);
+        a.on(A + "controls/engines/engine[1]/starter-switch-position", c -> 1);
+        a.on("sim/flaps/current-setting", c -> c.flap * 2);
+        a.on(S + "left-flap-pos-norm", c -> c.flap * 0.667);
+        a.on(A + "controls/gear/ld-gear-handle-anim", c -> -c.gearhandle);
+        a.on("controls/gear/brake-parking", c -> c.parking ? 1 : 0);
+        a.on(A + "controls/canopy/canopy-switch", c -> c.canopy > 0.5 ? 1 : 2);
+        a.on(A + "controls/lighting/land-lights-switch", c -> c.landlight ? 2 : 1);
+        a.on(A + "controls/lighting/nav-lights-switch", c -> c.lights ? 2 : 1);
+        a.on(A + "instrumentation/g-meter/g-max", c -> c.gmax);
+        a.on(A + "instrumentation/g-meter/g-min", c -> min(1.0, c.gmin));
+        a.on(A + "instrumentation/warnings/master-caution", c -> c.master ? 1 : 0);
+        a.on("ai/submodels/submodel[1]/count", c -> c.gun);
+        a.on("A-10/stores/ecm-mounted-left", c -> 1);
+        a.on("A-10/stores/aim9-light", c -> c.power && c.sel == "ir" && c.ir > 0 && c.arm ? 1 : 0);
+        a.on("controls/armament/master-arm", c -> c.arm ? 1 : 0);
+        a.on(T + "[1]", c -> channel() / 100);
+        a.on(T + "[2]", c -> channel() / 10 % 10);
+        a.on("instrumentation/tacan/indicated-distance-nm", c -> min(999.0, c.dist));
+        a.on(A + "instrumentation/tacan/indicated-bearing-mag-deg", c -> c.brg);
+        a.on(A + "instrumentation/cdi/needle-deflection", c -> {
+            if (!c.on) return 0;
+            double q = aside();
+            return mx.clamp(abs(q) > 90 ? q - mx.sign(q) * 180 : q, -10, 10);
+        });
+        a.on(A + "instrumentation/cdi/to-flag", c -> c.on && abs(aside()) < 90 ? 1 : 0);
+        a.on(A + "instrumentation/cdi/from-flag", c -> c.on && abs(aside()) >= 90 ? 1 : 0);
+        a.on("instrumentation/nav/in-range", c -> 0);
+        a.on("instrumentation/nav[2]/in-range", c -> 0);
+        a.on("instrumentation/nav[2]/nav-distance", c -> 0);
+        a.on("sim/time/utc/hour", c -> floor(c.clock / 3600));
+        a.on("sim/time/utc/minute", c -> floor(c.clock / 60) % 60);
+        a.on("sim/time/utc/second", c -> floor(c.clock) % 60);
+        a.on(N + "selector-ils", c -> c.get("ilsbtn"));
+        a.on("instrumentation/heading-indicator-fg/offset-deg", c -> bug);
+        a.on("systems/electrical/R-AC-volts", c -> c.power ? 28 : 0);
+        a.all("systems/electrical/outputs/", (c, n) -> c.power ? 28.0 : 0.0);
+        // the lights of the stations: green where the chosen weapon hangs, or where the button was pressed
+        a.all("A-10/stations/station", (c, m) -> {
+            int n = m.length > 2 ? m.substring(1, m.length - 1).toint() : 0;
+            if (n == 11) return hot1 ? 1.0 : 0.0;
+            return c.sel == "bomb" && ORDER.indexof(n) >= 0 || c.sel == "ir" && n == 10 || c.sw("stn" + n) ? 1.0 : 0.0;
+        }, "/selected");
+        a.all("payload/armament/station/id-", (c, m) -> {
+            int n = m.toint();
+            return n == 0 ? 1.0 : n == 10 ? (double) c.ir : ORDER.indexof(n) >= 0 ? (double) hung(n) : 0.0;
+        }, "-count");
+        a.all("systems/A-10-fuel/tank", (c, m) -> c.power && (feeds(0) || feeds(1) || c.apu == engine.READY) && c.sw("controls/fuel/tank" + m + "/boost-pump") ? 1.0 : 0.0, "/boost-pump");
+    }
+
+    // ---- displays ----
+    bool on(String name) { return name != "rwr" || c.sw("A-10/avionics/ew-rwr-switch"); }
+    priv jetpages.Style plain = new jetpages.Style();
+    fun draw(String name, canvas.Canvas x, double w, double h) {
+        if (name == "rwr") jetpages.threats(x, w, h, c, plain);
+        else if (name == "cmsc") counters(x, w, h);
+        else pages(x, w, h);
+    }
+    // the line of the countermeasures display
+    priv fun counters(canvas.Canvas x, double w, double h) {
+        x.clear(canvas.rgb(0x020503));
+        x.paint(canvas.rgb(0x7dff9d));
+        x.font(46, 700);
+        bool coming = false;
+        for (m : c.msl) if (m.coming) coming = true;
+        x.text(coming ? "MISSILE" : c.sw("A-10/avionics/ew-jmr-switch") ? "JMR STBY" : "JMR OFF", 14, h / 2);
+        x.text(jetpages.pad(c.cm, 3), w - 14, h / 2, canvas.RIGHT);
+    }
+    priv fun pages(canvas.Canvas x, double w, double h) {
+        u32 dark = canvas.rgb(0x03070a);
+        x.clear(dark);
+        x.font(21, 600);
+        // the names of the pages stand above the buttons of the lower edge
+        String[] keys = {"MSN", "SMS", "SYS"};
+        String[] names = {"nav", "arm", "sys"};
+        for (i : 0..2) {
+            double X = w / 2 + (i - 1) * 112;
+            bool now = names[i] == page;
+            x.paint(cyan);
+            if (now) {
+                x.area(X - 31, h - 33, 62, 26);
+                x.paint(dark);
+            }
+            x.text(keys[i], X, h - 19, canvas.CENTER);
+        }
+        if (page == "nav") {
+            var o = new jetpages.Style();
+            o.range = miles;
+            o.size = 19;
+            jetpages.map(x, w / 2, h / 2 - 4, 186, c, o);
+            x.font(21, 600);
+            x.paint(cyan);
+            x.text("R {miles:0}", 12, 22);
+            x.text("{jetpages.pad(c.hdg, 3)}°", w / 2, 16, canvas.CENTER);
+            if (c.on) {
+                x.paint(yellow);
+                x.text("{jetpages.pad(c.brg, 3)}/{numbers.fixed(c.dist, 1)}", w - 10, 22, canvas.RIGHT);
+            }
+            return;
+        }
+        if (page == "sys") {
+            x.font(25, 600);
+            x.paint(white);
+            x.text("L", 340, 52, canvas.RIGHT);
+            x.text("R", 462, 52, canvas.RIGHT);
+            String[] rows = {"FAN %", "CORE %", "ITT °C", "FF PPH", "OIL PSI"};
+            for (i : 0..4) {
+                double y = 104 + i * 56;
+                x.paint(cyan);
+                x.text(rows[i], 60, y);
+                x.paint(green);
+                for (k : 0..1) {
+                    double v = i == 0 ? c.n1[k] : i == 1 ? c.n2[k] : i == 2 ? c.egt[k] : i == 3 ? c.ff[k] : c.oil[k];
+                    x.text("" + numbers.round(v), 346 + k * 122, y, canvas.RIGHT);
+                }
+            }
+            x.paint(cyan);
+            x.text("FUEL LB", 60, 398);
+            x.paint(c.fuel < 1500 ? yellow : green);
+            x.text("" + numbers.round(c.fuel / 10) * 10, 468, 398, canvas.RIGHT);
+            return;
+        }
+        // the eleven stations from left to right
+        x.paint(c.arm ? yellow : cyan);
+        x.font(24, 700);
+        x.text(c.arm ? "ARM" : "SAFE", 14, 26);
+        x.paint(white);
+        x.text("DSMS", w / 2, 26, canvas.CENTER);
+        x.paint(c.sel == "gun" ? 0xFFFFFFFF : green);
+        x.text("" + c.gun, w / 2, 196, canvas.CENTER);
+        x.font(17, 600);
+        x.text("GUN HEI", w / 2, 220, canvas.CENTER);
+        for (n : 0..10) {
+            double X = 40 + n * 43.2;
+            double y = 330 - 90 * cos((n - 5) / 5.0 * 1.1);
+            int q = n == 10 ? c.ir : ORDER.indexof(n) >= 0 ? hung(n) : 0;
+            bool pod = n == 0;
+            bool chosen = n == 10 && c.sel == "ir" || ORDER.indexof(n) >= 0 && c.sel == "bomb";
+            x.width(2);
+            x.ink(pod || q > 0 ? chosen ? 0xFFFFFFFF : green : canvas.rgb(0x35503f));
+            x.box(X - 18, y - 30, 36, 62);
+            x.font(15, 600);
+            x.text("" + (n + 1), X, y - 42, canvas.CENTER);
+            x.font(21, 700);
+            x.text(pod ? "ECM" : q > 0 ? "" + q : "—", X, y - 12, canvas.CENTER);
+            x.font(14, 600);
+            x.text(pod ? "131" : q == 0 ? "" : n == 10 ? "A9M" : "M82", X, y + 14, canvas.CENTER);
+        }
+        x.font(20, 600);
+        x.paint(cyan);
+        x.text("FLR {c.cm}", w - 14, 26, canvas.RIGHT);
+        if (c.sel != "") {
+            x.paint(0xFFFFFFFF);
+            x.text((c.sel == "ir" ? "AIM-9M" : c.sel == "bomb" ? "MK-82 CCIP" : "GAU-8/A") + (c.arm ? " RDY" : " STBY"), w / 2, 412, canvas.CENTER);
+        }
+        if (c.lock != null) {
+            x.paint(yellow);
+            x.text("TRK", 14, 60);
+        }
+    }
+
+    // ---- switches ----
+    double dimmer() { return c.get("controls/lighting/panel-norm") + 0.05; }
+    bool hook(String n, double v, int dir) {
+        if (n == "controls/armament/master-arm-switch") {
+            c.arm = v > 0;
+            store(n, v);
+        } else if (n == "controls/gear/brake-parking") p.act("park");
+        else if (n == "controls/electric/battery-switch") p.act("battery");
+        else if (n == A + "instrumentation/g-meter/g-max") c.gmax = 1;
+        else if (n == A + "instrumentation/g-meter/g-min") c.gmin = 1;
+        else if (n == "instrumentation/heading-indicator-fg/offset-deg") bug = state.rel(bug + dir);
+        else if (n == "instrumentation/altimeter/setting-inhg") c.qnh = mx.clamp(c.qnh + dir * 0.01, -2, 1.5);
+        else if (n == "A-10/stations/station[11]/selected") hot1 = !hot1;
+        else if (n == "controls/MFD/button-pressed") {
+            int k = numbers.round(v);
+            if (k >= 20 && k <= 26) page = k < 23 ? "nav" : k == 23 ? "arm" : "sys";
+            else if (k == 1 || k == 2) miles = mx.clamp(k == 1 ? miles * 2 : miles / 2, 5, 160);
+            after(0.2, n, 0);
+            return false;
+        } else return false;
+        return true;
+    }
+    // The number behind the bracket of a call, "f(-1, ..." = -1; other = there is none.
+    priv int told(String s, int other) {
+        int a = s.indexof("(");
+        if (a < 0) return other;
+        int b = a + 1;
+        if (b < s.length && s.charat(b) == "-") b++;
+        int from = b;
+        while (b < s.length && "0123456789".contains(s.charat(b))) b++;
+        return b == from ? other : s.substring(a + 1, b).toint();
+    }
+    priv fun shift(String name, double by, double lo, double hi) { store(name, mx.clamp(c.get(name) + by, lo, hi)); }
+    fun nasal(String s, int dir) {
+        int d = told(s, dir);
+        int k = s.indexof("station[");
+        if (k >= 0) {
+            String rest = s.substring(k + 8);
+            flip("stn" + rest.substring(0, rest.indexof("]")));
+        } else if (s.contains("toggle_off_start_switch")) p.act("apu");
+        else if (s.contains("eng_oper_switch") || s.contains("throttle_cutoff")) p.act(d == 1 ? "engine1" : "engine0");
+        else if (s.contains("ejectSafety")) flip(Y + "ejectable-seat/armed");
+        else if (s.contains("canopy_switch")) p.act("canopy");
+        else if (s.contains("land_lights")) p.act("landing");
+        else if (s.contains("nav_lights")) p.act("lights");
+        else if (s.contains("inverter")) shift(A + "controls/switches/inverter", dir, 0, 2);
+        else if (s.contains("fuel_sel_knob")) shift(A + "controls/fuel/fuel-dsp-sel", d, -1, 3);
+        else if (s.contains("fill_dis_toggle")) flip("controls/fuel/tank" + (d != 0 ? "[{d}]" : "") + "/fill-dis");
+        else if (s.contains("aar_receiver")) flip("systems/refuel/receiver-lever");
+        else if (s.contains("nav0_ils_adjust")) shift(A + "instrumentation/nav/frequencies/freq-whole", d * (s.contains("decimal") ? 5 : 100), 10800, 11195);
+        else if (s.contains("nav_mode_selector(5")) flip("ilsbtn");
+        else if (s.contains("nav_mode_selector(6")) flip("instrumentation/tacan/switch-position");
+    }
+    fun act(office.Zone z, int dir) {
+        if (z.key == "gear") p.act("gear");
+        else if (z.key == "caution") seen = true;
+    }
+    fun drag(office.Zone z, double dx, double dy) { p.f.throttle = mx.clamp(p.f.throttle + (-dy + dx * 0.3) / 260, 0, 1); }
+    String state(office.Zone z) {
+        if (z.key == "throttle") return "%{numbers.round(c.throttle * 100)}";
+        if (z.key == "gear") return c.gearhandle > 0.5 ? "AŞAĞI" : "YUKARI";
+        if (z.key == "flaps") return "{numbers.round(c.flap * 20)}°";
+        if (z.key.contains("l-eng-oper")) return c.engstates[0] == engine.OFF ? "KAPALI" : "ÇALIŞIYOR";
+        if (z.key.contains("r-eng-oper")) return c.engstates[1] == engine.OFF ? "KAPALI" : "ÇALIŞIYOR";
+        if (z.key.contains("ejection-safety")) return c.sw(Y + "ejectable-seat/armed") ? "KURULU" : "EMNİYETTE";
+        if (z.name.startswith(T)) return "" + channel();
+        return "";
+    }
+    fun tick(double dt) {
+        double want = c.apu == engine.READY ? 100 : c.apu != engine.OFF ? 60 : 0;
+        turbine += (want - turbine) * (1 - mx.exp(-dt / 2.5));
+        heat += ((want > 0 ? 480 : 15) - heat) * (1 - mx.exp(-dt / 4));
+        // a new warning lights the master caution until it is pressed
+        String[] now = {};
+        for (n : cautions) if (cautions[n](c)) now.add(n);
+        for (n : now) if (lit.indexof(n) < 0) seen = false;
+        lit = now;
+        c.master = c.power && now.length > 0 && !seen;
+    }
+}

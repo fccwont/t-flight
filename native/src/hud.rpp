@@ -15,6 +15,7 @@ priv final u32 HALO = 0xFF00FF00;
 class Hud {
     double brightness = 1; double low = 14.9;       // (F-22: below that the control panel is in the way)
     double[] glass = {};                            // corners of the glass, x y z from the eye
+    double[] field = null;                          // where the glass is in the picture: left, upper, right and lower edge (points); null = not to be seen
     String style = ""; double scale = 1; bool fpm;  // looks of other aircraft: us, navy, ru; size of the letters; ru: flight path marker and horizon always
     priv double pw; priv double pl; priv double pr; priv double ph;     // places: free half width, line of the left and the right scale, half height of the scales
     double ppd;                                     // points per degree
@@ -243,6 +244,51 @@ class Hud {
         String fuel = "F " + numbers.fixed(s.fuel * numbers.POUNDS / 1000, 1);
         pair(navy ? fuel : arms, navy ? arms : s.ab > 0.01 ? "AB{max(1, (int) ceil(s.ab * 5))}" : "{numbers.round(s.spool)}%", t, lh, false);
     }
+    // The A-10's glass is narrow and reaches only a little above the nose: digits instead of scales, the heading along its lower edge.
+    priv fun narrow(numbers.Numbers s, double t, double lh, double bottom) {
+        double y = -2.7;
+        double e = pw;
+        int alt = max(0, numbers.round(s.altitude / 10) * 10);
+        text(lines, jet, "{max(0, numbers.round(s.cas))}", -e, y, t * 1.12);
+        text(lines, jet, "{alt}", e, y, t * 1.12, paint.RIGHT);
+        if (s.ap || s.at) {
+            if (s.at) text(lines, jet, "{numbers.round(s.apspeed)}", -e, y + lh * 1.1, t * 0.85);
+            if (s.ap) text(lines, jet, "{numbers.round(s.apheight)}", e, y + lh * 1.1, t * 0.85, paint.RIGHT);
+        }
+        bool landing = s.gearhandle && !s.ground;
+        text(lines, jet, landing ? "α " + numbers.fixed(s.alpha, 1) : numbers.fixed(s.nz, 1) + "G", -e, y - lh * 1.1, t * 0.85);
+        if (s.radio < 5000) text(lines, jet, "{numbers.round(max(0.0, s.radio) / 10) * 10}R", e, y - lh * 1.1, t * 0.85, paint.RIGHT);
+        String state = s.gear > 0.02 && s.gear < 0.98 ? "GEAR" : s.slow > 0.05 ? "SB" : s.parking ? "BRK" : landing ? "VV {numbers.round(s.vs / 10) * 10}" : "";
+        if (state != "") text(lines, jet, state, -e, y - lh * 2.2, t * 0.85);
+        // the heading: marks that move over a fixed one, the digits below
+        double kh = 0.24;
+        double reach = pw * 0.62;
+        double yb = bottom + 1.0 + t * 1.5;
+        for (i : (int) ceil((s.heading - reach / kh) / 5)..(int) floor((s.heading + reach / kh) / 5)) {
+            double x = (i * 5 - s.heading) * kh;
+            bool ten = i % 2 == 0;
+            poly(lines, jet, {x, yb, x, yb + (ten ? 0.5 : 0.28)});
+            if (ten && abs(x) > t * 1.9 && abs(x) < reach - 0.2) text(lines, jet, numbers.padded((i / 2 % 36 + 36) % 36, 2), x, yb - 0.25 - t * 0.5, t * 0.82, paint.CENTER);
+        }
+        text(lines, jet, numbers.three(s.heading), 0, yb - 0.3 - t * 0.55, t, paint.CENTER);
+        poly(bold, jet, {-0.26, yb + 0.95, 0, yb + 0.55, 0.26, yb + 0.95});
+        if (s.goal != null) {
+            double d = ((s.brg - s.heading) % 360 + 540) % 360 - 180;
+            double x = mx.clamp(d * kh, -reach, reach);
+            poly(bold, jet, {x, yb - 0.08, x, yb - 0.4});
+        }
+        // left the weapon, right where it goes
+        double yw = yb + 1.15 + t * 0.5;
+        String arms = weapon(s, false);
+        if (arms != "") {
+            text(lines, jet, s.weapon == "ir" ? "AIR" : "CCIP", -e, yw + lh, t * 0.85);
+            text(lines, jet, "{s.weapon == "ir" ? "A9" : s.weapon == "gun" ? "30" : "82"} {rounds(s)}", -e, yw, t * 0.85);
+        }
+        if (s.goal != null) {
+            text(lines, jet, s.goal.code, e, yw + lh, t * 0.85, paint.RIGHT);
+            text(lines, jet, s.dist < 100 ? numbers.fixed(s.dist, 1) : "{numbers.round(s.dist)}", e, yw, t * 0.85, paint.RIGHT);
+        }
+    }
     priv String whole(double v, int step) { return "{numbers.round(v / step) * step}"; }
     // The aircraft symbol banks on fixed marks, km/h and metres.
     priv fun russian(numbers.Numbers s, double t, double lh, double dy, double yh, double bottom) {
@@ -409,6 +455,7 @@ class Hud {
         right = min(wide, ceil(right + 2));
         down = min(high, ceil(down + 2));
         if (right - left < 12 || down - up < 12) return;
+        if (real) field = {left, up, right, down};
         x0 = left;
         y0 = up;
         for (i : 0..edge.x.length - 1) {
@@ -426,6 +473,8 @@ class Hud {
         bool own = style == "";
         bool ru = style == "ru";
         bool navy = style == "navy";
+        bool hog = style == "hog";
+        if (hog) t = mx.clamp(8.2 * dpr / ppd, 0.5, 0.85) * scale;      // (a small glass)
         double lh = t * 1.36;
         double rad = max(1.7, t * 2.3);
         double dy = own ? top > 6 ? -0.4 : -2.3 : top > 6 ? 0 : -1.4;
@@ -433,9 +482,13 @@ class Hud {
         double inner = dx - rad - 0.4;
         if (!own) {
             inner = places(ru, t);
+            if (hog) {
+                pw = min(half(-2.4), half(bottom + 2)) - 0.4;
+                inner = max(1.5, pw - strokes.wide("10000", t * 1.12) - 0.1);
+            }
             dx = pw - 0.6;
         }
-        double yh = min(top - 2.5, own ? 5 : 6);
+        double yh = hog ? top - 0.2 : min(top - 2.5, own ? 5 : 6);
         double lw = max(1.25 * dpr, ppd * 0.062);
         lines.clear();
         ladder.clear();
@@ -467,7 +520,7 @@ class Hud {
             poly(lines, jet, {fa, fb + k, fa, fb + 0.92});
         }
         // ---- waterline ----
-        if (style == "us") {
+        if (style == "us" || hog) {
             poly(lines, jet, {-0.75, 0, 0.75, 0});
             poly(lines, jet, {0, -0.75, 0, 0.75});
         } else if (!ru) poly(lines, jet, {-1.05, 0, -0.52, 0, -0.26, -0.45, 0, 0, 0.26, -0.45, 0.52, 0, 1.05, 0});
@@ -478,10 +531,11 @@ class Hud {
         double fx = sin(track);
         double fz = -cos(track);
         double[] side = {cos(track), 0, sin(track)};
-        double lowbar = max(bottom + 0.6, (top > 6 ? -3 : -4.6) - 4);
-        double gap = 1.1;
+        double lowbar = hog ? bottom + 3.4 : max(bottom + 0.6, (top > 6 ? -3 : -4.6) - 4);
+        double gap = hog ? 0.9 : 1.1;
+        double wing = hog ? pw : inner + 9;                             // how far the horizon reaches
         double tl = t * (own ? 0.86 : 0.74);
-        double end = own ? max(2.1, min(4.2, inner - strokes.wide("10", t) - 0.3)) : max(1.75, min(4.2, inner - strokes.wide("10", tl) - 0.25));
+        double end = own ? max(2.1, min(4.2, inner - strokes.wide("10", t) - 0.3)) : max(hog ? 1.4 : 1.75, min(4.2, inner - strokes.wide("10", tl) - 0.25));
         for (step : -18..18) {
             int p = step * 5;
             if (abs(p - s.pitch) > 24 || ru && (p != 0 || !fpm)) cont;
@@ -500,8 +554,8 @@ class Hud {
             u[2] = -fz * n;
             plane(o, side, u, bar);
             if (p == 0) {
-                poly(ladder, bar, {-inner - 9, 0, -gap, 0});
-                poly(ladder, bar, {gap, 0, inner + 9, 0});
+                poly(ladder, bar, {-wing, 0, -gap, 0});
+                poly(ladder, bar, {gap, 0, wing, 0});
                 cont;
             }
             if (abs(p) == 90) {
@@ -556,9 +610,10 @@ class Hud {
             if (s.ap) text(lines, jet, "{numbers.round(s.apheight)}", dx, y, t * 0.82, paint.CENTER);
         }
         } else if (ru) russian(s, t, lh, dy, yh, bottom);
+        else if (hog) narrow(s, t, lh, bottom);
         else american(s, t, lh, dy, bottom, navy);
 
-        if (!ru) {
+        if (!ru && !hog) {
         // ---- heading scale ----
         double kh = 0.34;
         double reach = min(inner + 0.2, 4.6);

@@ -201,6 +201,15 @@ Build: `node tools/gltf/pack_jet.mjs f18`, `node tools/gltf/jets/f18_src.mjs`, `
 `f18_pit.mjs` (kit `f18_kit.mjs`; the lettering is marked in the alpha of the picture and shines at night); wiring `sim/f22/f18aircraft.js`, `f18cockpit.js`,
 `flight/f18.js`, native `native/src/f18.rpp`, `f18pages.rpp`.
 
+## A-10A Thunderbolt II "Warthog" (2026-12-31)
+Outside and cockpit: FlightGear A-10 (Lee Elliott, Alexis Bory, David Bastien, Pinto (l0k1), Rudolf, JMaverick16, Zorka, SammySkycrafts and
+contributors), https://github.com/l0k1/A-10, **GPL-2.0**; altimeter from the FlightGear base data (fgdata, GPL-2.0). No GPL-3.0 part may get into these files.
+Build: `node tools/gltf/pack_jet.mjs a10 [--conv]`, `node tools/gltf/pack_jetpit.mjs a10 [--conv] [--keep]` (`--keep` = the light baked last time);
+settings and the lettering of the panels (a mask that shines at night) in `tools/gltf/jets/a10.mjs`. Paints: `python -I tools/gltf/jets/a10_liv.py [mi el wr]` ->
+`assets/skins/a10/`: 74th FS "Flying Tigers" (FT, from the source), 107th FS "Red Devils" 100 years (MI), 76th TFS "Lizard" (EL), 510th TFS "Lizard" (WR).
+Wiring: `flight/a10.js` (measured with `_dbg/jets/{cl,to2,touch,settle}.mjs`), `sim/f22/a10aircraft.js`, `a10cockpit.js`, native `native/src/a10.rpp`.
+Weapons: 30 mm gun, two heat-seeking missiles and twelve bombs on one aircraft (`mixed` in `native/src/jets.rpp`).
+
 ## Su-35S (2026-12-26)
 No free Su-35S was found with a usable licence. Outside, cockpit tub, consoles, seat, stick and throttles: FlightGear Su-27SK (Yanes Bechir,
 FGUK team, Sidi Liang and contributors), https://github.com/yanes19/SU-27SK, **GPL-2.0**, changed to the Su-35S after photographs (no canards,

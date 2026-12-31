@@ -17,6 +17,11 @@ final int BLUNT = 6;
 final int BOX = 7;              // an upright rectangle
 final int SOFT = 8;             // an upright rectangle with round corners
 final int FRAME = 9;            // its edge
+final int SHADE = 10;           // the soft shadow of an upright rectangle
+final int SLOPE = 11;           // an upright rectangle whose colour changes downwards ..
+final int ACROSS = 12;          // .. or to the right
+final int ROUNDED = 13;         // a picture in an upright rectangle with round corners
+final int RINGS = 14;           // an upright rectangle whose colour changes outwards from its middle
 final int LEFT = 0;
 final int CENTER = 1;
 final int RIGHT = 2;
@@ -86,7 +91,7 @@ class Paint {
     priv float* data; priv u32* words; priv int n;
     priv float* planes; priv int clips; priv bool planned;
     priv u32 program; priv u32 vao; priv u32 buffer; priv u32 bound;
-    priv Keep[] kept = {};
+    priv Keep[] kept = {}; priv bool fromtop;
 
     Paint() {
         unsafe {
@@ -111,13 +116,13 @@ class Paint {
             "#version 460 core",
             "layout(location = 0) in vec4 a; layout(location = 1) in vec3 b; layout(location = 2) in vec4 c; layout(location = 3) in vec4 d;",
             "layout(location = 0) uniform vec4 size;",
-            "out vec2 at; out vec2 uv; flat out vec4 l; flat out float wide; flat out int kind; flat out vec4 ink; flat out vec2 more;",
-            "void main() { more = b.xy;",
+            "out vec2 at; out vec2 uv; flat out vec4 l; flat out float wide; flat out int kind; flat out vec4 ink; flat out vec2 more; flat out vec4 two;",
+            "void main() { more = b.xy; two = d;",
             "  int k = gl_VertexID; bool far = k == 1 || k == 2 || k == 4; bool low = k == 2 || k == 4 || k == 5; vec2 p;",
             "  kind = int(b.z) & 15; wide = d.x; l = a; ink = c; uv = vec2(0.0);",
             "  if (kind == 1) p = k == 1 ? a.zw : k == 2 ? b.xy : a.xy;",
             "  else if (kind == 2) { p = a.xy + (far ? a.zw - a.xy : vec2(0.0)) + (low ? b.xy - a.xy : vec2(0.0)); uv = vec2(far ? d.z : d.x, low ? d.w : d.y); }",
-            "  else if (kind >= 7) p = vec2(far ? a.z + 1.0 : a.x - 1.0, low ? a.w + 1.0 : a.y - 1.0);",
+            "  else if (kind >= 7) { float m = kind == 10 ? b.y : kind == 13 ? 0.0 : 1.0; p = vec2(far ? a.z + m : a.x - m, low ? a.w + m : a.y - m); if (kind == 13) uv = vec2(far ? d.z : d.x, low ? d.w : d.y); }",
             "  else { vec2 t = a.zw - a.xy; float n = length(t); t = n > 1e-5 ? t / n : vec2(1.0, 0.0); float r = (kind == 3 ? 0.0 : wide) + 1.0;",
             "    p = (far ? a.zw : a.xy) + t * (far ? r : -r) + vec2(-t.y, t.x) * (low ? r : -r); }",
             "  at = p; gl_Position = vec4(p.x * size.x - 1.0, (p.y * size.y - 1.0) * size.z, 0.0, 1.0);",
@@ -125,12 +130,18 @@ class Paint {
         };
         String[] inside = {
             "#version 460 core",
-            "in vec2 at; in vec2 uv; flat in vec4 l; flat in float wide; flat in int kind; flat in vec4 ink; flat in vec2 more; out vec4 o;",
+            "in vec2 at; in vec2 uv; flat in vec4 l; flat in float wide; flat in int kind; flat in vec4 ink; flat in vec2 more; flat in vec4 two; out vec4 o;",
             "layout(location = 1) uniform int clips; layout(location = 2) uniform vec4 clip[60]; layout(binding = 0) uniform sampler2D map;",
+            "vec2 E(vec2 x) { vec2 s = sign(x), a = abs(x); x = 1.0 + (0.278393 + (0.230389 + 0.078108 * (a * a)) * a) * a; x *= x; return s - s / (x * x); }",
             "void main() { ",
             "  float c = 1.0; vec4 q = ink;",
             "  if (kind == 2) q *= texture(map, uv);",
             "  else if (kind == 7) { vec2 m = clamp(min(at - l.xy, l.zw - at) + 0.5, 0.0, 1.0); c = m.x * m.y; }",
+            "  else if (kind == 10) { float s = 1.0 / (1.41421356 * more.x); vec2 e = E((at - l.xy) * s) - E((at - l.zw) * s); c = 0.25 * e.x * e.y; vec2 m = clamp(min(at - two.xy, two.zw - at) + 0.5, 0.0, 1.0); c *= 1.0 - m.x * m.y; }",
+            "  else if (kind == 11 || kind == 12) { float t = clamp(kind == 11 ? (at.y - l.y) / (l.w - l.y) : (at.x - l.x) / (l.z - l.x), 0.0, 1.0);",
+            "    vec4 z = mix(vec4(ink.rgb * ink.a, ink.a), vec4(two.rgb * two.a, two.a), t); q = vec4(z.a > 0.0 ? z.rgb / z.a : vec3(0.0), z.a); vec2 m = clamp(min(at - l.xy, l.zw - at) + 0.5, 0.0, 1.0); c = m.x * m.y; }",
+            "  else if (kind == 13) { q *= texture(map, uv); vec2 m = (l.zw - l.xy) * 0.5, p = abs(at - l.xy - m) - m + more.x; c = clamp(0.5 - length(max(p, 0.0)) - min(max(p.x, p.y), 0.0) + more.x, 0.0, 1.0); }",
+            "  else if (kind == 14) { vec4 z = mix(vec4(ink.rgb * ink.a, ink.a), vec4(two.rgb * two.a, two.a), clamp((distance(at, (l.xy + l.zw) * 0.5) - more.x) / (more.y - more.x), 0.0, 1.0)); q = vec4(z.a > 0.0 ? z.rgb / z.a : vec3(0.0), z.a); }",
             "  else if (kind >= 8) { vec2 m = (l.zw - l.xy) * 0.5, p = abs(at - l.xy - m) - m + more.x; float s = length(max(p, 0.0)) + min(max(p.x, p.y), 0.0) - more.x;",
             "    c = kind == 8 ? clamp(0.5 - s, 0.0, 1.0) : clamp(0.5 + more.y * 0.5 - abs(s + more.y * 0.5), 0.0, 1.0); }",
             "  else if (kind != 1) { ",
@@ -156,6 +167,7 @@ class Paint {
     fun begin(u32 target, int w, int h, bool down) {
         wide = w;
         high = h;
+        fromtop = down;
         glBindFramebuffer(GL_FRAMEBUFFER, target);
         u32[] off = {GL_SCISSOR_TEST, GL_FRAMEBUFFER_SRGB, GL_DEPTH_TEST, GL_CULL_FACE, GL_STENCIL_TEST, GL_POLYGON_OFFSET_FILL, GL_SAMPLE_ALPHA_TO_COVERAGE};
         for (what : off) glDisable(what);
@@ -199,6 +211,7 @@ class Paint {
     }
     fun end() {
         flush();
+        glDisable(GL_SCISSOR_TEST);
         glDepthMask(true);
         glBindVertexArray(0);
     }
@@ -256,6 +269,15 @@ class Paint {
         width = k.width;
         round = k.round;
         dash = k.dash;
+    }
+    // Points of the window again, until restore().
+    fun still() {
+        a = 1;
+        b = 0;
+        c = 0;
+        d = 1;
+        e = 0;
+        f = 0;
     }
     fun shift(double x, double y) {
         e += a * x + c * y;
@@ -452,6 +474,71 @@ class Paint {
         double y1 = d * (y + h) + f;
         shape(SOFT, x0, y0, x1, y1, r * size(), 0, 0, alpha < 1 ? thinner(colour, alpha) : colour);
         if (edge != 0) shape(FRAME, x0, y0, x1, y1, r * size(), thick, 0, alpha < 1 ? thinner(edge, alpha) : edge);
+    }
+    // Nothing outside this rectangle any more (points of the picture, y downwards); w < 0: everywhere again.
+    fun only(int x, int y, int w, int h) {
+        flush();
+        if (w < 0) {
+            glDisable(GL_SCISSOR_TEST);
+            return;
+        }
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(x, fromtop ? y : high - y - h, w, max(0, h));
+    }
+    // The shadow of a rectangle; soft = how far it runs out.
+    fun shade(double x, double y, double w, double h, double soft, u32 colour) {
+        double s = max(0.3, soft / 2);
+        shape(SHADE, a * x + e, d * y + f, a * (x + w) + e, d * (y + h) + f, s, s * 3 + 1, 0, alpha < 1 ? thinner(colour, alpha) : colour);
+        spare(-9e6, -9e6, -9e6, -9e6);
+    }
+    // The shadow that was just drawn leaves this rectangle out.
+    fun spare(double x0, double y0, double x1, double y1) {
+        unsafe {
+            float* p = data + (n - 1) * WORDS;
+            p[8] = a * x0 + e;
+            p[9] = d * y0 + f;
+            p[10] = a * x1 + e;
+            p[11] = d * y1 + f;
+        }
+    }
+    // From one colour to another, downwards or to the right.
+    fun slope(double x, double y, double w, double h, u32 first, u32 second, bool across = false) {
+        shape(across ? ACROSS : SLOPE, a * x + e, d * y + f, a * (x + w) + e, d * (y + h) + f, 0, 0, 0, alpha < 1 ? thinner(first, alpha) : first);
+        u32 to = alpha < 1 ? thinner(second, alpha) : second;
+        unsafe {
+            float* p = data + (n - 1) * WORDS;
+            p[8] = (int) (to & 255) / 255.0;
+            p[9] = (int) (to >> 8 & 255) / 255.0;
+            p[10] = (int) (to >> 16 & 255) / 255.0;
+            p[11] = (int) (to >> 24) / 255.0;
+        }
+    }
+    // The first colour up to a distance r0 from the middle, the second one from r1 on.
+    fun rings(double x, double y, double w, double h, double r0, double r1, u32 first, u32 second) {
+        shape(RINGS, a * x + e, d * y + f, a * (x + w) + e, d * (y + h) + f, r0, max(r1, r0 + 0.01), 0, first);
+        unsafe {
+            float* p = data + (n - 1) * WORDS;
+            p[8] = (int) (second & 255) / 255.0;
+            p[9] = (int) (second >> 8 & 255) / 255.0;
+            p[10] = (int) (second >> 16 & 255) / 255.0;
+            p[11] = (int) (second >> 24) / 255.0;
+        }
+    }
+    // A picture with round corners.
+    fun rounded(u32 what, double x, double y, double w, double h, double r, double u0, double v0, double u1, double v1) {
+        if (what != bound) {
+            flush();
+            glBindTextureUnit(0, what);
+            bound = what;
+        }
+        shape(ROUNDED, a * x + e, d * y + f, a * (x + w) + e, d * (y + h) + f, r, 0, 0, alpha < 1 ? thinner(0xFFFFFFFF, alpha) : 0xFFFFFFFF);
+        unsafe {
+            float* p = data + (n - 1) * WORDS;
+            p[8] = u0;
+            p[9] = v0;
+            p[10] = u1;
+            p[11] = v1;
+        }
     }
     // Text of a font, on whole points so that it stays sharp; y = the line the letters stand on. Gives its width.
     double write(font.Font font, String text, double x, double y, u32 colour, int side = 0) {

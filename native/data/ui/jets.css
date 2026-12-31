@@ -1,0 +1,4508 @@
+@ - d;t=html
+0D 1
+@ - d;t=body
+0D 1
+@ - d;t=div
+0D 1
+@ - d;t=section
+0D 1
+@ - d;t=nav
+0D 1
+@ - d;t=aside
+0D 1
+@ - d;t=header
+0D 1
+@ - d;t=p
+0D 1
+@ - d;t=h1
+0D 1
+@ - d;t=h2
+0D 1
+@ - d;t=h3
+0D 1
+@ - d;t=h4
+0D 1
+@ - d;t=dl
+0D 1
+@ - d;t=dt
+0D 1
+@ - d;t=dd
+0D 1
+@ - d;t=canvas
+0D 1
+@ - d;t=table
+0D 6
+@ - d;t=tr
+0D 7
+@ - d;t=td
+0D 8
+16L 1
+17L 1
+18L 1
+19L 1
+@ - d;t=th
+0D 8
+16L 1
+17L 1
+18L 1
+19L 1
+@ - d;t=th
+37W 700
+40A 1
+@ - d;t=b
+37W 700
+@ - d;t=strong
+37W 700
+@ - d;t=h1
+37W 700
+@ - d;t=h2
+37W 700
+@ - d;t=h3
+37W 700
+@ - d;t=h4
+37W 700
+@ - d;t=h2
+36L 0,1.5
+12L 0,0.83
+13L 0
+14L 0,0.83
+15L 0
+@ - d;t=h3
+36L 0,1.17
+12L 0,1
+13L 0
+14L 0,1
+15L 0
+@ - d;t=h4
+12L 0,1.33
+13L 0
+14L 0,1.33
+15L 0
+@ - d;t=p
+12L 0,1
+13L 0
+14L 0,1
+15L 0
+@ - d;t=dl
+12L 0,1
+13L 0
+14L 0,1
+15L 0
+@ - d;t=dd
+15L 40
+@ - d;t=small
+36L 0,0.8333
+@ - d;t=a
+34C i
+@ - d;t=button
+0D 3
+37W 400
+36L 13.3333
+38H a
+35F 0
+39L 0
+34C 4293453798
+41S 2
+@ - d;t=select
+0D 3
+37W 400
+36L 13.3333
+38H a
+35F 0
+39L 0
+34C 4293453798
+41S 2
+@ - d;t=input
+0D 3
+37W 400
+36L 13.3333
+38H a
+35F 0
+39L 0
+34C 4293453798
+41S 2
+@ - d;t=button
+16L 1
+17L 6
+18L 1
+19L 6
+40A 1
+20L 2
+24C 4285953654
+21L 2
+25C 4285953654
+22L 2
+26C 4285953654
+23L 2
+27C 4285953654
+41S 0
+71o 0
+@ - d;t=input
+71o 2
+@ - d;t=html
+12L 0
+13L 0
+14L 0
+15L 0
+7L 0,0,0,0,100
+43V 1
+44V 1
+29C 4278190080
+30G n
+34C 4293453798
+37W 400
+36L 13
+38H x1.4
+35F 0
+@ - d;t=body
+12L 0
+13L 0
+14L 0
+15L 0
+7L 0,0,0,0,100
+43V 1
+44V 1
+29C 4278190080
+30G n
+34C 4293453798
+37W 400
+36L 13
+38H x1.4
+35F 0
+@ - d;t=button
+35F i
+@ - d;t=select
+7L 32
+16L 0
+17L 8
+18L 0
+19L 8
+37W 400
+36L 13
+38H a
+35F 0
+34C 4293453798
+29C 4279637268
+30G n
+20L 1
+24C 4282662974
+21L 1
+25C 4282662974
+22L 1
+26C 4282662974
+23L 1
+27C 4282662974
+28L 3
+@ - d;t=select d;t=option
+29C 4280163355
+30G n
+@ - d;c=ico
+6L 16
+7L 16
+48N 0
+49N 0
+50L a
+@ - d;c=btn
+7L 32
+16L 0
+17L 16
+18L 0
+19L 16
+37W 600
+36L 13
+38H a
+35F 0
+34C 4293453798
+29C 4281281322
+30G n
+20L 1
+24C 4282662974
+21L 1
+25C 4282662974
+22L 1
+26C 4282662974
+23L 1
+27C 4282662974
+28L 3
+71o 1
+@ - d;c=seg
+0D 4
+20L 1
+24C 4282662974
+21L 1
+25C 4282662974
+22L 1
+26C 4282662974
+23L 1
+27C 4282662974
+28L 3
+43V 1
+44V 1
+@ - d;c=ld-img
+1P 2
+4L 0
+3L 0
+5L 0
+2L 0
+29C 0
+32Y 0,0,0,0,50 0,0,0,0,50
+31Z 1
+30G n
+@ - d;c=ld-brand
+1P 2
+2L 0,0,13
+4L 0,0,0,3.5
+36L c(30|0,0,4.2|60)
+38H x1
+37W 700
+39L 0,-0.02
+@ - d;c=ld-foot
+1P 2
+2L 0,0,13
+3L 0,0,13
+5L 0,0,0,3.5
+@ - d;c=ld-cols
+0D 5
+60T f1 f1
+53L 32
+54L 32
+@ - d;c=ld-stat
+0D 4
+57J 5
+12L 28
+36L 12
+34C 4293716196
+@ - d;c=win
+1P 3
+47N 30
+0D 4
+51R 1
+11L 0,0,0,88
+43V 1
+44V 1
+29C 4280163355
+30G n
+20L 1
+24C 4282662974
+21L 1
+25C 4282662974
+22L 1
+26C 4282662974
+23L 1
+27C 4282662974
+28L 4
+66B o 0 8 24 0 1929379840
+@ - d;c=x
+15L a
+48N 0
+49N 0
+50L a
+6L 28
+7L 28
+0D 5
+55J 3
+58J 3
+36L 18
+38H x1
+34C 4288847258
+28L 2
+71o 1
+@ - d;c=tabs
+48N 0
+49N 0
+50L a
+0D 4
+52Q 1
+16L 0
+17L 4
+18L 0
+19L 4
+29C 4280163355
+30G n
+22L 1
+26C 4281544750
+@ - d;c=ci
+0D 4
+55J 3
+53L 8
+54L 8
+16L 6
+17L 12
+18L 6
+19L 10
+36L 13
+23L 2
+27C 0
+@ - d;c=ck-foot
+16L 8
+17L 12
+18L 0
+19L 12
+36L 12
+34C 4288847258
+@ - d;c=set-row
+0D 5
+60T p156 f1 p48
+55J 3
+53L 12
+54L 12
+10L 40
+16L 4
+17L 0
+18L 4
+19L 0
+36L 13
+22L 1
+26C 4281544750
+@ - d;c=set-note
+12L 8
+13L 0
+14L 0
+15L 0
+36L 12
+34C 4288847258
+@ - d;c=ap-lcd
+16L 8
+17L 12
+18L 8
+19L 12
+37W 400
+36L 17
+38H a
+35F 2
+39L 1
+40A 1
+34C 4284112982
+29C 4279045901
+30G n
+20L 1
+24C 4278190080
+21L 1
+25C 4278190080
+22L 1
+26C 4278190080
+23L 1
+27C 4278190080
+28L 2
+@ - d;c=ap-btns
+0D 5
+60T f1 f1 f1 f1 f1
+53L 4
+54L 4
+12L 8
+13L 0
+14L 8
+15L 0
+@ - d;c=ap-row
+0D 5
+60T p104 p30 p30 f1 p30 p30 p30
+53L 4
+54L 4
+55J 3
+12L 4
+13L 0
+14L 4
+15L 0
+36L 12
+@ - d;c=ap-hint
+12L 8
+13L 0
+14L 8
+15L 0
+36L 12
+38H x1.5
+34C 4288847258
+@ - d;c=svc
+0D 4
+55J 3
+53L 12
+54L 12
+10L 48
+22L 1
+26C 4281544750
+@ - d;c=svc-fuel
+0D 4
+55J 3
+53L 8
+54L 8
+16L 0
+17L 0
+18L 10
+19L 0
+36L 12
+34C 4288847258
+22L 1
+26C 4281544750
+@ - d;c=ap-chk
+0D 4
+55J 3
+53L 8
+54L 8
+12L 8
+13L 0
+14L 8
+15L 0
+36L 13
+@ - d;c=ap-row2
+0D 4
+53L 8
+54L 8
+@ - d;c=ap-status
+12L 8
+10L 40
+16L 8
+17L 10
+18L 8
+19L 10
+36L 12
+38H x1.6
+29C 4279637268
+30G n
+20L 1
+24C 4281544750
+21L 1
+25C 4281544750
+22L 1
+26C 4281544750
+23L 1
+27C 4281544750
+28L 3
+@ - d;c=credits
+12L 12
+13L 0
+14L 0
+15L 0
+36L 11
+38H x1.5
+34C 4285952366
+@ - d;c=crash-reason
+14L 12
+36L 17
+37W 600
+34C 4286614256
+@ - d;c=crash-stats
+12L 4
+36L 12
+37W 400
+34C 4288847258
+@ - d;c=crash-list
+0D 5
+60T f1 a
+36L 13
+20L 1
+24C 4281544750
+@ - d;c=home-left
+6L 360
+0D 4
+51R 1
+16L 40
+17L 0
+18L 24
+19L 0
+29C 4280163355
+30G n
+21L 1
+25C 4282662974
+@ - d;c=logo
+16L 0
+17L 32
+18L 0
+19L 32
+36L 26
+37W 700
+@ - d;c=home-nav
+0D 4
+51R 1
+@ - d;c=hbtn
+0D 5
+60T p20 f1 a
+55J 3
+53L 16
+54L 16
+6L 0,0,0,0,100
+16L 12
+17L 32
+18L 12
+19L 29
+40A 0
+34C 4293453798
+29C 0
+30G n
+20L 0
+24C k
+21L 0
+25C k
+22L 0
+26C k
+23L 0
+27C k
+23L 3
+27C 0
+71o 1
+@ - d;c=home-foot
+12L a
+16L 0
+17L 32
+18L 0
+19L 32
+36L 12
+34C 4285952366
+@ - d;c=home-card
+1P 2
+3L 32
+5L 32
+6L 360
+43V 1
+44V 1
+29C 4280163355
+30G n
+20L 1
+24C 4282662974
+21L 1
+25C 4282662974
+22L 1
+26C 4282662974
+23L 1
+27C 4282662974
+28L 4
+66B o 0 8 24 0 1711276032
+@ - d;c=hc-img
+7L 168
+29C 4280689442
+32Y 0,0,0,0,50 0,0,0,0,45
+31Z 1
+30G u:assets/ui/cover.jpg
+22L 1
+26C 4281544750
+@ - d;c=hc-body
+16L 16
+17L 16
+18L 16
+19L 16
+@ - d;c=hc-kicker
+36L 12
+34C 4288847258
+@ - d;c=hc-name
+12L 2
+36L 20
+37W 600
+@ - d;c=hc-spec
+36L 12
+34C 4288847258
+@ - d;c=hc-list
+12L 12
+13L 0
+14L 0
+15L 0
+@ - d;c=hc-info
+12L 8
+37W 400
+36L 12
+38H a
+35F 1
+34C 4288847258
+@ - d;c=ac-err
+12L 8
+36L 12
+38H x1.5
+34C 4283127776
+@ - d;c=hc-go
+6L 0,0,0,0,100
+7L 36
+12L 16
+36L 14
+@ - d;c=fc-sub
+12L 2
+13L 0
+14L 0
+15L 0
+36L 13
+34C 4288847258
+@ - d;c=fc-head
+48N 0
+49N 0
+50L a
+0D 5
+60T f1 a f1
+55J 1
+7L 56
+16L 0
+17L 16
+18L 0
+19L 16
+29C 4280163355
+30G n
+22L 1
+26C 4282662974
+@ - d;c=fc-link
+59J 2
+56J 3
+16L 6
+17L 10
+18L 6
+19L 10
+15L -10
+37W 400
+36L 14
+38H a
+35F 0
+34C 4291479493
+29C 0
+30G n
+20L 0
+24C k
+21L 0
+25C k
+22L 0
+26C k
+23L 0
+27C k
+28L 3
+71o 1
+@ - d;c=fc-steps
+0D 4
+53L 8
+54L 8
+@ - d;c=fc-tools
+59J 4
+56J 3
+0D 4
+53L 4
+54L 4
+@ - d;c=fc-page
+48N 1
+49N 1
+50L 0
+10L 0
+0D 5
+@ - d;c=fc-main
+8L 0
+10L 0
+0D 4
+51R 1
+@ - d;c=fc-plan
+8L 0
+10L 0
+0D 4
+51R 1
+@ - d;c=fc-apts
+8L 0
+10L 0
+0D 4
+51R 1
+@ - d;c=fc-side
+8L 0
+10L 0
+0D 4
+51R 1
+@ - d;c=fc-side
+29C 4280163355
+30G n
+23L 1
+27C 4282662974
+@ - d;c=fc-apts
+29C 4280163355
+30G n
+21L 1
+25C 4282662974
+@ - d;c=fc-sidebody
+48N 1
+49N 1
+50L 0
+10L 0
+43V 2
+44V 2
+16L 16
+17L 20
+18L 16
+19L 20
+@ - d;c=fc-bar
+48N 0
+49N 0
+50L a
+0D 4
+55J 3
+53L 16
+54L 16
+16L 14
+17L 20
+18L 14
+19L 20
+@ - d;c=fc-chips
+0D 4
+53L 4
+54L 4
+@ - d;c=fc-favl
+0D 4
+55J 3
+53L 7
+54L 7
+15L a
+36L 13
+34C 4291479493
+71o 1
+@ - d;c=fc-q
+6L 220
+@ - d;c=fc-scroll
+48N 1
+49N 1
+50L 0
+10L 0
+43V 2
+44V 2
+16L 0
+17L 20
+18L 20
+19L 20
+@ - d;c=acard
+1P 1
+65U 1.7778
+43V 1
+44V 1
+29C 4280689442
+30G n
+28L 4
+71o 1
+@ - d;c=ac-name
+1P 2
+47N 1
+2L 12
+3L 12
+5L 25
+@ - d;c=ac-name
+67B o 0 1 2 0 2566914048
+@ - d;c=star
+48N 0
+49N 0
+50L a
+6L 24
+7L 24
+16L 0
+17L 0
+18L 0
+19L 0
+37W 400
+36L 15
+38H p24
+35F 0
+34C 4288847258
+29C 0
+30G n
+20L 0
+24C k
+21L 0
+25C k
+22L 0
+26C k
+23L 0
+27C k
+71o 1
+@ - d;c=fc-hero
+48N 0
+49N 0
+50L a
+65U 1.7778
+29C 4280689442
+32Y 0,0,0,0,50 0,0,0,0,50
+31Z 1
+30G n
+@ - d;c=fc-spec
+12L 14
+13L 0
+14L 14
+15L 0
+@ - d;c=fc-livery
+0D 4
+55J 3
+53L 10
+54L 10
+14L 10
+36L 13
+@ - d;c=fc-row
+0D 4
+55J 3
+53L 10
+54L 10
+14L 10
+36L 13
+@ - d;c=fc-note
+12L 14
+36L 13
+38H x1.5
+34C 4291479493
+@ - d;c=apt-list
+48N 1
+49N 1
+50L 0
+10L 0
+43V 2
+44V 2
+18L 8
+@ - d;c=apt
+0D 5
+60T f1 a p24
+55J 3
+54L 8
+16L 6
+17L 6
+18L 6
+19L 12
+23L 3
+27C 0
+71o 1
+@ - d;c=apt-none
+16L 14
+17L 14
+18L 14
+19L 14
+36L 13
+34C 4288847258
+@ - d;c=fc-planhead
+48N 0
+49N 0
+50L a
+0D 4
+55J 4
+57J 5
+53L 16
+54L 16
+16L 12
+17L 20
+18L 12
+19L 20
+@ - d;c=fc-zoom
+1P 2
+3L 12
+4L 12
+0D 4
+51R 1
+28L 4
+43V 1
+44V 1
+29C 4280163355
+30G n
+20L 1
+24C 4282662974
+21L 1
+25C 4282662974
+22L 1
+26C 4282662974
+23L 1
+27C 4282662974
+@ - d;c=fc-hint
+1P 2
+2L 12
+5L 10
+16L 4
+17L 9
+18L 4
+19L 9
+36L 12
+34C 4293584867
+29C 3088323087
+30G n
+28L 3
+72e 1
+@ - d;c=fc-day
+7L 20
+16L 0
+17L 0
+18L 0
+19L 0
+28L 3
+29C 0
+30G g:90:4281212950@18:4284121273@25:4291867270@34:4292658076@60:4284123845@75:4281212950@84
+@ - d;c=fc-ticks
+0D 4
+57J 5
+12L 4
+37W 400
+36L 11
+38H a
+35F 1
+34C 4288847258
+@ - d;c=fc-page-ac
+61T z1 a a
+@ - d;c=fc-page-loc
+1P 1
+60T pc(250|0,0,21|340) z1
+@ - d;c=fc-stage
+1P 1
+10L 0
+29C 4286741620
+30G n
+@ - d;c=fc-info
+1P 2
+2L 20
+4L 16
+9L 320
+72e 1
+34C 4294967295
+@ - d;c=fc-wait
+1P 2
+3L 20
+4L 18
+36L 13
+34C 4294967295
+@ - d;c=fc-skins
+0D 4
+55J 3
+53L 14
+54L 14
+10L 48
+16L 0
+17L 20
+18L 0
+19L 20
+29C 4280163355
+30G n
+22L 1
+26C 4282662974
+@ - d;c=fc-deck
+0D 5
+60T p44 z1 p44
+16L 12
+17L 0
+18L 12
+19L 0
+@ - d;c=fc-arrow
+37W 400
+36L 34
+38H x1
+35F 0
+34C 4291479493
+29C 0
+30G n
+20L 0
+24C k
+21L 0
+25C k
+22L 0
+26C k
+23L 0
+27C k
+71o 1
+@ - d;c=fc-canvas
+1P 1
+8L 0
+10L 0
+43V 1
+44V 1
+29C 4280689178
+30G n
+@ - d;c=apt-reg
+0D 4
+57J 5
+55J 3
+6L 0,0,0,0,100
+16L 10
+17L 14
+18L 10
+19L 14
+37W 600
+36L 14
+38H a
+35F 0
+40A 0
+34C 4293453798
+29C 4280689442
+30G n
+20L 0
+24C k
+21L 0
+25C k
+22L 0
+26C k
+23L 0
+27C k
+20L 1
+24C 4282662974
+71o 1
+@ - d;c=fc-condwin
+1P 2
+2L 20
+5L 12
+47N 2
+6L 340
+11L -24,0,0,0,100
+43V 2
+44V 2
+16L 16
+17L 20
+18L 16
+19L 20
+29C 4280163355
+30G n
+20L 1
+24C 4284373334
+21L 1
+25C 4284373334
+22L 1
+26C 4284373334
+23L 1
+27C 4284373334
+28L 4
+@ - d;c=fc-foot
+48N 0
+49N 0
+50L a
+0D 4
+55J 3
+53L 10
+54L 10
+7L 64
+16L 0
+17L 20
+18L 0
+19L 20
+29C 4280163355
+30G n
+20L 1
+24C 4282662974
+@ - d;c=fc-startrow
+0D 4
+55J 3
+53L 10
+54L 10
+36L 13
+34C 4288847258
+@ - d;c=hud-tape
+1P 3
+4L 8
+2L 0,0,0,0,50
+6L 360
+7L 26
+68M t 0,0,0,0,-50 0
+43V 1
+44V 1
+29C 3675986200
+30G n
+20L 1
+24C 536870911
+21L 1
+25C 536870911
+22L 1
+26C 536870911
+23L 1
+27C 536870911
+28L 2
+@ - d;c=tape-strip
+1P 2
+2L 180
+4L 0
+7L 0,0,0,0,100
+@ - d;c=tape-mark
+1P 2
+2L 0,0,0,0,50
+4L 0
+5L 0
+6L 2
+15L -1
+29C 4281248232
+30G n
+@ - d;c=tape-read
+1P 3
+4L 36
+2L 0,0,0,0,50
+68M t 0,0,0,0,-50 0
+16L 0
+17L 8
+18L 0
+19L 8
+37W 500
+36L 15
+38H p20
+35F 1
+34C 4294967295
+29C 4278190080
+30G n
+20L 1
+24C 2365587455
+21L 1
+25C 2365587455
+22L 1
+26C 2365587455
+23L 1
+27C 2365587455
+28L 2
+@ - d;c=hud-strip
+1P 3
+2L 0,0,0,0,50
+5L 12
+68M t 0,0,0,0,-50 0
+0D 4
+29C 3675986200
+30G n
+20L 1
+24C 536870911
+21L 1
+25C 536870911
+22L 1
+26C 536870911
+23L 1
+27C 536870911
+28L 3
+@ - d;c=tile
+8L 88
+16L 6
+17L 12
+18L 8
+19L 12
+21L 1
+25C 352321535
+@ - d;c=t-vs
+8L 104
+@ - d;c=h-vsa
+0D 3
+6L 12
+36L 16
+34C 4288847258
+@ - d;c=t-eng
+8L 160
+@ - d;c=bars
+0D 4
+51R 1
+57J 3
+53L 4
+54L 4
+7L 26
+12L 2
+@ - d;c=hrow
+0D 4
+55J 3
+53L 6
+54L 6
+@ - d;c=bar
+1P 1
+48N 1
+49N 1
+50L 0
+7L 6
+29C 4282005044
+30G n
+28L 1
+43V 1
+44V 1
+@ - d;c=cfg-row
+0D 4
+55J 3
+53L 4
+54L 4
+7L 26
+12L 2
+@ - d;c=gl
+6L 10
+7L 10
+29C 4281215786
+30G n
+20L 1
+24C 4283452490
+21L 1
+25C 4283452490
+22L 1
+26C 4283452490
+23L 1
+27C 4283452490
+28L 1
+@ - d;c=flapbar
+48N 1
+49N 1
+50L 0
+8L 48
+7L 6
+15L 6
+29C 4282005044
+30G n
+28L 1
+43V 1
+44V 1
+@ - d;c=fuelbar
+7L 4
+12L 6
+29C 4282005044
+30G n
+28L 1
+43V 1
+44V 1
+@ - d;c=hud-warn
+1P 3
+2L 0,0,0,0,50
+5L 86
+68M t 0,0,0,0,-50 0
+0D 4
+53L 4
+54L 4
+@ - d;c=chip
+16L 2
+17L 8
+18L 2
+19L 8
+37W 700
+36L 11
+38H p16
+35F 0
+39L 0,0.03
+20L 1
+24C k
+21L 1
+25C k
+22L 1
+26C k
+23L 1
+27C k
+28L 2
+@ w1400|h800 d;c=home-left
+6L 320
+16L 32
+@ w1400|h800 d;c=logo
+19L 24
+17L 24
+@ w1400|h800 d;c=home-foot
+19L 24
+17L 24
+@ w1400|h800 d;c=hbtn
+16L 10
+17L 24
+18L 10
+19L 21
+@ w1400|h800 d;c=home-card
+3L 24
+5L 24
+6L 340
+@ w1400|h800 d;c=hc-img
+7L 140
+@ - d;c=gt-q
+6L 0,0,0,0,100
+@ - d;c=gt-list
+7L m(0,0,0,46|420)
+43V 2
+44V 2
+29C 4279637268
+30G n
+20L 1
+24C 4282662974
+21L 1
+25C 4282662974
+22L 1
+26C 4282662974
+23L 1
+27C 4282662974
+28L 3
+@ - d;c=gt-h
+16L 6
+17L 12
+18L 6
+19L 12
+36L 12
+37W 600
+34C 4288847258
+29C 4280689442
+30G n
+22L 1
+26C 4281544750
+@ - d;c=gt-r
+0D 4
+57J 5
+53L 12
+54L 12
+16L 7
+17L 12
+18L 7
+19L 12
+22L 1
+26C 4281544750
+71o 1
+@ - d;c=gt-foot
+0D 4
+55J 3
+57J 5
+53L 12
+54L 12
+36L 12
+34C 4288847258
+@ - d;c=gb-r
+29C 3675986200
+30G n
+20L 1
+24C 536870911
+21L 1
+25C 536870911
+22L 1
+26C 536870911
+23L 1
+27C 536870911
+28L 3
+34C 4293453798
+41S 1
+@ - d;c=gb-d
+29C 3675986200
+30G n
+20L 1
+24C 536870911
+21L 1
+25C 536870911
+22L 1
+26C 536870911
+23L 1
+27C 536870911
+28L 3
+34C 4293453798
+41S 1
+@ - d;c=gb-r
+16L 3
+17L 10
+18L 3
+19L 10
+36L 12
+@ - d;c=gb-d
+0D 4
+55J 3
+53L 12
+54L 12
+16L 6
+17L 14
+18L 6
+19L 10
+@ - d;c=fc-room
+0D 0
+56J 3
+13L 12
+36L 13
+34C 4291479493
+41S 1
+@ - d;c=mp-tag
+1P 2
+2L 0
+4L 0
+37W 500
+36L 12
+38H a
+35F 0
+34C 4294967295
+41S 1
+67B o 0 0 3 0 3858759680|o 0 1 1 0 3422552064
+@ - d;c=mp-list
+8L 220
+29C 3675986200
+30G n
+20L 1
+24C 536870911
+21L 1
+25C 536870911
+22L 1
+26C 536870911
+23L 1
+27C 536870911
+28L 3
+@ - d;c=mp-news
+34C 4294967295
+40A 2
+67B o 0 0 3 0 3858759680
+72e 1
+@ - d;c=lobby
+1P 2
+2L 392
+4L 32
+47N 2
+6L 380
+29C 4280163355
+30G n
+20L 1
+24C 4282662974
+21L 1
+25C 4282662974
+22L 1
+26C 4282662974
+23L 1
+27C 4282662974
+28L 3
+@ - d;c=ld-img
+1P 2
+4L 0
+3L 0
+5L 0
+2L 0
+29C 0
+32Y 0,0,0,0,50 0,0,0,0,50
+31Z 1
+30G n
+@ - d;c=ld-brand
+1P 2
+2L 0,0,13
+4L 0,0,0,3.5
+36L c(30|0,0,4.2|60)
+38H x1
+37W 700
+39L 0,-0.02
+@ - d;c=ld-foot
+1P 2
+2L 0,0,13
+3L 0,0,13
+5L 0,0,0,3.5
+@ - d;c=ld-stat
+0D 4
+57J 5
+12L 16
+36L 12
+34C 4293716196
+@ - d;c=ld-bar
+7L 3
+12L 8
+29C 788529151
+30G n
+@ - d;c=help-card
+6L m(860|0,0,94)
+11L 0,0,0,88
+0D 4
+51R 1
+29C 4280163355
+30G n
+20L 1
+24C 4282662974
+21L 1
+25C 4282662974
+22L 1
+26C 4282662974
+23L 1
+27C 4282662974
+28L 4
+@ - d;c=help-head
+0D 4
+55J 3
+7L 38
+16L 0
+17L 6
+18L 0
+19L 14
+37W 600
+29C 4280689442
+30G n
+22L 1
+26C 4282662974
+@ - d;c=help-body
+43V 2
+44V 2
+16L 4
+17L 16
+18L 16
+19L 16
+@ - d;c=credits
+12L 14
+36L 11
+34C 4285952366
+@ - d;c=ac-off
+16L 5
+17L 9
+18L 5
+19L 9
+34C 4287465344
+36L 11
+@ - d;c=ac-h
+0D 4
+55J 6
+53L 8
+54L 8
+16L 7
+17L 10
+18L 7
+19L 10
+22L 1
+26C 4280426267
+@ - d;c=ac-ph
+0D 4
+22L 1
+26C 4280426267
+@ - d;c=ac-note
+16L 4
+17L 10
+18L 4
+19L 10
+34C 4283263743
+22L 1
+26C 4280426267
+37W 700
+@ - d;c=ac-g
+0D 4
+53L 10
+54L 10
+16L 8
+17L 10
+18L 8
+19L 10
+@ - d;c=ac-t
+48N 1
+49N 1
+50L 0
+@ - d;c=ac-dev
+6L 92
+40A 1
+@ - d;c=ac-box
+1P 1
+6L 76
+7L 76
+12L 0
+13L a
+14L 4
+15L a
+20L 1
+24C 4281676076
+21L 1
+25C 4281676076
+22L 1
+26C 4281676076
+23L 1
+27C 4281676076
+29C 0
+32Y 0,0,0,0,50
+31Z 3 1
+32Y 0,0,0,0,50
+31Z 3 0,0,0,0,100
+30G g:180:4281676076@0:4281676076@100|g:180:4281676076@0:4281676076@100
+@ - d;c=ac-cfg
+16L 6
+17L 10
+18L 6
+19L 10
+20L 1
+24C 4280426267
+36L 10.5
+34C 4285557604
+@ - d;c=ac-f
+16L 5
+17L 10
+18L 5
+19L 10
+20L 1
+24C 4280426267
+36L 10
+34C 4284175952
+@ - d;c=ck-h
+0D 4
+55J 6
+53L 8
+54L 8
+16L 7
+17L 10
+18L 7
+19L 10
+22L 1
+26C 4280426267
+@ - d;c=ck-tabs
+0D 4
+22L 1
+26C 4280426267
+@ - d;c=ck-body
+16L 6
+17L 10
+18L 4
+19L 10
+@ - d;c=ck-row
+0D 4
+55J 6
+53L 6
+54L 6
+16L 2
+17L 0
+18L 2
+19L 0
+34C 4289110426
+@ - d;c=ck-hint
+12L 0
+13L 0
+14L 4
+15L 18
+16L 3
+17L 7
+18L 3
+19L 7
+36L 11
+34C 4292071369
+29C 4280031509
+30G n
+23L 2
+27C 4280332543
+@ - d;c=ck-foot
+16L 5
+17L 10
+18L 7
+19L 10
+36L 10.5
+34C 4286412656
+20L 1
+24C 4280426267
+@ - d;c=earth-only
+0D 0
+@ - d;t=input;v=type:text
+7L 32
+16L 0
+17L 8
+18L 0
+19L 8
+37W 400
+36L 13
+38H a
+35F 0
+34C 4293453798
+29C 4279637268
+30G n
+20L 1
+24C 4282662974
+21L 1
+25C 4282662974
+22L 1
+26C 4282662974
+23L 1
+27C 4282662974
+28L 3
+@ - d;t=input;!a=type
+7L 32
+16L 0
+17L 8
+18L 0
+19L 8
+37W 400
+36L 13
+38H a
+35F 0
+34C 4293453798
+29C 4279637268
+30G n
+20L 1
+24C 4282662974
+21L 1
+25C 4282662974
+22L 1
+26C 4282662974
+23L 1
+27C 4282662974
+28L 3
+@ - d;t=select;f
+24C 4291923773
+25C 4291923773
+26C 4291923773
+27C 4291923773
+@ - d;t=input;v=type:checkbox
+6L 16
+7L 16
+12L 0
+13L 0
+14L 0
+15L 0
+@ - d;t=input;v=type:range
+6L 0,0,0,0,100
+7L 20
+12L 0
+13L 0
+14L 0
+15L 0
+29C 0
+30G n
+71o 1
+@ - d;c=seg d;t=button
+48N 1
+49N 1
+50L 0
+8L 0
+0D 4
+51R 1
+55J 2
+53L 2
+54L 2
+16L 8
+17L 10
+18L 8
+19L 10
+40A 0
+37W 400
+36L 13
+38H a
+35F 0
+34C 4291479493
+29C 4280689442
+30G n
+20L 0
+24C k
+21L 0
+25C k
+22L 0
+26C k
+23L 0
+27C k
+21L 1
+25C 4282662974
+71o 1
+@ - d;c=ld-img;P=after
+70c 
+1P 2
+4L 0
+3L 0
+5L 0
+2L 0
+29C 0
+30G g:180:1711276032@0:0@22|g:180:0@55:3340111368@88
+@ - d;c=ld-cols d;t=h3
+12L 0
+13L 0
+14L 10
+15L 0
+18L 6
+36L 13
+37W 600
+22L 1
+26C 1509949439
+@ - d;c=ld-cols d;t=p
+12L 0
+13L 0
+14L 0
+15L 0
+10L 54
+36L 12
+38H x1.5
+34C 4293716196
+@ - d;c=tabs d;t=button
+16L 8
+17L 8
+18L 6
+19L 8
+36L 12
+34C 4288847258
+29C 0
+30G n
+20L 0
+24C k
+21L 0
+25C k
+22L 0
+26C k
+23L 0
+27C k
+22L 2
+26C 0
+71o 1
+@ - d;c=set-row d;t=em
+37W 400
+36L 12
+38H a
+35F 1
+40A 2
+34C 4291479493
+@ - d;c=ap-btns d;t=button
+7L 30
+37W 600
+36L 12
+38H a
+35F 0
+34C 4293453798
+29C 4281281322
+30G n
+20L 1
+24C 4282662974
+21L 1
+25C 4282662974
+22L 1
+26C 4282662974
+23L 1
+27C 4282662974
+28L 2
+71o 1
+@ - d;c=ap-row d;t=button
+7L 30
+37W 600
+36L 12
+38H a
+35F 0
+34C 4293453798
+29C 4281281322
+30G n
+20L 1
+24C 4282662974
+21L 1
+25C 4282662974
+22L 1
+26C 4282662974
+23L 1
+27C 4282662974
+28L 2
+71o 1
+@ - d;c=ap-row d;t=button
+7L 26
+@ - d;c=ap-row d;t=b
+37W 500
+36L 14
+38H a
+35F 1
+40A 1
+@ - d;c=svc d;t=div
+48N 1
+49N 1
+50L 0
+8L 0
+@ - d;c=svc d;t=b
+0D 1
+37W 600
+@ - d;c=svc d;t=span
+36L 12
+34C 4288847258
+@ - d;t=table;c=keys
+6L 0,0,0,0,100
+36L 13
+@ - d;c=crash-list >;t=span
+16L 4
+17L 0
+18L 4
+19L 0
+22L 1
+26C 4281544750
+@ - d;c=hbtn d;t=b
+0D 1
+36L 15
+37W 600
+@ - d;c=hbtn d;t=span
+36L 12
+34C 4288847258
+@ - d;c=hbtn d;t=em
+37W 400
+36L 11
+38H a
+35F 2
+34C 4285952366
+16L 1
+17L 5
+18L 1
+19L 5
+20L 1
+24C 4282662974
+21L 1
+25C 4282662974
+22L 1
+26C 4282662974
+23L 1
+27C 4282662974
+28L 2
+@ - d;c=hc-list >;t=div
+0D 5
+60T p80 f1
+53L 8
+54L 8
+16L 6
+17L 0
+18L 6
+19L 0
+20L 1
+24C 4281544750
+@ - d;c=hc-list d;t=dt
+36L 12
+34C 4288847258
+@ - d;c=hc-list d;t=dd
+12L 0
+13L 0
+14L 0
+15L 0
+36L 13
+@ - d;c=fc-steps d;t=button
+0D 4
+55J 3
+53L 10
+54L 10
+8L 230
+16L 0
+17L 16
+18L 0
+19L 16
+40A 0
+34C 4288847258
+29C 0
+30G n
+20L 0
+24C k
+21L 0
+25C k
+22L 0
+26C k
+23L 0
+27C k
+22L 3
+26C 0
+20L 3
+24C 0
+71o 1
+@ - d;c=fc-steps d;t=i
+48N 0
+49N 0
+50L a
+6L 24
+7L 24
+37W 600
+36L 13
+38H p24
+35F 0
+40A 1
+28L 0,0,0,0,50
+29C 4282005044
+30G n
+34C 4291479493
+@ - d;c=fc-steps d;t=span
+8L 0
+@ - d;c=fc-steps d;t=b
+0D 1
+36L 14
+37W 600
+@ - d;c=fc-steps d;t=em
+0D 1
+9L 200
+43V 1
+44V 1
+41S 1
+42X 1
+36L 12
+@ - d;c=fc-tools d;t=button
+6L 34
+7L 34
+0D 5
+55J 3
+58J 3
+34C 4291479493
+29C 0
+30G n
+20L 0
+24C k
+21L 0
+25C k
+22L 0
+26C k
+23L 0
+27C k
+28L 3
+71o 1
+@ - d;c=fc-chips d;t=button
+7L 32
+16L 0
+17L 12
+18L 0
+19L 12
+37W 400
+36L 13
+38H a
+35F 0
+34C 4291479493
+29C 0
+30G n
+20L 0
+24C k
+21L 0
+25C k
+22L 0
+26C k
+23L 0
+27C k
+28L 3
+71o 1
+41S 1
+@ - d;c=acard;P=after
+70c 
+1P 2
+4L 0
+3L 0
+5L 0
+2L 0
+28L 4
+29C 0
+30G g:180:0@50:3339717640@100
+66B i 0 0 0 1 352321535
+72e 1
+@ - d;c=ac-name d;t=b
+0D 1
+43V 1
+44V 1
+41S 1
+42X 1
+36L 14
+37W 600
+34C 4294967295
+@ - d;c=acard >;t=span
+1P 2
+47N 1
+2L 12
+3L 12
+5L 8
+43V 1
+44V 1
+41S 1
+42X 1
+36L 12
+34C 4292531405
+@ - d;c=acard >;t=span
+67B o 0 1 2 0 2566914048
+@ - d;c=star;P=before
+70c ☆
+@ - d;c=fc-spec >;t=div
+0D 5
+60T p130 f1
+16L 7
+17L 0
+18L 7
+19L 0
+20L 1
+24C 4281544750
+@ - d;c=fc-spec d;t=dt
+36L 13
+34C 4288847258
+@ - d;c=fc-spec d;t=dd
+12L 0
+13L 0
+14L 0
+15L 0
+36L 13
+@ - d;c=fc-livery >;t=span
+48N 0
+49N 0
+50L 50
+34C 4288847258
+@ - d;c=fc-row >;t=span
+48N 0
+49N 0
+50L 50
+34C 4288847258
+@ - d;c=fc-livery d;t=select
+48N 1
+49N 1
+50L 0
+8L 0
+@ - d;c=apt d;t=span
+43V 1
+44V 1
+41S 1
+42X 1
+36L 13
+@ - d;c=apt d;t=b
+37W 600
+36L 13
+38H a
+35F 1
+34C 4291479493
+@ - d;c=apt d;t=em
+63K 1 3
+36L 12
+34C 4288847258
+@ - d;c=fc-planhead d;t=h2
+43V 1
+44V 1
+41S 1
+42X 1
+@ - d;c=fc-zoom d;t=button
+6L 32
+7L 32
+37W 400
+36L 18
+38H x1
+35F 0
+34C 4293453798
+29C 0
+30G n
+20L 0
+24C k
+21L 0
+25C k
+22L 0
+26C k
+23L 0
+27C k
+22L 1
+26C 4282662974
+71o 1
+@ - d;c=fc-cond d;t=h3
+0D 4
+57J 5
+55J 3
+12L 22
+13L 0
+14L 8
+15L 0
+36L 14
+37W 600
+@ - d;c=fc-cond d;t=label
+0D 4
+57J 5
+12L 10
+13L 0
+14L 0
+15L 0
+36L 13
+34C 4291479493
+@ - d;c=fc-stage d;t=canvas
+0D 1
+6L 0,0,0,0,100
+7L 0,0,0,0,100
+71o 4
+@ - d;c=fc-info d;t=p
+12L 2
+13L 0
+14L 0
+15L 0
+36L 13
+@ - d;c=fc-skins >;t=span
+48N 0
+49N 0
+50L a
+36L 13
+34C 4288847258
+@ - d;c=apt-reg d;t=em
+37W 400
+36L 12
+34C 4288847258
+@ - d;c=fc-foot >;t=i
+48N 1
+49N 1
+50L 0
+@ - d;c=fc-startrow d;t=select
+7L 40
+6L 250
+@ - d;c=tape-strip d;t=i
+1P 2
+5L 0
+6L 1
+7L 5
+29C 1946157055
+30G n
+@ - d;c=tape-strip d;t=span
+1P 2
+5L 10
+2L 0
+68M t 0,0,0,0,-50 0
+37W 500
+36L 12
+38H a
+35F 1
+34C 4293651177
+@ - d;c=tile d;t=label
+0D 1
+36L 11
+37W 600
+34C 4288254863
+@ - d;c=hrow d;t=em
+8L 8
+37W 400
+36L 10
+38H a
+35F 1
+34C 4288847258
+@ - d;c=bar d;t=i
+1P 2
+2L 0
+4L 0
+5L 0
+6L 0
+29C 4292268751
+30G n
+69E width 0.2
+@ - d;c=flapbar d;t=i
+0D 1
+6L 0
+7L 0,0,0,0,100
+29C 4292268751
+30G n
+69E width 0.3
+@ - d;c=fuelbar d;t=i
+0D 1
+6L 0
+7L 0,0,0,0,100
+29C 4292268751
+30G n
+69E width 0.4
+@ w1400|h800 d;c=fc-steps d;t=button
+8L 190
+@ w1400|h800 d;c=fc-cond d;t=h3
+12L 14
+@ w1400|h800 d;c=fc-cond d;t=label
+12L 5
+@ - d;c=gt-r d;t=b
+37W 500
+@ - d;c=gt-r d;t=span
+48N 0
+49N 0
+50L a
+37W 400
+36L 12
+38H p18
+35F 1
+34C 4288847258
+@ - d;c=gb-r d;t=b
+37W 600
+36L 15
+38H a
+35F 1
+34C 4294967295
+@ - d;c=gb-d d;t=i
+6L 26
+37W 700
+36L 22
+38H p26
+35F 0
+40A 1
+34C 4281248232
+@ - d;c=gb-d d;t=b
+0D 1
+36L 13
+37W 600
+@ - d;c=gb-d d;t=span
+37W 400
+36L 12
+38H a
+35F 1
+34C 4291479493
+@ - d;c=gb-d d;t=em
+19L 12
+23L 1
+27C 536870911
+37W 600
+36L 14
+38H p28
+35F 0
+34C 4281248232
+@ - d;c=mp-list d;t=div
+0D 4
+53L 12
+54L 12
+16L 5
+17L 10
+18L 5
+19L 10
+@ - d;c=mp-list d;t=span
+34C 4291479493
+@ - d;c=lobby d;t=h3
+0D 4
+57J 5
+12L 0
+13L 0
+14L 0
+15L 0
+16L 14
+17L 16
+18L 14
+19L 16
+36L 16
+37W 600
+22L 1
+26C 4282662974
+@ - d;c=lobby d;t=label
+0D 4
+55J 3
+57J 5
+53L 12
+54L 12
+16L 14
+17L 16
+18L 14
+19L 16
+36L 13
+34C 4288847258
+@ - d;c=lobby d;t=input
+6L 220
+16L 7
+17L 10
+18L 7
+19L 10
+37W 400
+36L 14
+38H a
+35F 0
+34C 4293453798
+29C 4279637268
+30G n
+20L 1
+24C 4284373334
+21L 1
+25C 4284373334
+22L 1
+26C 4284373334
+23L 1
+27C 4284373334
+28L 3
+@ - d;c=lobby d;t=p
+12L 0
+13L 0
+14L 0
+15L 0
+16L 10
+17L 16
+18L 10
+19L 16
+36L 12
+34C 4281248232
+20L 1
+24C 4282662974
+@ - d;c=ld-img;P=after
+70c 
+1P 2
+4L 0
+3L 0
+5L 0
+2L 0
+29C 0
+30G g:180:1711276032@0:0@22|g:180:0@60:3340111368@92
+@ - d;c=ld-foot d;t=h3
+12L 0
+13L 0
+14L 0
+15L 0
+18L 6
+36L 13
+37W 600
+22L 1
+26C 1509949439
+@ - d;c=ld-bar d;t=div
+7L 0,0,0,0,100
+6L 0
+29C 4293716712
+30G n
+69E width 0.2
+@ - d;c=help-body d;t=table
+6L 0,0,0,0,100
+36L 13
+@ - d;c=help-body d;t=th
+16L 14
+17L 0
+18L 4
+19L 0
+40A 0
+36L 13
+37W 600
+@ - d;c=help-body d;t=td
+16L 5
+17L 0
+18L 5
+19L 0
+73v t
+34C 4291479493
+22L 1
+26C 4281544750
+@ - d;c=ac-off d;t=b
+34C 4293913832
+39L 0,0.1
+13L 4
+@ - d;c=ac-h d;t=b
+34C 4294967295
+39L 0,0.14
+@ - d;c=ac-h d;t=span
+48N 1
+49N 1
+50L 0
+34C 4286412656
+36L 10
+39L 0,0.06
+@ - d;c=ac-h d;t=em
+36L 10
+34C 4286897213
+20L 1
+24C 4282673706
+21L 1
+25C 4282673706
+22L 1
+26C 4282673706
+23L 1
+27C 4282673706
+16L 0
+17L 5
+18L 0
+19L 5
+@ - d;c=ac-ph d;t=span
+48N 1
+49N 1
+50L 0
+40A 1
+16L 4
+17L 0
+18L 4
+19L 0
+36L 9.5
+34C 4284110159
+39L 0,0.03
+@ - d;c=ac-t d;t=div
+0D 4
+55J 6
+53L 6
+54L 6
+@ - d;c=ac-t d;t=label
+6L 32
+34C 4285557604
+36L 10.5
+@ - d;c=ac-t d;t=b
+6L 50
+40A 2
+34C 4294177262
+37W 600
+@ - d;c=ac-t d;t=small
+34C 4287465344
+36L 10.5
+@ - d;c=ac-box d;t=i
+1P 2
+29C 4280332543
+30G n
+@ - d;c=ac-dev d;t=small
+36L 10
+34C 4287465344
+@ - d;c=ac-cfg d;t=i
+34C 4287465344
+13L 9
+@ - d;c=ck-h d;t=b
+34C 4294967295
+39L 0,0.06
+@ - d;c=ck-h d;t=span
+48N 1
+49N 1
+50L 0
+34C 4286412656
+36L 10.5
+@ - d;c=ck-h d;t=i
+71o 1
+34C 4288057738
+16L 0
+17L 4
+18L 0
+19L 4
+@ - d;c=ck-tabs d;t=span
+48N 1
+49N 1
+50L 0
+40A 1
+16L 4
+17L 2
+18L 4
+19L 2
+36L 10.5
+34C 4286017898
+71o 1
+@ - d;c=seg d;t=button d;t=b
+37W 600
+34C 4293453798
+@ - d;c=seg d;t=button d;t=span
+36L 12
+34C 4288847258
+@ - d;t=table;c=keys d;t=td
+16L 6
+17L 12
+18L 6
+19L 0
+73v t
+34C 4291479493
+22L 1
+26C 4281544750
+@ - d;c=hc-list d;t=dd d;t=small
+0D 1
+36L 12
+34C 4288847258
+@ - d;c=fc-chips d;t=button d;t=em
+15L 5
+36L 12
+34C 4288847258
+@ - d;c=fc-cond d;t=h3 d;t=em
+0D 4
+55J 3
+53L 6
+54L 6
+37W 400
+36L 13
+34C 4288847258
+@ - d;c=fc-cond d;t=label d;t=em
+37W 400
+36L 13
+38H a
+35F 1
+34C 4293453798
+@ - d;c=mp-list d;t=div +;t=div
+20L 1
+24C 536870911
+@ - d;c=lobby d;t=h3 d;t=button
+34C 4288847258
+36L 18
+38H x1
+29C 0
+30G n
+20L 0
+24C k
+21L 0
+25C k
+22L 0
+26C k
+23L 0
+27C k
+71o 1
+@ - d;c=fc-cond d;t=h3 d;t=em d;t=b
+37W 600
+36L 16
+38H a
+35F 1
+34C 4293453798
+@ - d;c=btn;h
+29C 4282005044
+30G n
+24C 4284373334
+25C 4284373334
+26C 4284373334
+27C 4284373334
+@ - d;c=btn;A
+29C 4280689442
+30G n
+@ - d;c=btn;c=primary
+29C 4291923773
+30G n
+24C 4291923773
+25C 4291923773
+26C 4291923773
+27C 4291923773
+34C 4294967295
+@ - d;c=win d;c=title
+48N 0
+49N 0
+50L a
+0D 4
+55J 3
+53L 8
+54L 8
+7L 34
+16L 0
+17L 4
+18L 0
+19L 12
+36L 13
+37W 600
+29C 4280689442
+30G n
+22L 1
+26C 4282662974
+71o 3
+41S 1
+@ - d;c=x;h
+29C 4282005044
+30G n
+34C 4294967295
+@ - d;c=win d;c=body
+16L 12
+17L 12
+18L 12
+19L 12
+@ - d;c=win d;c=scroll
+43V 2
+44V 2
+@ - d;c=ci;a=data-g
+71o 1
+@ - d;c=ci d;c=box
+48N 0
+49N 0
+50L a
+6L 16
+7L 16
+0D 5
+55J 3
+58J 3
+36L 11
+38H x1
+34C 4285315916
+20L 1
+24C 4284373334
+21L 1
+25C 4284373334
+22L 1
+26C 4284373334
+23L 1
+27C 4284373334
+28L 2
+@ - d;c=ci d;c=what
+48N 1
+49N 1
+50L 0
+@ - d;c=ci d;c=hint
+0D 1
+12L 2
+36L 12
+34C 4288847258
+@ - d;c=ci d;c=val
+0D 4
+51R 1
+55J 4
+53L 4
+54L 4
+9L 0,0,0,0,58
+40A 2
+37W 600
+36L 12
+38H a
+35F 1
+34C 4293442950
+@ - d;c=ci d;c=loc
+15L 4
+34C 4285952366
+@ - d;c=ci d;c=do
+16L 1
+17L 6
+18L 1
+19L 6
+37W 600
+36L 11
+38H a
+35F 0
+34C 4281248232
+20L 1
+24C 2150541800
+21L 1
+25C 2150541800
+22L 1
+26C 2150541800
+23L 1
+27C 2150541800
+28L 2
+@ - d;c=ci;c=next
+29C 651267901
+30G n
+27C 4291923773
+@ - d;c=ap-lcd;c=on
+34C 4292014037
+@ - d;c=ap-row;c=vs
+60T p104 p30 f1 p30
+@ - d;c=svc;L
+22L 0
+26C k
+@ - d;c=svc d;c=btn
+6L 84
+16L 0
+17L 0
+18L 0
+19L 0
+@ - d;c=svc-fuel d;c=seg
+48N 1
+49N 1
+50L 0
+@ - d;c=ap-row2 d;c=btn
+48N 1
+49N 1
+50L 0
+@ - d;c=ap-status d;c=dim
+34C 4288847258
+@ - d;c=crash-list d;c=p
+34C 4291479493
+@ - d;c=crash-list d;c=st
+37W 600
+40A 2
+@ - d;c=home-left d;c=tag
+12L 4
+13L 0
+14L 32
+15L 0
+16L 0
+17L 32
+18L 0
+19L 32
+36L 13
+34C 4288847258
+@ - d;c=hbtn d;c=ico
+6L 20
+7L 20
+34C 4288847258
+@ - d;c=hbtn;h
+29C 4281281322
+30G n
+27C 4284373334
+@ - d;c=hbtn;V
+29C 4281281322
+30G n
+27C 4284373334
+@ - d;c=hbtn;c=primary
+29C 651267901
+30G n
+27C 4291923773
+@ - d;c=fc-link;h
+34C 4294967295
+29C 4281281322
+30G n
+@ - d;c=fc-tools d;c=ico
+6L 20
+7L 20
+@ - d;c=fc-bar;c=col
+51R 1
+55J 1
+53L 8
+54L 8
+16L 12
+17L 12
+18L 12
+19L 12
+@ - d;c=acard d;c=aimg
+1P 2
+4L 0
+3L 0
+5L 0
+2L 0
+29C 0
+32Y 0,0,0,0,50 0,0,0,0,50
+31Z 1
+30G n
+@ - d;c=star;h
+34C 4294967295
+@ - d;c=acard d;c=star
+1P 2
+3L -6
+5L 43
+34C 4294967295
+45N 0
+36L 18
+@ - d;c=fc-row d;c=seg
+48N 1
+49N 1
+50L 0
+8L 0
+@ - d;c=fc-note d;c=bad
+34C 4283127776
+@ - d;c=apt d;c=star
+64K 1 3
+63K 3 0
+45N 0
+@ - d;c=apt;h
+29C 4281281322
+30G n
+@ - d;c=apt;c=on
+29C 651267901
+30G n
+27C 4291923773
+@ - d;c=fc-foot d;c=btn
+7L 40
+@ - d;c=fc-stage d;c=fc-spec
+12L 12
+13L 0
+14L 8
+15L 0
+@ - d;c=fc-arrow;h
+34C 4294967295
+@ - d;c=fc-arrow;D
+45N 0.2
+71o 0
+@ - d;c=fc-cards d;c=acard
+65U 0
+29C 4280689442
+30G n
+20L 1
+24C 4282662974
+21L 1
+25C 4282662974
+22L 1
+26C 4282662974
+23L 1
+27C 4282662974
+@ - d;c=fc-cards d;c=ac-name
+2L 10
+3L 10
+5L 5
+40A 1
+67B n
+@ - d;c=fc-canvas d;c=fc-info
+16L 8
+17L 12
+18L 8
+19L 12
+29C 3423999252
+30G n
+28L 3
+@ - d;c=apt-reg;h
+29C 4281281322
+30G n
+@ - d;c=fc-apts d;c=apt
+60T f1 a
+16L 8
+17L 14
+18L 8
+19L 21
+@ - d;c=aimg;c=c172
+30G u:assets/ui/cards/c172.webp
+@ - d;c=aimg;c=pa18
+30G u:assets/ui/cards/pa18.webp
+@ - d;c=aimg;c=sr22
+30G u:assets/ui/cards/sr22.webp
+@ - d;c=aimg;c=c402
+30G u:assets/ui/cards/c402.webp
+@ - d;c=aimg;c=b58
+30G u:assets/ui/cards/b58.webp
+@ - d;c=aimg;c=b350
+30G u:assets/ui/cards/b350.webp
+@ - d;c=aimg;c=sf50
+30G u:assets/ui/cards/sf50.webp
+@ - d;c=aimg;c=g115
+30G u:assets/ui/cards/g115.webp
+@ - d;c=aimg;c=cap10
+30G u:assets/ui/cards/cap10.webp
+@ - d;c=aimg;c=ea300
+30G u:assets/ui/cards/ea300.webp
+@ - d;c=aimg;c=g120tp
+30G u:assets/ui/cards/g120tp.webp
+@ - d;c=aimg;c=lj35
+30G u:assets/ui/cards/lj35.webp
+@ - d;c=aimg;c=b737
+30G u:assets/ui/cards/b737.webp
+@ - d;c=aimg;c=a320
+30G u:assets/ui/cards/a320.webp
+@ - d;c=aimg;c=a380
+30G u:assets/ui/cards/a380.webp
+@ - d;c=aimg;c=b744
+30G u:assets/ui/cards/b744.webp
+@ - d;c=aimg;c=b779
+30G u:assets/ui/cards/b779.webp
+@ - d;c=aimg;c=b77f
+30G u:assets/ui/cards/b77f.webp
+@ - d;c=aimg;c=concorde
+30G u:assets/ui/cards/concorde.webp
+@ - d;c=aimg;c=an225
+30G u:assets/ui/cards/an225.webp
+@ - d;c=aimg;c=f22
+30G u:assets/ui/cards/f22.webp
+@ - d;c=aimg;c=f15
+30G u:assets/ui/cards/f15.webp
+@ - d;c=aimg;c=f14
+30G u:assets/ui/cards/f14.webp
+@ - d;c=aimg;c=f18
+30G u:assets/ui/cards/f18.webp
+@ - d;c=aimg;c=a10
+30G u:assets/ui/cards/a10.webp
+@ - d;c=aimg;c=mig29
+30G u:assets/ui/cards/mig29.webp
+@ - d;c=aimg;c=su35
+30G u:assets/ui/cards/su35.webp
+@ - d;c=aimg;c=b2
+30G u:assets/ui/cards/b2.webp
+@ - d;c=aimg;c=f117
+30G u:assets/ui/cards/f117.webp
+@ - d;c=aimg;c=a400
+30G u:assets/ui/cards/a400.webp
+@ - d;c=aimg;c=sr71
+30G u:assets/ui/cards/sr71.webp
+@ - d;c=aimg;c=c17
+30G u:assets/ui/cards/c17.webp
+@ - d;c=hc-img;c=c172
+30G u:assets/ui/load/c172.jpg
+32Y 0,0,0,0,50 0,0,0,0,50
+@ - d;c=hc-img;c=pa18
+30G u:assets/ui/load/pa18.jpg
+32Y 0,0,0,0,50 0,0,0,0,50
+@ - d;c=hc-img;c=sr22
+30G u:assets/ui/load/sr22.jpg
+32Y 0,0,0,0,50 0,0,0,0,50
+@ - d;c=hc-img;c=c402
+30G u:assets/ui/load/c402.jpg
+32Y 0,0,0,0,50 0,0,0,0,50
+@ - d;c=hc-img;c=b58
+30G u:assets/ui/load/b58.jpg
+32Y 0,0,0,0,50 0,0,0,0,50
+@ - d;c=hc-img;c=b350
+30G u:assets/ui/load/b350.jpg
+32Y 0,0,0,0,50 0,0,0,0,50
+@ - d;c=hc-img;c=sf50
+30G u:assets/ui/load/sf50.jpg
+32Y 0,0,0,0,50 0,0,0,0,50
+@ - d;c=hc-img;c=g115
+30G u:assets/ui/load/g115.jpg
+32Y 0,0,0,0,50 0,0,0,0,50
+@ - d;c=hc-img;c=cap10
+30G u:assets/ui/load/cap10.jpg
+32Y 0,0,0,0,50 0,0,0,0,50
+@ - d;c=hc-img;c=ea300
+30G u:assets/ui/load/ea300.jpg
+32Y 0,0,0,0,50 0,0,0,0,50
+@ - d;c=hc-img;c=g120tp
+30G u:assets/ui/load/g120tp.jpg
+32Y 0,0,0,0,50 0,0,0,0,50
+@ - d;c=hc-img;c=lj35
+30G u:assets/ui/load/lj35.jpg
+32Y 0,0,0,0,50 0,0,0,0,50
+@ - d;c=hc-img;c=b737
+30G u:assets/ui/load/b737.jpg
+32Y 0,0,0,0,50 0,0,0,0,50
+@ - d;c=hc-img;c=a320
+30G u:assets/ui/load/a320.jpg
+32Y 0,0,0,0,50 0,0,0,0,50
+@ - d;c=hc-img;c=a380
+30G u:assets/ui/load/a380.jpg
+32Y 0,0,0,0,50 0,0,0,0,50
+@ - d;c=hc-img;c=b744
+30G u:assets/ui/load/b744.jpg
+32Y 0,0,0,0,50 0,0,0,0,50
+@ - d;c=hc-img;c=b779
+30G u:assets/ui/load/b779.jpg
+32Y 0,0,0,0,50 0,0,0,0,50
+@ - d;c=hc-img;c=b77f
+30G u:assets/ui/load/b77f.jpg
+32Y 0,0,0,0,50 0,0,0,0,50
+@ - d;c=hc-img;c=concorde
+30G u:assets/ui/load/concorde.jpg
+32Y 0,0,0,0,50 0,0,0,0,50
+@ - d;c=hc-img;c=an225
+30G u:assets/ui/load/an225.jpg
+32Y 0,0,0,0,50 0,0,0,0,50
+@ - d;c=tile;L
+21L 0
+25C k
+@ - d;c=tile d;c=big
+41S 1
+37W 500
+36L 22
+38H x1.15
+35F 1
+34C 4294967295
+@ - d;c=tile d;c=sub
+12L 2
+41S 1
+36L 11
+34C 4289439395
+@ - d;c=h-vsa;c=up
+34C 4285315916
+@ - d;c=h-vsa;c=dn
+34C 4281248232
+@ - d;c=gl;c=dn
+29C 4285315916
+30G n
+24C 4285315916
+25C 4285315916
+26C 4285315916
+27C 4285315916
+@ - d;c=gl;c=tr
+29C 4281248232
+30G n
+24C 4281248232
+25C 4281248232
+26C 4281248232
+27C 4281248232
+@ - d;c=chip;c=amber
+34C 4281248232
+29C 3641971732
+30G n
+24C 2569972200
+25C 2569972200
+26C 2569972200
+27C 2569972200
+@ - d;c=chip;c=red
+34C 4294967295
+29C 4281087928
+30G n
+24C 4283127776
+25C 4283127776
+26C 4283127776
+27C 4283127776
+@ - d;c=chip;c=blue
+34C 4293453798
+29C 3641971732
+30G n
+24C 1308622847
+25C 1308622847
+26C 1308622847
+27C 1308622847
+@ w1400|h800 d;c=home-left d;c=tag
+19L 24
+17L 24
+@ - d;c=gt-r;h
+29C 4280689442
+30G n
+@ - d;c=gt-r;c=on
+29C 651267901
+30G n
+@ - d;c=mp-civil d;c=fc-room
+0D 2
+@ - d;c=mp-mil d;c=fc-room
+0D 2
+@ - d;c=mp-mil d;c=ai
+0D 0
+@ - d;c=mp-tag;a=hidden
+0D 0
+@ - d;c=mp-list;a=hidden
+0D 0
+@ - d;c=lobby d;c=room
+0D 5
+60T f1 a
+53L 2
+54L 12
+6L 0,0,0,0,100
+16L 14
+17L 16
+18L 14
+19L 16
+40A 0
+34C 4293453798
+29C 0
+30G n
+20L 0
+24C k
+21L 0
+25C k
+22L 0
+26C k
+23L 0
+27C k
+20L 1
+24C 4282662974
+71o 1
+@ - d;c=ac-dev;c=dim
+45N 0.3
+@ - d;c=ck-row d;c=ck-c
+6L 12
+34C 4286897213
+37W 700
+@ - d;c=ck-row d;c=ck-dots
+48N 1
+49N 1
+50L 0
+22L 1
+26C 4282662714
+74b 2
+68M t 0 -3
+@ - d;c=ck-row d;c=ck-r
+37W 600
+39L 0,0.02
+@ - d;c=ck-row;c=ok
+34C 4285697887
+@ - d;c=ck-row;c=next
+34C 4294967295
+@ - d;t=input;!a=type;f
+24C 4291923773
+25C 4291923773
+26C 4291923773
+27C 4291923773
+@ - d;c=seg d;t=button;L
+21L 0
+25C k
+@ - d;c=seg d;t=button;h
+29C 4281281322
+30G n
+@ - d;c=seg d;t=button;c=on
+29C 651267901
+30G n
+34C 4294967295
+66B i 0 -2 0 0 4291923773
+@ - d;c=seg d;t=button;D
+45N 0.4
+71o 0
+@ - d;c=seg;c=small d;t=button
+55J 3
+57J 3
+16L 0
+17L 4
+18L 0
+19L 4
+7L 30
+36L 12
+41S 1
+@ - d;c=tabs d;t=button;h
+34C 4293453798
+@ - d;c=tabs d;t=button;c=done
+34C 4285315916
+@ - d;c=tabs d;t=button;c=on
+34C 4293453798
+26C 4291923773
+@ - d;c=ci d;c=loc d;t=svg
+73v p-1
+@ - d;c=ap-btns d;t=button;h
+29C 4282005044
+30G n
+@ - d;c=ap-row d;t=button;h
+29C 4282005044
+30G n
+@ - d;c=ap-btns d;t=button;c=on
+34C 4292539090
+29C 4280956962
+30G n
+24C 4285315916
+25C 4285315916
+26C 4285315916
+27C 4285315916
+@ - d;c=fc-steps d;t=button;h
+34C 4293453798
+@ - d;c=fc-steps d;t=button;c=on
+34C 4293453798
+26C 4291923773
+@ - d;c=fc-tools d;t=button;h
+29C 4281281322
+30G n
+@ - d;c=fc-chips d;t=button;h
+29C 4281281322
+30G n
+@ - d;c=fc-chips d;t=button;c=on
+34C 4294967295
+37W 600
+29C 4282005044
+30G n
+@ - d;c=acard;h;P=after
+66B i 0 0 0 2 1946157055
+@ - d;c=acard;c=on;P=after
+66B i 0 0 0 3 4291923773
+@ - d;c=star;c=on;P=before
+70c ★
+34C 4283679985
+@ - d;c=fc-spec >;t=div;L
+22L 1
+26C 4281544750
+@ - d;c=fc-planhead >;t=div;F
+8L 0
+@ - d;c=fc-zoom d;t=button;L
+22L 0
+26C k
+@ - d;c=fc-zoom d;t=button;h
+29C 4282005044
+30G n
+@ - d;c=fc-cond d;t=h3;F
+12L 0
+@ - d;c=fc-cond d;t=h3 d;c=ico
+0D 1
+@ - d;c=fc-stage d;t=canvas;A
+71o 5
+@ - d;c=fc-stage d;c=fc-spec >;t=div
+60T p92 f1
+16L 2
+17L 0
+18L 2
+19L 0
+20L 0
+24C k
+21L 0
+25C k
+22L 0
+26C k
+23L 0
+27C k
+@ - d;c=fc-stage d;c=fc-spec d;t=dt
+34C 4293519074
+@ - d;c=fc-cards d;c=acard;P=after
+0D 0
+@ - d;c=fc-cards d;c=acard >;t=span
+0D 0
+@ - d;c=fc-cards d;c=ac-name d;t=b
+36L 13
+@ - d;c=tape-strip d;t=i;c=mid
+7L 8
+29C 2583691263
+30G n
+@ - d;c=tape-strip d;t=i;c=big
+7L 10
+29C 4294967295
+30G n
+@ - d;c=tape-strip d;t=span;c=card
+34C 4294967295
+37W 700
+@ - d;c=tile d;c=big d;t=b
+37W 500
+@ - d;c=tile d;c=big d;t=u
+15L 3
+37W 400
+36L 11
+38H a
+35F 0
+34C 4288847258
+@ - d;c=tile d;c=sub d;t=b
+37W 500
+36L 11
+38H a
+35F 1
+34C 4293453798
+@ - d;c=fuelbar d;t=i;c=low
+29C 4283127776
+30G n
+@ - d;c=gb-d d;t=em;c=ok
+34C 4285315916
+@ - d;c=mp-list d;t=span;F
+48N 1
+49N 1
+50L 0
+34C 4294967295
+@ - d;c=lobby d;c=room d;t=b
+36L 16
+37W 600
+@ - d;c=lobby d;c=room d;t=em
+37W 400
+36L 13
+38H p20
+35F 1
+34C 4291479493
+@ - d;c=lobby d;c=room d;t=span
+63K 1 -1
+36L 12
+34C 4288847258
+@ - d;c=lobby d;t=p;E
+0D 0
+@ - d;c=help-body d;t=td;F
+6L 0,0,0,0,34
+17L 12
+37W 400
+36L 12
+38H a
+35F 2
+34C 4293453798
+@ - d;c=ac-ph d;t=span;c=done
+34C 4284254778
+@ - d;c=ac-ph d;t=span;c=cur
+34C 4278848010
+29C 4280332543
+30G n
+37W 700
+@ - d;c=ac-box d;t=i;c=h
+2L 0,0,0,0,8
+3L 0,0,0,0,8
+7L 2
+12L -1
+@ - d;c=ac-box d;t=i;c=v
+4L 0,0,0,0,8
+5L 0,0,0,0,8
+6L 2
+15L -1
+@ - d;c=ac-cfg d;t=i;c=g
+34C 4286897213
+@ - d;c=ac-cfg d;t=i;c=a
+34C 4280332543
+@ - d;c=ck-tabs d;t=span;c=done
+34C 4286897213
+@ - d;c=ck-tabs d;t=span;c=cur
+34C 4278848010
+29C 4293913832
+30G n
+37W 700
+@ - d;t=body;c=earth d;c=earth-only
+0D 1
+@ - d;t=table;c=keys d;t=td;F
+6L 190
+41S 1
+37W 600
+34C 4293453798
+@ - d;c=fc-steps d;t=button;c=on d;t=i
+29C 4291923773
+30G n
+34C 4294967295
+@ - d;c=btn;c=primary;h
+29C 4292909900
+30G n
+24C 4292909900
+25C 4292909900
+26C 4292909900
+27C 4292909900
+@ - d;c=win d;c=title >;c=ico
+34C 4288847258
+@ - d;c=win d;c=title d;c=sub
+43V 1
+44V 1
+42X 1
+36L 11
+37W 400
+34C 4285952366
+@ - d;c=ci;a=data-g;h
+29C 4280689442
+30G n
+@ - d;c=ci;c=ok d;c=box
+24C 4285315916
+25C 4285315916
+26C 4285315916
+27C 4285315916
+@ - d;c=ci;c=ok d;c=what
+34C 4288847258
+@ - d;c=ci;c=ok d;c=val
+34C 4285952366
+@ - d;c=ci;c=next d;c=do
+34C 4278195485
+29C 4281248232
+30G n
+24C 4281248232
+25C 4281248232
+26C 4281248232
+27C 4281248232
+@ - d;c=svc d;c=btn;D
+45N 0.4
+71o 0
+@ - d;c=crash-list d;c=st;c=ok
+34C 4285315916
+@ - d;c=crash-list d;c=st;c=dmg
+34C 4281248232
+@ - d;c=crash-list d;c=st;c=bad
+34C 4283127776
+@ - d;c=hbtn;h d;c=ico
+34C 4293453798
+@ - d;c=hbtn;c=primary d;c=ico
+34C 4293442950
+@ - d;c=hbtn;c=primary;h
+29C 1037143869
+30G n
+27C 4291923773
+@ - d;c=fc-bar;c=col d;c=fc-q
+6L 0,0,0,0,100
+@ - d;c=acard;h d;c=star
+45N 1
+@ - d;c=acard d;c=star;c=on
+45N 1
+@ - d;c=acard d;c=star;V
+45N 1
+@ - d;c=apt;h d;c=star
+45N 1
+@ - d;c=apt d;c=star;c=on
+45N 1
+@ - d;c=fc-foot d;c=btn;c=primary
+8L 190
+36L 15
+@ - d;c=fc-cards d;c=acard d;c=aimg
+4L 0
+3L 0
+5L 26
+2L 0
+29C 4286741620
+33O 1
+16L 7
+17L 10
+18L 7
+19L 10
+31Z 2
+@ - d;c=fc-cards d;c=acard;h
+29C 4281281322
+30G n
+@ - d;c=fc-cards d;c=acard;c=on
+29C 651267901
+30G n
+24C 4291923773
+25C 4291923773
+26C 4291923773
+27C 4291923773
+@ - d;c=t-ap d;c=big;c=ap
+12L 4
+37W 500
+36L 15
+38H a
+35F 1
+34C 4285315916
+@ - d;c=lobby d;c=room;V
+29C 4281281322
+30G n
+@ - d;c=lobby d;c=room;D
+45N 0.5
+71o 0
+@ - d;c=ck-row;c=next d;c=ck-r
+34C 4280332543
+@ - d;t=body;c=earth d;c=earth-only;c=hidden
+0D 0
+@ - d;t=body;!c=ac-lj35 d;t=table;c=keys d;t=tr;v=data-ac:lj35
+0D 0
+@ - d;t=body;c=ac-lj35 d;t=table;c=keys d;t=tr;v=data-ac:c172
+0D 0
+@ - d;t=body;!c=ac-concorde d;t=table;c=keys d;t=tr;v=data-ac:concorde
+0D 0
+@ - d;t=body;!c=ac-b779 d;t=table;c=keys d;t=tr;v=data-ac:b779
+0D 0
+@ - d;t=body;!c=ac-b77f d;t=table;c=keys d;t=tr;v=data-ac:b77f
+0D 0
+@ - d;t=body;!c=ac-b744 d;t=table;c=keys d;t=tr;v=data-ac:b744
+0D 0
+@ - d;t=body;!c=ac-a380 d;t=table;c=keys d;t=tr;v=data-ac:a380
+0D 0
+@ - d;t=body;!c=ac-a320 d;t=table;c=keys d;t=tr;v=data-ac:a320
+0D 0
+@ - d;t=body;!c=ac-sf50 d;t=table;c=keys d;t=tr;v=data-ac:sf50
+0D 0
+@ - d;t=body;!c=ac-pa18 d;t=table;c=keys d;t=tr;v=data-ac:pa18
+0D 0
+@ - d;t=body;c=ac-pa18 d;t=table;c=keys d;t=tr;v=data-ac:lj35
+0D 0
+@ - d;t=body;!c=ac-sr22 d;t=table;c=keys d;t=tr;v=data-ac:sr22
+0D 0
+@ - d;t=body;c=ac-sr22 d;t=table;c=keys d;t=tr;v=data-ac:lj35
+0D 0
+@ - d;t=body;!c=ac-g115 d;t=table;c=keys d;t=tr;v=data-ac:g115
+0D 0
+@ - d;t=body;c=ac-g115 d;t=table;c=keys d;t=tr;v=data-ac:lj35
+0D 0
+@ - d;t=body;!c=ac-cap10 d;t=table;c=keys d;t=tr;v=data-ac:cap10
+0D 0
+@ - d;t=body;c=ac-cap10 d;t=table;c=keys d;t=tr;v=data-ac:lj35
+0D 0
+@ - d;t=body;!c=ac-ea300 d;t=table;c=keys d;t=tr;v=data-ac:ea300
+0D 0
+@ - d;t=body;c=ac-ea300 d;t=table;c=keys d;t=tr;v=data-ac:lj35
+0D 0
+@ - d;t=body;!c=ac-g120tp d;t=table;c=keys d;t=tr;v=data-ac:g120tp
+0D 0
+@ - d;t=body;!c=ac-c402 d;t=table;c=keys d;t=tr;v=data-ac:c402
+0D 0
+@ - d;t=body;!c=ac-b350 d;t=table;c=keys d;t=tr;v=data-ac:b350
+0D 0
+@ - d;t=body;!c=ac-b58 d;t=table;c=keys d;t=tr;v=data-ac:b58
+0D 0
+@ - d;c=t-ap;c=off d;c=big;c=ap
+34C 4285952366
+@ - d;c=lobby d;c=room;h;!D
+29C 4281281322
+30G n
+@ - d;t=body;c=ac-a320 d;t=table;c=keys d;t=tr;v=data-ac:lj35;c=flaprow
+0D 0
+@ - d;t=body;c=ac-a380 d;t=table;c=keys d;t=tr;v=data-ac:lj35;c=flaprow
+0D 0
+@ - d;t=body;c=ac-b744 d;t=table;c=keys d;t=tr;v=data-ac:lj35;c=flaprow
+0D 0
+@ - d;t=body;c=ac-b779 d;t=table;c=keys d;t=tr;v=data-ac:lj35;c=flaprow
+0D 0
+@ - d;t=body;c=ac-b77f d;t=table;c=keys d;t=tr;v=data-ac:lj35;c=flaprow
+0D 0
+@ - d;t=body;c=ac-concorde d;t=table;c=keys d;t=tr;v=data-ac:lj35;c=flaprow
+0D 0
+@ - d;t=body;c=ac-sf50 d;t=table;c=keys d;t=tr;v=data-ac:lj35;c=flaprow
+0D 0
+@ - d;t=body;c=ac-sf50 d;t=table;c=keys d;t=tr;v=data-ac:lj35;c=revrow
+0D 0
+@ - d;t=body;c=ac-g120tp d;t=table;c=keys d;t=tr;v=data-ac:lj35;c=flaprow
+0D 0
+@ - d;t=body;c=ac-c402 d;t=table;c=keys d;t=tr;v=data-ac:lj35;c=flaprow
+0D 0
+@ - d;t=body;c=ac-c402 d;t=table;c=keys d;t=tr;v=data-ac:lj35;c=revrow
+0D 0
+@ - d;t=body;c=ac-b350 d;t=table;c=keys d;t=tr;v=data-ac:lj35;c=flaprow
+0D 0
+@ - d;t=body;c=ac-b58 d;t=table;c=keys d;t=tr;v=data-ac:lj35;c=flaprow
+0D 0
+@ - d;t=body;c=ac-b58 d;t=table;c=keys d;t=tr;v=data-ac:lj35;c=revrow
+0D 0
+@ - d;i=view
+1P 3
+4L 0
+3L 0
+5L 0
+2L 0
+0D 1
+6L 0,0,0,0,100
+7L 0,0,0,0,100
+@ - d;i=loading
+1P 3
+4L 0
+3L 0
+5L 0
+2L 0
+47N 60
+29C 4281542428
+30G n
+34C 4294967295
+@ - d;i=ld-pct
+37W 500
+36L 12
+38H a
+35F 1
+@ - d;i=bar
+7L 3
+12L 8
+29C 788529151
+30G n
+43V 1
+44V 1
+@ - d;i=loaderr
+14L 20
+11L 0,0,0,40
+43V 2
+44V 2
+41S 3
+37W 400
+36L 12
+38H x1.5
+35F 2
+34C 4287798527
+@ - d;i=topbar
+1P 3
+4L 0
+2L 0
+3L 0
+47N 20
+7L 40
+0D 4
+55J 3
+16L 0
+17L 8
+18L 0
+19L 8
+29C 4280163355
+30G n
+22L 1
+26C 4282662974
+68M t 0 0,0,0,0,-100
+69E transform 0.15
+@ - d;i=checkbody
+43V 2
+44V 2
+16L 4
+17L 0
+18L 8
+19L 0
+@ - d;i=setbody
+43V 2
+44V 2
+@ - d;i=home
+1P 3
+4L 0
+3L 0
+5L 0
+2L 0
+47N 40
+0D 4
+@ - d;i=setwin
+47N 46
+@ - d;i=helpwin
+47N 46
+@ - d;i=flightcfg
+1P 3
+4L 0
+3L 0
+5L 0
+2L 0
+47N 45
+0D 4
+51R 1
+43V 1
+44V 1
+29C 4279637268
+30G n
+36L 14
+@ - d;i=fc-diagram
+0D 1
+6L 0,0,0,0,100
+7L 0,0,0,0,100
+@ - d;i=fc-summary
+48N 1
+49N 1
+50L 0
+8L 0
+43V 1
+44V 1
+41S 1
+42X 1
+36L 13
+34C 4288847258
+@ - d;i=fc-acnote
+9L 260
+36L 12
+38H x1.45
+34C 4293848297
+@ - d;i=fc-livs
+0D 4
+52Q 1
+53L 6
+54L 6
+8L 0
+11L 82
+16L 8
+17L 0
+18L 8
+19L 0
+44V 2
+@ - d;i=fc-aircraft
+0D 5
+60T z1 z1 z1 z1 z1
+61T pc(76|0,0,0,12.5|132) pc(76|0,0,0,12.5|132)
+53L 8
+54L 8
+@ - d;i=hud
+1P 3
+2L 0
+3L 0
+5L 0
+47N 10
+72e 1
+@ - d;i=fps
+1P 3
+3L 8
+5L 4
+47N 10
+72e 1
+37W 400
+36L 11
+38H a
+35F 2
+34C 1946157055
+@ - d;i=msg
+1P 3
+4L 142
+2L 0
+3L 0
+47N 15
+6L x
+9L m(560|0,0,70)
+12L 0
+13L a
+14L 0
+15L a
+16L 8
+17L 14
+18L 8
+19L 14
+36L 14
+37W 500
+40A 0
+41S 0
+72e 1
+34C 4293453798
+29C 4062059547
+30G n
+20L 1
+24C 4282662974
+21L 1
+25C 4282662974
+22L 1
+26C 4282662974
+23L 1
+27C 4282662974
+23L 3
+27C 4291923773
+28L 3
+66B o 0 4 16 0 1493172224
+@ - d;i=tip
+1P 3
+47N 16
+16L 3
+17L 8
+18L 3
+19L 8
+41S 1
+72e 1
+36L 12
+29C 4027584271
+30G n
+20L 1
+24C 4282662974
+21L 1
+25C 4282662974
+22L 1
+26C 4282662974
+23L 1
+27C 4282662974
+28L 2
+@ - d;i=yoke
+1P 3
+47N 9
+72e 1
+68M t 0,0,0,0,-50 0,0,0,0,-50
+20L 1
+24C 1090519039
+21L 1
+25C 1090519039
+22L 1
+26C 1090519039
+23L 1
+27C 1090519039
+28L 2
+@ - d;i=yokedot
+1P 3
+47N 9
+6L 12
+7L 12
+12L -6
+13L 0
+14L 0
+15L -6
+20L 2
+24C 4294967295
+21L 2
+25C 4294967295
+22L 2
+26C 4294967295
+23L 2
+27C 4294967295
+28L 0,0,0,0,50
+72e 1
+@ - d;i=gobar
+1P 3
+4L 66
+2L 0,0,0,0,50
+47N 10
+68M t 0,0,0,0,-50 0
+0D 4
+51R 1
+55J 3
+53L 4
+54L 4
+72e 1
+@ - d;i=mp-tags
+1P 3
+4L 0
+3L 0
+5L 0
+2L 0
+47N 8
+43V 1
+44V 1
+72e 1
+@ - d;i=mp-bar
+1P 3
+3L 12
+4L 12
+47N 12
+0D 4
+51R 1
+55J 4
+53L 4
+54L 4
+36L 12
+@ - d;i=jhud
+1P 3
+4L 0
+3L 0
+5L 0
+2L 0
+6L 0,0,0,0,100
+7L 0,0,0,0,100
+0D 1
+72e 1
+@ - d;i=combat
+1P 3
+4L 0
+3L 0
+5L 0
+2L 0
+6L 0,0,0,0,100
+7L 0,0,0,0,100
+0D 1
+72e 1
+@ - d;i=fps
+1P 3
+3L 10
+5L 8
+47N 11
+37W 400
+36L 11
+38H a
+35F 2
+34C 2164260863
+72e 1
+@ - d;i=lso
+1P 3
+2L 0,0,0,0,50
+5L 0,0,0,0,14
+47N 9
+68M t 0,0,0,0,-50 0
+16L 5
+17L 12
+18L 5
+19L 12
+29C 3675986200
+30G n
+20L 1
+24C 536870911
+21L 1
+25C 536870911
+22L 1
+26C 536870911
+23L 1
+27C 536870911
+28L 3
+37W 600
+36L 14
+38H a
+35F 1
+34C 4281248232
+72e 1
+@ - d;i=stick
+1P 3
+2L 0,0,0,0,50
+4L 0,0,0,0,50
+6L 220
+7L 220
+12L -110
+13L 0
+14L 0
+15L -110
+20L 1
+24C 1090519039
+21L 1
+25C 1090519039
+22L 1
+26C 1090519039
+23L 1
+27C 1090519039
+28L 0,0,0,0,50
+72e 1
+@ - d;i=gfx
+1P 3
+4L 0
+3L 0
+5L 0
+2L 0
+72e 1
+45N 0
+@ - d;i=loading
+1P 3
+4L 0
+3L 0
+5L 0
+2L 0
+47N 60
+29C 4281542428
+30G n
+34C 4294967295
+@ - d;i=menu
+1P 3
+4L 0
+3L 0
+5L 0
+2L 0
+47N 45
+0D 4
+51R 1
+43V 1
+44V 1
+29C 4279637268
+30G n
+36L 14
+@ - d;i=menu-sub
+56J 3
+13L 8
+36L 13
+34C 4288847258
+@ - d;i=opt-ac
+0D 5
+60T z1 z1 z1 z1 z1 z1
+62T pc(84|0,0,0,15|150)
+53L 8
+54L 8
+16L 12
+17L 20
+18L 12
+19L 20
+@ - d;i=help
+1P 3
+4L 0
+3L 0
+5L 0
+2L 0
+47N 50
+0D 4
+55J 3
+57J 3
+29C 1493172224
+30G n
+@ - d;i=acls
+1P 3
+2L 14
+4L 0,0,0,0,50
+68M t 0 0,0,0,0,-50
+6L 310
+29C 3943171846
+30G n
+20L 1
+24C 4281018147
+21L 1
+25C 4281018147
+22L 1
+26C 4281018147
+23L 1
+27C 4281018147
+28L 3
+37W 400
+36L 12
+38H x1.4
+35F 3
+34C 4292400335
+72e 1
+47N 3
+@ - d;i=ck
+1P 3
+3L 14
+4L 44
+6L 330
+29C 3943171846
+30G n
+20L 1
+24C 4281018147
+21L 1
+25C 4281018147
+22L 1
+26C 4281018147
+23L 1
+27C 4281018147
+28L 3
+37W 400
+36L 12
+38H x1.45
+35F 0
+34C 4292400335
+47N 4
+@ - d;i=bar d;t=div
+6L 0
+7L 0,0,0,0,100
+29C 4292909900
+30G n
+69E width 0.25
+@ - d;i=topbar d;t=button
+0D 4
+55J 3
+53L 8
+54L 8
+7L 0,0,0,0,100
+16L 0
+17L 12
+18L 0
+19L 12
+36L 13
+34C 4291479493
+29C 0
+30G n
+20L 0
+24C k
+21L 0
+25C k
+22L 0
+26C k
+23L 0
+27C k
+71o 1
+41S 1
+@ - d;i=mapwin d;t=canvas
+48N 1
+49N 1
+50L 0
+6L 0,0,0,0,100
+10L 0
+71o 4
+@ - d;i=setbody d;t=h4
+12L 16
+13L 0
+14L 4
+15L 0
+36L 12
+37W 600
+34C 4288847258
+@ - d;i=apwin d;t=h4
+12L 16
+13L 0
+14L 8
+15L 0
+16L 12
+36L 13
+37W 600
+20L 1
+24C 4281544750
+@ - d;i=apwin d;t=select
+6L 0,0,0,0,100
+@ - d;i=flightcfg d;t=h2
+12L 0
+13L 0
+14L 0
+15L 0
+36L 20
+37W 600
+38H x1.25
+@ - d;i=fc-quality d;t=button
+55J 3
+16L 7
+17L 2
+18L 7
+19L 2
+36L 12
+@ - d;i=fc-summary d;t=b
+34C 4293453798
+37W 600
+@ - d;i=fc-livs d;t=button
+48N 0
+49N 0
+50L a
+7L 30
+16L 0
+17L 12
+18L 0
+19L 12
+37W 400
+36L 13
+38H a
+35F 0
+34C 4291479493
+29C 4280689442
+30G n
+20L 1
+24C 4282662974
+21L 1
+25C 4282662974
+22L 1
+26C 4282662974
+23L 1
+27C 4282662974
+28L 3
+71o 1
+@ - d;i=fc-livs d;t=em
+36L 13
+34C 4291479493
+@ - d;i=msg d;t=small
+0D 1
+12L 2
+36L 12
+37W 400
+38H x1.45
+34C 4288847258
+@ - d;i=yoke;P=before
+70c 
+1P 2
+29C 2164260863
+30G n
+@ - d;i=yoke;P=after
+70c 
+1P 2
+29C 2164260863
+30G n
+@ - d;i=yoke;P=before
+2L 0,0,0,0,50
+4L 0,0,0,0,47
+6L 1
+7L 0,0,0,0,6
+@ - d;i=yoke;P=after
+4L 0,0,0,0,50
+2L 0,0,0,0,47
+7L 1
+6L 0,0,0,0,6
+@ - d;i=lessonwin d;t=kbd
+0D 3
+8L 18
+16L 0
+17L 5
+18L 0
+19L 5
+37W 600
+36L 12
+38H p18
+35F 2
+40A 1
+29C 4281281322
+30G n
+20L 1
+24C 4282662974
+21L 1
+25C 4282662974
+22L 1
+26C 4282662974
+23L 1
+27C 4282662974
+28L 2
+@ w1500 d;i=topbar d;t=button
+16L 0
+17L 10
+18L 0
+19L 10
+@ - d;i=mp-bar d;t=button
+16L 4
+17L 10
+18L 4
+19L 10
+37W 400
+36L 12
+38H a
+35F 0
+34C 4293453798
+29C 3675986200
+30G n
+20L 1
+24C 536870911
+21L 1
+25C 536870911
+22L 1
+26C 536870911
+23L 1
+27C 536870911
+28L 3
+71o 1
+@ - d;i=stick d;t=i
+1P 2
+6L 10
+7L 10
+12L -5
+13L 0
+14L 0
+15L -5
+28L 0,0,0,0,50
+29C 3439329279
+30G n
+2L 0,0,0,0,50
+4L 0,0,0,0,50
+@ - d;i=menu d;t=h2
+12L 0
+13L 0
+14L 0
+15L 0
+36L 20
+37W 600
+38H x1.25
+@ - d;i=acls d;t=kbd
+20L 1
+24C 4282662714
+21L 1
+25C 4282662714
+22L 1
+26C 4282662714
+23L 1
+27C 4282662714
+28L 2
+16L 0
+17L 3
+18L 0
+19L 3
+35F i
+36L i
+37W i
+38H i
+34C 4292400335
+@ - d;i=flightcfg d;t=input;P=placeholder
+34C 4288847258
+@ w1200 d;i=topbar d;t=button d;t=span
+0D 0
+@ - d;i=loaderr;!E
+16L 12
+17L 12
+18L 12
+19L 12
+29C 3860206868
+30G n
+@ - d;i=topbar;c=show
+68M n
+@ - d;i=topbar d;c=brand
+16L 0
+17L 16
+18L 0
+19L 8
+36L 13
+37W 700
+34C 4293453798
+@ - d;i=topbar d;c=dock
+0D 4
+55J 3
+7L 0,0,0,0,100
+@ - d;i=topbar d;c=sep
+6L 1
+7L 20
+12L 0
+13L 4
+14L 0
+15L 4
+29C 4282662974
+30G n
+@ - d;i=topbar d;c=status
+15L a
+16L 0
+17L 8
+18L 0
+19L 8
+37W 400
+36L 12
+38H a
+35F 1
+34C 4288847258
+41S 1
+43V 1
+44V 1
+42X 1
+@ - d;i=crashwin d;c=title
+66B i 0 2 0 0 4283127776
+@ - d;i=crashwin d;c=actions
+0D 4
+57J 4
+53L 8
+54L 8
+12L 16
+@ - d;i=home;c=cover
+29C 4283054116
+32Y 0,0,0,0,60 0,0,0,0,50
+31Z 1
+30G u:assets/ui/cover.jpg
+@ - d;i=flightcfg d;c=wx
+0D 5
+60T f1 f1 f1 f1 f1
+53L 0
+54L 0
+14L 14
+20L 1
+24C 4282662974
+21L 1
+25C 4282662974
+22L 1
+26C 4282662974
+23L 1
+27C 4282662974
+28L 3
+43V 1
+44V 1
+@ - d;i=fc-acnote d;c=bad
+34C 4291481855
+@ - d;i=fc-condbtn;c=on
+24C 4291923773
+25C 4291923773
+26C 4291923773
+27C 4291923773
+@ - d;i=msg;c=big
+36L 15
+37W 600
+@ - d;i=msg;c=bad
+34C 4291942143
+27C 4283127776
+@ - d;i=lessonwin d;c=warn
+34C 4281248232
+37W 600
+@ - d;i=lessonwin d;c=ok
+34C 4285315916
+@ - d;i=lessonwin d;c=mid
+34C 4281248232
+@ - d;i=lessonwin d;c=bad
+34C 4283127776
+@ - d;i=lessonwin d;c=ltele
+0D 4
+53L 4
+54L 4
+12L 4
+13L 0
+14L 12
+15L 0
+@ - d;i=lessonwin d;c=lbtns
+0D 4
+52Q 1
+53L 8
+54L 8
+@ - d;i=lessonwin d;c=lgrade
+12L 0
+13L 0
+14L 8
+15L 0
+37W 600
+36L 44
+38H a
+35F 1
+40A 1
+@ - d;i=lessonwin d;c=lres
+6L 0,0,0,0,100
+14L 12
+36L 13
+@ - d;i=gotowin d;c=body
+0D 4
+51R 1
+53L 8
+54L 8
+@ - d;i=mp-tags;a=hidden
+0D 0
+@ - d;i=mp-bar;c=off
+0D 0
+@ - d;i=menu d;c=fc-page-ac
+61T z1 a a
+@ - d;i=opt-ac d;c=acard
+6L 0,0,0,0,100
+16L 0
+17L 0
+18L 0
+19L 0
+35F i
+36L i
+37W i
+38H i
+34C i
+40A 0
+@ - d;i=acls;!c=on
+6L a
+4L 14
+68M n
+29C 3003647750
+30G n
+@ - d;i=topbar d;t=button d;c=ico
+34C 4288847258
+@ - d;i=topbar d;t=button;h
+29C 4281281322
+30G n
+34C 4294967295
+@ - d;i=setbody d;t=h4;F
+12L 0
+@ - d;t=body;c=athome d;i=checkwin
+46I 1
+@ - d;t=body;c=athome d;i=apwin
+46I 1
+@ - d;t=body;c=athome d;i=mapwin
+46I 1
+@ - d;t=body;c=athome d;i=lessonwin
+46I 1
+@ - d;t=body;c=athome d;i=svcwin
+46I 1
+@ - d;i=flightcfg d;c=wx d;t=button
+0D 4
+51R 1
+55J 3
+53L 4
+54L 4
+16L 8
+17L 0
+18L 6
+19L 0
+37W 400
+36L 12
+38H a
+35F 0
+34C 4291479493
+29C 4280689442
+30G n
+20L 0
+24C k
+21L 0
+25C k
+22L 0
+26C k
+23L 0
+27C k
+21L 1
+25C 4282662974
+71o 1
+@ - d;i=fc-livs d;t=button;h
+29C 4281281322
+30G n
+@ - d;i=fc-livs d;t=button;c=on
+34C 4294967295
+29C 651267901
+30G n
+24C 4291923773
+25C 4291923773
+26C 4291923773
+27C 4291923773
+@ - d;i=lessonwin d;c=body d;t=h3
+12L 0
+13L 0
+14L 8
+15L 0
+36L 15
+37W 600
+@ - d;i=lessonwin d;c=body d;t=p
+12L 0
+13L 0
+14L 12
+15L 0
+36L 13
+38H x1.5
+34C 4291479493
+@ - d;i=lessonwin d;c=ltele d;t=span
+48N 1
+49N 1
+50L 0
+16L 4
+17L 0
+18L 4
+19L 0
+40A 1
+37W 500
+36L 12
+38H x1.2
+35F 1
+29C 4279637268
+30G n
+20L 1
+24C 4281544750
+21L 1
+25C 4281544750
+22L 1
+26C 4281544750
+23L 1
+27C 4281544750
+28L 2
+@ - d;i=lessonwin d;c=lgrade d;t=small
+0D 1
+37W 400
+36L 12
+38H a
+35F 0
+34C 4288847258
+@ - d;i=lessonwin d;c=lres d;t=td
+16L 4
+17L 2
+18L 4
+19L 2
+@ - d;i=mp-bar d;t=button;c=lost
+34C 4281248232
+@ - d;t=body;c=atmenu d;i=msg
+47N 46
+4L a
+5L 80
+@ - d;i=menu d;c=fc-row >;t=span
+48N 0
+49N 0
+50L 76
+@ - d;i=menu d;c=fc-row d;t=input
+48N 1
+49N 1
+50L 0
+8L 0
+@ - d;i=menu d;c=fc-row d;t=em
+6L 40
+40A 2
+37W 400
+36L 13
+38H a
+35F 1
+@ - d;i=topbar d;t=button;a=data-key;P=after
+70c @data-key
+37W 400
+36L 11
+38H a
+35F 2
+34C 4285952366
+@ w1500 d;i=topbar d;t=button;a=data-key;P=after
+0D 0
+@ - d;i=crashwin d;c=title >;c=ico
+34C 4283127776
+@ - d;i=flightcfg;v=data-step:ac d;c=fc-page-loc
+0D 0
+@ - d;i=flightcfg;v=data-step:loc d;c=fc-page-ac
+0D 0
+@ - d;i=flightcfg;v=data-step:ac d;c=fc-startrow
+0D 0
+@ - d;i=flightcfg d;c=wx d;c=ico
+0D 1
+6L 20
+7L 20
+@ - d;i=lessonwin d;c=lbtns d;c=btn
+7L 30
+16L 0
+17L 12
+18L 0
+19L 12
+@ - d;i=menu;v=data-step:ac d;c=fc-page-loc
+0D 0
+@ - d;i=menu;v=data-step:ac d;c=fc-startrow
+0D 0
+@ - d;i=menu;v=data-step:loc d;c=fc-page-ac
+0D 0
+@ - d;i=topbar d;t=button;h d;c=ico
+34C 4293453798
+@ - d;i=flightcfg d;c=wx d;t=button;L
+21L 0
+25C k
+@ - d;i=flightcfg d;c=wx d;t=button;h
+29C 4281281322
+30G n
+@ - d;i=flightcfg d;c=wx d;t=button;c=on
+34C 4294967295
+29C 651267901
+30G n
+66B i 0 -2 0 0 4291923773
+@ - d;i=lessonwin d;c=lres d;t=td;N=2
+40A 2
+35F 1
+@ - d;i=lessonwin d;c=lres d;t=td;N=3
+6L 34
+40A 2
+@ - d;i=lessonwin d;c=lres d;c=ln d;t=td
+16L 0
+17L 2
+18L 6
+19L 2
+36L 12
+34C 4288847258
+@ - d;i=flightcfg;v=data-step:ac d;i=fc-prev
+0D 0
+@ - d;i=flightcfg;v=data-step:ac d;i=fc-start
+0D 0
+@ - d;i=flightcfg;v=data-step:ac d;i=fc-condbtn
+0D 0
+@ - d;i=flightcfg;v=data-step:loc d;i=fc-next
+0D 0
+@ - d;i=menu;v=data-step:ac d;i=btn-prev
+0D 0
+@ - d;i=menu;v=data-step:ac d;i=btn-fly
+0D 0
+@ - d;i=menu;v=data-step:ac d;i=fc-condbtn
+0D 0
+@ - d;i=menu;v=data-step:loc d;i=btn-next
+0D 0
+@ - d;i=menu;v=data-step:loc d;i=btn-opt
+0D 0
+@ - d;c=hidden
+0D 0
+@ - d;c=fc-q
+19L 30
+29C 4279637268
+32Y 9 0,0,0,0,50
+31Z 3 14
+30G i:search:4288847258

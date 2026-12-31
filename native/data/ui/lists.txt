@@ -1,0 +1,20 @@
+c172|Cessna 172SP Checklist
+sf50|Cirrus Vision Jet Checklist
+g120tp|Grob G 120TP Checklist
+sr22|Cirrus SR22 Checklist
+pa18|Super Cub Checklist
+g115|Grob Tutor Checklist
+cap10|CAP 10C Checklist
+ea300|Extra 300L Checklist
+lj35|Learjet 35A Checklist
+c402|Cessna 402C Checklist
+b58|Baron 58 Checklist
+b350|King Air 350 Checklist
+b737|Boeing 737-800 Checklist
+an225|Antonov An-225 Checklist
+concorde|Concorde Checklist
+b779|Boeing 777-9 Checklist
+b77f|Boeing 777F Checklist
+b744|Boeing 747-400 Checklist
+a380|Airbus A380 Checklist
+a320|Airbus A320 Checklist

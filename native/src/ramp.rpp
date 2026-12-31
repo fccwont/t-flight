@@ -653,11 +653,11 @@ class Services {
         var q = of(name);
         if (q == null || q.state != "idle") return;
         if (!who.f.onground || mx.hypot2(who.f.vel[0], who.f.vel[2]) > 0.5) {
-            say("Yer hizmetleri için uçak yerde ve durmuş olmalı", 2.5);
+            say("!Yer hizmetleri için uçak yerde ve durmuş olmalı", 2.5);
             return;
         }
         if (!welcome()) {
-            say("Yer araçları yalnız park yerine gelir", 2.5);
+            say("!Yer araçları yalnız park yerine gelir", 2.5);
             return;
         }
         if (!ready) {
@@ -668,7 +668,7 @@ class Services {
         }
         if (at0.far(frame().n) > 3) {
             if (busy()) {
-                say("Uçak yer değiştirdi, önce diğer araçlar ayrılsın", 3);
+                say("!Uçak yer değiştirdi, önce diğer araçlar ayrılsın", 3);
                 return;
             }
             again = true;
@@ -680,7 +680,7 @@ class Services {
         q.working = {};
         for (v : q.all) if (v.home != null && v.goal != null) q.working.add(v);
         if (q.working.length == 0) {
-            say("{q.name}: burada araç için yer yok, başka bir park yerini dene", 3);
+            say("!{q.name}: burada araç için yer yok, başka bir park yerini dene", 3);
             return;
         }
         if (name == "fuel" && goal < 0) goal = cap();

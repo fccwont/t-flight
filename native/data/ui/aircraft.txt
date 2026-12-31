@@ -1,0 +1,32 @@
+c172|Cessna 172SP|Lycoming IO-360 · 180 hp · 124 kt|Lycoming IO-360, 180 hp|1.157 kg|124 kt|Her pist|
+sr22|Cirrus SR22|Continental IO-550-N · 310 hp · 183 kt · CAPS|IO-550-N, 310 hp|1.542 kg|183 kt, 8.000 ft|500 m asfalt|Shift+R / F: karışım. CAPS paraşütü: tavandaki kırmızı kola iki kez tıkla (133 kt altında). U: kapılar (yerde).
+pa18|Piper Super Cub|Lycoming O-320 · 150 hp · 100 kt · kuyruk tekerlekli|Lycoming O-320, 150 hp|794 kg|100 kt|250 m, çim olur|Kuyruk tekerlekli: kalkışta ve inişte yönü rudder ile tut (Q / E). Yerde ve frende lövyeyi geri çek, frene yumuşak bas.
+g115|Grob G 115E Tutor|Lycoming AEIO-360 · 180 hp · 124 kt · +6 / −3 g|Lycoming AEIO-360, 180 hp|990 kg|124 kt|450 m|Akrobatik (+6 / −3 g). Pilot sağda oturur, gaz sol elde. Shift+R / F: karışım, Shift+PgUp / PgDn: pervane. U: kanopi (yerde).
+cap10|CAP 10C|Lycoming AEIO-360 · 180 hp · 146 kt · +6 / −4,5 g|Lycoming AEIO-360, 180 hp|830 kg|146 kt|450 m, çim olur|Akrobatik (+6 / −4,5 g), kuyruk tekerlekli: kalkışta ve inişte yönü rudder ile tut (Q / E). Shift+R / F: karışım. U: kanopi (yerde).
+ea300|Extra 300L|Lycoming AEIO-540 · 300 hp · 185 kt · ±10 g|Lycoming AEIO-540, 300 hp|950 kg|185 kt|500 m, çim olur|Gösteri uçağı (±10 g), kuyruk tekerlekli. Pilot arka koltukta oturur. Shift+R / F: karışım, Shift+PgUp / PgDn: pervane. U: kanopi (yerde).
+c402|Cessna 402C|2× Continental TSIO-520-VB · 325 hp · 195 kt|2× TSIO-520-VB, 325 hp|3.107 kg|195 kt|700 m asfalt|Shift+R / F: karışım, Shift+PgUp / PgDn: pervane. U: kabin kapısı (yerde).
+b58|Beechcraft Baron 58|2× Continental IO-550-C · 300 hp · 200 kt|2× IO-550-C, 300 hp|2.495 kg|200 kt|600 m asfalt|Shift+R / F: karışım, Shift+PgUp / PgDn: pervane.
+b350|Beechcraft King Air 350|2× PT6A-60A · 1.050 shp · 312 kt · FL350|2× PT6A-60A, 1.050 shp|6.804 kg|312 kt, FL240|900 m asfalt|Shift+PgUp / PgDn: pervane, Shift+F: ters itki (yerde). U: merdivenli kapı (yerde).
+sf50|Cirrus Vision Jet|Williams FJ33-5A · 8,2 kN · 300 kt · FL310|Williams FJ33-5A, 8,2 kN|2.722 kg|300 kt, FL310|1000 m asfalt|CAPS paraşütü: tavandaki kırmızı kola iki kez tıkla (140 kt altında).
+g120tp|Grob G 120TP|Rolls-Royce M250-B17F · 450 shp · +6 / −4 g · 226 kt|M250-B17F, 450 shp|1.440 kg (akrobasi)|226 kt, FL100|600 m asfalt|Tam akrobatik (+6 / −4 g), çift kumanda. U: kanopi (yerde). Shift+F: ters itki (yerde).
+lj35|Learjet 35A|2× Garrett TFE731 · 450 kt · FL410|2× Garrett TFE731|8,3 t|450 kt, FL410|1500 m asfalt|
+b737|Boeing 737-800|2× CFM56-7B · 189 yolcu · M0.79|2× CFM56-7B|79 t|Mach 0,79|1800 m asfalt|
+an225|Antonov An-225 Mriya|6× D-18T · MTOW 640 t · M0.75|6× D-18T|640 t|Mach 0,75|2400 m asfalt|U: burun kargo kapağı (yerde).
+concorde|Concorde|4× Olympus 593 · Mach 2,02 · FL600|4× Olympus 593|185 t|Mach 2,02, FL600|2400 m asfalt|[ ]: burun / vizör (vizör yukarı · vizör aşağı · burun 5° · burun 12,5°), Shift+R: reheat.
+b779|Boeing 777-9|2× GE9X · MTOW 351,5 t · M0.85|2× GE9X|351,5 t|Mach 0,85|2400 m asfalt|U: katlanır kanat uçları (yerde; kalkış gücünde kendiliğinden iner, inişten sonra 50 kt altında kalkar).
+b77f|Boeing 777F|2× GE90-110B1 · MTOW 347,8 t · 102 t kargo · M0.84|2× GE90-110B1|347,8 t|Mach 0,84|2400 m asfalt|265 t (70 t kargo) ile uçar. U: ana güverte kargo kapısı (yerde, dururken). Boya: Turkish Cargo, FedEx, DHL, Emirates SkyCargo, Boeing.
+b744|Boeing 747-400|4× CF6-80C2 · MTOW 396,9 t · M0.85|4× CF6-80C2|396,9 t|Mach 0,85|2400 m asfalt|U: ön kargo kapağı (yerde, dururken).
+a380|Airbus A380-800|4× Trent 970 · MTOW 575 t · M0.85|4× Trent 970|575 t|Mach 0,85|2400 m asfalt|410 t tipik yükle uçar (575 t MTOW ~3000 m ister).
+a320|Airbus A320-200|2× CFM56-5B · MTOW 78 t · M0.78|2× CFM56-5B|78 t|Mach 0,78|1800 m asfalt|U: yolcu kapısı L1 + kargo kapıları (yerde, dururken).
+f22|||Avcı uçağı|1 pilot|2× F119-PW-100|Mach 2,2|38 t|
+b2|||Bombardıman|2 pilot|4× F118-GE-100|Mach 0,95|171 t|
+f117|||Gizli taarruz|1 pilot|2× F404-GE-F1D2|Mach 0,92|24 t|
+sr71|||Keşif|2 kişi|2× J58|Mach 3,2|78 t|
+f15|||Avcı uçağı|1 pilot|2× F100-PW-220|Mach 2,5|31 t|
+f14|||Uçak gemisi avcısı|2 kişi|2× F110-GE-400|Mach 2,3|33,7 t|
+f18|||Gösteri uçağı (Blue Angels)|1 pilot|2× F404-GE-400|Mach 1,8|23,5 t|
+a10|||Yer taarruz uçağı|1 pilot|2× TF34-GE-100|380 kt|22,7 t|
+mig29|||Cephe avcısı|1 pilot|2× RD-33|Mach 2,25|18 t|
+su35|||Avcı uçağı, itki vektörlü|1 pilot|2× AL-41F1S|Mach 2,25|34,5 t|
+a400|||Nakliye|3 kişi|4× TP400-D6 turboprop|Mach 0,72|141 t|
+c17|||Ağır nakliye|3 kişi|4× F117-PW-100|Mach 0,77|265 t|

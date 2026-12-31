@@ -19,15 +19,15 @@ priv final double DEGREE = 111194.926644;       // metres
 
 // What was chosen: place on the airport's own map in metres from its reference point. how: runway, stand, final (ready to land), air.
 // On a carrier (ship): cat, deck, final, final8, air, fight; spot = number of the catapult or parking place.
-class Start { String code; String name; double lat; double lon; double x; double z; double heading; String title = ""; String how = "runway"; bool ship; int spot; double[] size = {}; }      // size = half the width of the aircraft, its nose, its tail (metres from its middle)
+class Start { String code = ""; String name = ""; double lat; double lon; double x; double z; double heading; String title = ""; String called = ""; String how = "runway"; bool ship; int spot; double[] size = {}; String to = ""; }      // to = the airport where a load has to go; size = half the width of the aircraft, its nose, its tail (metres from its middle)
 
 class Strip { String[] ends = {}; double x; double z; double heading; double length; double width; String surface; }
 class Stand { String name; double x; double z; double heading; String[] back = {}; }        // back: for each aircraft of the list how far its middle stays behind this point, "" = no room
-class Place { String code; String name; String city; String region; double height; double lat; double lon; Strip[] strips = {}; Stand[] stands = {}; bool ship; Stand[] every = {}; double[] spots = {}; }     // stands = those for the chosen aircraft; spots = all parking places there: x, z
+class Place { String code; String name; String city; String region; double height; double lat; double lon; Strip[] strips = {}; Stand[] stands = {}; bool ship; Stand[] every = {}; double[] spots = {}; String kind = ""; }     // stands = those for the chosen aircraft; spots = all parking places there: x, z; kind = large_airport ...
 priv class Photo { String path; double x; double z; double w; double h; jpeg.Image image; bool read; u32 picture; }
 
 class Chooser {
-    Place[] places = {}; Place now; String end = ""; String stand = ""; String how = "runway"; bool off; String mission = "Savaş"; double shortest = 1500; bool ships; String plane = "f22";      // off = with everything switched off (only on the ground); plane = the aircraft of the last time
+    Place[] places = {}; Place now; String end = ""; String stand = ""; String how = "runway"; bool off; String mission = "Savaş"; double shortest = 1500; bool ships; String called = ""; String plane = "f22";      // off = with everything switched off (only on the ground); plane = the aircraft of the last time
     priv paint.Paint g; priv String root; priv String memory; priv double k; priv int high; priv String region = ""; priv double scrolled; priv bool held; priv double gx; priv double gy; priv bool clicked;
     priv font.Font small; priv font.Font text; priv font.Font strong; priv font.Font head; priv font.Font plate;
     priv Photo[] photos = {}; priv String shown = ""; priv Photo deck = new Photo();
@@ -103,6 +103,15 @@ class Chooser {
                 p.stands.add(s);
             }
         }
+        String about = "{root}/native/data/airports.txt";
+        if (fileexists(about)) {
+            Map<String, String> kinds = new Map();
+            for (l : readfile(about).split("\n")) {
+                var w = l.split(";");
+                if (w.length > 2) kinds[w[0]] = w[2];
+            }
+            for (q : places) q.kind = kinds.getor(q.code, "");
+        }
         rooms();
         ships = true;
         // the choice of the last time, otherwise Atatürk
@@ -149,13 +158,16 @@ class Chooser {
         }
     }
     // The parking places where the chosen aircraft has room.
-    priv fun sift(Place p) {
-        if (p == null || p.every.length == 0) return;
+    Stand[] roomy(Place p) {
+        if (p.every.length == 0) return p.stands;
         int n = known.indexof(plane);
-        p.stands = {};
-        for (s : p.every) if (n < 0 || n < s.back.length && s.back[n] != "") p.stands.add(s);
+        Stand[] l = {};
+        for (s : p.every) if (n < 0 || n < s.back.length && s.back[n] != "") l.add(s);
+        return l;
     }
+    priv fun sift(Place p) { if (p != null) p.stands = roomy(p); }
     // The aircraft needs this much runway, or has a hook for a carrier; what was chosen may not suit it now.
+    bool dark; String to = "";                          // everything is off whatever `off` says; the airport where a load has to go
     String extra = ""; String extrahow = "";            // one more way to start this aircraft: its button, its word
     bool civil; bool grass;                             // a civil aircraft: other ways to start; it may use grass
     priv bool ground() { return how == "stand" || how == "runway"; }
@@ -173,6 +185,7 @@ class Chooser {
         grass = lawn;
         if (civil && {"fight", "aar", "tanker", "strike", "cat", "final8"}.indexof(how) >= 0) how = "runway";
         if (!civil && (how == "ils" || how == "lesson")) how = "final";
+        if (!civil && how == "strait") how = "runway";
         if ((how == "aar" || how == "tanker") && how != extrahow) how = "runway";
         if (now == null) return;
         sift(now);
@@ -237,13 +250,24 @@ class Chooser {
         }
     }
     Start choice() {
-        if (now == null) return null;
         var s = new Start();
+        if (how == "strait") {                          // in the air above the Bosphorus, to the north
+            s.name = "İstanbul Boğazı";
+            s.title = "Boğaz üzerinde 3.000 ft";
+            s.lat = 41.0;
+            s.lon = 28.99;
+            s.heading = 20;
+            s.how = how;
+            return s;
+        }
+        if (now == null) return null;
+        s.to = to;
+        s.called = called;
         s.code = now.code;
         s.name = now.name;
         s.lat = now.lat;
         s.lon = now.lon;
-        s.how = off && ground() ? "cold" : how;
+        s.how = (off || dark) && ground() ? "cold" : how;
         s.ship = now.ship;
         if (now.ship && stand == "") {
             s.spot = end.toint() - 1;
@@ -447,6 +471,13 @@ class Chooser {
             if (!ground()) park();
         }
         return button(x + w - go, y, go, high, "Uç", true, false) && (end != "" || stand != "");
+    }
+    // The landing beams of an airport.
+    navaid.Station[] beams(String code) {
+        if (navaid.stations.length == 0) navaid.read("{root}/native/data/navaids.txt");
+        navaid.Station[] l = {};
+        for (s : navaid.stations) if (s.type == navaid.ILS && s.airport == code) l.add(s);
+        return l;
     }
     // Has this runway a landing beam?
     priv bool beamed(String code, String name) {

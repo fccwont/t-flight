@@ -72,6 +72,12 @@ double airpressure(double h) {
     return 22632.03 * mx.exp(-(h - 11000) / 6341.6);
 }
 double speedofsound(double h) { return sqrt(401.874 * airtemp(h)); }
+// The speed through the air (m/s) when the dial shows this many knots at this height.
+double trueair(double knots, double h) {
+    double cas = knots / 1.943844 / 340.294;
+    double qc = 101325 * (pow(1 + 0.2 * cas * cas, 3.5) - 1);
+    return sqrt(5 * (pow(qc / airpressure(h) + 1, 2.0 / 7) - 1)) * speedofsound(h);
+}
 // Airspeed as the pitot tube reads it (m/s) from the true airspeed.
 double calibrated(double tas, double h) {
     double M = tas / speedofsound(h);

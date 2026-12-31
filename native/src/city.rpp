@@ -216,6 +216,11 @@ class City {
     priv u32 box; priv u32 up; priv u32 shapes;                     // points that many share: the house, a normal that points up, minaret and dome
     priv int[] shapeat = {0, 0}; priv int[] shapecount = {0, 0}; priv int domeindex;
     priv frame.Live pixel; priv frame.Live built; priv float* reach; priv frame.Program blockprogram;
+    // Houses are drawn this much farther (1 = 6500 m) or less far.
+    fun sight(double k) {
+        far = 6500 * k;
+        unsafe { if (reach != null) reach[0] = far; }
+    }
     priv Job now; priv bool gather; priv Job[] wanted = {}; priv Job best; priv double gap;
     priv int turn; priv double builtnow = 0;
 

@@ -25,6 +25,8 @@ class Swap { int number; String file; }
 priv String home = "";
 priv Map<String, Coat[]> all = new Map();
 priv Map<String, String> picks = new Map();
+priv Map<String, Map<String, String>> houses = null;        // which airline an aircraft wears at an airport with "Otomatik" (native/data/ui/auto.txt, tools/native/webui.mjs)
+String field = "";                                      // where the flight begins
 priv Map<String, String> places = new Map();
 
 fun read(String root) {
@@ -100,10 +102,36 @@ Coat find(String ac, String id) {
     for (c : of(ac)) if (c.id == id) return c;
     return null;
 }
-// What the player has chosen; without a choice the paint of the recording. null = this aircraft has only one.
+priv fun airlines() {
+    if (houses != null) return;
+    houses = new Map();
+    String list = "{home}/native/data/ui/auto.txt";
+    if (fileexists(list)) for (l : readfile(list).split("\n")) {
+        var w = l.trim().split(";");
+        if (w.length < 2) cont;
+        Map<String, String> m = new Map();
+        for (i : 1..w.length - 1) {
+            var q = w[i].split("=");
+            if (q.length == 2) m[q[0]] = q[1];
+        }
+        houses[w[0]] = m;
+    }
+}
+// Can the paint of this aircraft follow the airport?
+bool house(String ac) {
+    airlines();
+    return houses.has(ac);
+}
+// What the player has asked for: a paint, or "auto".
+String wanted(String ac) { return find(ac, picks.getor(ac, "")) != null ? picks[ac] : "auto"; }
+// What the player has chosen; without a choice the airline of the airport, else the paint of the recording. null = this aircraft has only one.
 Coat chosen(String ac) {
     var c = find(ac, picks.getor(ac, ""));
     if (c != null) return c;
+    if (house(ac)) {
+        c = find(ac, houses[ac].getor(field, "default"));
+        if (c != null) return c;
+    }
     for (q : of(ac)) if (q.worn) return q;
     return null;
 }

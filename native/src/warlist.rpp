@@ -17,7 +17,7 @@ class Warlist extends checks.Checks {
         power = p.e;
         id = p.s.id;
         var h = where(id);
-        bool fighter = {"f22", "f15", "f14", "f18", "mig29", "su35"}.indexof(id) >= 0;
+        bool fighter = {"f22", "f15", "f14", "f18", "a10", "mig29", "su35"}.indexof(id) >= 0;
         String s = power.starter;
         list("Motor öncesi");
         one("park", "Park freni", "ÇEKİLİ", h.park);
@@ -144,6 +144,14 @@ class Warlist extends checks.Checks {
                 h.engines = {"APU şalterinin yanı: ENG CRANK şalteri, sola", "APU şalterinin yanı: ENG CRANK şalteri, sağa"};
                 h.canopy = "O tuşu veya sağ yan duvar: CANOPY şalteri";
                 h.lights = "L tuşu veya sol konsol, EXT LT paneli: STROBE";
+            }
+            case "a10": {
+                h.park = "V tuşu";
+                h.battery = "Sağ konsol, ELECTRICAL POWER paneli: BATTERY şalteri";
+                h.starter = "Sol konsol, gaz kollarının arkası: APU şalteri (~8 sn)";
+                h.engines = {"Gaz kollarının arkası: ENG OPER şalteri, sol", "Gaz kollarının arkası: ENG OPER şalteri, sağ"};
+                h.canopy = "O tuşu veya sol konsol: CANOPY şalteri";
+                h.lights = "L tuşu";
             }
             case "mig29": {
                 h.park = "V tuşu veya çubuktaki fren kolu";

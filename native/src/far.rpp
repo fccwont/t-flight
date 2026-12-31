@@ -5,13 +5,14 @@ pack files;
 pack frame;
 pack ground;
 pack gz;
+pack json;
 pack kit;
 pack mx;
 pack opengl;
 
 priv final int N = 32;                  // squares per side of a tile
 priv final int POINT = 24;              // bytes: place 12, direction 4, place in the photo 8
-priv final int WIDE = 2560; priv final int HIGH = 1024; priv final int PX = 128; priv final int LA1 = 43; priv final int LO0 = 25;
+priv final int PX = 128;
 priv final double REACH = 380000;
 
 priv class Sheet { kit.Draw draw; double y; double r; bool full; double part; double lowered = -1; }
@@ -26,7 +27,13 @@ class Far {
         int root = f.find("earth-far");
         var like = root < 0 ? null : f.below(f.mainpass, root);
         String path = "{earth.scenery}/overview.bin.gz";
-        if (like == null || !files.there(path)) return;
+        String about = "{earth.scenery}/overview.json";
+        if (like == null || !files.there(path) || !fileexists(about)) return;
+        var j = json.parse(readfile(about));
+        int wide = j.get("w").toint();
+        int high = j.get("h").toint();
+        int north = j.get("la1").toint();
+        int west = j.get("lo0").toint();
         kind = new kit.Kind(f, f.pattern(like), kit.INDEXED);
         var o = new gz.Unpacked(path);
         int each = (N + 1) * (N + 1);
@@ -40,8 +47,8 @@ class Far {
             double[] g = new double[each];
             for (t : 0..all - 1) {
                 var tile = earth.tiles[t];
-                int r0 = (LA1 - tile.lat - 1) * PX;
-                int c0 = (tile.lon - LO0) * PX;
+                int r0 = (north - tile.lat - 1) * PX;
+                int c0 = (tile.lon - west) * PX;
                 double lo = 1e9;
                 double hi = -1e9;
                 for (i : 0..N) for (j : 0..N) {
@@ -50,8 +57,8 @@ class Far {
                     for (y : -1..0) for (x : -1..0) {
                         int r = r0 + i * (PX / N) + y;
                         int c = c0 + j * (PX / N) + x;
-                        if (r < 0 || c < 0 || r >= HIGH || c >= WIDE) cont;
-                        int v = H[r * WIDE + c];
+                        if (r < 0 || c < 0 || r >= high || c >= wide) cont;
+                        int v = H[r * wide + c];
                         sum += v == -32768 ? -30 : max(v, -30);
                         n++;
                     }
@@ -74,8 +81,8 @@ class Far {
                     d[0] = (i8) (int) (nx * l);
                     d[1] = (i8) (int) l;
                     d[2] = (i8) (int) (nz * l);
-                    v[4] = (tile.lon + j * 1.0 / N - LO0) * PX / WIDE;
-                    v[5] = 1 - (LA1 - (tile.lat + 1) + i * 1.0 / N) * PX / HIGH;
+                    v[4] = (tile.lon + j * 1.0 / N - west) * PX / wide;
+                    v[5] = 1 - (north - (tile.lat + 1) + i * 1.0 / N) * PX / high;
                 }
                 var s = new Sheet();
                 s.y = (lo + hi) / 2;

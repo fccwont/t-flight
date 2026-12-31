@@ -1,0 +1,656 @@
+// The page of the military side: the aircraft, then runway, parking place, ship or mission with hour, weather and opponents. The page itself
+// is the browser game's (native/data/ui/jets.html and .css, tools/native/webui.mjs); what it does is what sim/f22/milpicker.js and the menu
+// in sim/f22/main.js do there. Whoever uses it: look(dt), then wish, then draw().
+pack carrier;
+pack chooser;
+pack civilui;
+pack coats;
+pack css;
+pack doc;
+pack dom;
+pack earth;
+pack flow;
+pack font;
+pack jets;
+pack jpeg;
+pack json;
+pack mx;
+pack opengl;
+pack paint;
+pack picker;
+pack prefs;
+pack ranges;
+pack room;
+pack viewer;
+pack weather;
+
+// The airports with an air base; they come first in the lists, and loads fly from one to another.
+final String[] BASES = {"LTAG", "LTAN", "LTCC", "LTBI", "LTBG", "LTBF", "LTBL", "LTAE", "LTAU", "LTAP", "LTAT"};
+priv final String[] SEA = {"cat=Katapultta, motor çalışıyor", "deck=Güvertede park, motor kapalı", "final3=Gemiye iniş, 3 NM", "final8=Gemiye iniş, 8 NM", "air=Havada, 15.000 ft, gemiye 20 NM"};
+// How the first flight of an aircraft begins; the others on the runway.
+priv final String[] FIRST = {"f22=cat", "f14=cat", "a400=cargo", "c17=cargo", "f117=strike", "sr71=recon"};
+priv final String[] LOWSKIES = {"açık", "az bulutlu", "parçalı bulutlu", "çok bulutlu", "kapalı"};
+priv final String[] KINDS = {"clear", "few", "scattered", "broken"};
+priv final String[] FINE = {"auto", "low", "medium", "high", "ultra"};
+priv final String[] SHARP = {"auto", "1", "0.85", "0.7", "0.5"};
+priv final double FEET = 3.28084;
+
+// The photo of the whole country, calmer than it is: sea in one colour, land with less of its colours.
+priv class Country {
+    double la0; double la1; double lo0; double lo1; u32 name; bool there; priv jpeg.Image image; priv bool read;
+    Country(String folder) {
+        String about = folder + "scenery/earth/overview.json";
+        String path = folder + "scenery/earth/far.jpg";
+        if (!fileexists(about) || !fileexists(path)) {
+            read = true;
+            return;
+        }
+        var j = json.parse(readfile(about));
+        la0 = j.get("la0").number();
+        la1 = j.get("la1").number();
+        lo0 = j.get("lo0").number();
+        lo1 = j.get("lo1").number();
+        there = true;
+        var w = new Thread(() -> load(path));
+        w.start();
+    }
+    priv fun load(String path) {
+        var i = jpeg.read(path);
+        if (i != null && i.there()) unsafe {
+            u8* d = (u8*) i.points;                                 // blue, green, red
+            for (n : 0..i.wide * i.high - 1) {
+                int b = d[n * 4];
+                int g = d[n * 4 + 1];
+                int r = d[n * 4 + 2];
+                if (b > r * 1.25 + 6 && b >= g * 0.98 && r < 70) {
+                    d[n * 4] = 72;
+                    d[n * 4 + 1] = 58;
+                    d[n * 4 + 2] = 38;
+                } else {
+                    double l = 0.3 * r + 0.59 * g + 0.11 * b;
+                    d[n * 4] = (u8) (l + (b - l) * 0.6 + 0.5);
+                    d[n * 4 + 1] = (u8) (l + (g - l) * 0.6 + 0.5);
+                    d[n * 4 + 2] = (u8) (l + (r - l) * 0.6 + 0.5);
+                }
+            }
+        }
+        image = i;
+        read = true;
+    }
+    bool busy() { return there && name == 0 && !(read && image == null); }
+    fun look() {
+        if (!there || name != 0 || !read || image == null || !image.there()) return;
+        unsafe {
+            u32 t = 0;
+            glCreateTextures(GL_TEXTURE_2D, 1, &t);
+            int steps = 1;
+            while (max(image.wide, image.high) >> steps > 0) steps++;
+            glTextureStorage2D(t, steps, GL_RGBA8, image.wide, image.high);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+            glTextureSubImage2D(t, 0, 0, 0, image.wide, image.high, GL_BGRA, GL_UNSIGNED_BYTE, image.points);
+            glGenerateTextureMipmap(t);
+            name = t;
+        }
+        glTextureParameteri(name, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTextureParameteri(name, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTextureParameteri(name, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTextureParameteri(name, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        image.drop();
+        image = null;
+    }
+}
+priv class Mark { double x; double z; String name = ""; String key = ""; bool ship; bool target; bool on; }
+
+class Jets extends picker.Picker {
+    String ac = "f22"; String loaded = "";                          // the aircraft chosen on the page; the one that is there already, "" = none
+    bool flying;                                                    // there is a flight to go back to
+    String wish = "";                                               // what the game has to do: "fly", "resume", "home"
+    bool blown; bool turned;                                        // hour or weather have been changed; a setting has been changed
+    String base = "LTAG"; String site = "CVNM"; String end = "";    // the last airport, the last station of the ship
+    weather.Weather today; viewer.Viewer show; room.Lobby company;
+    priv dom.Node[] cards = {}; priv u32 model; priv Country country; priv String before = "";
+
+    Jets(paint.Paint painter, chooser.Chooser places, weather.Weather sky1, viewer.Viewer view, room.Lobby rooms) {
+        super("jets", painter, places);
+        today = sky1;
+        show = view;
+        company = rooms;
+        cards = of("#opt-ac").all(".acard");
+        for (b : of("#opt-world").all("button")) {
+            b.turn("on", b.get("data-v") == "earth");
+            b.off(b.get("data-v") != "earth");
+        }
+        body.turn("earth", true);
+        for (i : {"#loading", "#menu", "#help"}) of(i).show(false);
+    }
+
+    // ---- ways to begin ----
+    bool cold() { return logic.off; }
+    int rank(chooser.Place p) { return BASES.indexof(p.code) >= 0 ? 0 : p.kind == "large_airport" ? 1 : 2; }
+    bool reaches(chooser.Place p) {
+        for (r : p.strips) if (logic.usable(r)) return true;
+        return false;
+    }
+    // The end of the longest runway.
+    priv String best(chooser.Place p) {
+        String e = "";
+        double most = 0;
+        if (p != null) for (r : p.strips) if (logic.usable(r) && r.length > most) {
+            most = r.length;
+            e = r.ends[0];
+        }
+        return e;
+    }
+    String firstkey(String g) {
+        var p = find(g);
+        if (p == null) return "";
+        if (cold()) for (w : ways(g)) if (w.kind == "ramp") return w.key;
+        String e = best(p);
+        return e == "" ? "" : "{g}:rwy:{e}";
+    }
+    // Where a load goes from here: the nearest other air base that is at least 70 km away.
+    priv chooser.Place across(chooser.Place from) {
+        chooser.Place to = null;
+        double least = 1e12;
+        for (c : BASES) {
+            var p = find(c);
+            if (p == null || p == from) cont;
+            double d = mx.hypot2((p.lon - from.lon) * cos(from.lat * mx.DEG), p.lat - from.lat) * 111194.9;
+            if (d <= 70000 || d >= least) cont;
+            least = d;
+            to = p;
+        }
+        return to;
+    }
+    priv String station(String code) {
+        for (s : carrier.stations()) if (s.code == code) return s.name;
+        return "";
+    }
+    priv picker.Way[] missions() {
+        picker.Way[] l = {};
+        var t = jets.of(ac);
+        String home1 = t.ships ? "gemiye" : "piste";
+        if (t.display) l.add(picker.way("m:show", "mission", "m:show", "Gösteri uçuşu", "Meydanın önünde alçak ve hızlı. F8 duman."));
+        else if (t.photos) l.add(picker.way("m:recon", "mission", "m:recon", "Keşif, Mach 3", "FL780. Üç hedefin fotoğrafını çek, üsse dön."));
+        else if (t.bomber) l.add(picker.way("m:strike", "mission", "m:strike", "Bombardıman", "12.000 ft, hedefe 30 km. Hedefleri uçaksavarlar korur."));
+        else if (t.hauls) l.add(picker.way("m:airdrop", "mission", "m:airdrop", "Havadan ikmal", "1.500 ft, bölgeye 14 km. Paletleri ikmal bölgesine at."));
+        else if (t.mixed) {
+            l.add(picker.way("m:strike", "mission", "m:strike", "Yer taarruzu", "Alçak irtifa, hedefe 16 km. Top, füze ve bomba. Hedefleri uçaksavarlar korur."));
+            l.add(picker.way("m:fight", "mission", "m:fight", "Hava savaşı", "10.000 ft, düşman uçakları önünde. Silah yenilemek için {home1} in."));
+        } else l.add(picker.way("m:fight", "mission", "m:fight", "Hava savaşı", "20.000 ft, düşman uçakları önünde. Silah yenilemek için {home1} in."));
+        if (t.extrahow == "aar") l.add(picker.way("m:aar", "mission", "m:aar", "Havada yakıt al", "Tankerin 650 m arkasında başlarsın."));
+        if (t.extrahow == "tanker") l.add(picker.way("m:tanker", "mission", "m:tanker", "Tanker görevi", "15.000 ft. F-22'lere yakıt ver."));
+        return l;
+    }
+    picker.Way[] ways(String g) {
+        picker.Way[] l = {};
+        var t = jets.of(ac);
+        if (g.startswith("sea:")) {
+            String where = station(g.substring(4));
+            if (t.ships && where != "") for (s : SEA) {
+                var q = s.split("=");
+                l.add(picker.way("{g}:{q[0]}", "sea", g, q[1], "CVN-78, {where}"));
+            }
+            return l;
+        }
+        if (g.startswith("m:")) {
+            for (m : missions()) if (m.key == g) l.add(m);
+            return l;
+        }
+        var p = find(g);
+        if (p == null || !reaches(p)) return l;
+        for (r : p.strips) if (logic.usable(r)) for (e : 0..1) {
+            var w = picker.way("{g}:rwy:{r.ends[e]}", "runway", g, "Pist {r.ends[e]}");
+            w.strip = r;
+            w.side = e;
+            l.add(w);
+        }
+        for (s : logic.roomy(p)) {
+            var w = picker.way("{g}:ramp:{s.name}", "ramp", g, "Park yeri {s.name}");
+            w.stand = s;
+            l.add(w);
+        }
+        for (r : p.strips) if (logic.usable(r)) for (e : r.ends) l.add(picker.way("{g}:app:{e}", "final", g, "Pist {e}, inişe hazır"));
+        if (!t.ships) l.add(picker.way("{g}:air", "cruise", g, t.hauls ? "Havada, 8.000 ft, meydana 20 NM" : t.bomber ? "Havada, FL250, meydana 25 NM" : t.mixed ? "Havada, 10.000 ft, meydana 25 NM" : "Havada, 15.000 ft, meydana 25 NM"));
+        var to = t.hauls ? across(p) : null;
+        if (to != null) l.add(picker.way("{g}:cargo", "mission", g, "Kargo uçuşu: {to.name}"));
+        for (w : l) w.place = p;
+        return l;
+    }
+    // Below the regions: the ship and the missions.
+    String extras(String q) {
+        if (q != "") return "";
+        String s = "";
+        if (jets.of(ac).ships) {
+            String[] l = {};
+            for (c : carrier.stations()) l.add("sea:{c.code}={c.name}");
+            s += group("Uçak gemisi", l);
+        }
+        String[] m = {};
+        for (w : missions()) m.add("{w.key}={w.title}");
+        return s + group("Görevler", m);
+    }
+    priv String group(String name, String[] l) {
+        String s = "<button class=\"apt-reg\" data-r=\"{name}\">{name}<em>{l.length}</em></button>";
+        if (region == name) for (i : l) {
+            var q = i.split("=");
+            s += "<div class=\"apt {q[0] == sel ? "on" : ""}\" data-id=\"{q[0]}\"><span>{dom.safe(q[1])}</span></div>";
+        }
+        return s;
+    }
+    String[] about(picker.Way w) {
+        if (w == null) return {"", "", ""};
+        if (w.kind == "sea") return {"USS Gerald R. Ford, CVN-78", station(site), "Gemiye tıkla: başka konum"};
+        var b = find(base);
+        return {w.title, w.sub, b != null && w.key != "m:fight" ? "Dönüş meydanı: {b.name}" : ""};
+    }
+
+    // The chosen way as the logic of the start knows it.
+    fun settle() {
+        var q = start.split(":");
+        var chosen = now();
+        logic.called = chosen != null ? chosen.title : "";
+        if (q.length < 2) return;
+        logic.to = "";
+        logic.dark = false;
+        logic.stand = "";
+        if (q[0] == "sea") {
+            site = q[1];
+            logic.how = "cat";
+            logic.pick(site);
+            if (q[2] == "deck") {
+                logic.dark = true;
+                logic.how = "stand";
+                logic.stand = logic.now.stands[0].name;
+            } else logic.how = q[2] == "final3" ? "final" : q[2];
+            return;
+        }
+        if (q[0] == "m") {
+            bool sea = q[1] == "fight" && jets.of(ac).ships;
+            logic.how = "runway";
+            logic.pick(sea ? site : base);
+            logic.how = q[1] == "aar" || q[1] == "tanker" || q[1] == "strike" && jets.of(ac).mixed ? q[1] : "fight";
+            if (!sea && end != "") for (r : logic.now.strips) if (logic.usable(r)) for (e : r.ends) if (e == end) logic.end = e;
+            return;
+        }
+        base = q[0];
+        logic.how = "runway";
+        logic.pick(base);
+        if (q[1] == "ramp") {
+            logic.stand = q[2];
+            logic.how = "stand";
+            return;
+        }
+        if (q.length > 2) logic.end = q[2];
+        end = logic.end;
+        if (q[1] == "app") logic.how = "final";
+        else if (q[1] == "air") logic.how = "air";
+        else if (q[1] == "cargo") {
+            var to = across(logic.now);
+            if (to != null) logic.to = to.code;
+        }
+    }
+    // The page's aircraft is the one the logic works for; the start stays when this aircraft can use it.
+    fun suit(String id) {
+        ac = id;
+        var t = jets.of(id);
+        logic.extra = "";
+        logic.extrahow = t.extrahow;
+        logic.plane = id;
+        logic.need(t.shortest, t.ships, false, false);
+        var q = start.split(":");
+        if (q.length == 3 && q[0] == "sea" && q[2] == "air" && !t.ships) start = "{base}:air";
+        else if (q.length == 2 && q[0] != "m" && q[1] == "air" && t.ships) start = "sea:{site}:air";
+        if (!valid()) {
+            String how = "";
+            for (f : FIRST) if (f.startswith("{id}=")) how = f.split("=")[1];
+            var p = find(base);
+            if (p == null || !reaches(p)) {
+                p = null;
+                for (c : BASES) if (p == null) {
+                    var o = find(c);
+                    if (o != null && reaches(o)) p = o;
+                }
+                if (p == null) for (o : logic.places) if (p == null && !o.ship && reaches(o)) p = o;
+                if (p != null) base = p.code;
+                end = "";
+            }
+            start = how == "cat" ? "sea:{site}:cat" : how == "cargo" ? "{base}:cargo" : how != "" ? "m:{how}" : "";
+            if (start == "" || !valid()) start = "{base}:rwy:{best(p)}";
+        }
+        choice1();
+    }
+    // The place a key belongs to.
+    priv String group1(String key) {
+        var q = key.split(":");
+        return q.length < 2 ? "" : q[0] == "sea" ? "sea:{q[1]}" : q[0] == "m" ? key : q[0];
+    }
+    priv bool valid() {
+        for (w : ways(group1(start))) if (w.key == start) return true;
+        return false;
+    }
+    priv fun choice1() {
+        sel = group1(start);
+        mine = ways(sel);
+        spot = find(sel);
+        region = spot != null ? spot.region : sel.startswith("sea:") ? "Uçak gemisi" : "Görevler";
+    }
+
+    // ---- the page ----
+    // there = a flight is behind it (paused); id = the aircraft, step = the first page it shows
+    fun open(String id, bool there, String step1) {
+        flying = there;
+        before = start;
+        whole();
+        cond(false);
+        suit(id);
+        of("#menu").show(true);
+        for (i : {"#btn-next", "#btn-fly"}) of(i).turn("primary", !there);
+        for (i : {"#btn-resume", "#btn-x"}) of(i).show(there);
+        of("#menu-sub").say(there ? "Uçuş duraklatıldı" : "");
+        body.turn("mp-mil", company.on);
+        of(".fc-link").say(company.on ? "‹ Ana menü" : "‹ Sivil uçaklar");
+        regions();
+        starts();
+        sync();
+        step(step1);
+    }
+    bool open1() { return of("#menu").shown(); }
+    fun hide() {
+        of("#menu").show(false);
+        of("#help").show(false);
+        leave();
+    }
+    fun step(String id) {
+        of("#menu").set("data-step", id);
+        for (b : of("#menu").find(".fc-steps").all("button")) b.turn("on", b.get("data-step") == id);
+        cond(false);
+        if (id == "loc") seek();
+    }
+    fun cond(bool on) {
+        of("#fc-condwin").show(on);
+        of("#fc-condbtn").turn("on", on);
+    }
+    fun sync() {
+        settle();
+        for (c : cards) c.turn("on", c.get("data-v") == ac);
+        String s = "";
+        String cur = coats.wanted(ac);
+        for (c : coats.of(ac)) s += "<button data-v=\"{c.id}\" class=\"{c.id == cur || cur == "auto" && c.worn ? "on" : ""}\">{dom.safe(c.name)}</button>";
+        of("#fc-livs").html(s);
+        if (show != null) show.show(ac, coats.chosen(ac));
+        String name = jets.of(ac).name;
+        for (c : cards) if (c.get("data-v") == ac) name = c.find("b").words();
+        of("#st-ac").say(name);
+        of("#ac-title").say(name);
+        var f = civilui.fact(ac);
+        s = "";
+        String[] names = {"Görev", "Mürettebat", "Motor", "En yüksek hız", "En çok kalkış ağırlığı"};
+        for (i : 0..4) s += "<div><dt>{names[i]}</dt><dd>{f.length > 3 + i ? dom.safe(f[3 + i]) : ""}</dd></div>";
+        of("#ac-spec").html(s);
+        var q = start.split(":");
+        bool ground = q.length > 1 && (q[0] == "sea" ? q[2] == "cat" || q[2] == "deck" : q[0] != "m" && {"rwy", "ramp", "cargo"}.indexof(q[1]) >= 0);
+        of("#opt-state").wear(ground ? "opacity:1" : "opacity:0.4");
+        of("#fc-condbtn").say("Hava ve saat: {civilui.hour(today.time)}, {LOWSKIES[today.clouds]}");
+        of("#btn-fly").say(flying ? "Yeni uçuş başlat" : loaded != "" && loaded != ac ? "Yükle ve başla" : "Uçuşa başla");
+        // the switches
+        civilui.mark(of("#opt-clouds"), today.clouds < KINDS.length ? KINDS[today.clouds] : "");
+        civilui.mark(of("#opt-state"), logic.off ? "cold" : "ready");
+        civilui.mark(of("#opt-combat"), prefs.level);
+        civilui.mark(of("#opt-quality"), FINE[prefs.quality]);
+        String sharp = "auto";
+        for (i : 1..SHARP.length - 1) if (abs(SHARP[i].todouble() - prefs.points) < 0.02) sharp = SHARP[i];
+        civilui.mark(of("#opt-rscale"), sharp);
+        civilui.mark(of("#opt-fps"), prefs.frames ? "true" : "false");
+        of("#opt-time").move(today.time);
+        of("#opt-time-l").say(civilui.hour(today.time));
+        of("#opt-wind").move(today.wind);
+        of("#opt-wind-l").say("{(int) today.wind} kt");
+        of("#opt-vol").move(prefs.volume);
+        of("#opt-vol-l").say("%{(int) floor(prefs.volume * 100 + 0.5)}");
+    }
+
+    // ---- loading ----
+    fun loading(String id, String what, double part) {
+        var l = of("#loading");
+        if (!l.shown()) {
+            l.show(true);
+            of("#menu").show(false);
+        }
+        of(".ld-img").wear("background-image:url(assets/ui/load/{id}.jpg)");
+        of("#load-tag").say("{jets.of(id).name} · Türkiye");
+        if (what != "") of("#loadtext").say(what);
+        int pc = (int) floor(mx.clamp(part, 0, 1) * 100 + 0.5);
+        of("#ld-pct").say("{pc}%");
+        l.find(".ld-bar").find("div").wear("width:{pc}%");
+    }
+    fun loaded1() { of("#loading").show(false); }
+
+    // ---- once for every picture ----
+    fun look(double dt) {
+        super.look(dt);
+        wish = "";
+        blown = false;
+        turned = false;
+        if (!open1() || of("#help").shown()) return;
+        if (picking()) return;
+        if (show != null) show.hands(over != null && over.id == "ac-view" && held == null || held != null && held.id == "ac-view");
+        if (changed != null) {
+            switch (changed.id) {
+                case "opt-time": { today.time = changed.value; blown = true; }
+                case "opt-wind": { today.wind = changed.value; blown = true; }
+                case "opt-vol": { prefs.volume = changed.value; prefs.keep(); turned = true; }
+                def: return;
+            }
+            sync();
+            return;
+        }
+        if (clicked == null) return;
+        var s = clicked.near("[data-step]");
+        if (s != null && s.id != "menu") {
+            step(s.get("data-step"));
+            return;
+        }
+        var b = clicked.near("[data-v]");
+        if (b != null) {
+            chosen(b);
+            return;
+        }
+        if (clicked.near(".fc-link") != null) {
+            wish = "home";
+            return;
+        }
+        b = clicked.near("button");
+        if (b != null) press(b.id);
+    }
+    fun press(String id) {
+        switch (id) {
+            case "btn-next": step("loc");
+            case "btn-prev": step("ac");
+            case "btn-help": of("#help").show(true);
+            case "btn-opt": {
+                bool on = !of("#optwin").shown();
+                of("#optwin").show(on);
+                of("#btn-opt").turn("on", on);
+            }
+            case "fc-condbtn": cond(!of("#fc-condwin").shown());
+            case "btn-resume": back();
+            case "btn-x": back();
+            case "btn-fly": {
+                settle();
+                wish = "fly";
+            }
+        }
+    }
+    priv fun chosen(dom.Node b) {
+        String v = b.get("data-v");
+        if (b.near("#opt-ac") != null) {
+            if (v == ac) return;
+            suit(v);
+            regions();
+            starts();
+        } else if (b.near("#fc-livs") != null) coats.choose(ac, v);
+        else switch (b.up.id) {
+            case "opt-clouds": { today.clouds = KINDS.indexof(v); blown = true; }
+            case "opt-state": logic.off = v == "cold";
+            case "opt-combat": { prefs.level = v; prefs.keep(); turned = true; }
+            case "opt-quality": { prefs.quality = FINE.indexof(v); prefs.keep(); turned = true; }
+            case "opt-rscale": { prefs.points = v == "auto" ? 0.0 : v.todouble(); prefs.keep(); turned = true; }
+            case "opt-fps": { prefs.frames = v == "true"; prefs.keep(); turned = true; }
+            def: return;
+        }
+        sync();
+    }
+    // Esc and "Uçuşa dön": closes what is open, then back to the flight; false = nothing to go back to.
+    bool back() {
+        if (focus != null) {
+            enter(null);
+            return true;
+        }
+        if (of("#help").shown()) {
+            of("#help").show(false);
+            return true;
+        }
+        if (!open1() || !flying) return false;
+        if (loaded != "" && loaded != ac) {                         // another card was picked but not started
+            start = before;
+            suit(loaded);
+            settle();
+        }
+        hide();
+        wish = "resume";
+        return true;
+    }
+    // Enter: the blue button.
+    fun blue() { if (open1() && focus == null) press(flying ? "btn-resume" : of("#menu").get("data-step") == "ac" ? "btn-next" : "btn-fly"); }
+
+    // ---- drawing ----
+    fun draw(u32 target, int w, int h) {
+        tidy(w, h);
+        var c = open1() && of("#menu").get("data-step") == "ac" ? corner(of("#ac-view")) : {0.0, 0, 0, 0};
+        model = show != null && c[2] > 8 ? show.picture((int) c[2], (int) c[3], 0x747C82) : 0;
+        super.draw(target, w, h);
+    }
+    fun canvas(dom.Node n, double x, double y, double w, double h) {
+        if (n.id == "ac-view") {
+            if (model != 0) p.image(model, x, y, w, h, 0, 1, 1, 0);
+            return;
+        }
+        super.canvas(n, x, y, w, h);
+    }
+    // Something is still being read for the picture (for tests).
+    bool waiting() { return photos.busy() || country != null && country.busy(); }
+    priv Mark at(earth.Geo g, double lat, double lon) {
+        var m = new Mark();
+        var (x, z) = g.toxz(lat, lon);
+        m.x = x;
+        m.z = z;
+        return m;
+    }
+    // No airport is chosen: the country with the ship, the targets and the airport to return to.
+    fun map(double x, double y, double w, double h) {
+        if (country == null) country = new Country(doc.folder);
+        country.look();
+        if (!country.there) return;
+        double k = css.scale;
+        double W = w / k;
+        double H = h / k;
+        bool sea = start.startswith("sea:");
+        bool fight = start == "m:fight";
+        var home1 = find(base);
+        var ship = carrier.station(site);
+        double[] middle = sea || fight ? {ship.lat, ship.lon} : home1 != null ? {home1.lat, home1.lon} : {39.0, 35};
+        var g = new earth.Geo(middle[0], middle[1]);
+        Mark[] l = {};
+        if (sea || fight && jets.of(ac).ships) for (s : carrier.stations()) {
+            if (!sea && s.code != site) cont;
+            var m = at(g, s.lat, s.lon);
+            m.name = s.name;
+            m.ship = true;
+            m.on = s.code == site;
+            m.key = "sea:{s.code}:{sea ? start.split(":")[2] : "cat"}";
+            l.add(m);
+        }
+        if (home1 != null && {"m:strike", "m:recon", "m:airdrop"}.indexof(start) >= 0) {
+            int n = ranges.nearest(home1.lat, home1.lon);
+            for (i : 0..2) {
+                var m = at(g, ranges.ALL[n * 6 + i * 2], ranges.ALL[n * 6 + i * 2 + 1]);
+                m.target = true;
+                l.add(m);
+            }
+        }
+        if (home1 != null && !sea && !(fight && jets.of(ac).ships)) {
+            var m = at(g, home1.lat, home1.lon);
+            m.name = home1.name;
+            l.add(m);
+        }
+        var (x0, z0) = g.toxz(country.la1, country.lo0);
+        var (x1, z1) = g.toxz(country.la0, country.lo1);
+        double ax = 1e12;
+        double bx = -1e12;
+        double az = 1e12;
+        double bz = -1e12;
+        for (m : l) {
+            ax = min(ax, m.x);
+            bx = max(bx, m.x);
+            az = min(az, m.z);
+            bz = max(bz, m.z);
+        }
+        double fit = min(W / max(700000.0, (bx - ax) * 1.5), H / max(434000.0, (bz - az) * 1.6));
+        double sc = max(fit, max(W / (x1 - x0), H / (z1 - z0)));
+        double mx0 = max(x0 + W / 2 / sc, min(x1 - W / 2 / sc, (ax + bx) / 2));
+        double mz0 = max(z0 + H / 2 / sc, min(z1 - H / 2 / sc, (az + bz) / 2));
+        p.save();
+        p.shift(x, y);
+        p.scale(k, k);
+        if (country.name != 0) {
+            p.image(country.name, W / 2 + (x0 - mx0) * sc, H / 2 + (z0 - mz0) * sc, (x1 - x0) * sc, (z1 - z0) * sc);
+            p.area = paint.ink(18, 24, 28, 0.3);
+            p.fillbox(0, 0, W, H);
+        }
+        for (m : l) {
+            double px = W / 2 + (m.x - mx0) * sc;
+            double py = H / 2 + (m.z - mz0) * sc;
+            p.start();
+            if (m.target) {
+                p.pen = paint.ink(255, 122, 92);
+                p.width = 2;
+                p.round = false;
+                p.arc(px, py, 6, 0, mx.PI * 2);
+                p.stroke();
+                p.start();
+                p.move(px - 10, py);
+                p.line(px + 10, py);
+                p.stroke();
+                p.start();
+                p.move(px, py - 10);
+                p.line(px, py + 10);
+                p.stroke();
+                cont;
+            }
+            if (m.ship) {
+                p.move(px - 15, py - 4);
+                p.line(px + 11, py - 4);
+                p.line(px + 17, py);
+                p.line(px + 11, py + 4);
+                p.line(px - 15, py + 4);
+                p.close();
+            } else p.arc(px, py, 5, 0, mx.PI * 2);
+            p.area = (u32) (m.on ? paint.ink(63, 159, 230) : hovered(m.key) ? 0xFFFFFFFF : paint.ink(240, 210, 122));
+            p.fill();
+            p.pen = paint.ink(0, 0, 0, 0.6);
+            p.width = 1;
+            p.stroke();
+        }
+        p.restore();
+        for (m : l) {
+            if (m.target) cont;
+            double px = W / 2 + (m.x - mx0) * sc;
+            double py = H / 2 + (m.z - mz0) * sc;
+            plate(m.name, px, py + 20.5, (u32) (m.on ? paint.ink(47, 134, 203) : paint.ink(15, 18, 20, 0.78)), 0xFFFFFFFF, 12, 19);
+            if (m.key == "") cont;
+            hit(m.key, px, py);
+            hit(m.key, px, py + 20);
+        }
+    }
+}

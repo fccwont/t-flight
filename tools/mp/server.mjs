@@ -8,7 +8,7 @@ import { web } from './web.mjs';
 
 const PORT = +(process.argv[2] || process.env.PORT || 40036), MAX = 10, V = 1, HZ = 15;
 const AC = {
-  mil: new Set(['f22', 'f15', 'f14', 'f18', 'mig29', 'su35', 'b2', 'f117', 'sr71', 'a400', 'c17']),
+  mil: new Set(['f22', 'f15', 'f14', 'f18', 'a10', 'mig29', 'su35', 'b2', 'f117', 'sr71', 'a400', 'c17']),
 };
 const allowed = (room, ac) => (room === 'mil' ? AC.mil.has(ac) : typeof ac === 'string' && /^[a-z0-9]{2,12}$/.test(ac) && !AC.mil.has(ac)); // civil: everything that is not military
 const rooms = { civil: new Map(), mil: new Map() };

@@ -684,6 +684,7 @@ abstract class Deck extends office.Office {
         }
         return best;
     }
+    String pointer() { return grip != null ? grip.kind == "drag" ? "ns-resize" : "pointer" : hint != "" ? "pointer" : ""; }
     fun hands(views.Views what, bool use) {
         eye = what;
         bool down = mouse.left;

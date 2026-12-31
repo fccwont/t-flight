@@ -26,7 +26,7 @@ function fill(a, b, c, put) {
   }
 }
 // ---- the aircraft as they stand: lowest point of their skin over every square metre
-const ids = 'a320 b737 b744 b779 a380 concorde b77f an225 c172 sr22 pa18 g115 cap10 ea300 sf50 g120tp c402 b58 b350 lj35 f22 f15 f14 mig29 su35 b2 f117 sr71 c17 a400 f18'.split(' ').filter((i) => fs.existsSync(`${F}/../fly/dn_${i}.gz`));
+const ids = 'a320 b737 b744 b779 a380 concorde b77f an225 c172 sr22 pa18 g115 cap10 ea300 sf50 g120tp c402 b58 b350 lj35 f22 f15 f14 mig29 su35 b2 f117 sr71 c17 a400 f18 a10'.split(' ').filter((i) => fs.existsSync(`${F}/../fly/dn_${i}.gz`));
 const craft = ids.map((id) => {
   const e = open(`${F}/../fly/dn_${id}.gz`), g = JSON.parse(fs.readFileSync(`native/data/aircraft/${id}.json`, 'utf8')).gear, s = g.find((q) => q.steer), ng = s && s.pos[2] < 0 ? -s.pos[2] : 0, low = new Map(); let nose = 1e9, tail = -1e9, half = 0;
   for (const [t, w] of chunks(e)) if (t === 'MESH') {

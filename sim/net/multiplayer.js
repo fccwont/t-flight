@@ -14,7 +14,7 @@ import { paintSkin } from '../f22/skins.js';
 const SERVERS = ['ws://web.raincloud.com.tr:40036/ws', 'ws://77.90.14.102:40036/ws'], VERSION = 1, SEND_MS = 66;
 let srv = 0;
 export const ROOM_NAME = { civil: 'Sivil', mil: 'Askeri' };
-const AC_LABEL = { a320: 'A320', a380: 'A380', b737: '737-800', b744: '747-400', b779: '777-9', b77f: '777F', concorde: 'Concorde', c172: 'Cessna 172', c402: 'Cessna 402', sf50: 'Vision Jet', g120tp: 'G 120TP', lj35: 'Learjet 35', an225: 'An-225', sr22: 'SR22', pa18: 'Super Cub', b58: 'Baron 58', b350: 'King Air', g115: 'G 115', cap10: 'CAP 10', ea300: 'Extra 300', f22: 'F-22', f15: 'F-15', f14: 'F-14', f18: 'F/A-18', mig29: 'MiG-29', su35: 'Su-35', b2: 'B-2', f117: 'F-117', sr71: 'SR-71', a400: 'A400M', c17: 'C-17' };
+const AC_LABEL = { a320: 'A320', a380: 'A380', b737: '737-800', b744: '747-400', b779: '777-9', b77f: '777F', concorde: 'Concorde', c172: 'Cessna 172', c402: 'Cessna 402', sf50: 'Vision Jet', g120tp: 'G 120TP', lj35: 'Learjet 35', an225: 'An-225', sr22: 'SR22', pa18: 'Super Cub', b58: 'Baron 58', b350: 'King Air', g115: 'G 115', cap10: 'CAP 10', ea300: 'Extra 300', f22: 'F-22', f15: 'F-15', f14: 'F-14', f18: 'F/A-18', a10: 'A-10', mig29: 'MiG-29', su35: 'Su-35', b2: 'B-2', f117: 'F-117', sr71: 'SR-71', a400: 'A400M', c17: 'C-17' };
 const HOW = { ir: 'KM-2', rdr: 'OM-7', gun: 'top' }; // weapon names of sim/f22/combat.js
 const F_GUN = 1, F_DEAD = 2, F_PAUSED = 4, F_GROUND = 8, F_AB = 16, F_GEAR = 32;
 

@@ -2,6 +2,11 @@
 // For tests it can be led: lead("t:x:y t:x:y ..."): at t seconds it goes there and presses for a moment.
 pack opengl;
 
+extern "rpp-draw" void* rpd_handle(int which);
+extern "user32" void* LoadCursorW(void* module, long name);
+extern "user32" void* SetCursor(void* shape);
+extern "user32" u64 SetClassLongPtrW(void* window, int what, void* value);
+
 double x = 0; double y = 0; double dx = 0; double dy = 0; double wheel = 0; bool left = false; bool right = false;
 priv bool known = false; priv double[][] led = {};
 
@@ -35,3 +40,17 @@ fun look(double t) {
     x = nx;
     y = ny;
 }
+
+// What the pointer looks like: the numbers of the style sheets (css.CURSOR: 0 arrow, 1 hand, 2 writing, 3 moving, 4 and 5 taking hold), then
+// 6 up and down, 7 left and right, 8 not to be seen.
+priv int worn = 0;
+fun shape(int what) {
+    if (what == worn || led.length > 0) return;
+    worn = what;
+    unsafe {
+        void* c = what == 8 ? null : LoadCursorW(null, what == 1 || what == 4 || what == 5 ? 32649 : what == 2 ? 32513 : what == 3 ? 32646 : what == 6 ? 32645 : what == 7 ? 32644 : 32512);
+        SetClassLongPtrW(rpd_handle(0), -12, c);
+        if (x >= 0 && y >= 0 && x < opengl.width() && y < opengl.height()) SetCursor(c);
+    }
+}
+int named(String s) { return s == "" ? 0 : s == "ns-resize" ? 6 : s == "ew-resize" ? 7 : 1; }

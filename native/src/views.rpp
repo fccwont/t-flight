@@ -22,12 +22,13 @@ class Views {
     double orbityaw = 2.6; double orbitpitch = 0.12; double away = 32;
     double behind = 26; double above = 5.5; double nearest = 12; double pass = 26;     // sizes for this aircraft
     priv double[] chase = {0, 0, 0}; priv bool chasing;
+    fun(double, double) -> bool wet; priv double over;          // is there water? A fast aircraft low over it is seen more from above, with its trail
     priv double[] stand = {0, 0, 0}; priv bool standing;
     priv double[] v = {0, 0, 0}; priv double[] q = {0, 0, 0, 1}; priv double[] a = {0, 0, 0, 1}; priv double[] b = {0, 0, 0, 1};
     bool blocked;                                   // the mouse belongs to a window
     fun(double, double) -> double ground;           // height of the ground
-    int[] order = {COCKPIT, CHASE, ORBIT, FLYBY};   // the views in the order of their keys
-    double tower = 60; fun() -> double[] mast;      // civil aircraft: from the tower of the nearest airport
+    int[] order = {COCKPIT, CHASE, ORBIT, TOWER, FLYBY};                        // the views in the order of their keys
+    double tower = 60; fun() -> double[] mast; String towername = "Kule";       // from the tower of the nearest airport; military: from the edge of the runway or the platform beside the landing deck
     bool civil;
 
     Views(pilot.Pilot who) { p = who; }
@@ -36,8 +37,9 @@ class Views {
         view = which;
         chasing = false;
         standing = false;
-        p.say(NAMES[which], 1);
+        p.say(name(), 1);
     }
+    String name() { return view == TOWER ? towername : NAMES[view]; }
     bool taken;                                     // the mouse holds something in the cockpit
     double[] aim = {};                              // the head turns there by itself: side, height (radians), angle of view
     // Keys and mouse.
@@ -142,23 +144,31 @@ class Views {
             angle = zoom;
         } else if (view == CHASE) {
             // the place seen from the aircraft: the camera turns with it a little late, but speed does not leave it behind
-            double[] want = {-hx * behind, above + (p.tied ? 3 : 0), -hz * behind};       // (on a catapult: over the raised shield)
+            double fast = mx.hypot3(f.vel[0], f.vel[1], f.vel[2]);
+            double low = 0;
+            if (wet != null && !f.onground && f.crashed == "" && fast > 85) {
+                double h = y - max(ground(x, z), 0.0);
+                if (h < 80 && wet(x, z)) low = (1 - mx.smooth(20, 80, h)) * min(1.0, (fast - 85) / 40);
+            }
+            over += (low - over) * (chasing ? 1 - mx.exp(-dt * 0.9) : 1.0);
+            double far = behind * (1 + 0.15 * over);
+            double[] want = {-hx * far, above * (1 + 1.5 * over) + (p.tied ? 3 : 0), -hz * far};       // (on a catapult: over the raised shield)
             double k = chasing ? 1 - mx.exp(-dt * 4) : 1.0;
             for (i : 0..2) chase[i] += (want[i] - chase[i]) * k;
             chasing = true;
-            double late = 1 + min(mx.hypot3(f.vel[0], f.vel[1], f.vel[2]) / 1500, 0.25);
+            double late = 1 + min(fast / 1500, 0.25);
             double[] from = {x + chase[0] * late, y + chase[1], z + chase[2] * late};
             overground(from, 1.5);
-            lookat(from, x + fx * 6, y + 1, z + fz * 6);
+            lookat(from, x + fx * 6, y + 1 - 0.05 * behind * over, z + fz * 6);
         } else if (view == ORBIT) {
             double[] from = {x + sin(orbityaw) * cos(orbitpitch) * away, y + sin(orbitpitch) * away, z + cos(orbityaw) * cos(orbitpitch) * away};
             overground(from, 0.8);
             lookat(from, x, y + 0.5, z);
         } else if (view == TOWER && mast != null) {
             var from = mast();
-            overground(from, 6);
+            overground(from, civil ? 6 : 1.5);
             lookat(from, x, y, z);
-            angle = mx.clamp(2 * mx.atan(tower / mx.hypot3(from[0] - x, from[1] - y, from[2] - z)) / mx.DEG, 1.5, 60);
+            angle = mx.clamp(2 * mx.atan(tower / mx.hypot3(from[0] - x, from[1] - y, from[2] - z)) / mx.DEG, civil ? 1.5 : 2, civil ? 60 : 70);
         } else if (civil) {
             if (!standing || mx.hypot3(stand[0] - x, stand[1] - y, stand[2] - z) > 500) {
                 double fast = mx.hypot3(f.vel[0], f.vel[1], f.vel[2]);

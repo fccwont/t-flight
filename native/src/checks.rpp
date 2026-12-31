@@ -3,20 +3,18 @@
 // tools/native/port/checks.mjs (checksairliners.rpp, checkssingles.rpp). Port of sim/ui/checklist.js.
 pack captain;
 pack cockpit;
+pack doc;
+pack dom;
 pack flight;
 pack mx;
 pack opengl;
-pack paint;
 pack say;
 pack small;
 pack switches;
 pack systems;
-pack web;
 pack windows;
 
-final int ROW = 28;
-
-class Item { String what; String goal; String hint; String guide; int n; bool done; String todo = ""; double top; double high; }
+class Item { String what; String goal; String hint; String guide; int n; bool done; String todo = ""; }
 class Page { String name; Item[] items = {}; bool done; }
 
 abstract class Checks {
@@ -283,156 +281,84 @@ abstract class Checks {
     }
 }
 
+priv final String SIGHT = "<span class=\"loc\" title=\"Kokpitte göster\"><svg icon=\"locate\" style=\"width:12px;height:12px\"></svg></span>";
+// The window of the civil side: the lists as tabs, the next item says what to do.
 class Sheet extends windows.Window {
-    Checks c; fun(String) locate; fun() click; priv double down; priv double tall = 400;
+    Checks c; fun(String) locate; fun() click; priv dom.Node tabs;
 
-    Sheet(Checks what, String name) {
+    Sheet(Checks what) {
         c = what;
         id = "check";
-        title = "Kontrol listesi";
-        about = name;
-        w = 380;
-        h = 420;
-        y = 150;
     }
-    priv fun tick(windows.Pane p, double x, double y, u32 colour, double k = 1) {
-        p.g.pen = colour;
-        p.g.width = 1.6;
-        p.g.start();
-        p.g.move(x, y + 4 * k);
-        p.g.line(x + 3.2 * k, y + 7.2 * k);
-        p.g.line(x + 9 * k, y);
-        p.g.stroke();
+    fun made(doc.Doc page) {
+        tabs = win.find("#checktabs");
+        for (l : readfile(doc.folder + "native/data/ui/lists.txt").split("\n")) if (l.startswith(c.id + "|")) win.find("#checktitle").say(l.split("|")[1].trim());
     }
-    // The names of the lists, in as many lines as they need.
-    priv double tabs(windows.Pane p) {
-        double x1 = 4;
-        double y1 = 0;
+    fun fill() {
+        String t = "";
         for (i : 0..c.pages.length - 1) {
-            var q = c.pages[i];
-            bool on = i == c.active;
-            double wide = p.wide(q.name, 12) + 16 + (q.done ? 13 : 0);
-            if (x1 + wide > w - 4) {
-                x1 = 4;
-                y1 += 29;
-            }
-            bool o = p.over(x1, y1, wide, 29);
-            u32 colour = (u32) (on ? windows.TXT : q.done ? windows.OK : o ? windows.TXT : windows.DIM);
-            if (q.done) tick(p, x1 + 8, y1 + 11, windows.OK, 0.9);
-            p.text(q.name, x1 + 8 + (q.done ? 13 : 0), y1 + 18.5, colour, 12);
-            if (on) p.area(x1, y1 + 27, wide, 2, windows.ACC);
-            if (o && p.click) {
-                c.active = i;
-                down = 0;
-                if (click != null) click();
-            }
-            x1 += wide;
+            bool all = c.pages[i].done;
+            t += "<button data-i=\"{i}\" class=\"{i == c.active ? "on" : ""} {all ? "done" : ""}\">{all ? "✓ " : ""}{c.pages[i].name}</button>";
         }
-        p.area(0, y1 + 29, w, 1, windows.LINE);
-        return y1 + 30;
-    }
-    // One item; gives its height.
-    priv double row(windows.Pane p, Item i, double y1, bool next) {
-        bool far = i.guide != "";
-        double room = (w - 22 - 24) * 0.56;                     // for the goal at the right
-        String[] goal = p.wrapped(i.goal, room - (far ? 16 : 0), 12, 600);
-        String act = i.done ? "" : i.todo;
-        String[] acts = act == "" ? {} : p.wrapped(act, room - 14, 11, 600);
-        double right = 0;
-        for (g : goal) right = max(right, p.wide(g, 12, 600) + (far ? 16 : 0));
-        for (a : acts) right = max(right, p.wide(a, 11, 600) + 14);
-        double left = w - 34 - right - 20;
-        String[] names = p.wrapped(i.what, left, 13);
-        String[] hint = next && i.hint != "" ? p.wrapped(i.hint, left, 12) : {};
-        double a1 = names.length * 18.0 + hint.length * 17.0 + (hint.length > 0 ? 2 : 0);
-        double b1 = goal.length * 17.0 + (acts.length > 0 ? 6 + acts.length * 15.0 : 0);
-        double high = max(max(a1, b1), 18.0) + 12;
-        bool o = far && p.over(0, y1, w, high);
-        if (next) {
-            p.area(1, y1, w - 2, high, windows.ACCBG);
-            p.area(1, y1, 2, high, windows.ACC);
-        } else if (o) p.area(1, y1, w - 2, high, windows.BG2);
-        double mid = y1 + high / 2;
-        p.panel(12, mid - 8, 16, 16, windows.BG0, i.done ? windows.OK : windows.LINE3, 2);
-        if (i.done) tick(p, 15.5, mid - 3.8, windows.OK);
-        double ty = mid - a1 / 2;
-        for (n : names) {
-            p.text(n, 36, ty + 13.5, i.done ? windows.DIM : windows.TXT);
-            ty += 18;
-        }
-        ty += 2;
-        for (n : hint) {
-            p.text(n, 36, ty + 12, windows.DIM, 12);
-            ty += 17;
-        }
-        ty = mid - b1 / 2;
-        for (k : 0..goal.length - 1) {
-            bool last = k == goal.length - 1;
-            p.text(goal[k], w - 12 - (far && last ? 16 : 0), ty + 12.5, i.done ? windows.MUTE : windows.ACC2, 12, 600, paint.RIGHT);
-            if (far && last) {
-                // a small sight: shows where it is
-                p.g.pen = o ? windows.TXT : windows.MUTE;
-                p.g.width = 1.2;
-                p.g.start();
-                p.g.arc(w - 18, ty + 8.5, 3.6, 0, 2 * mx.PI);
-                p.g.stroke();
-                p.area(w - 19, ty + 7.5, 2, 2, o ? windows.TXT : windows.MUTE);
-            }
-            ty += 17;
-        }
-        if (acts.length > 0) {
-            ty += 3;
-            double wide = 0;
-            for (a : acts) wide = max(wide, p.wide(a, 11, 600));
-            p.panel(w - 12 - wide - 12, ty, wide + 12, acts.length * 15.0 + 3, (u32) (next ? windows.WARN : 0), (u32) (next ? windows.WARN : 0x802EA9E8), 2);
-            for (a : acts) {
-                p.text(a, w - 18, ty + 12.5, (u32) (next ? 0xFF00151D : windows.WARN), 11, 600, paint.RIGHT);
-                ty += 15;
-            }
-        }
-        if (o && p.click) {
-            if (locate != null) locate(i.guide);
-            if (click != null) click();
-        }
-        return high;
-    }
-    fun draw(windows.Pane p) {
-        p.signs = {"an225", "mig29", "su35"}.indexof(c.id) >= 0;
-        inside(p);
-        p.signs = false;
-    }
-    priv fun inside(windows.Pane p) {
-        double top = tabs(p);
-        var page = c.pages[c.active];
-        double most = 900 * 0.88 - windows.TITLE;                                              // (never higher than the picture)
-        bool scrolls = top + tall > h + 1;
-        if (p.wheel != 0 && scrolls) down = mx.clamp(down - p.wheel * 60, 0, max(0.0, top + tall - h));
-        if (!scrolls) down = 0;
-        p.g.save();
-        p.g.start();
-        p.g.box(1, top, w - 2, h - top - 1);
-        p.g.clip();
-        double y1 = top + 8 - down;
+        tabs.html(t);
+        String h = "";
         int done = 0;
         bool next = true;
-        for (i : page.items) {
+        for (i : c.pages[c.active].items) {
             if (i.done) done++;
             bool me = !i.done && next;
             if (me) next = false;
-            i.top = y1 + down;
-            y1 += row(p, i, y1, me);
+            String far = i.guide == "" ? "" : " data-g=\"{i.guide}\" title=\"Tıkla: kokpitte göster\"";
+            h += "<div class=\"ci {i.done ? "ok" : ""} {me ? "next" : ""}\"{far}><div class=\"box\">{i.done ? "✓" : ""}</div><div class=\"what\">{i.what}" + (me && i.hint != "" ? "<span class=\"hint\">{i.hint}</span>" : "") +
+                "</div><div class=\"val\"><span>{i.goal}" + (i.guide == "" ? "" : SIGHT) + "</span>" + (i.done || i.todo == "" ? "" : "<span class=\"do\">{i.todo}</span>") + "</div></div>";
         }
-        y1 += 8;
-        String end = next && c.active < c.pages.length - 1 ? " · sıradaki liste açılıyor" : "";
-        p.text("{done}/{page.items.length} tamam{end}", 12, y1 + 12, windows.DIM, 12);
-        y1 += 24;
-        p.g.restore();
-        tall = y1 + down - top;
-        h = min(most, top + tall);
-        if (scrolls) {
-            double room = h - top - 8;
-            double part = mx.clamp(room / tall, 0.08, 1);
-            p.panel(w - 7, top + 4 + (room - room * part) * down / max(1.0, tall - (h - top)), 4, room * part, windows.BG4, 0, 2);
+        int all = c.pages[c.active].items.length;
+        h += "<div class=\"ck-foot\">{done}/{all} tamam" + (next && c.active < c.pages.length - 1 ? " — sıradaki liste için üstteki sekmeye tıkla" : "") + "</div>";
+        body.html(h);
+    }
+    fun press(dom.Node n) {
+        var b = n.near("[data-i]");
+        var g = n.near("[data-g]");
+        if (b != null) {
+            c.active = b.get("data-i").toint();
+            body.scroll = 0;
+            body.wants = 0;
+        } else if (g != null && locate != null) locate(g.get("data-g"));
+        else return;
+        if (click != null) click();
+    }
+}
+// The list of the military side (#ck): how the engines are started and the flight is begun, on dark glass at the left. Port of sim/f22/startup.js.
+class Start extends windows.Window {
+    Checks c; fun() click; priv String name;
+    Start(Checks what, String title) {
+        c = what;
+        id = "check";
+        name = title;
+    }
+    String element() { return "ck"; }
+    fun fill() {
+        String tabs = "";
+        bool every1 = true;
+        for (i : 0..c.pages.length - 1) {
+            if (!c.pages[i].done) every1 = false;
+            tabs += "<span data-tab=\"{i}\" class=\"{i == c.active ? "cur" : c.pages[i].done ? "done" : ""}\">{c.pages[i].name}</span>";
         }
+        String rows = "";
+        bool next = true;
+        for (i : c.pages[c.active].items) {
+            bool me = !i.done && next;
+            if (me) next = false;
+            rows += "<div class=\"ck-row {i.done ? "ok" : me ? "next" : ""}\"><span class=\"ck-c\">{i.done ? "✓" : ""}</span><span class=\"ck-t\">{i.what}</span><span class=\"ck-dots\"></span><span class=\"ck-r\">{i.goal}</span></div>";
+            if (me && i.hint != "") rows += "<div class=\"ck-hint\">{i.hint}</div>";
+        }
+        win.html("<div class=\"ck-h\"><b>{name}</b><span>kontrol listesi · Shift+C</span><i data-close=\"ck\">×</i></div><div class=\"ck-tabs\">{tabs}</div><div class=\"ck-body\">{rows}</div><div class=\"ck-foot\">" +
+            (every1 ? "Hepsi tamam — iyi uçuşlar" : c.pages[c.active].done ? "Bölüm tamam ✓" : "Ctrl+E: otomatik marş (hepsini sırayla yapar)") + "</div>");
+    }
+    fun press(dom.Node n) {
+        var t = n.near("[data-tab]");
+        if (t == null) return;
+        c.active = t.get("data-tab").toint();
+        if (click != null) click();
     }
 }

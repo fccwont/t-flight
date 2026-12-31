@@ -13,6 +13,7 @@ pack mx;
 pack numbers;
 pack paint;
 pack pilot;
+pack sketch;
 pack sound;
 
 priv final double FLOW = 17; priv final double CONTACT = 0.6; priv final double CLOSING = 3.5; priv final double GIVE = 5;     // kg/s; m to the coupling; m/s; m the drum gives
@@ -25,7 +26,7 @@ priv final double[] BOXES = {-2.9, -2.6, -17, 2.9, 3.3, 22.5, -21.3, 0.9, -4.6, 
 priv final double[] POINTS = {0, 0, -10.5, 0, 1.1, -6, 0, 0.4, 8.5, -6.7, 0, 2, 6.7, 0, 2, -2.5, 2.8, 5.5, 2.5, 2.8, 5.5, 0.66, 0.74, -9.55};
 double FADE = 1.0; double EAGER = 0.4; double TRIM = 0.04; double PUSH = 0.06;                                                  // the automatic refuelling: twice the slowing down (m/s2), how it asks for speed and moves the throttle
 priv final int BITS = 14;                                                                                                       // straight pieces of a hose
-priv final u32 PALE = 0xFFE8E7E6; priv final u32 DIM = 0xD9F0F0F0; priv final u32 GOOD = 0xFF7AFF5D; priv final u32 AMBER = 0xFF20B0FF;
+priv final u32 PALE = 0xFFEFECE8; priv final u32 DIM = 0xCCF0F0F0; priv final u32 GOOD = 0xFF7AFF5D; priv final u32 AMBER = 0xFF20B0FF; priv final u32 CYAN = 0xFFFFE77F;
 
 priv double wrap(double d) { return ((d % 360) + 540) % 360 - 180; }
 // Back into the axes of something turned by q.
@@ -306,11 +307,11 @@ class Refuel {
             phase = "leave";
             active = false;
             stop();
-            p.say("Tanker ayrılıyor, hortumlar toplanıyor", 3);
+            p.say("Tanker ayrılıyor\nHortumlar toplanıyor · bekleme hattına dönüyor", 6);
             return;
         }
         if (p.f.onground || p.f.crashed != "") {
-            p.say("Tankeri havadayken çağır", 2);
+            p.say("Tankeri havadayken çağır", 6);
             return;
         }
         ready();
@@ -326,7 +327,7 @@ class Refuel {
             hoses.open = 0;
         }
         phase = "join";
-        p.say("Tanker çağrıldı: A400M 16 km uzakta\nBuluşma noktası 4 km önünde", 5);
+        p.say("Tanker çağrıldı\nA400M bekleme hattından geliyor: 16 km uzakta, buluşma noktası 4 km önünde", 6);
     }
     // Shift+A with a tanker up; false = there is none (then the key belongs to the carrier).
     bool auto() {
@@ -348,7 +349,7 @@ class Refuel {
             rest = 0;
             pitch = 0;
             roll = 0;
-            p.say("Otomatik ikmal: tankere yaklaşılıyor\nLövyeye dokununca ayrılır", 4);
+            p.say("OTOMATİK İKMAL — tankere yaklaşılıyor (lövyeye dokun: ayrıl)", 2.5);
         }
         return true;
     }
@@ -363,12 +364,12 @@ class Refuel {
     fun trail() {
         if (!serving) return;
         if (!active) {
-            p.say("Hortumlar yalnız tanker görevinde", 2);
+            p.say("!İkmal hortumları yalnız tanker görevinde", 1.5);
             return;
         }
         out = !out;
         if (sound != null) sound.click();
-        p.say(out ? "İkmal hortumları uzatılıyor" : "İkmal hortumları toplanıyor", 2);
+        p.say(out ? "İkmal hortumları UZATILIYOR" : "İkmal hortumları TOPLANIYOR", 1.5);
     }
 
     // ---- every picture ----
@@ -399,7 +400,7 @@ class Refuel {
                 tied = -1;
                 received = 0;
                 full = false;
-                p.say("Tanker ikmal rotasında, hortumlar açılıyor\nShift+A otomatik ikmal", 5);
+                p.say("Tanker ikmal rotasında\nHortumlar açılıyor · Shift+A otomatik ikmal", 5);
             }
         } else if (phase == "leave") {
             double dx = pos[0] - p.f.pos[0];
@@ -447,7 +448,7 @@ class Refuel {
             hoses.free(tied, 1, 0, a);
             double off = mx.hypot3(probe[0] - a[0], probe[1] - a[1], probe[2] - a[2]);
             if (off > GIVE || f.crashed != "") {
-                p.say("Bağlantı koptu: hortumun payı aşıldı", 3);
+                p.say("Bağlantı koptu — hortumun hareket payı aşıldı", 2.5);
                 hoses.kick[tied * 3] = dust.between(-0.75, 0.75);
                 hoses.kick[tied * 3 + 1] = -0.6;
                 hoses.kick[tied * 3 + 2] = 0.8;
@@ -461,7 +462,7 @@ class Refuel {
                     received += more;
                 } else if (!full) {
                     full = true;
-                    p.say("Depo dolu: geri çekilerek ayrıl", 4);
+                    p.say("Depo DOLU — geri çekilerek ayrıl", 4);
                 }
             }
         }
@@ -481,10 +482,10 @@ class Refuel {
         if (closure < CLOSING && closure > -0.3) {
             tied = best;
             full = false;
-            p.say("Temas: yakıt akıyor", 2.5);
+            p.say("TEMAS — yakıt akıyor", 2.5);
             if (sound != null) sound.thump(0.25);
         } else {
-            p.say(closure >= CLOSING ? "Sepet sekti: çok hızlı ({closure:1} m/s)\n1-2 m/s ile gir" : "Sepet kaçtı", 2.5);
+            p.say(closure >= CLOSING ? "Sepet sekti — çok hızlı ({closure:1} m/s), 1-2 m/s ile gir" : "Sepet kaçtı", 2.5);
             hoses.kick[best * 3] = dust.between(-1.2, 1.2);
             hoses.kick[best * 3 + 1] = dust.between(-0.8, 0.8);
             hoses.kick[best * 3 + 2] = 1.2;
@@ -512,7 +513,7 @@ class Refuel {
         if (step == "") return;
         if (p.grabbed) {
             stop();
-            p.say("Lövye hareketi: otomatik ikmal ayrıldı", 3);
+            p.say("Lövye hareketi — otomatik ikmal ayrıldı", 3);
             return;
         }
         if (!active || p.f.crashed != "") {
@@ -583,7 +584,7 @@ class Refuel {
             steady = miss < 2 && abs(along) < 5 && abs(now) < 2 ? steady + dt : 0;
             if (steady > 2 && hoses.open > 0.98) {
                 step = "contact";
-                p.say("Sabit: sepete giriliyor", 2);
+                p.say("Pre-contact sabit — sepete giriliyor", 2);
             }
         } else if (step == "contact") {
             if (along < -1.5) {
@@ -594,11 +595,11 @@ class Refuel {
             if (tied < 0 || p.e.fuel >= p.s.maxfuel - 1) {
                 step = "out";
                 apt = 0;
-                p.say("İkmal tamam: geri çekiliyor", 2.5);
+                p.say("İkmal tamam — geri çekiliyor", 2.5);
             }
         } else if (along > -1 && abs(along) < 3 && tied < 0 && apt > 1) {
             stop();
-            p.say("Otomatik ikmal bitti, kontrol sende", 3);
+            p.say("Otomatik ikmal bitti — kontrol sende", 3);
         }
     }
 
@@ -700,11 +701,11 @@ class Refuel {
             if (!calm || !open) {
                 g.state = "back";
                 g.t = 0;
-                p.say("{g.name} geri çekildi: sabit uç\nYatış 30° altında, 170-285 kt", 3);
+                p.say("{g.name} geri çekildi — sabit uç (yatış < 30°, 170-285 kt)", 3);
             } else if (e < 0.3) {
                 g.state = "refuel";
                 g.t = 0;
-                p.say("{g.name} temasta: yakıt veriliyor", 2.5);
+                p.say("{g.name} TEMAS — yakıt veriliyor", 2.5);
             }
         } else if (g.state == "refuel") {
             if (!calm || !open) {
@@ -713,7 +714,7 @@ class Refuel {
                 hoses.kick[g.side * 3] = sign * 0.8;
                 hoses.kick[g.side * 3 + 1] = -0.5;
                 hoses.kick[g.side * 3 + 2] = 0.6;
-                p.say("{g.name} bağlantıyı kesti: sabit uç", 3);
+                p.say("{g.name} bağlantıyı kesti — sabit uç!", 3);
             } else {
                 hoses.tied[g.side] = true;
                 for (k : 0..2) hoses.held[g.side * 3 + k] = free[k] - (k == 2 ? 1.2 : 0);
@@ -726,7 +727,7 @@ class Refuel {
                     g.t = 0;
                     served++;
                     hoses.tied[g.side] = false;
-                    p.say("{g.name} {g.got:0} kg aldı, ayrılıyor", 3.5);
+                    p.say("{g.name} {g.got:0} kg aldı — teşekkürler, ayrılıyor", 3.5);
                 }
             }
         } else if (g.state == "back" && g.t > 4) g.state = "pre";
@@ -786,83 +787,71 @@ class Refuel {
         if (away < 6000) hoses.show(pos, q);
         else hoses.hide();
     }
-    priv String arrow(double d, String plus, String minus) { return abs(d) < 0.25 ? "·" : "{d > 0 ? plus : minus} {abs(d):1}"; }
-    // A small panel on the left, like the one of the automatic landing; part = how full the tank is.
-    priv fun board(paint.Paint g, double k, double h, String title, u32 colour, String[] lines, u32[] colours, double part) {
-        double wide = max(236 * k, fight.strong.wide(title) + 24 * k);
-        for (t : lines) wide = max(wide, fight.small.wide(t) + 24 * k);
-        double x = 14 * k;
-        double y = h * 0.34;
-        g.panel(x, y, wide, (46 + lines.length * 20) * k, 3 * k, 0xE61E1C1B, 0xFF44403E);
-        fight.say(g, fight.strong, title, x + 12 * k, y + 22 * k, colour, paint.LEFT);
-        for (i : 0..lines.length - 1) fight.say(g, fight.small, lines[i], x + 12 * k, y + (44 + i * 20) * k, colours[i], paint.LEFT);
-        double low = y + (34 + lines.length * 20) * k;
-        g.area = 0x2EFFFFFF;
-        g.fillbox(x + 12 * k, low, wide - 24 * k, 4 * k);
-        g.area = (u32) (part > 0.95 ? GOOD : part < 0.25 ? 0xFF6070FF : PALE);
-        g.fillbox(x + 12 * k, low, (wide - 24 * k) * mx.clamp(part, 0, 1), 4 * k);
-    }
+    priv String arrow(double d, String plus, String minus) { return abs(d) < 0.25 ? "•" : "{d > 0 ? plus : minus} {abs(d):1}"; }
+    // Written over the picture: marks at the baskets, at the lower edge what to do and how full the tank is.
     fun draw(paint.Paint g, frame.Cam c, u32 where, int w, int h) {
         if (!good || (serving ? !active : phase == "away")) return;
-        double k = mx.clamp(h / 900.0, 0.75, 3);
-        double part = p.e.fuel / p.s.maxfuel;
-        g.begin(where, w, h, false);
-        fight.fonts(h);
+        var pen = fight.pen;
+        pen.begin(g, where, w, h);
+        pen.dark = 0.8;
+        double u = pen.u;
+        double x = w / 2.0;
+        double y = h - 152 * u;
         if (serving) {
             for (q1 : guests) {
                 fight.where(new combat.V(q1.pos[0], q1.pos[1], q1.pos[2]), c, w, h);
                 if (fight.behind) cont;
-                String what = q1.state == "join" ? "yaklaşıyor" : q1.state == "pre" ? "bekliyor" : q1.state == "contact" ? "sepete giriyor" : q1.state == "refuel" ? "yakıt alıyor {q1.got:0} / {q1.want:0} kg" : q1.state == "back" ? "geri çekildi" : "ayrılıyor";
-                fight.say(g, fight.small, "{q1.name} · {what}", fight.px, fight.py - 16 * k, (u32) (q1.state == "refuel" ? GOOD : PALE), paint.CENTER);
+                String what = q1.state == "join" ? "yaklaşıyor" : q1.state == "pre" ? "bekliyor (pre-contact)" : q1.state == "contact" ? "sepete giriyor" : q1.state == "refuel" ? "yakıt alıyor {q1.got:0}/{q1.want:0}" : q1.state == "back" ? "geri çekildi" : "ayrılıyor";
+                pen.letters(11);
+                pen.say("{q1.name} · {what}", fight.px, fight.py - 16 * u, q1.state == "refuel" ? GOOD : CYAN, paint.CENTER);
             }
             bool open = hoses.open > 0.98;
-            String hose = open ? "Hortumlar açık" : out ? "Hortumlar uzatılıyor" : "Hortumlar kapalı · Shift+M ile aç";
-            String fly = calm ? "Sabit uçuş: uçaklar bağlanabilir" : "Sabit uç: yatış 30° altında, 170-285 kt";
-            board(g, k, h, "Tanker görevi", PALE, {hose, fly, "Verilen {given:0} kg · {served} uçak", "Kalan yakıt {p.e.fuel:0} kg"}, {(u32) (open ? GOOD : AMBER), (u32) (calm ? PALE : AMBER), DIM, DIM}, part);
-            g.end();
+            pen.letters(14, 700);
+            pen.say(open ? "Hortumlar AÇIK" : out ? "Hortumlar uzatılıyor…" : "Hortumlar KAPALI — Shift+M ile aç", x, y, open ? GOOD : AMBER, paint.CENTER);
+            pen.letters(12);
+            pen.say(calm ? "Sabit uçuş: alıcılar bağlanabilir" : "SABİT UÇ — yatış < 30°, 170-285 kt, sert manevra yok", x, y + 18 * u, calm ? PALE : AMBER, paint.CENTER);
+            pen.letters(11, 500);
+            pen.say("Verilen {given:0} kg · {served} uçak · kalan yakıt {p.e.fuel:0} kg", x, y + 36 * u, DIM, paint.CENTER);
+            pen.end();
             return;
         }
         double away = mx.hypot3(pos[0] - p.f.pos[0], pos[1] - p.f.pos[1], pos[2] - p.f.pos[2]);
-        String range = away > 1000 ? "{away / 1000:1} km" : "{away:0} m";
-        fight.where(new combat.V(pos[0], pos[1], pos[2]), c, w, h);
-        if (!fight.behind && away > 60) fight.say(g, fight.small, "TANKER {range}", fight.px, fight.py - 30 * k, PALE, paint.CENTER);
-        String fuel = "Yakıt {p.e.fuel:0} / {p.s.maxfuel:0} kg · alınan {received:0} kg";
-        if (phase != "track") {
-            String meeting = phase == "join" ? "Tanker geliyor · buluşmaya {mx.hypot2(meet[0] - pos[0], meet[2] - pos[2]) / 1000:1} km" : "Tanker ayrılıyor";
-            board(g, k, h, meeting, PALE, {"Uzaklık {range}", fuel}, {DIM, DIM}, part);
-            g.end();
-            return;
-        }
-        double ahead = -gap[2];
-        for (i : 0..1) {
+        if (phase == "track") for (i : 0..1) {
             mx.turn(q, hoses.at[i * 3], hoses.at[i * 3 + 1], hoses.at[i * 3 + 2], a);
             fight.where(new combat.V(pos[0] + a[0], pos[1] + a[1], pos[2] + a[2]), c, w, h);
             if (fight.behind) cont;
             bool mine = near && best == i;
-            fight.circle(g, fight.px, fight.py, (mine ? 12 : 8) * k, (u32) (tied == i ? GOOD : mine ? PALE : 0x80F0F0F0), 1.6 * k);
-            if (mine && tied < 0 && far < 400) fight.say(g, fight.small, "{far:1} m · {closure:1} m/s", fight.px, fight.py + 28 * k, (u32) (abs(closure) > CLOSING ? AMBER : PALE), paint.CENTER);
+            pen.ring(fight.px, fight.py, (mine ? 12 : 8) * u, (u32) (tied == i ? GOOD : mine ? CYAN : 0x80FFE77F), 1.6);
         }
-        String title = "Yakıt ikmali";
-        if (step != "") title = "Otomatik ikmal · {step == "join" ? "yaklaşma" : step == "contact" ? "sepete giriliyor" : step == "refuel" ? "yakıt alınıyor" : "geri çekiliyor"}";
-        String[] lines = {};
-        u32[] colours = {};
-        if (tied >= 0) {
-            lines.add("Temas · dakikada {FLOW * 60:0} kg yakıt akıyor");
-            colours.add(GOOD);
-        } else if (!near || far > 400) {
-            lines.add("Tankerin arkasına gir · {range}");
-            colours.add(PALE);
-        } else {
-            lines.add("Sepet {far:1} m · yaklaşma {closure:1} m/s");
-            colours.add((u32) (abs(closure) > CLOSING ? AMBER : PALE));
-            lines.add("{arrow(gap[1], "↑", "↓")}   {arrow(gap[0], "→", "←")}   ileri {ahead:1} m");
-            colours.add(PALE);
+        fight.where(new combat.V(pos[0], pos[1], pos[2]), c, w, h);
+        pen.letters(11);
+        if (!fight.behind && away > 60) pen.say(away > 1000 ? "TANKER {away / 1000:1} km" : "TANKER {away:0} m", fight.px, fight.py - 30 * u, CYAN, paint.CENTER);
+        if (phase != "track") {
+            pen.letters(13, 700);
+            pen.say(phase == "join" ? "TANKER: buluşma noktasına uçuyor · buluşmaya {mx.hypot2(meet[0] - pos[0], meet[2] - pos[2]) / 1000:1} km" : "TANKER: üsse dönüyor", x, y, CYAN, paint.CENTER);
+            pen.end();
+            return;
         }
-        lines.add(fuel);
-        colours.add(DIM);
-        lines.add(step != "" ? "Shift+A ya da lövye bırakır" : "Shift+A otomatik · 1-2 m/s ile gir");
-        colours.add(DIM);
-        board(g, k, h, title, (u32) (step != "" || tied >= 0 ? GOOD : PALE), lines, colours, part);
-        g.end();
+        if (near) {
+            pen.letters(15, 700);
+            if (tied >= 0) pen.say("TEMAS · yakıt akıyor {FLOW * 60:0} kg/dk", x, y, GOOD, paint.CENTER);
+            else if (far > 400) pen.say("Sepete {far:0} m · tankerin arkasına gir", x, y, CYAN, paint.CENTER);
+            else {
+                double ahead = -gap[2];
+                pen.say("Sepet {far:1} m · yaklaşma {closure:1} m/s", x, y, CYAN, paint.CENTER);
+                pen.letters(13);
+                pen.say("yukarı/aşağı {arrow(gap[1], "↑", "↓")}   sağ/sol {arrow(gap[0], "→", "←")}   ileri {ahead:1} m", x, y + 18 * u, abs(closure) > CLOSING ? AMBER : PALE, paint.CENTER);
+            }
+        }
+        if (step != "") {
+            pen.letters(13, 700);
+            pen.say("OTOMATİK İKMAL · {step == "join" ? "yaklaşma / pre-contact" : step == "contact" ? "sepete giriliyor" : step == "refuel" ? "yakıt alınıyor" : "geri çekiliyor"}", x, y - 22 * u, GOOD, paint.CENTER);
+        }
+        double part = p.e.fuel / p.s.maxfuel;
+        pen.letters(11, 500);
+        pen.say("YAKIT {p.e.fuel:0} / {p.s.maxfuel:0} kg · alınan {received:0} kg", x, y + 38 * u, 0xCCF0F0F0, paint.CENTER);
+        pen.bar(x - 90 * u, y + 44 * u, 180 * u, 5 * u, 0x2EFFFFFF);
+        pen.bar(x - 90 * u, y + 44 * u, 180 * u * mx.clamp(part, 0, 1), 5 * u, (u32) (part > 0.95 ? GOOD : part < 0.25 ? 0xFF6070FF : 0xFFE8E8E8));
+        pen.end();
     }
 }

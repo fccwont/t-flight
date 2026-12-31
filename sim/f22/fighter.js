@@ -6,9 +6,9 @@
 //   surf { role: [prop, /object/] }   control surfaces; degrees per unit and sign are measured at load, so law() works in
 //                        degrees with + = trailing edge down (rudders: to the right). law(set, sf, s, fm): set(role, deg)
 //   gear [{ wheel: /object/, r }]      nose, left, right: spin and stroke are measured too (gear/gear[i]/...)
-//   nozzles [{ pos, r }], nozzleProp [..]   burner plumes (model frame)
+//   nozzles [{ pos, r }], nozzleProp [..]   burner plumes (model frame); cold: true: fans, nothing glows
 //   nav [left, right, tail], strobes [], land [x, y, z] (noseZ: tip of the nose; the beam starts there, else it floods the belly and the nose gear doors), vapor { x, y, z }, tips [x, y, z]
-//   glass /material/, pilot /object/, stores { ir: [/object/ ...], rdr: [...] } in the order they are fired, gun [x, y, z]
+//   glass /material/, pilot /object/, stores { ir: [/object/ ...], rdr: [...], bomb: [...] } in the order they are fired, gun [x, y, z]
 //   paint(m, name, rig, obj)  material tuning / replacement (null: not drawn)
 //   pit(ac, opts, progress)   the office (jetpit.js)
 import * as THREE from 'three';
@@ -87,7 +87,7 @@ export class FighterAircraft {
     await rig.load(C.url, { offset: C.cg.map((x) => -x), drop: C.drop, keep, own: (key) => (C.pilot?.test(key) ? 'pilot' : keep?.test(key) ? key : null), onProgress: (k) => { k0 = k; part(); } }); this.model = rig.group; this.body.add(rig.group);
     if (rig.unknown.size) console.log(`${C.name}: properties without a source`, [...rig.unknown].join(', '));
     for (const me of rig.meshes) if (me.material === glass) { const t = me.clone(); t.material = this.glassTint; t.renderOrder = 5; t.raycast = () => {}; t.castShadow = me.castShadow = t.receiveShadow = false; rig.group.add(t); (this.tints ||= []).push(t); (this.glasses ||= []).push(me); }
-    this._measure(); this._buildFx(); this.showStores({ ir: 99, rdr: 99 });
+    this._measure(); this._buildFx(); this.showStores({ ir: 99, rdr: 99, bomb: 99 });
     this.cockpit = (await pit) || null; if (this.cockpit) { this.cockpit.group.visible = false; if (!this.cockpit.group.parent) this.body.add(this.cockpit.group); }
     this.scene.add(this.root); progress(1, `${C.name} hazır`); return this;
   }
@@ -147,7 +147,7 @@ export class FighterAircraft {
     const set = (role, deg) => { const S = this.surf[role]; if (S) v[S.p] = deg * S.k; }; C.law(set, fm.surf, s, fm, this);
     const noz = clamp(s.nozzle ?? 0, 0, 1); for (const p of C.nozzleProp || []) v[p.replace(/\[0\]/g, '')] = noz; C.values?.(v, s, fm, dt, this); this.rig.update(dt);
     // ---- burners
-    const ab = s.abLit ? s.ab : 0, dry = clamp((s.n2 - 70) / 30, 0, 1), len = 1.4 + ab * (C.plumeLen ?? 7.5), tvc = s.fcs?.tvc || 0;
+    const ab = s.abLit ? s.ab : 0, dry = C.cold ? 0 : clamp((s.n2 - 70) / 30, 0, 1), len = 1.4 + ab * (C.plumeLen ?? 7.5), tvc = s.fcs?.tvc || 0;
     for (const p of this.plumes) {
       const u = p.userData, k = 0.8 + 0.28 * noz; p.scale.set(k, k, len); p.rotation.x = u.home.x - (C.tvc ? tvc : 0); p.visible = ab > 0.005 || dry > 0.02; u.disc.visible = p.visible;
       for (const m of [...u.layers, u.disc]) { const q = m.material.uniforms; q.uAB.value = clamp(ab * 1.4, 0, 1); q.uDry.value = dry; q.uTime.value = t; if (q.uLen) q.uLen.value = len; }

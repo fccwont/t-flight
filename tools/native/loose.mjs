@@ -8,7 +8,7 @@ const [from, to] = process.argv.slice(2).filter((a) => !a.startsWith('--')), tal
 const ONE = {
   b744deck: ['B744Deck'], b779deck: ['B779Deck'], a380deck: ['A380Deck'], a320deck: ['A320Deck'], a380pit: '*', b737pit: '*', b744pit: '*', b779pit: '*', a320pit: '*',
   b350pit: ['Pit'], g115pit: ['Pit'], cap10pit: ['Pit'], pa18pit: ['Pit'], b58pit: ['Pit'], sr22pit: ['Pit'], c402pit: ['Pit'], sf50pit: ['Pit'], c172pit: ['Pit'], g120tppit: ['Pit'], ea300pit: ['Pit'],
-  lighter: ['Lighter'], basics: ['Basics'], mig29: ['Pit'], f14: ['Pit'], f15: ['Pit'], f18: ['Pit'], su27: ['Panel'], b2: ['Pit'], sr71: ['Pit'], f117: ['Pit'], concordepit: ['Pit', 'Deck'], an225pit: ['Pit', 'Cabin'], lj35pit: ['Pit'],
+  lighter: ['Lighter'], basics: ['Basics'], mig29: ['Pit'], f14: ['Pit'], f15: ['Pit'], f18: ['Pit'], a10: ['Pit'], su27: ['Panel'], b2: ['Pit'], sr71: ['Pit'], f117: ['Pit'], concordepit: ['Pit', 'Deck'], an225pit: ['Pit', 'Cabin'], lj35pit: ['Pit'],
 };
 const WORDS = new Set('return new throw case instanceof if else while for do switch break cont continue def try catch finally var final static priv abstract extends super null true false in step unsafe lock pack extern class interface enum struct and or not fun'.split(' '));
 

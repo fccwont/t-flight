@@ -10,7 +10,7 @@
 //   noBlock                  parts of the outside model that keep no light out (default: pilot, glass, mirrors)
 //   clear, dropLight         materials that let light through / nodes that throw no shadow
 //   bake [...]               more options for cabinlight.mjs; keep { obj: regex } nodes kept although they are empty
-//   edit(doc, api)           own changes before the bake
+//   edit(doc, api)           own changes before the bake; finish(doc, api) after it (--keep: takes the light of the last bake again)
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -47,7 +47,7 @@ if (flag('--list')) for (const n of R.listNodes()) if (n.getMesh()) { const b = 
 console.log(`${id}: ${gone} parts left out, ${anim?.listChildren().length || 0} animated nodes, ${count()} triangles`); await io.write(MID, doc);
 
 // ---- daylight
-if (!flag('--nolight')) {
+if (!flag('--nolight') && !flag('--keep')) {
   const a = ['tools/gltf/cabinlight.mjs', rel(MID), rel(LIT), ...C.eyes.flatMap((e) => ['--eye', e.join(',')]), '--rays', arg('--rays', '144'), '--bounces', '4', '--threads', arg('--threads', '4')]; if (C.blockers !== false) {
     // the outside model without its crew and glass keeps the light out
     const b = await io.read(C.blockers || path.join(WORK, `${id}_ext0.glb`)), re = C.noBlock || /pilot|glass|tricky|^crew|mirror/i, F2 = path.join(WORK, `${id}_block.glb`); let k = 0;
@@ -57,7 +57,7 @@ if (!flag('--nolight')) {
   if (C.clear) a.push('--clear', C.clear.source); if (C.dropLight) a.push('--drop', C.dropLight.source); a.push(...(C.bake || ['--split', '0.08', '--fine', '0.02', '--max', '260000']));
   console.log(execFileSync(process.execPath, a, { cwd: ROOT, maxBuffer: 1 << 26 }).toString().split('\n').slice(-6).join('\n'));
 }
-const d2 = await io.read(flag('--nolight') ? MID : LIT); let webp = false;
+const d2 = await io.read(flag('--nolight') ? MID : LIT); let webp = false; if (C.finish) await C.finish(d2, { sharp });
 for (const t of d2.getRoot().listTextures()) { const im = sharp(t.getImage()), m = await im.metadata(), d = await im.webp({ quality: C.sharpTex?.test(t.getName()) ? 95 : 90, alphaQuality: 100, effort: 5, smartSubsample: true }).toBuffer(); if (d.length < t.getImage().length || m.format === 'png') { t.setImage(d).setMimeType('image/webp'); webp = true; } }
 if (webp) d2.createExtension(EXTTextureWebP).setRequired(true);
 await d2.transform(meshopt({ encoder: MeshoptEncoder, level: 'medium', quantizePosition: 16, quantizeTexcoord: 16, quantizeNormal: 10, quantizeGeneric: 16, quantizationVolume: 'scene' })); await io.write(OUT, d2);

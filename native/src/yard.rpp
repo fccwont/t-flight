@@ -1,36 +1,18 @@
 // The window "Yer hizmetleri": who works at the aircraft, what a click orders, how much fuel; and the pushback.
-pack mx;
-pack paint;
+pack doc;
+pack dom;
 pack ramp;
 pack tug;
-pack web;
 pack windows;
-
-priv final double ROW = 46;
 
 class Board extends windows.Window {
     fun() click; fun(String, double) say; priv ramp.Services s; priv tug.Tug t;
     Board(ramp.Services who, tug.Tug puller) {
         id = "services";
-        title = "Yer hizmetleri";
         s = who;
         t = puller;
-        w = 380;
-        x = 16;
-        y = 60;
-        edge = web.RIGHT;
-        h = high();
     }
-    priv double high() { return 14 + s.all.length * ROW + 40 + ROW; }
-    priv fun line(windows.Pane p, double top, String name, String info, String what, fun() then) {
-        p.area(14, top + ROW - 1, w - 28, 1, windows.LINE);
-        p.text(name, 14, top + 18, windows.WHITE, 13, 600);
-        p.text(p.cut(info, w - 140, 12), 14, top + 35, windows.DIM, 12);
-        if (p.button(what == "" ? "Çağır" : what, w - 104, top + 9, 90, 28, what == "" ? windows.DEAD : windows.PLAIN)) {
-            if (click != null) click();
-            then();
-        }
-    }
+    String element() { return "svcwin"; }
     // The tug comes only when nobody else stands around the aircraft.
     fun tow() {
         if (s.busy() && !t.active()) {
@@ -46,27 +28,37 @@ class Board extends windows.Window {
         else if (s.of(what).state == "work") s.dismiss(what);
         else s.call(what);
     }
-    fun draw(windows.Pane p) {
-        h = high();
-        double top = 6;
+    priv String row(String id1, String name, String info, String act) {
+        return "<div class=\"svc\"><div><b>{name}</b><span>{info}</span></div><button class=\"btn\" data-svc=\"{id1}\"{act == "" ? " disabled" : ""}>{act == "" ? "Çağır" : act}</button></div>";
+    }
+    fun fill() {
+        String h = "";
+        double cap = s.cap();
+        double goal = s.goal < 0 ? cap : s.goal;
         for (q : s.all) {
             var (info, what) = s.about(q);
-            String id1 = q.id;
-            line(p, top, q.name, info, what, () -> { if (what == "Çağır") s.call(id1); else s.dismiss(id1); });
-            top += ROW;
+            h += row(q.id, q.name, info, what);
             if (q.id != "fuel") cont;
-            double cap = s.cap();
-            double goal = s.goal < 0 ? cap : s.goal;
-            p.text("Hedef", 14, top + 22, windows.DIM, 12);
-            for (i : 1..4) if (p.button("%{i * 25}", w - 14 - (5 - i) * 62, top + 6, 58, 26, abs(goal / cap - i * 0.25) < 0.01 ? windows.ON : windows.PLAIN, 12)) {
-                s.goal = cap * i * 0.25;
-                if (click != null) click();
-            }
-            p.area(14, top + 39, w - 28, 1, windows.LINE);
-            top += 40;
+            h += "<div class=\"svc-fuel\">Hedef<div class=\"seg small\">";
+            for (i : 1..4) h += "<button data-fuel=\"{i}\" class=\"{abs(goal / cap - i * 0.25) < 0.01 ? "on" : ""}\">%{i * 25}</button>";
+            h += "</div></div>";
         }
-        if (!t.can) return;
-        var (info, what) = t.about();
-        line(p, top, "Pushback", info, what, () -> tow());
+        if (t.can) {
+            var (info, what) = t.about();
+            h += row("push", "Pushback", info, what);
+        }
+        body.html(h);
+    }
+    fun press(dom.Node n) {
+        var b = n.near("button");
+        if (b == null || !b.able()) return;
+        if (click != null) click();
+        if (b.given("data-fuel")) s.goal = s.cap() * b.get("data-fuel").toint() * 0.25;
+        else {
+            String what = b.get("data-svc");
+            if (what == "push") tow();
+            else if (b.words() == "Çağır") s.call(what);
+            else s.dismiss(what);
+        }
     }
 }

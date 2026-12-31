@@ -1,0 +1,8 @@
+İpucu: Kokpitte şalterlere tıklayabilir, kolları sürükleyebilir veya fare tekerleğiyle çevirebilirsin.
+İpucu: K tuşu kontrol listesini açar; sıradaki adımın kokpitteki yerini sarı çerçeveyle gösterir.
+İpucu: O tuşuyla otopilot ve yaklaşma asistanı: pisti seç, seni kademe kademe piste hizalasın.
+İpucu: Shift+P ile pushback çağırırsın, Q / E ile kuyruğu yönlendirirsin.
+İpucu: Shift+G yer hizmetlerini açar: yakıt, merdiven ve otobüs, ikram, bagaj.
+İpucu: Learjet'te J tuşu koltuk değiştirir: kaptan, yardımcı pilot ve yolcu kabini.
+İpucu: Space ile fare-yoke modu (X-Plane gibi); sağ tık sürükleyerek etrafa bakabilirsin.
+İpucu: I tuşu kokpitte de uçuş verisi panelini açar; C ile görünüm değiştirirsin.

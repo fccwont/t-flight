@@ -1,0 +1,23 @@
+// The training ranges for bombs, photographs and pallets: flat land without houses, chosen by tools/earth/mil_ranges.mjs (sim/f22/earthSites.js).
+pack mx;
+
+// Latitude and longitude of the three groups of targets of each range.
+final double[] ALL = {
+    38.00328, 33.03539, 37.87468, 32.99089, 38.20203, 32.66458,
+    39.42257, 30.77871, 39.63301, 31.08298, 39.50441, 30.91563,
+    38.39718, 35.25432, 38.33873, 35.29931, 38.43225, 35.17935,
+    38.55311, 37.56746, 38.34267, 37.47791, 38.64664, 37.53761,
+    39.69399, 32.56442, 39.85767, 32.35051, 39.85767, 32.16716};
+
+// The number of the range nearest to this place.
+int nearest(double lat, double lon) {
+    int best = 0;
+    double least = 1e9;
+    for (i : 0..ALL.length / 6 - 1) {
+        double d = mx.hypot2(ALL[i * 6] - lat, (ALL[i * 6 + 1] - lon) * cos(lat * mx.DEG));
+        if (d >= least) cont;
+        least = d;
+        best = i;
+    }
+    return best;
+}

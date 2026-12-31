@@ -2,6 +2,8 @@
 // the line of the runway, down on 3 degrees with flaps and speed after a plan; at 200 feet the pilot takes over, or with "Otomatik iniş" it
 // flares, touches down, holds the middle and brakes. Port of sim/ui/autopilot.js.
 pack captain;
+pack doc;
+pack dom;
 pack flight;
 pack json;
 pack kap;
@@ -77,7 +79,7 @@ class Plan {
 }
 
 final String[] PHASES = {"DIRECT", "LOC", "GS", "FLARE", "ROLLOUT", "DONE"};
-priv final String[] WORDS = {"Final bölgesine yöneliyor", "Pist ekseni yakalanıyor", "Süzülüş yolunda (3°)", "Pist üstünde yumuşatıyor", "Pistte yavaşlıyor", "Tamamlandı"};
+priv final String[] WORDS = {"Final bölgesine yöneliyor", "Pist ekseni yakalanıyor", "Süzülüş yolunda (3°)", "Flare", "Pistte yavaşlıyor", "Tamamlandı"};
 
 class Assist {
     captain.Captain c; Plan p; bool active; String phase = "OFF"; bool autoland;
@@ -220,7 +222,7 @@ class Assist {
                     return;
                 }
             }
-            if (autoland && agl < p.flare) go("FLARE", "Pist üstünde yumuşatıyor");
+            if (autoland && agl < p.flare) go("FLARE", "Flare");
         }
         if (phase == "FLARE") {
             wantflap = p.flaps[2];
@@ -292,20 +294,45 @@ class Assist {
 }
 
 priv class End { numbers.Airport a; int runway; int which; String name = ""; double x; double z; double away; }
-priv final double LINES = 5; priv final double STEP = 27;
 
 class Autopilot extends windows.Window {
     captain.Captain c; Assist flying; fun() click;
-    priv End[] ends = {}; priv End mine; priv bool auto; priv double down1;
+    priv End[] ends = {}; priv End mine;
+    priv dom.Node lcd; priv dom.Node head; priv dom.Node high; priv dom.Node climb; priv dom.Node runway; priv dom.Node auto; priv dom.Node report; priv dom.Node[] modes = {};
 
     Autopilot(captain.Captain who, Assist helper) {
         id = "ap";
-        title = "Otopilot ve yaklaşma";
-        w = 400;
-        h = 648;
-        edge = web.RIGHT;
         c = who;
         flying = helper;
+        every = 0.15;
+    }
+    fun made(doc.Doc page) {
+        String keys = "";
+        for (b : {"AP", "HDG", "NAV", "APR", "REV", "ALT", "UP", "DN", "ARM"}) keys += "<button data-ap=\"{b}\">{b}</button>";
+        body.html("<div class=\"ap-lcd\" id=\"ap-lcd\">AP OFF</div><div class=\"ap-btns\">{keys}</div>" +
+            "<div class=\"ap-row\"><span>Heading bug</span><button data-adj=\"hdg:-10\">«</button><button data-adj=\"hdg:-1\">‹</button><b id=\"ap-hdg\">000°</b><button data-adj=\"hdg:1\">›</button><button data-adj=\"hdg:10\">»</button><button data-adj=\"hdg:sync\" title=\"Mevcut başa eşitle\">⟲</button></div>" +
+            "<div class=\"ap-row\"><span>İrtifa hedefi</span><button data-adj=\"alt:-1000\">«</button><button data-adj=\"alt:-100\">‹</button><b id=\"ap-alt\">3000 ft</b><button data-adj=\"alt:100\">›</button><button data-adj=\"alt:1000\">»</button><button data-adj=\"alt:sync\" title=\"Mevcut irtifaya eşitle\">⟲</button></div>" +
+            "<div class=\"ap-row vs\"><span>Dikey hız</span><button data-adj=\"vs:-100\">‹</button><b id=\"ap-vs\">0 fpm</b><button data-adj=\"vs:100\">›</button></div>" +
+            "<p class=\"ap-hint\">AP: kanatları düz tutar + dikey hız · HDG: heading bug'ı izler · ALT: irtifayı tutar · ARM: hedef irtifada otomatik ALT · NAV: VOR · APR: ILS (yerelleştirici + süzülüş)</p>" +
+            "<h4>Yaklaşma asistanı (pist hizalama)</h4><select id=\"ap-rwy\"></select>" +
+            "<label class=\"ap-chk\"><input type=\"checkbox\" id=\"ap-autoland\"> Otomatik iniş (flare, yere koyma, fren)</label>" +
+            "<div class=\"ap-row2\"><button class=\"btn primary\" id=\"ap-go\">Yaklaşmayı başlat</button><button class=\"btn\" id=\"ap-stop\">İptal</button></div><div id=\"ap-status\" class=\"ap-status\"></div>");
+        lcd = body.find("#ap-lcd");
+        head = body.find("#ap-hdg");
+        high = body.find("#ap-alt");
+        climb = body.find("#ap-vs");
+        runway = body.find("#ap-rwy");
+        auto = body.find("#ap-autoland");
+        report = body.find("#ap-status");
+        modes = body.all("[data-ap]");
+        listed();
+    }
+    // The runways that this aircraft can use, as choices.
+    priv fun listed() {
+        if (runway == null) return;
+        String h = "";
+        for (i : 0..ends.length - 1) h += "<option value=\"{i}\">{ends[i].name}</option>";
+        runway.html(h);
     }
     fun places(numbers.Airport[] all) {
         ends = {};
@@ -327,11 +354,11 @@ class Autopilot extends windows.Window {
         }
     }
     // The nearest runway is chosen when the window opens.
-    fun opened() {
+    fun opened(doc.Doc page) {
         for (e : ends) e.away = mx.hypot2(e.x - c.f.pos[0], e.z - c.f.pos[2]);
         ends.sortby((a, b) -> a.away < b.away);
-        mine = ends.length > 0 ? ends[0] : null;
-        down1 = 0;
+        listed();
+        runway.pick(ends.length > 0 ? "0" : "");
     }
     fun begin(String what, bool land) {                          // for tests: LTFM/34L
         for (e : ends) if (e.name.startswith(what.replace("/", " · pist "))) mine = e;
@@ -343,111 +370,50 @@ class Autopilot extends windows.Window {
         if (m == "AP" || kap.SIDE[a.lateral] == m || kap.UPDOWN[a.vertical] == m || a.armside != kap.NONE && kap.SIDE[a.armside] == m) return true;
         return a.armalt && (m == "ALT" || m == "ARM");
     }
-    priv fun sound() { if (click != null) click(); }
-    priv bool small(windows.Pane p, String t, double x1, double y1) {
-        if (!p.button(t, x1, y1, 30, 26, windows.PLAIN, 13)) return false;
-        sound();
-        return true;
+    fun press(dom.Node n) {
+        var b = n.near("button");
+        if (b == null) return;
+        if (click != null) click();
+        var sys = c.sys;
+        var st = sys.st;
+        if (b.given("data-ap")) {
+            String m = b.get("data-ap");
+            if (m == "AP" && flying.active) flying.stop("Yaklaşma asistanı kapatıldı");
+            sys.press("ap." + m);
+        } else if (b.given("data-adj")) {
+            var w = b.get("data-adj").split(":");
+            bool now = w[1] == "sync";
+            double by = now ? 0.0 : w[1].todouble();
+            if (w[0] == "hdg") sys.set("ap.hdgBug", now ? mx.round(sys.r.heading) % 360 : (st.hdgbug + by + 360) % 360);
+            else if (w[0] == "alt") sys.set("ap.altTarget", now ? mx.round(sys.r.altitude / 100) * 100 : st.altgoal + by);
+            else sys.set("ap.vsTarget", st.vsgoal + by);
+        } else if (b.id == "ap-go") {
+            int i = runway.typed == "" ? -1 : runway.typed.toint();
+            if (i < 0 || i >= ends.length) return;
+            mine = ends[i];
+            flying.start(mine.a, mine.runway, mine.which, auto.given("checked"));
+        } else if (b.id == "ap-stop") flying.stop("Yaklaşma asistanı kapatıldı");
     }
-    priv fun number(windows.Pane p, String t, double x1, double x2, double y1) { p.text(t, (x1 + x2) / 2, y1 + 18, windows.TXT, 14, 400, paint.CENTER, "Bahnschrift"); }
-    fun draw(windows.Pane p) {
+    fun fill() {
         var sys = c.sys;
         var a = sys.ap;
-        double y1 = 12;
         String[] said = {};
         for (t : {a.left(sys.r.powered), a.middle(sys.r.powered), a.right(sys.r.powered, sys.st)}) if (t != "") said.add(t);
-        String lcd = !sys.r.powered ? "güç yok" : a.on ? said.join("  ") : "AP OFF";
-        p.panel(12, y1, w - 24, 38, 0xFF0D0F0D, windows.LINE2);
-        p.text(lcd, w / 2, y1 + 25, (u32) (a.on ? 0xFFD2EFD5 : 0xFF5A6056), 17, 400, paint.CENTER, "Consolas");
-        y1 += 46;
-        String[] names = {"AP", "HDG", "NAV", "APR", "REV", "ALT", "UP", "DN", "ARM"};
-        double bw = (w - 24 - 16) / 5;
-        for (i : 0..8) if (p.button(names[i], 12 + i % 5 * (bw + 4), y1 + i / 5 * 34, bw, 30, lit(names[i]) ? windows.ON : windows.PLAIN, 12)) {
-            sound();
-            if (i == 0 && flying.active) flying.stop("Yaklaşma asistanı kapatıldı");
-            sys.press("ap." + names[i]);
-        }
-        y1 += 76;
-        var st = sys.st;
-        double x1 = 116;
-        double x2 = w - 12;
-        p.text("Yön (HDG)", 12, y1 + 18, windows.TXT, 12);
-        if (small(p, "«", x1, y1)) sys.set("ap.hdgBug", (st.hdgbug - 10 + 360) % 360);
-        if (small(p, "‹", x1 + 34, y1)) sys.set("ap.hdgBug", (st.hdgbug - 1 + 360) % 360);
-        number(p, say.padded(say.whole(mx.round(st.hdgbug) % 360), 3, "0") + "°", x1 + 64, x2 - 102, y1);
-        if (small(p, "›", x2 - 98, y1)) sys.set("ap.hdgBug", (st.hdgbug + 1) % 360);
-        if (small(p, "»", x2 - 64, y1)) sys.set("ap.hdgBug", (st.hdgbug + 10) % 360);
-        if (small(p, "=", x2 - 30, y1)) sys.set("ap.hdgBug", mx.round(sys.r.heading) % 360);
-        y1 += 30;
-        p.text("İrtifa hedefi", 12, y1 + 18, windows.TXT, 12);
-        if (small(p, "«", x1, y1)) sys.set("ap.altTarget", st.altgoal - 1000);
-        if (small(p, "‹", x1 + 34, y1)) sys.set("ap.altTarget", st.altgoal - 100);
-        number(p, say.whole(st.altgoal) + " ft", x1 + 64, x2 - 102, y1);
-        if (small(p, "›", x2 - 98, y1)) sys.set("ap.altTarget", st.altgoal + 100);
-        if (small(p, "»", x2 - 64, y1)) sys.set("ap.altTarget", st.altgoal + 1000);
-        if (small(p, "=", x2 - 30, y1)) sys.set("ap.altTarget", mx.round(sys.r.altitude / 100) * 100);
-        y1 += 30;
-        p.text("Dikey hız", 12, y1 + 18, windows.TXT, 12);
-        if (small(p, "‹", x1, y1)) sys.set("ap.vsTarget", st.vsgoal - 100);
-        number(p, (st.vsgoal > 0 ? "+" : "") + say.whole(st.vsgoal) + " fpm", x1 + 34, x2 - 34, y1);
-        if (small(p, "›", x2 - 30, y1)) sys.set("ap.vsTarget", st.vsgoal + 100);
-        y1 += 36;
-        y1 = p.block("AP kanatları düz tutar ve dikey hızı korur. HDG seçili yönü izler, ALT irtifayı tutar, ARM hedef irtifada düzleşir, NAV VOR'u, APR ILS'i izler.", 12, y1, w - 24, windows.DIM, 12, 17);
-        y1 += 10;
-        p.area(12, y1, w - 24, 1, windows.LINE);
-        p.text("Yaklaşma asistanı: uçağı piste götürür", 12, y1 + 24, windows.TXT, 13, 600);
-        y1 += 36;
-        double lh = LINES * STEP + 2;
-        p.panel(12, y1, w - 24, lh, windows.BG0, windows.LINE2);
-        double most = max(0.0, ends.length * STEP - LINES * STEP);
-        if (p.over(12, y1, w - 24, lh)) down1 -= p.wheel * 54;
-        down1 = mx.clamp(down1, 0, most);
-        p.g.save();
-        p.g.start();
-        p.g.box(13, y1 + 1, w - 26, lh - 2);
-        p.g.clip();
-        for (i : (int) (down1 / STEP)..min(ends.length - 1, (int) ((down1 + lh) / STEP))) {
-            var e = ends[i];
-            double y2 = y1 + 1 + i * STEP - down1;
-            bool o = p.over(13, max(y1, y2), w - 26, min(STEP, y1 + lh - y2)) && p.py < y1 + lh;
-            if (o || e == mine) p.area(13, y2, w - 26, STEP, e == mine ? windows.ACCBG : windows.BG2);
-            p.text(e.name, 22, y2 + 18, e == mine ? windows.WHITE : windows.TXT2, 13);
-            p.text("{say.whole(mx.round(e.away / 1000))} km", w - 28, y2 + 18, windows.DIM, 12, 400, paint.RIGHT, "Bahnschrift");
-            if (o && p.click) {
-                mine = e;
-                sound();
-            }
-        }
-        if (most > 0) p.panel(w - 18, y1 + 2 + down1 / (ends.length * STEP) * (lh - 4), 4, max(12.0, LINES / ends.length * (lh - 4)), windows.LINE3, 0, 2);
-        p.g.restore();
-        y1 += lh + 10;
-        if (p.ticked("Otomatik iniş (yere koyar ve durur)", 12, y1, auto)) {
-            auto = !auto;
-            sound();
-        }
-        y1 += 30;
-        double half = (w - 32) / 2;
-        if (p.button("Yaklaşmayı başlat", 12, y1, half, 32, mine == null ? windows.DEAD : windows.STRONG) && mine != null) {
-            sound();
-            flying.start(mine.a, mine.runway, mine.which, auto);
-        }
-        if (p.button("İptal", 20 + half, y1, half, 32, flying.active ? windows.PLAIN : windows.DEAD)) {
-            sound();
-            flying.stop("Yaklaşma asistanı kapatıldı");
-        }
-        y1 += 42;
-        p.panel(12, y1, w - 24, 72, windows.BG0, windows.LINE);
+        lcd.say(!sys.r.powered ? "— güç yok —" : a.on ? said.join("  ") : "AP OFF");
+        lcd.turn("on", a.on);
+        for (b : modes) b.turn("on", lit(b.get("data-ap")));
+        head.say(say.padded("" + (int) (mx.round(sys.st.hdgbug) % 360), 3, "0") + "°");
+        high.say("" + (int) sys.st.altgoal + " ft");
+        climb.say((sys.st.vsgoal > 0 ? "+" : "") + (int) sys.st.vsgoal + " fpm");
         var q = flying;
         if (!q.active) {
-            p.text(q.phase == "DONE" ? "Son yaklaşma: iniş tamamlandı." : "Kapalı", 22, y1 + 21, q.phase == "DONE" ? windows.TXT2 : windows.DIM, 12);
+            report.html(q.phase == "DONE" ? "Son yaklaşma: iniş tamamlandı." : "<span class=\"dim\">Kapalı</span>");
             return;
         }
-        double tw = p.text(WORDS[PHASES.indexof(q.phase)], 22, y1 + 21, windows.TXT, 12, 600);
-        p.text(" · {q.airport.code} {q.end}", 22 + tw, y1 + 21, windows.TXT2, 12);
-        p.text("Piste {say.fixed(q.along / NM, 1)} NM · eksenden {say.whole(abs(mx.round(q.xt)))} m {q.xt > 0 ? "sağda" : "solda"}", 22, y1 + 40, windows.TXT2, 12);
         double dev = mx.round((c.f.pos[1] - q.goalheight) * FT);
-        String line = (q.phase == "GS" ? "Yol {dev > 0 ? "+" : ""}{say.whole(dev)} ft · " : "") + "hedef {say.whole(q.wantias)} kt · flap {say.whole(mx.round(q.wantflap * q.p.flapdeg))}°";
-        if (q.p.jet && !c.fixedgear) line = line + " · takım " + (c.f.gear >= 0.5 ? "aşağı" : "yukarı");
-        p.text(line + " · {say.whole(mx.round(q.agl * FT))} ft", 22, y1 + 59, windows.TXT2, 12);
+        String line = (q.phase == "GS" ? "Süzülüş yolu {dev > 0 ? "+" : ""}{(int) dev} ft · " : "") + "Hedef {(int) q.wantias} kt · flap {(int) mx.round(q.wantflap * q.p.flapdeg)}°";
+        if (q.p.jet && !c.fixedgear) line = line + " · takım " + (c.f.gear >= 0.5 ? "aşağı" : "yukarı") + (c.f.speedbrake > 0.05 ? " · spoiler" : "");
+        report.html("<b>{WORDS[PHASES.indexof(q.phase)]}</b> · {q.airport.code} {q.end}<br>" +
+            "Piste {say.fixed(q.along / NM, 1)} NM · eksenden {(int) abs(mx.round(q.xt))} m {q.xt > 0 ? "sağda" : "solda"}<br>" + line + " · {(int) mx.round(q.agl * FT)} ft AGL");
     }
 }

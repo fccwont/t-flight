@@ -1,4 +1,5 @@
 // Letters of the fonts that Windows has (Segoe UI, Bahnschrift), drawn once into a picture at exactly the size they are needed in.
+pack mx;
 pack opengl;
 
 extern "gdi32" void* CreateCompatibleDC(void* dc);
@@ -7,6 +8,10 @@ extern "gdi32" void* SelectObject(void* dc, void* what);
 extern "gdi32" int DeleteObject(void* what);
 extern "gdi32" int DeleteDC(void* dc);
 extern "gdi32" u32 GetGlyphOutlineW(void* dc, u32 letter, u32 kind, void* about, u32 size, void* data, void* matrix);
+
+extern "gdi32" u32 GetKerningPairsW(void* dc, u32 many, void* pairs);
+extern "gdi32" int GetTextMetricsW(void* dc, void* about);
+extern "user32" int SystemParametersInfoW(u32 what, u32 a, void* b, u32 c);
 
 priv final int[] SIGNS = {0x391, 0x3B1, 0x3B2, 0x3B8, 0x3C6, 0x394, 0x25B2, 0x25BC, 0x25C4, 0x25BA, 0x25CF, 0x25CB, 0x25A0, 0x25A1, 0x25C6, 0x25C7, 0xBD, 0xB2, 0xF7, 0x2264, 0x2265, 0x2022, 0x25B3, 0x25BD, 0x221E, 0x2194, 0x2195, 0xA0, 0xAB, 0xBB, 0xC2, 0xCE, 0x2212, 0x2032, 0x2033, 0x401, 0x451, 0x3A8, 0x3B5};
 
@@ -93,4 +98,408 @@ class Font {
         return w;
     }
     fun forget() { unsafe { glDeleteTextures(1, &picture); } }
+}
+
+// ---- the letters of the pages (doc.rpp) ----
+// Every sign is drawn when it is first needed; the signs of all sizes share a few pictures.
+priv final int SHEET = 1024;
+priv u32 sheet = 0; priv int sheetx = SHEET; priv int sheety = SHEET; priv int sheetrow = 0;
+
+class Sign { u32 picture; double u0; double v0; double u1; double v1; int w; int h; int left; int up; int step; }
+
+class Type {
+    String face; int size; int weight; int up; int down; int gap;       // points above and below the line, and between two lines
+    double exact;                                                       // the size before it was made a whole number of points
+    Type rule; double by = 1;                                           // the letters stand as far apart as those of this one, times by
+    priv Map<int, Sign> signs = new Map(); priv Map<int, Sign> softs = new Map(); priv Map<int, int> pairs = new Map(); priv Type spare;
+
+    Type(String name, int high, int thick) {
+        face = name;
+        size = high;
+        exact = high;
+        weight = thick;
+        unsafe {
+            void* dc = CreateCompatibleDC(null);
+            void* font = CreateFontA(-size, 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 4, 0, face);
+            void* before = SelectObject(dc, font);
+            int* about = alloc(32);
+            GetTextMetricsW(dc, about);
+            up = about[1];
+            down = about[2];
+            // how much closer some letters stand to each other: measured on letters 2048 points high, the numbers of the font itself
+            void* large = CreateFontA(-2048, 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 4, 0, face);
+            SelectObject(dc, large);
+            int n = (int) GetKerningPairsW(dc, 0, null);
+            if (n > 0) {
+                u16* p = alloc(n * 4);
+                n = (int) GetKerningPairsW(dc, (u32) n, p);
+                for (i : 0..n - 1) {
+                    int a = (int) p[i * 4];
+                    int b = (int) p[i * 4 + 1];
+                    int by = ((int*) p)[i * 2 + 1];
+                    if (by != 0 && a < 0x180 && b < 0x180) pairs[a * 65536 + b] = by;
+                }
+                free(p);
+            }
+            SelectObject(dc, font);
+            DeleteObject(large);
+            free(about);
+            SelectObject(dc, before);
+            DeleteObject(font);
+            DeleteDC(dc);
+        }
+        // these two say themselves how high a line is
+        double[] says = face.startswith("Bahnschrift") ? {1626.0, 422, 410} : face.startswith("Cascadia") ? {1900.0, 480, 0} : face == "Consolas" ? {1521.0, 527, 350} : {0.0};
+        if (says.length == 3) {
+            up = (int) floor(says[0] * size / 2048 + 0.5);
+            down = (int) floor(says[1] * size / 2048 + 0.5);
+            gap = (int) floor(says[2] * size / 2048 + 0.5);
+        }
+    }
+    // Which font has a sign that this one lacks.
+    priv String lacks(int code) {
+        if (code < 0x2100 || face == "Segoe UI Symbol" || face == "Cambria Math") return "";
+        if (code == 0x2922) return "Cambria Math";
+        if (code == 0x21E7 || code == 0x2605 || code == 0x2606 || code == 0x27F2 || code == 0x2713) return "Segoe UI Symbol";
+        return face.startswith("Bahnschrift") && (code < 0x2194 || code == 0x2212 || code == 0x2248 || code == 0x2264 || code == 0x2265) ? "Segoe UI" : "";
+    }
+    Sign sign(int code) {
+        if (signs.has(code)) return signs[code];
+        String other = lacks(code);
+        if (other != "") {
+            if (spare == null || spare.face != other) spare = new Type(other, size, 400);
+            signs[code] = spare.sign(code);
+            return signs[code];
+        }
+        var l = new Sign();
+        unsafe {
+            shape(code, l);
+            float* a = covered;
+            if (l.w > 0) keep(l, a);
+            if (a != null) free(a);
+        }
+        signs[code] = l;
+        return l;
+    }
+    // The same sign washed out, for the shadow of a text; by = how far (points).
+    Sign blurred(int code, double by) {
+        int k = code * 64 + min(63, (int) (by * 4 + 0.5));
+        if (softs.has(k)) return softs[k];
+        String other = lacks(code);
+        if (other != "") {
+            sign(code);
+            softs[k] = spare.blurred(code, by);
+            return softs[k];
+        }
+        var l = new Sign();
+        softs[k] = l;
+        unsafe {
+            shape(code, l);
+            float* a = covered;
+            if (l.w > 0) {
+                int far = (int) ceil(by * 2.6);
+                int w = l.w + 2 * far;
+                int h = l.h + 2 * far;
+                float* one = alloc(w * h);
+                float* two = alloc(w * h);
+                float* k1 = alloc(far * 2 + 1);
+                double sum = 0;
+                for (i : -far..far) sum += mx.exp(-0.5 * i * i / (by * by));
+                for (i : -far..far) k1[i + far] = mx.exp(-0.5 * i * i / (by * by)) / sum;
+                for (r : 0..l.h - 1) for (c : 0..w - 1) {
+                    double v = 0;
+                    for (i : -far..far) if (c + i >= far && c + i < far + l.w) v += a[r * l.w + c + i - far] * k1[i + far];
+                    one[(r + far) * w + c] = v;
+                }
+                for (r : 0..h - 1) for (c : 0..w - 1) {
+                    double v = 0;
+                    for (i : -far..far) if (r + i >= far && r + i < far + l.h) v += one[(r + i) * w + c] * k1[i + far];
+                    two[r * w + c] = v;
+                }
+                l.w = w;
+                l.h = h;
+                l.left -= far;
+                l.up += far;
+                keep(l, two);
+                free(one);
+                free(two);
+                free(k1);
+            }
+            if (a != null) free(a);
+        }
+        return l;
+    }
+    // The outline of a sign as Windows fits it to the points of the screen, and how much of every point it covers (0 .. 1, to be freed).
+    // Browsers draw small letters like that: upright lines are sharp.
+    priv float* covered;
+    priv fun shape(int code, Sign l) {
+        unsafe {
+            void* dc = CreateCompatibleDC(null);
+            void* font = CreateFontA(-size, 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 4, 0, face);
+            void* before = SelectObject(dc, font);
+            int* about = alloc(5);
+            i16* m = alloc(8);
+            m[1] = 1;
+            m[7] = 1;
+            float* a = null;
+            if (!smooth()) {
+                // the user wants letters with hard edges: only whole points
+                u32 q = GetGlyphOutlineW(dc, (u32) code, 1, about, 0, null, m);
+                if (q != 0xFFFFFFFF) l.step = (int) ((i16*) about)[8];
+                if (q != 0xFFFFFFFF && q > 0) {
+                    u8* b = alloc((int) q + 16);
+                    GetGlyphOutlineW(dc, (u32) code, 1, about, q, b, m);
+                    l.w = about[0];
+                    l.h = about[1];
+                    l.left = about[2];
+                    l.up = about[3];
+                    int line = (l.w + 31) / 32 * 4;
+                    a = alloc(l.w * l.h + 1);
+                    for (r : 0..l.h - 1) for (c : 0..l.w - 1) a[r * l.w + c] = (int) b[r * line + c / 8] >> 7 - c % 8 & 1;
+                    free(b);
+                }
+                free(about);
+                free(m);
+                SelectObject(dc, before);
+                DeleteObject(font);
+                DeleteDC(dc);
+                covered = a;
+                return;
+            }
+            u32 n = GetGlyphOutlineW(dc, (u32) code, 2, about, 0, null, m);
+            if (n != 0xFFFFFFFF) {
+                l.step = (int) ((i16*) about)[8];
+                if (n > 0) {
+                    u8* b = alloc((int) n + 16);
+                    GetGlyphOutlineW(dc, (u32) code, 2, about, n, b, m);
+                    double[] x = {};
+                    double[] y = {};
+                    int[] first = {};
+                    int at = 0;
+                    while (at < (int) n) {
+                        int end = at + ((int*) (b + at))[0];
+                        first.add(x.length);
+                        x.add(((int*) (b + at))[2] / 65536.0);
+                        y.add(((int*) (b + at))[3] / 65536.0);
+                        at += 16;
+                        while (at < end) {
+                            int kind = (int) ((u16*) (b + at))[0];
+                            int many = (int) ((u16*) (b + at))[1];
+                            int* q = (int*) (b + at + 4);
+                            for (i : 0..many - 1) {
+                                double px = q[i * 2] / 65536.0;
+                                double py = q[i * 2 + 1] / 65536.0;
+                                if (kind == 1) {
+                                    x.add(px);
+                                    y.add(py);
+                                } else if (i < many - 1) {
+                                    // a bow: this point pulls, it ends half way to the next one (or at the last)
+                                    double ex = q[i * 2 + 2] / 65536.0;
+                                    double ey = q[i * 2 + 3] / 65536.0;
+                                    if (i < many - 2) {
+                                        ex = (ex + px) / 2;
+                                        ey = (ey + py) / 2;
+                                    }
+                                    double x0 = x[x.length - 1];
+                                    double y0 = y[y.length - 1];
+                                    for (k : 1..8) {
+                                        double t = k / 8.0;
+                                        double u = 1 - t;
+                                        x.add(u * u * x0 + 2 * u * t * px + t * t * ex);
+                                        y.add(u * u * y0 + 2 * u * t * py + t * t * ey);
+                                    }
+                                }
+                            }
+                            at += 4 + many * 8;
+                        }
+                    }
+                    first.add(x.length);
+                    double x0 = 1e9;
+                    double x1 = -1e9;
+                    double y0 = 1e9;
+                    double y1 = -1e9;
+                    for (i : 0..x.length - 1) {
+                        x0 = min(x0, x[i]);
+                        x1 = max(x1, x[i]);
+                        y0 = min(y0, y[i]);
+                        y1 = max(y1, y[i]);
+                    }
+                    l.left = (int) floor(x0);
+                    l.up = (int) ceil(y1);
+                    l.w = (int) ceil(x1) - l.left;
+                    l.h = l.up - (int) floor(y0);
+                    int line = l.w + 2;
+                    a = alloc(line * (l.h + 1));
+                    for (c : 0..first.length - 2) for (i : first[c]..first[c + 1] - 1) {
+                        int j = i + 1 < first[c + 1] ? i + 1 : first[c];
+                        edge(a, line, l.h, x[i] - l.left, l.up - y[i], x[j] - l.left, l.up - y[j]);
+                    }
+                    for (r : 0..l.h - 1) {
+                        double sum = 0;
+                        for (c : 0..l.w - 1) {
+                            sum += a[r * line + c];
+                            a[r * l.w + c] = min(1.0, abs(sum));
+                        }
+                    }
+                    free(b);
+                }
+            }
+            free(about);
+            free(m);
+            SelectObject(dc, before);
+            DeleteObject(font);
+            DeleteDC(dc);
+            covered = a;
+        }
+    }
+    // What lies to the right of a line of the outline, as differences from point to point.
+    priv fun edge(float* a, int line, int h, double ax, double ay, double bx, double by) {
+        unsafe {
+            if (ay == by) return;
+            double way = ay < by ? 1.0 : -1.0;
+            double x = ay < by ? ax : bx;
+            double y0 = min(ay, by);
+            double y1 = max(ay, by);
+            double lean = (bx - ax) / (by - ay);
+            for (r : max(0, (int) floor(y0))..min(h, (int) ceil(y1)) - 1) {
+                double dy = min(r + 1.0, y1) - max(r * 1.0, y0);
+                double to = x + lean * dy;
+                double d = dy * way;
+                double l = min(x, to);
+                double g = max(x, to);
+                int i = (int) floor(l);
+                int e = (int) ceil(g);
+                float* p = a + r * line;
+                if (e <= i + 1) {
+                    double m = (x + to) / 2 - i;
+                    p[i] += d * (1 - m);
+                    p[i + 1] += d * m;
+                } else {
+                    double k = 1 / (g - l);
+                    double before = 0;
+                    for (c : i..e - 1) {
+                        // the share of the line that lies left of the far side of this point, with how much of the point is behind it
+                        double u = max(l, c * 1.0);
+                        double v = min(g, c + 1.0);
+                        double part = (v - u) * k;
+                        double own = part * (1 - ((u + v) / 2 - c));
+                        p[c] += d * (own + before);
+                        before = part - own;
+                    }
+                    p[e] += d * before;
+                }
+                x = to;
+            }
+        }
+    }
+    priv fun keep(Sign l, float* a) {
+        unsafe {
+            place(l);
+            u8* tight = alloc(l.w * l.h + 4);
+            for (i : 0..l.w * l.h - 1) tight[i] = (u8) (int) (min(1.0, max(0.0, a[i] * 1.0)) * 255 + 0.5);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+            glTextureSubImage2D(sheet, 0, (int) (l.u0 * SHEET + 0.5), (int) (l.v0 * SHEET + 0.5), l.w, l.h, GL_RED, GL_UNSIGNED_BYTE, tight);
+            free(tight);
+        }
+    }
+    // A place for a sign on the picture they share, or on a new one.
+    priv fun place(Sign l) {
+        if (sheetx + l.w + 1 >= SHEET) {
+            sheetx = 1;
+            sheety += sheetrow + 1;
+            sheetrow = 0;
+        }
+        if (sheet == 0 || sheety + l.h + 1 >= SHEET) {
+            unsafe {
+                u32 made = 0;
+                u8* none = alloc(SHEET * SHEET);
+                glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+                glCreateTextures(GL_TEXTURE_2D, 1, &made);
+                glTextureStorage2D(made, 1, GL_R8, SHEET, SHEET);
+                glTextureSubImage2D(made, 0, 0, 0, SHEET, SHEET, GL_RED, GL_UNSIGNED_BYTE, none);
+                free(none);
+                sheet = made;
+            }
+            glTextureParameteri(sheet, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTextureParameteri(sheet, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTextureParameteri(sheet, GL_TEXTURE_SWIZZLE_R, GL_ONE);
+            glTextureParameteri(sheet, GL_TEXTURE_SWIZZLE_G, GL_ONE);
+            glTextureParameteri(sheet, GL_TEXTURE_SWIZZLE_B, GL_ONE);
+            glTextureParameteri(sheet, GL_TEXTURE_SWIZZLE_A, GL_RED);
+            sheetx = 1;
+            sheety = 1;
+            sheetrow = 0;
+        }
+        l.picture = sheet;
+        l.u0 = sheetx * 1.0 / SHEET;
+        l.v0 = sheety * 1.0 / SHEET;
+        l.u1 = (sheetx + l.w) * 1.0 / SHEET;
+        l.v1 = (sheety + l.h) * 1.0 / SHEET;
+        sheetx += l.w + 1;
+        sheetrow = max(sheetrow, l.h);
+    }
+    // How much nearer (less than 0) b stands to a than its width says; letters with marks stand like those without.
+    double between(int a, int b) {
+        if (rule != null) return rule.between(a, b) * by;
+        if (a >= 0x180 || b >= 0x180) return 0;
+        int k = pairs.getor(a * 65536 + b, 0);
+        if (k == 0 && (a >= 0xC0 || b >= 0xC0)) k = pairs.getor(bare(a) * 65536 + bare(b), 0);
+        return k == 0 ? 0.0 : floor(k * exact / 2048.0 + 0.5);
+    }
+    double step(int code) { return rule != null ? rule.step(code) * by : sign(code).step; }
+    double wide(String s) {
+        double w = 0;
+        int was = 0;
+        for (i : 0..s.length - 1) {
+            int c = s.code(i);
+            w += step(c) + (was > 0 ? between(was, c) : 0.0);
+            was = c;
+        }
+        return w;
+    }
+}
+// Are letters to have smooth edges? As set in Windows, browsers keep to it too.
+priv int asked = -1;
+bool smooth() {
+    if (asked < 0) unsafe {
+        int* v = alloc(1);
+        v[0] = 1;
+        SystemParametersInfoW(0x4A, 0, v, 0);
+        asked = v[0] != 0 ? 1 : 0;
+        free(v);
+    }
+    return asked == 1;
+}
+priv int bare(int c) {
+    if (c < 0xC0) return c;
+    String with = "ÇĞİÖŞÜçğıöşüâîûéÂÎÛ";
+    int at = with.indexof(fromcode(c));
+    return at < 0 ? c : "CGIOSUcgiosuaiueAIU".code(at);
+}
+priv Map<String, Type> types = new Map();
+// The same font in the same size is made once. weight as in a style sheet; exact = the size before it was made a whole number.
+Type type(String face, int size, int weight, double exact = 0) {
+    double e = exact > 0 ? exact : size;
+    String k = "{face} {size} {weight} {e}";
+    if (types.has(k)) return types[k];
+    types[k] = made(face, size, weight, e);
+    return types[k];
+}
+priv Type made(String face, int size, int weight, double exact) {
+    // what a browser calls 600 has a name of its own in Windows
+    bool half = weight >= 600 && weight < 700 && (face == "Segoe UI" || face == "Bahnschrift");
+    String name = half ? face + (face == "Segoe UI" ? " Semibold" : " SemiBold") : face;
+    var t = new Type(name, size, half || weight < 600 ? 400 : 700);
+    t.exact = exact;
+    return t;
+}
+// Letters on a canvas of the browser that is drawn k times as large: they are made in that size, but stand where those of the size px stand.
+Type drawn(String face, double px, int weight, double k) {
+    String n = "{face} {weight} {px} * {k}";
+    if (types.has(n)) return types[n];
+    var t = made(face, (int) floor(px * k + 0.5), weight, px * k);
+    t.rule = type(face, (int) floor(px + 0.5), weight, px);
+    t.by = k;
+    types[n] = t;
+    return t;
 }

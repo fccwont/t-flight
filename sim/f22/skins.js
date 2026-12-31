@@ -18,7 +18,7 @@ const PAINT = {
 
 // fighters with whole pictures as paint (assets/skins/<ac>/<id><part>.webp, tools/gltf/jets/liveries.py): material name -> part.
 // 'default' = the picture in the model
-const PIC = { f15: { f15_paint: '' }, f14: { f14_side1: '_side1', f14_side2: '_side2', f14_tb1: '_tb1', f14_tb2: '_tb2' }, f18: { fuselage: '_1', 'wing-stab': '_2', rudder: '_3' }, mig29: { mig29_1: '_1', mig29_2: '_2', mig29_noz: '_2', mig29_i: '_i', 'MiG-29_1': '_1', 'MiG-29_2': '_2', 'MiG-29_2_noz': '_2', 'MiG-29_2_strut': '_2', Insignia: '_i' }, su35: { su35_paint: '' } };
+const PIC = { f15: { f15_paint: '' }, f14: { f14_side1: '_side1', f14_side2: '_side2', f14_tb1: '_tb1', f14_tb2: '_tb2' }, f18: { fuselage: '_1', 'wing-stab': '_2', rudder: '_3' }, a10: { a10_paint: '', a10_detail: '_d' }, mig29: { mig29_1: '_1', mig29_2: '_2', mig29_noz: '_2', mig29_i: '_i', 'MiG-29_1': '_1', 'MiG-29_2': '_2', 'MiG-29_2_noz': '_2', 'MiG-29_2_strut': '_2', Insignia: '_i' }, su35: { su35_paint: '' } };
 const P = (id, name) => ({ id, name, mode: 0, c: [] });
 
 // A400M: lettering, roundels and flags of the model are thin geometry in the palette material: not drawn where a scheme erases them
@@ -69,6 +69,7 @@ export const SKINS = {
     P('sl', '131. Üs, St. Louis (80-0033)'), P('ty', '325. Üs, Tyndall (81-0048)'), P('ot', '53. Üs, Eglin deneme (84-0012)'), P('wa', '57. Üs, Nellis (83-0014)'), P('nasa', 'NASA 835, HIDEC araştırma uçağı')],
   f14: [DEF('VF-103 Jolly Rogers (AA 103)'), P('santa', 'VF-103 Jolly Rogers, Noel boyası (161435)'), P('vf102', 'VF-102 Diamondbacks (161442)'), P('vf101', 'VF-101 Grim Reapers (163414)'), P('vf2', 'VF-2 Bounty Hunters (163894)'), P('vf11', 'VF-11 Red Rippers, USS John F. Kennedy (162912)'), P('vf32', 'VF-32 Swordsmen, USS Harry S. Truman (162691)'), P('vf211', 'VF-211 Fighting Checkmates (161599)'), P('nsawc', 'NSAWC, saldırgan boyası (161869)'), P('nasa', 'NASA 834, deneme uçağı')],
   f18: [DEF('Blue Angels, 5 numara (161959)'), P('n1', 'Blue Angels, 1 numara (lider)'), P('n2', 'Blue Angels, 2 numara (sağ kanat)'), P('n3', 'Blue Angels, 3 numara (sol kanat)'), P('n4', 'Blue Angels, 4 numara (arka)'), P('n6', 'Blue Angels, 6 numara (solo)')], // (tools/gltf/jets/f18_numbers.mjs)
+  a10: [DEF('74. Filo "Flying Tigers", Moody (FT)'), P('mi', '107. Filo "Red Devils", Selfridge: 100. yıl (MI)'), P('el', '76. Filo, England AFB: Lizard deseni (EL 76)'), P('wr', '510. Filo, RAF Bentwaters: Lizard deseni (WR 962)')],
   mig29: [DEF('Sovyet Hava Kuvvetleri, Farnborough 1988 (mavi 10)'), P('de10', 'JG 73 "Steinhoff", Laage: ABD veda turu 2003 (29+10)'), P('de20', 'JG 73 "Steinhoff", Laage: siyah kırmızı altın, 2001 (29+20)'), P('pl', '1. Taktik Filo, Mińsk Mazowiecki: Ferić anısına (111)'), P('sk', 'Slovak Hava Kuvvetleri, Sliač: dijital desen (0921)')],
   su35: [DEF('Rus Hava-Uzay Kuvvetleri, kırmızı 02 (RF-90720)'), P('r08', 'Rus Hava-Uzay Kuvvetleri, kırmızı 08 (RF-93648)'), P('r29', 'Rus Hava-Uzay Kuvvetleri, açık mavi, kırmızı 29 (RF-95475)'), P('p901', 'Suhoy prototipi 901, sarı-kahverengi-yeşil'), P('p902', 'Suhoy prototipi 902, gri tonlar'), P('plaaf', 'Çin Hava Kuvvetleri (61272)')],
   f117: [DEF('Siyah (hizmet boyası)'),

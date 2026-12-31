@@ -129,6 +129,8 @@ class Hands {
         }
         return hit;
     }
+    // How the mouse pointer shall look: "" = as always.
+    String pointer() { return held != null ? held.act == "throttle" ? "ns-resize" : "pointer" : hint != "" ? "pointer" : ""; }
     // Before the view looks at the mouse. Gives nothing to do while the mouse is the stick or the menu is open.
     fun update(views.Views eye, bool on) {
         bool down = mouse.left;

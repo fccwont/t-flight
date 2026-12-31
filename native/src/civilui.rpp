@@ -1,0 +1,754 @@
+// The pages of the civil side: home, the flight to put together (aircraft, then runway or parking place, hour and weather), settings, keys,
+// the rooms for several players, loading. The page itself is the browser game's (native/data/ui/civil.html and .css, tools/native/webui.mjs);
+// what its buttons do is what sim/ui/menus.js and sim/net/lobby.js do there. Whoever uses it: look(dt), then wish, then draw().
+pack chooser;
+pack coats;
+pack css;
+pack doc;
+pack dom;
+pack flow;
+pack font;
+pack jets;
+pack mouse;
+pack mx;
+pack navaid;
+pack numbers;
+pack opengl;
+pack paint;
+pack picker;
+pack prefs;
+pack room;
+pack say;
+pack viewer;
+pack weather;
+
+priv final int ROWS = 10;                                           // aircraft on one page of cards
+priv final String[] SKIES = {"Açık", "Az bulutlu", "Parçalı bulutlu", "Çok bulutlu", "Kapalı / yağmurlu"};
+priv final String[] LOWSKIES = {"açık", "az bulutlu", "parçalı bulutlu", "çok bulutlu", "kapalı / yağmurlu"};
+priv final String[] KINDS = {"clear", "few", "scattered", "broken", "overcast"};
+priv final String[] FINE = {"auto", "low", "medium", "high", "ultra"};
+priv final String[] SHARP = {"auto", "1", "0.85", "0.7", "0.5"};
+priv final double FEET = 3.28084;
+
+// 10.5 -> 10:30
+String hour(double h) {
+    int hh = (int) floor(h);
+    int mm = (int) floor((h - hh) * 60 + 0.5);
+    return "{padded((hh + (mm == 60 ? 1 : 0)) % 24, 2)}:{padded(mm % 60, 2)}";
+}
+String padded(int v, int n) {
+    String s = "{v}";
+    while (s.length < n) s = "0" + s;
+    return s;
+}
+// What an aircraft's texts are: short text, what the table shows (the last one is the note). native/data/ui/aircraft.txt
+priv Map<String, String[]> facts = null;
+String[] fact(String id) {
+    if (facts == null) {
+        facts = new Map();
+        for (l : readfile(doc.folder + "native/data/ui/aircraft.txt").split("\n")) {
+            var w = l.split("|");
+            if (w.length > 4) facts[w[0]] = w;
+        }
+    }
+    String[] none = {};
+    return facts.getor(id, none);
+}
+// The name of a paint without what stands in brackets.
+String short(String s) {
+    String out = s;
+    int from = 0;
+    while (true) {
+        int a = out.substring(from).indexof("(");
+        if (a < 0) break;
+        a += from;
+        int b = out.substring(a).indexof(")");
+        if (b < 0) break;
+        if (out.substring(a).startswith("(kurgusal")) {
+            from = a + b;
+            cont;
+        }
+        int e = a;
+        while (e > 0 && out.charat(e - 1) == " ") e--;
+        out = out.substring(0, e) + out.substring(a + b + 1);
+        from = e;
+    }
+    return out;
+}
+// Buttons beside each other of which one is chosen.
+fun mark(dom.Node box, String v) { for (b : box.all("button")) b.turn("on", b.get("data-v") == v); }
+
+class Civil extends picker.Picker {
+    String ac = "a320"; String loaded = "";                         // the aircraft chosen on the page; the one that is there already, "" = none
+    bool flying; String info = "";                                  // there is a flight to go back to; what it is doing
+    String wish = "";                                               // what the game has to do: "fly", "resume", "jets" (or "jets:<aircraft>"), "mil", "alone", "civil", "checks"
+    bool blown; bool turned;                                        // hour or weather have been changed; a setting has been changed
+    String about = "";                                              // what the graphics are doing, for the settings
+    weather.Weather today; viewer.Viewer show; room.Lobby company;
+    priv String war = ""; priv dom.Node[] cards = {}; priv int leaf; priv String before = ""; priv u32 model; priv String shown = "";
+    priv dom.Node lobby; priv String[] tips = {}; priv int tipnow; priv double tipnext = -1;
+
+    Civil(paint.Paint painter, chooser.Chooser places, weather.Weather sky1, viewer.Viewer view, room.Lobby rooms) {
+        super("civil", painter, places);
+        today = sky1;
+        show = view;
+        company = rooms;
+        cards = of("#fc-aircraft").all(".acard");
+        for (b : of("#fc-world").all("button")) {
+            b.turn("on", b.get("data-v") == "earth");
+            b.off(b.get("data-v") != "earth");
+        }
+        settings();
+        tips = readfile(doc.folder + "native/data/ui/tips.txt").trim().split("\n");
+        tipnow = (int) floor(mx.chance() * tips.length);
+        for (i : {"#loading", "#home", "#flightcfg"}) of(i).show(false);
+    }
+
+    // ---- ways to begin ----
+    bool cold() { return logic.off; }
+    String firstkey(String g) { return ""; }
+    int rank(chooser.Place p) { return p.kind == "large_airport" ? 0 : 1; }
+    String extras(String q) { return q == "" ? "<div class=\"apt apt-reg {sel == "—" ? "on" : ""}\" data-id=\"—\" style=\"display:flex\">Havada başla</div>" : ""; }
+    String[] about(picker.Way w) { return {"Havada başla", w == null ? "" : w.sub, "Uçuş havada başlar"}; }
+    bool reaches(chooser.Place p) {
+        for (r : p.strips) if (logic.usable(r)) return true;
+        return false;
+    }
+    picker.Way[] ways(String g) {
+        picker.Way[] l = {};
+        if (g == "—") {
+            l.add(picker.way("air", "cruise", "—", "Boğaz üzerinde 3.000 ft", "İstanbul Boğazı · kuzeye"));
+            return l;
+        }
+        var p = find(g);
+        if (p == null || !reaches(p)) return l;
+        for (s : logic.roomy(p)) {
+            var w = picker.way("{g}:ramp:{s.name}", "ramp", g, "Park yeri {s.name}", "{g} apron");
+            w.stand = s;
+            l.add(w);
+        }
+        String first = "";
+        for (r : p.strips) if (logic.usable(r)) for (e : 0..1) {
+            var w = picker.way("{g}:rwy:{r.ends[e]}", "runway", g, "Pist {r.ends[e]}", "{r.surface == "grass" ? "çim" : "asfalt"}, {(int) floor(r.length + 0.5)} m");
+            w.strip = r;
+            w.side = e;
+            l.add(w);
+            if (first == "") first = r.ends[0];
+        }
+        bool taught = false;
+        for (n : logic.beams(g)) {
+            chooser.Strip on = null;
+            int side = 0;
+            for (r : p.strips) for (e : 0..1) if (r.ends[e] == n.runway) {
+                on = r;
+                side = e;
+            }
+            if (on == null || !logic.usable(on)) cont;
+            if (ac == "b737" && !taught) {
+                taught = true;
+                var w = picker.way("{g}:lesson:{n.runway}", "ils", g, "İniş kursu (adım adım)", "ILS {n.id} · 12 NM, 3000 ft · elle iniş + puan");
+                w.strip = on;
+                w.side = side;
+                l.add(w);
+            }
+            var w = picker.way("{g}:ils:{n.runway}", "ils", g, "ILS {n.id} · 5 NM", "{numbers.fixed(n.freq, 2)} MHz, kurs {padded((int) floor(n.course + 0.5), 3)}°");
+            w.strip = on;
+            w.side = side;
+            l.add(w);
+        }
+        l.add(picker.way("{g}:final:{first}", "final", g, "3 NM final · Pist {first}", "görerek yaklaşma"));
+        for (w : l) w.place = p;
+        return l;
+    }
+    // The way to begin that the logic of the start knows, and back.
+    fun recall() {
+        String g = logic.now != null && !logic.now.ship ? logic.now.code : "LTFM";
+        if (logic.how == "strait") {
+            sel = "—";
+            start = "air";
+        } else {
+            sel = g;
+            String how = logic.how;
+            start = how == "stand" ? "{g}:ramp:{logic.stand}" : how == "ils" || how == "lesson" || how == "final" ? "{g}:{how}:{logic.end}" : "{g}:rwy:{logic.end}";
+        }
+        mine = ways(sel);
+        if (now() == null) start = usual(sel);
+        if (start == "") {
+            sel = "LTFM";
+            start = usual(sel);
+        }
+        spot = find(sel);
+        region = spot != null ? spot.region : "Havada";
+    }
+    fun settle() {
+        var q = start.split(":");
+        var chosen = now();
+        logic.called = chosen != null ? chosen.title : "";
+        logic.dark = false;
+        logic.to = "";
+        if (start == "air") {
+            logic.how = "strait";
+            return;
+        }
+        if (q.length < 3) return;
+        logic.pick(q[0]);
+        logic.stand = "";
+        if (q[1] == "ramp") {
+            logic.stand = q[2];
+            logic.how = "stand";
+        } else {
+            logic.end = q[2];
+            logic.how = q[1] == "rwy" ? "runway" : q[1];
+        }
+    }
+    // The page's aircraft is the one the logic works for.
+    priv fun suit(String id) {
+        ac = id;
+        var t = jets.of(id);
+        logic.extra = "";
+        logic.extrahow = "";
+        logic.plane = id;
+        logic.need(t.shortest, false, true, t.grass);
+    }
+
+    // ---- home ----
+    fun home(bool there, String doing) {
+        flying = there;
+        info = doing;
+        of("#flightcfg").show(false);
+        var h = of("#home");
+        h.show(true);
+        h.turn("cover", !there);
+        body.turn("athome", true);
+        of("#home-resume").show(there);
+        of("#home-tag").say("{plate(ac)} · Türkiye");
+        var w = now();
+        var f = fact(ac);
+        String s = "<div class=\"hc-img {ac}\"></div><div class=\"hc-body\"><div class=\"hc-kicker\">{there ? "Mevcut uçuş" : "Son ayarlar"}</div>";
+        s += "<div class=\"hc-name\">{plate(ac)}</div><div class=\"hc-spec\">{f.length > 2 ? dom.safe(f[2]) : ""}</div><dl class=\"hc-list\">";
+        s += row("Konum", w == null ? "" : "{dom.safe(w.title)}<small>{dom.safe(w.sub)}</small>");
+        s += row("Saat", hour(today.time)) + row("Hava", SKIES[today.clouds]);
+        s += row("Rüzgâr", "{padded((int) today.windfrom, 3)}° / {(int) today.wind} kt") + row("Motorlar", logic.off ? "Cold &amp; Dark" : "Çalışıyor") + "</dl>";
+        if (doing != "") s += "<div class=\"hc-info\">{doing}</div>";
+        s += "<button class=\"btn primary hc-go\" data-home=\"{there ? "resume" : "newflight"}\">{there ? "Uçuşa devam et" : "Uçuşu ayarla"}</button></div>";
+        of("#home-card").html(s);
+    }
+    priv String plate(String id) {
+        var f = fact(id);
+        return f.length > 1 ? f[1] : id;
+    }
+    // One line on the card of the home page.
+    fun note(String s) {
+        var n = of("#home-card").find(".hc-info");
+        if (n != null) {
+            n.say(s);
+            return;
+        }
+        n = new dom.Node("div");
+        n.set("class", "hc-info");
+        n.say(s);
+        of("#home-card").find(".hc-body").add(n);
+    }
+    priv String row(String k, String v) { return "<div><dt>{k}</dt><dd>{v}</dd></div>"; }
+    bool athome() { return of("#home").shown(); }
+    bool choosing() { return of("#flightcfg").shown(); }
+    bool open() { return athome() || choosing(); }
+    fun hide() {
+        of("#home").show(false);
+        of("#flightcfg").show(false);
+        body.turn("athome", false);
+        quit();
+        leave();
+    }
+
+    // ---- the flight to put together ----
+    fun config() {
+        war = "";
+        whole();
+        before = start;
+        int at = 0;
+        for (i : 0..cards.length - 1) if (cards[i].get("data-ac") == ac) at = i;
+        page(at / ROWS);
+        recall();
+        quit();
+        of("#home").show(false);
+        body.turn("athome", false);
+        of("#flightcfg").show(true);
+        aircraft();
+        regions();
+        starts();
+        sync();
+        step("ac");
+    }
+    fun step(String id) {
+        if (id == "loc" && war != "") {
+            wish = "jets:" + war;
+            return;
+        }
+        of("#flightcfg").set("data-step", id);
+        for (b : of("#flightcfg").find(".fc-steps").all("button")) b.turn("on", b.get("data-step") == id);
+        cond(false);
+        if (id == "loc") seek();
+    }
+    fun cond(bool on) {
+        of("#fc-condwin").show(on);
+        of("#fc-condbtn").turn("on", on);
+    }
+    priv bool barred(dom.Node c) { return company.on && c.given("data-href"); }     // no military aircraft in the civil room
+    priv fun page(int n) {
+        dom.Node[] l = {};
+        for (c : cards) if (!barred(c)) l.add(c);
+        int last = (l.length + ROWS - 1) / ROWS - 1;
+        leaf = max(0, min(last, n));
+        for (c : cards) {
+            int i = l.indexof(c);
+            c.show(i >= 0 && i / ROWS == leaf);
+        }
+        of("#fc-pgl").off(leaf == 0);
+        of("#fc-pgr").off(leaf == last);
+    }
+    // The aircraft behind the card of a military one.
+    priv String warrior(dom.Node c) {
+        String h = c.get("data-href");
+        int i = h.indexof("ac=");
+        if (i < 0) return "f22";
+        h = h.substring(i + 3);
+        i = h.indexof("&");
+        return i < 0 ? h : h.substring(0, i);
+    }
+    priv fun aircraft() {
+        dom.Node card = null;
+        for (c : cards) {
+            bool on = war != "" ? c.given("data-href") && warrior(c) == war : c.get("data-ac") == ac;
+            c.turn("on", on);
+            if (on) card = c;
+        }
+        String name = card == null ? plate(ac) : card.find("b").words();
+        of("#fc-custname").say(name);
+        of("#fc-st-ac").say(name);
+        String under = "";
+        if (card != null) for (k : card.kids) if (k.tag == "span") under = k.words();
+        of("#fc-acsub").say(card == null ? "" : "{card.get("data-maker")} · {under}");
+        var f = fact(ac);
+        bool table = war == "" && f.length > 7;
+        String s = "";
+        String[] names = {"Motor", "Azami kalkış", "Seyir", "En kısa pist"};
+        if (table) for (i : 0..3) s += row(names[i], dom.safe(f[3 + i]));
+        of("#fc-spec").html(s);
+        of("#fc-spec").show(table);
+        of("#fc-acnote").say(war != "" ? "Kendi sayfasında açılır; başlangıç yerini orada seçersin." : f.length > 7 ? f[7] : "");
+        skins();
+    }
+    fun skins() {
+        coats.Coat[] none = {};
+        var l = war != "" ? none : coats.of(ac);
+        bool auto = coats.house(ac);
+        String cur = coats.wanted(ac);
+        String s = "";
+        if (l.length > 1) {
+            if (auto) s += "<button data-v=\"auto\" class=\"{cur == "auto" ? "on" : ""}\" title=\"Havalimanına göre seçilir\">Otomatik</button>";
+            for (c : l) s += "<button data-v=\"{c.id}\" class=\"{c.id == cur || !auto && cur == "auto" && c.worn ? "on" : ""}\" title=\"{dom.safe(c.name)}\">{dom.safe(short(c.name))}</button>";
+        } else s = "<em>Bu uçağın tek kaplaması var</em>";
+        of("#fc-livs").html(s);
+        coats.field = spot != null ? spot.code : start == "air" ? "LTBA" : "";
+        String id = war != "" ? war : ac;
+        if (show != null) show.show(id, coats.chosen(id));
+    }
+    fun sync() {
+        settle();
+        mark(of("#fc-state"), logic.off ? "cold" : "ready");
+        mark(of("#fc-quality"), FINE[prefs.quality]);
+        mark(of("#fc-clouds"), KINDS[today.clouds]);
+        of("#fc-time").move(today.time);
+        of("#fc-base").move(today.base);
+        of("#fc-vis").move(today.visible);
+        of("#fc-wdir").move(today.windfrom);
+        of("#fc-wkt").move(today.wind);
+        of("#fc-turb").move(today.turbulence);
+        of("#fc-time-l").say(hour(today.time));
+        double t = today.time;
+        String i = t < 5.5 || t > 20.5 ? "moon" : t < 7.5 || t > 18 ? "sunrise" : "sun";
+        of("#fc-time-icon").html("<i data-icon=\"{i}\"></i>");
+        of("#fc-utc").say("{hour((t + 21) % 24)} UTC");
+        of("#fc-wx-l").say(SKIES[today.clouds]);
+        of("#fc-base-l").say("{(int) floor(today.base * FEET / 100 + 0.5) * 100} ft");
+        of("#fc-vis-l").say(today.visible >= 80000 ? "sınırsız" : "{numbers.fixed(today.visible / 1000, 1)} km");
+        of("#fc-wdir-l").say("{padded((int) today.windfrom, 3)}°");
+        of("#fc-wkt-l").say("{(int) today.wind} kt");
+        of("#fc-turb-l").say(weather.SHAKES[(int) mx.clamp(today.turbulence, 0, 10)]);
+        var w = now();
+        bool air = w == null || w.kind != "ramp" && w.kind != "runway";
+        of("#fc-state").wear(air ? "opacity:0.4" : "");
+        of("#fc-condbtn").say("Hava ve saat: {hour(t)}, {LOWSKIES[today.clouds]}");
+        bool other = loaded != "" && loaded != ac;
+        of("#fc-start").say(other ? "Yükle ve başla" : "Uçuşa başla");
+        if (other) of("#fc-start").set("title", "Oyun yeniden açılır, uçuş kendiliğinden başlar");
+        else of("#fc-start").drop("title");
+        of("#fc-next").say("Devam");
+    }
+
+    // ---- settings ----
+    priv String pulled1(String k, String name, double lo, double hi, double st) { return "<div class=\"set-row\"><span>{name}</span><input type=\"range\" data-k=\"{k}\" min=\"{lo}\" max=\"{hi}\" step=\"{st}\"><em data-l=\"{k}\"></em></div>"; }
+    priv String choice1(String k, String name, String[] all) {
+        String s = "<div class=\"set-row\"><span>{name}</span><div class=\"seg small\" data-t=\"{k}\">";
+        for (a : all) {
+            var q = a.split("=");
+            s += "<button data-v=\"{q[0]}\">{q[1]}</button>";
+        }
+        return s + "</div><em></em></div>";
+    }
+    priv fun settings() {
+        String[] two = {"1=Açık", "0=Kapalı"};
+        String s = "<h4>Grafik</h4>" + choice1("quality", "Kalite", {"auto=Otomatik", "low=Düşük", "medium=Orta", "high=Yüksek", "ultra=Ultra"});
+        s += choice1("rscale", "Çözünürlük", {"auto=Otomatik", "1=%100", "0.85=%85", "0.7=%70", "0.5=%50"});
+        s += pulled1("exposure", "Parlaklık", 0.6, 1.6, 0.05) + choice1("fpsShow", "FPS sayacı", two);
+        s += "<p class=\"set-note\" id=\"set-note\"></p><h4>Görünüm</h4>" + pulled1("fov", "Kokpit görüş açısı", 45, 95, 1) + choice1("hud", "Uçuş verisi (I)", two);
+        s += choice1("traffic", "Havadaki uçaklar", {"0=Yok", "0.5=Az", "1=Normal"}) + choice1("discord", "Discord'da göster", two);
+        s += "<h4>Kontroller</h4>" + pulled1("lookSens", "Bakış hassasiyeti", 0.3, 2, 0.1) + pulled1("yokeSens", "Fare yoke hassasiyeti", 0.4, 2, 0.1);
+        s += choice1("autoRudder", "Yerde otomatik rudder", two) + pulled1("headMove", "Kafa hareketi", 0, 1.5, 0.25);
+        s += "<h4>Ses</h4>" + pulled1("volume", "Genel ses", 0, 1, 0.05);
+        of("#setbody").html(s);
+        refresh();
+    }
+    fun refresh() {
+        var b = of("#setbody");
+        for (i : b.all("[data-k]")) {
+            double v = 0;
+            String s = "";
+            switch (i.get("data-k")) {
+                case "volume": { v = prefs.volume; s = "{(int) floor(v * 100 + 0.5)}%"; }
+                case "fov": { v = prefs.fov; s = "{(int) floor(v + 0.5)}°"; }
+                case "lookSens": { v = prefs.look; s = "{numbers.fixed(v, 1)}×"; }
+                case "yokeSens": { v = prefs.yoke; s = "{numbers.fixed(v, 1)}×"; }
+                case "exposure": { v = prefs.light; s = numbers.fixed(v, 2); }
+                case "headMove": { v = prefs.head; s = v > 0 ? "%{(int) floor(v * 100 + 0.5)}" : "Kapalı"; }
+            }
+            i.move(v);
+            b.find("[data-l={i.get("data-k")}]").say(s);
+        }
+        for (g : b.all("[data-t]")) {
+            String v = "";
+            switch (g.get("data-t")) {
+                case "quality": v = FINE[prefs.quality];
+                case "rscale": v = SHARP[sharp()];
+                case "fpsShow": v = prefs.frames ? "1" : "0";
+                case "hud": v = prefs.hud ? "1" : "0";
+                case "traffic": v = prefs.traffic <= 0 ? "0" : prefs.traffic < 0.75 ? "0.5" : "1";
+                case "discord": v = prefs.discord ? "1" : "0";
+                case "autoRudder": v = prefs.rudder ? "1" : "0";
+            }
+            mark(g, v);
+        }
+        of("#set-note").html("Otomatik: ayarı ekran kartına göre seçer, çözünürlüğü kare hızına göre %50–100 arasında tutar. Değişiklikler hemen geçerli olur. F11: tam ekran.{about != "" ? "<br>" + dom.safe(about) : ""}");
+    }
+    priv int sharp() {
+        for (i : 1..SHARP.length - 1) if (abs(SHARP[i].todouble() - prefs.points) < 0.02) return i;
+        return 0;
+    }
+    priv bool tuned() {
+        if (changed != null && changed.given("data-k") && changed.near("#setbody") != null) {
+            double v = changed.value;
+            switch (changed.get("data-k")) {
+                case "volume": prefs.volume = v;
+                case "fov": prefs.fov = v;
+                case "lookSens": prefs.look = v;
+                case "yokeSens": prefs.yoke = v;
+                case "exposure": prefs.light = v;
+                case "headMove": prefs.head = v;
+            }
+            turned = true;
+        } else if (clicked != null && clicked.near("#setbody") != null) {
+            var b = clicked.near("[data-v]");
+            var g = clicked.near("[data-t]");
+            if (b == null || g == null) return true;
+            String v = b.get("data-v");
+            switch (g.get("data-t")) {
+                case "quality": prefs.quality = FINE.indexof(v);
+                case "rscale": prefs.points = v == "auto" ? 0.0 : v.todouble();
+                case "fpsShow": prefs.frames = v == "1";
+                case "hud": prefs.hud = v == "1";
+                case "traffic": prefs.traffic = v.todouble();
+                case "discord": prefs.discord = v == "1";
+                case "autoRudder": prefs.rudder = v == "1";
+            }
+            turned = true;
+        } else return false;
+        prefs.keep();
+        refresh();
+        mark(of("#fc-quality"), FINE[prefs.quality]);
+        return true;
+    }
+
+    // ---- hour and weather ----
+    priv bool sky() {
+        if (changed != null) {
+            double v = changed.value;
+            switch (changed.id) {
+                case "fc-time": today.time = v;
+                case "fc-base": today.base = v;
+                case "fc-vis": today.visible = v;
+                case "fc-wdir": today.windfrom = v;
+                case "fc-wkt": today.wind = v;
+                case "fc-turb": today.turbulence = v;
+                def: return false;
+            }
+            blown = true;
+            sync();
+            return true;
+        }
+        if (clicked == null) return false;
+        var b = clicked.near("[data-v]");
+        if (b == null || b.up == null) return false;
+        String v = b.get("data-v");
+        switch (b.up.id) {
+            case "fc-state": logic.off = v == "cold";
+            case "fc-clouds": { today.clouds = KINDS.indexof(v); blown = true; }
+            case "fc-quality": { prefs.quality = FINE.indexof(v); prefs.keep(); refresh(); turned = true; }
+            def: return false;
+        }
+        sync();
+        return true;
+    }
+
+    // ---- several players ----
+    priv fun rooms() {
+        quit();
+        lobby = new dom.Node("div");
+        lobby.set("class", "lobby");
+        lobby.html("<h3>Çok oyunculu<button title=\"Kapat\" data-lobby=\"0\">×</button></h3><label>Pilot adı<input maxlength=\"16\" placeholder=\"Pilot\" id=\"lobby-name\"></label><button class=\"room\" data-room=\"civil\"><b>Sivil</b><em></em><span>Yolcu, kargo ve küçük uçaklar. Ateş edilmez.</span></button><button class=\"room\" data-room=\"mil\"><b>Askeri</b><em></em><span>Askeri uçaklar. Oyuncular birbirini vurabilir.</span></button><p></p>");
+        of("#home").add(lobby);
+        lobby.find("#lobby-name").typed = company.name;
+        if (company.name == "") enter(lobby.find("#lobby-name"));
+    }
+    priv fun quit() {
+        if (lobby == null) return;
+        if (focus != null && focus.within(lobby)) enter(null);
+        lobby.leave();
+        lobby = null;
+    }
+    priv fun counted() {
+        company.look();
+        for (b : lobby.all(".room")) {
+            int n = company.many(b.get("data-room"));
+            b.find("em").say(n < 0 ? "" : "{n} / {company.most}");
+            b.off(n >= company.most);
+        }
+        lobby.find("p").say(company.unreachable ? "Sunucuya şu an ulaşılamıyor. Yine de uçabilirsin, sunucu açılınca kendiliğinden bağlanır." : "");
+    }
+    fun together(String which) {                                    // "" = alone, "civil"
+        company.on = which != "";
+        body.turn("mp-civil", which == "civil");
+    }
+
+    // ---- loading ----
+    fun loading(String id, String what, double part) {
+        var l = of("#loading");
+        if (!l.shown()) {
+            l.show(true);
+            for (i : {"#home", "#flightcfg"}) of(i).show(false);
+            body.turn("athome", false);
+        }
+        of(".ld-img").wear("background-image:url(assets/ui/load/{id}.jpg)");
+        String n = plate(id);
+        of("#load-tag").say("{n == id ? jets.of(id).name : n} · Türkiye");
+        if (what != "") of("#loadtext").say(what);
+        int pc = (int) floor(mx.clamp(part, 0, 1) * 100 + 0.5);
+        of("#ld-pct").say("{pc}%");
+        of("#bar").find("div").wear("width:{pc}%");
+        if (clock() > tipnext && tips.length > 0) {
+            tipnext = clock() + 5;
+            of("#ld-tip").say(tips[tipnow % tips.length]);
+            tipnow++;
+        }
+    }
+    fun loaded1() { of("#loading").show(false); }
+
+    // ---- once for every picture ----
+    fun look(double dt) {
+        super.look(dt);
+        wish = "";
+        blown = false;
+        turned = false;
+        if (lobby != null) {
+            counted();
+            if (changed != null && changed.id == "lobby-name") company.name = changed.typed;
+            if (clicked != null && clicked.near("[data-lobby]") != null) {
+                quit();
+                return;
+            }
+            var b = clicked == null ? null : clicked.near("[data-room]");
+            if (b != null) {
+                company.name = lobby.find("#lobby-name").typed.trim();
+                quit();
+                together(b.get("data-room"));
+                company.keep();
+                if (b.get("data-room") == "mil") wish = "mil";
+                else {
+                    wish = "civil";
+                    config();
+                }
+                return;
+            }
+        }
+        if (tuned()) return;
+        if (choosing()) {
+            if (picking() || sky()) {
+                if (over != null) skinned();
+                return;
+            }
+            if (show != null) show.hands(over != null && over.id == "fc-view3d" && held == null || held != null && held.id == "fc-view3d");
+            if (twice && clicked != null && clicked.near(".acard") != null) {
+                step("loc");
+                return;
+            }
+        }
+        if (clicked == null) return;
+        var h = clicked.near("[data-home]");
+        if (h != null) {
+            order(h.get("data-home"));
+            return;
+        }
+        if (!choosing()) return;
+        var s = clicked.near("[data-step]");
+        if (s != null && s.id != "flightcfg") {
+            step(s.get("data-step"));
+            return;
+        }
+        var c = clicked.near(".acard");
+        if (c != null) {
+            card(c);
+            return;
+        }
+        var v = clicked.near("#fc-livs") == null ? null : clicked.near("[data-v]");
+        if (v != null) {
+            coats.choose(ac, v.get("data-v"));
+            skins();
+            return;
+        }
+        var b = clicked.near("button");
+        if (b == null) return;
+        switch (b.id) {
+            case "fc-next": step("loc");
+            case "fc-prev": step("ac");
+            case "fc-set": order("settings");
+            case "fc-help": order("help");
+            case "fc-pgl": page(leaf - 1);
+            case "fc-pgr": page(leaf + 1);
+            case "fc-condbtn": cond(!of("#fc-condwin").shown());
+            case "fc-close": back();
+            case "fc-start": {
+                settle();
+                wish = "fly";
+            }
+        }
+    }
+    // Another airport can mean another airline.
+    priv fun skinned() { if (war == "" && coats.house(ac) && coats.wanted(ac) == "auto") skins(); }
+    priv fun card(dom.Node c) {
+        if (c.given("data-href")) {
+            war = warrior(c);
+            aircraft();
+            sync();
+            return;
+        }
+        war = "";
+        String id = c.get("data-ac");
+        if (id != ac) {
+            suit(id);
+            // the chosen start stays if this aircraft can use it, otherwise the same kind of start near by
+            mine = ways(sel);
+            if (now() == null) {
+                String k = usual(sel);
+                if (k == "") {
+                    sel = "LTFM";
+                    k = usual(sel);
+                }
+                start = k;
+            }
+            regions();
+            starts();
+        }
+        aircraft();
+        sync();
+    }
+    // What a button of the home page does.
+    fun order(String what) {
+        switch (what) {
+            case "resume": { hide(); wish = "resume"; }
+            case "newflight": { together(""); wish = "alone"; config(); }
+            case "mp": rooms();
+            case "f22": { together(""); wish = "jets"; }
+            case "checklist": { hide(); wish = "checks"; }
+            case "settings": { refresh(); of("#setwin").show(true); }
+            case "help": of("#helpwin").show(true);
+        }
+    }
+    // Esc: closes what is open; false = nothing was.
+    bool back() {
+        if (focus != null) {
+            enter(null);
+            return true;
+        }
+        if (shut()) return true;
+        if (lobby != null) {
+            quit();
+            return true;
+        }
+        if (choosing()) {
+            // the aircraft is only taken over with "Uçuşa başla"
+            if (loaded != "" && loaded != ac) {
+                suit(loaded);
+                start = before;
+                recall();
+            }
+            of("#flightcfg").show(false);
+            home(flying, info);
+            return true;
+        }
+        if (athome() && flying) {
+            order("resume");
+            return true;
+        }
+        return false;
+    }
+    // The aircraft and the start (its key, "" = the one the logic knows) that were chosen the last time.
+    fun open(String id, String key = "") {
+        suit(id);
+        if (key == "") recall();
+        else {
+            start = key;
+            sel = key == "air" ? "—" : key.split(":")[0];
+            mine = ways(sel);
+            if (now() == null) start = usual(sel);
+            if (start == "") {
+                sel = "LTFM";
+                start = usual(sel);
+            }
+            mine = ways(sel);
+            spot = find(sel);
+            region = spot != null ? spot.region : "Havada";
+        }
+        for (c : "c172 sr22 pa18 g115 cap10 ea300 c402 b58 b350 sf50 g120tp lj35 b737 an225 concorde b779 b77f b744 a380 a320".split(" ")) body.turn("ac-" + c, c == id || c == "lj35" && id != "c172");
+        body.turn("earth", true);
+    }
+
+    fun draw(u32 target, int w, int h) {
+        tidy(w, h);
+        var v = of("#fc-view3d");
+        var c = choosing() && of("#flightcfg").get("data-step") == "ac" ? corner(v) : {0.0, 0, 0, 0};
+        model = show != null && c[2] > 8 ? show.picture((int) c[2], (int) c[3], 0x747C82) : 0;
+        if (choosing()) {
+            bool wait = show != null && (show.waiting || show.dressing);
+            of("#fc-wait").say("Yükleniyor…");
+            of("#fc-wait").show(wait);
+        }
+        super.draw(target, w, h);
+    }
+    fun canvas(dom.Node n, double x, double y, double w, double h) {
+        if (n.id == "fc-view3d") {
+            if (model != 0) p.image(model, x, y, w, h, 0, 1, 1, 0);
+            return;
+        }
+        super.canvas(n, x, y, w, h);
+    }
+}

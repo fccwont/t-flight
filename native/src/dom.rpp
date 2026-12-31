@@ -1,0 +1,326 @@
+// The elements of a page: a tree read from HTML whose classes, attributes and texts the program changes, as in a browser.
+// Style sheets: css.rpp, places: flow.rpp, drawing and the mouse: doc.rpp.
+pack css;
+pack font;
+pack mx;
+
+int dressed = 1;                                                    // goes up when classes or attributes have changed (look has to be worked out again)
+Node[] torn = {};                                                   // whose
+priv bool reading = false;
+int placed = 1;                                                     // goes up when a text or a size has changed (places have to be worked out again)
+
+priv Map<String, int> known = new Map();
+// Every name of a tag, a class or an element has a number.
+int word(String s) {
+    if (s == "") return 0;
+    if (!known.has(s)) known[s] = known.length + 1;
+    return known[s];
+}
+
+class Run { double x; double y; double w; double up; double down; String text = ""; font.Type type; css.Style style; Node from; }        // a piece of text on a line; y = where the letters stand
+
+class Node {
+    String tag; int tagword; String id = ""; int idword; int[] classes = {}; String text = ""; bool letters;                // letters: only a text
+    Node up; Node[] kids = {}; int state; css.Decl[] own = null; priv Map<String, String> more = null;
+    css.Style style; css.Style hint; Node before; Node after;
+    // where it is: from the corner of the element above it, points of the screen
+    double x; double y; double w; double h; Node[] inner = {}; Run[] runs = {}; Run[] plates = {}; double base = -1;
+    int pass; double askw = -1; double askh = -1; int mostpass; double most; int leastpass; double least;
+    double scroll; double wants; double deep; double room; bool bar;           // scrolled, where it is going, height of what is in it, height to see it through, a scroll bar beside it
+    double value; double lowest; double highest = 1; double step;              // a slider
+    String typed = "";                                              // a field for typing
+    double[] ease = null;                                           // a change that takes a moment: from, to, since
+    bool stale;                                                     // its look, and that of all in it, has to be worked out again
+    double fade = 1;                                                // drawn that much thinner (cheap)
+    bool marked;                                                    // its place is asked for although the mouse goes through it (Doc.corner)
+    double slide; double sink; double share = -1;                                // drawn that much further to the right (points of the page); drawn that wide (share of the element around it): cheap, nothing is worked out again
+
+    Node(String name) {
+        tag = name;
+        tagword = word(name);
+    }
+    fun stir() {
+        dressed++;
+        if (stale || reading) return;
+        stale = true;
+        torn.add(this);
+    }
+    Node top() {
+        var n = this;
+        while (n.up != null) n = n.up;
+        return n;
+    }
+    // ---- classes and attributes ----
+    bool has(String c) { return classes.has(word(c)); }
+    fun turn(String c, bool on) {
+        int k = word(c);
+        if (classes.has(k) == on) return;
+        if (on) classes.add(k);
+        else classes.remove(classes.indexof(k));
+        stir();
+    }
+    fun show(bool on) { turn("hidden", !on); }
+    bool shown() { return !has("hidden"); }
+    bool given(String a) { return a == "id" ? id != "" : more != null && more.has(a); }
+    String get(String a) { return a == "id" ? id : more == null ? "" : more.getor(a, ""); }
+    fun set(String a, String v) {
+        if (a == "id") {
+            id = v;
+            idword = word(v);
+        } else if (a == "class") {
+            classes = {};
+            for (c : v.split(" ")) if (c != "") classes.add(word(c));
+        } else if (a == "style") {
+            if (more == null) more = new Map();
+            more[a] = v;
+            own = css.plain(v);
+        } else {
+            if (more == null) more = new Map();
+            if (more.has(a) && more[a] == v) return;
+            more[a] = v;
+            if (a == "disabled") state |= css.OFF;
+            else if (a == "value") {
+                typed = v;
+                if (get("type") == "range") value = v.todouble();
+            } else if (a == "min") lowest = v.todouble();
+            else if (a == "max") highest = v.todouble();
+            else if (a == "step") step = v.todouble();
+        }
+        stir();
+    }
+    fun drop(String a) {
+        if (more == null || !more.has(a)) return;
+        more.remove(a);
+        if (a == "disabled") state &= ~css.OFF;
+        stir();
+    }
+    fun off(bool yes) {
+        if (((state & css.OFF) != 0) == yes) return;
+        state ^= css.OFF;
+        stir();
+    }
+    bool able() { return (state & css.OFF) == 0; }
+    fun wear(String s) {
+        String was = more == null ? "" : more.getor("worn", "");
+        if (was == s) return;
+        if (more == null) more = new Map();
+        more["worn"] = s;
+        own = css.plain(s);
+        stir();
+    }
+    // ---- texts ----
+    String words() {
+        if (letters) return text;
+        String s = "";
+        for (k : kids) s += k.words();
+        return s;
+    }
+    fun say(String s) {
+        if (kids.length == 1 && kids[0].letters) {
+            if (kids[0].text == s) return;
+            kids[0].text = s;
+            placed++;
+            return;
+        }
+        if (kids.length == 0 && s == "") return;
+        kids = {};
+        if (s != "") {
+            var t = new Node("");
+            t.letters = true;
+            t.text = s;
+            t.up = this;
+            t.style = style;
+            kids.add(t);
+        }
+        stir();
+    }
+    // What is inside, as HTML; the same text again changes nothing.
+    fun html(String s) {
+        if (more != null && more.has("html") && more["html"] == s) return;
+        if (more == null) more = new Map();
+        more["html"] = s;
+        kids = {};
+        reading = true;
+        read(this, s);
+        reading = false;
+        stir();
+    }
+    fun add(Node k) {
+        k.up = this;
+        kids.add(k);
+        stir();
+    }
+    fun leave() {
+        if (up == null) return;
+        int at = up.kids.indexof(this);
+        if (at >= 0) up.kids.remove(at);
+        up.stir();
+        up = null;
+    }
+    // ---- looking for elements: ".a", "#b", "tag", "[x]", "[x=y]" and these together ----
+    bool fits(String sel) { return css.fits(this, part(sel)); }
+    Node find(String sel) {
+        var p = part(sel);
+        return under(p);
+    }
+    Node under(css.Part p) {
+        for (k : kids) {
+            if (k.letters) cont;
+            if (css.fits(k, p)) return k;
+            var l = k.under(p);
+            if (l != null) return l;
+        }
+        return null;
+    }
+    Node[] all(String sel) {
+        Node[] l = {};
+        gather(part(sel), l);
+        return l;
+    }
+    fun gather(css.Part p, Node[] l) {
+        for (k : kids) {
+            if (k.letters) cont;
+            if (css.fits(k, p)) l.add(k);
+            k.gather(p, l);
+        }
+    }
+    // this element or the nearest one above it that fits
+    Node near(String sel) {
+        var p = part(sel);
+        Node n = this;
+        while (n != null) {
+            if (!n.letters && css.fits(n, p)) return n;
+            n = n.up;
+        }
+        return null;
+    }
+    bool within(Node other) {
+        Node n = this;
+        while (n != null) {
+            if (n == other) return true;
+            n = n.up;
+        }
+        return false;
+    }
+    // ---- a field with choices ----
+    Node[] options() { return all("option"); }
+    Node picked() {
+        var l = options();
+        for (o : l) if (o.get("value") == typed) return o;
+        return l.length > 0 ? l[0] : null;
+    }
+    fun pick(String v) {
+        if (typed == v) return;
+        typed = v;
+        placed++;
+    }
+    fun move(double v) {
+        if (value == v) return;
+        value = v;
+        placed++;
+    }
+}
+
+priv Map<String, css.Part> parts = new Map();
+css.Part part(String sel) {
+    if (parts.has(sel)) return parts[sel];
+    var p = new css.Part();
+    String rest = sel;
+    while (rest != "") {
+        int e = 1;
+        while (e < rest.length && !".#[".contains(rest.charat(e))) e++;
+        String w = rest.substring(0, e);
+        if (w.startswith(".")) p.classes.add(word(w.substring(1)));
+        else if (w.startswith("#")) p.id = word(w.substring(1));
+        else if (w.startswith("[")) {
+            var q = w.substring(1, w.indexof("]")).split("=");
+            if (q.length == 1) p.has.add(q[0]);
+            else {
+                p.names.add(q[0]);
+                p.values.add(q[1].replace("\"", ""));
+            }
+        } else p.tag = word(w);
+        rest = rest.substring(e);
+    }
+    parts[sel] = p;
+    return p;
+}
+
+// ---- reading HTML ----
+priv final String[] ALONE = {"br", "input", "img", "meta", "link", "hr"};
+String plain(String s) {
+    if (!s.contains("&")) return s;
+    return s.replace("&nbsp;", fromcode(160)).replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&");
+}
+// For texts that go into HTML.
+String safe(String s) { return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;"); }
+
+priv fun letters(Node to, String s) {
+    if (s == "") return;
+    var t = new Node("");
+    t.letters = true;
+    t.text = plain(s);
+    t.up = to;
+    to.kids.add(t);
+}
+fun read(Node to, String s) {
+    Node at = to;
+    int from = to.kids.length;
+    bool first = true;
+    for (p : s.split("<")) {
+        if (first) {
+            first = false;
+            letters(at, p);
+            cont;
+        }
+        int e = p.indexof(">");
+        if (e < 0) cont;
+        String head = p.substring(0, e);
+        String rest = p.substring(e + 1);
+        if (head.startswith("/")) {
+            String name = head.substring(1);
+            Node c = at;
+            while (c != to && c.tag != name) c = c.up;
+            if (c != to) at = c.up;
+        } else {
+            bool shut = head.endswith("/");
+            if (shut) head = head.substring(0, head.length - 1);
+            var q = head.split("\"");
+            var w = q[0].replace("\n", " ").split(" ");
+            var n = new Node(w[0]);
+            n.up = at;
+            at.kids.add(n);
+            // name=" value " name=" value " name name
+            for (i : 0..q.length - 1) {
+                if (i % 2 == 1) cont;
+                var l = i == 0 ? w : q[i].replace("\n", " ").split(" ");
+                for (j : (i == 0 ? 1 : 0)..l.length - 1) {
+                    if (l[j] == "" || l[j] == "=") cont;
+                    if (l[j].endswith("=")) n.set(l[j].substring(0, l[j].length - 1), i + 1 < q.length ? plain(q[i + 1]) : "");
+                    else n.set(l[j], "");
+                }
+            }
+            if (!shut && !ALONE.has(n.tag)) at = n;
+        }
+        letters(at, rest);
+    }
+    for (i : from..to.kids.length - 1) icons(to.kids[i]);
+}
+// <i data-icon="x"> and the first <i> of a button with data-icon become the icon.
+priv fun icons(Node n) {
+    if (n.letters) return;
+    if (n.given("data-icon")) {
+        Node i = n.tag == "i" ? n : null;
+        if (i == null) for (k : n.kids) if (i == null && k.tag == "i") i = k;
+        if (i != null) icon(i, n.get("data-icon"));
+    }
+    if (n.tag == "input" && n.get("type") == "range" && n.given("value")) n.value = n.get("value").todouble();
+    if (n.tag == "select") for (o : n.options()) if (o.given("selected") || n.typed == "") n.typed = o.get("value");
+    for (k : n.kids) icons(k);
+}
+fun icon(Node i, String name) {
+    i.tag = "svg";
+    i.tagword = word("svg");
+    i.set("class", "ico");
+    i.set("icon", name);
+}

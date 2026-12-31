@@ -4,6 +4,7 @@
 //   catapult   nose bar within 12 m of a shuttle, Enter = hook up, full throttle, Enter = salute; two seconds later the stroke
 //   landing    hook down (K); the end of the hook that crosses a wire close to the deck takes it and stops within 95 m
 pack combat;
+pack dom;
 pack earth;
 pack fleet;
 pack flight;
@@ -381,27 +382,27 @@ class Ship {
     fun key() {
         var f = p.f;
         if (!there) {
-            p.say("Mancınık yalnızca uçak gemisinde", 2);
+            p.say("!Katapult yalnızca güvertede", 3);
             return;
         }
         if (p.s.bar.length < 3) {
-            p.say("{p.name} mancınıktan kalkamaz", 2);
+            p.say("!Bu uçak katapulttan kalkamaz", 3);
             return;
         }
         if (cat >= 0) {
             if (phase == "hold") {
                 if (f.throttle < 0.7) {
-                    p.say("Önce R ile gazı sonuna kadar ver, sonra Enter (selam)", 3);
+                    p.say("!Önce gazı MIL veya AB'ye ver, sonra Enter (selam)", 3);
                     return;
                 }
                 phase = "salute";
                 t = 0;
-                p.say("Selam verildi: 2 saniye içinde fırlatma\nLövyeyi serbest bırak", 3);
+                p.say("Selam verildi — fırlatma 2 sn içinde, lövyeyi serbest bırak", 3);
             }
             return;
         }
         if (!f.onground || over(f.pos[0], f.pos[2], f.pos[1]) < deck - 1) {
-            p.say("Mancınığa yalnızca güvertede bağlanılır", 2);
+            p.say("!Katapult yalnızca güvertede", 3);
             return;
         }
         var bar = p.s.bar;
@@ -416,22 +417,22 @@ class Ship {
             best = i;
         }
         if (least > 12) {
-            p.say("En yakın mancınığa {numbers.round(least)} m\nÖn tekeri mekiğin üstüne getir", 3);
+            p.say("!En yakın katapulta {numbers.round(least)} m — ön tekeri mekiğin üstüne getir", 3);
             return;
         }
         if (mx.hypot2(f.vel[0], f.vel[2]) > 3) {
-            p.say("Önce dur, sonra bağlan", 2);
+            p.say("!Dur, sonra bağlan", 3);
             return;
         }
         f.read(p.dials);
         double h = heading + TRACKS[best * 4 + 2];
         double turned = abs((p.dials.heading - h + 900) % 360 - 180);
         if (turned > 20) {
-            p.say("Mancınık yönüne dön ({numbers.round(turned)}° fark)", 3);
+            p.say("!Katapult yönüne hizalan ({numbers.round(turned)}° fark)", 3);
             return;
         }
         attach(best);
-        p.say("Mancınık {best + 1} bağlandı\nR ile tam gaz, sonra Enter (selam)", 6);
+        p.say("CAT {best + 1} bağlandı — gazı MIL/AB'ye ver, Enter ile selam ver", 3);
         sound.thump(0.4);
     }
     fun attach(int i) {
@@ -514,16 +515,16 @@ class Ship {
                 if (sound != null) sound.catapult();
                 after = 0;
                 p.c.launch = 6;
-                p.say("FIRLATMA!", 1.5);
-            } else if (e == "end") p.say("Kalkış hızı {numbers.round(endspeed * KT)} kt\nTakımı topla (G)", 3);
+                p.say("^FIRLATMA!", 1.5);
+            } else if (e == "end") p.say("Katapult bitti · {numbers.round(endspeed * KT)} kt", 2);
             else if (e == "trap") {
                 if (sound != null) sound.trap();
                 int down = numbers.round(-sank * 196.85);
-                String mark = wire == 1 && down < 900 && abs(off) < 3 ? "TEMİZ" : down > 1100 || abs(off) > 5 ? "NOT YOK" : "ORTA";
-                p.say("{wire + 1}. TEL · {mark}\n{numbers.round(caught * KT)} kt · {down} ft/dk · hiza {off >= 0 ? "sağ" : "sol"} {abs(off):1} m", 6);
+                String mark = wire == 1 && down < 900 && abs(off) < 3 ? "OK" : down > 1100 || abs(off) > 5 ? "NO GRADE" : "FAIR";
+                p.say("^{wire + 1}. TEL · {mark}\n{numbers.round(caught * KT)} kt · {down} ft/dk alçalma · hizalama {off >= 0 ? "sağ" : "sol"} {abs(off):1} m", 5);
                 f.throttle = min(f.throttle, pilot.MIL);
                 bolted = -1;
-            } else if (e == "stop") p.say("Durdun ({numbers.round(runout)} m)\nF ile gazı kes, K ile kancayı kaldır", 6);
+            } else if (e == "stop") p.say("Durdun ({numbers.round(runout)} m) — gazı rölantiye çek (F1), kancayı kaldır (K)", 5);
             else if (e == "free") p.say("Tel bırakıldı", 1.5);
         }
         events = {};
@@ -534,7 +535,7 @@ class Ship {
         }
         if (bolted >= 0 && time - bolted > 0.6) {
             if (!held && f.crashed == "") {
-                p.say("BOLTER! Tel tutmadı\nTam gaz, kalk ve tekrar dene", 3);
+                p.say("!^~BOLTER! BOLTER!\nTam güç, kalk ve tekrar dene", 3);
                 says("Bolter, bolter!", 2.5);
             }
             bolted = -1;
@@ -543,15 +544,15 @@ class Ship {
         if (seen && p.gear > 0.5 && !f.onground && f.crashed == "" && touch > 60 && touch < 2222 && time > nextcall) {
             String w = "";
             double fast = p.c.alpha - p.s.onspeed;
-            if (touch < 648 && (ball < -0.95 || abs(line) > 4.5)) {
-                w = "PAS GEÇ! PAS GEÇ!";
+            if (touch < 648 && (ball < -0.95 || abs(line) > 4.5) && !p.steered) {
+                w = "WAVE OFF! WAVE OFF!";
                 waveoff = true;
             } else if (p.hookgoal < 0.5) w = "Kanca aşağıda değil!";
-            else if (ball < -0.55) w = "Güç! Alçaktasın";
+            else if (ball < -0.55) w = "Güç! (alçaktasın)";
             else if (ball > 0.6) w = "Yüksektesin";
             else if (line > 1.5) w = "Sola hizalan";
             else if (line < -1.5) w = "Sağa hizalan";
-            else if (fast > 2.5) w = "Yavaşsın, gaz ver";
+            else if (fast > 2.5) w = "Yavaşsın — gaz";
             else if (fast < -2.5) w = "Hızlısın";
             if (w != "") {
                 says(w, 1.6);
@@ -561,19 +562,10 @@ class Ship {
         if (f.onground || touch < 0 || touch > 2778) waveoff = false;
     }
     // Over the picture: what the landing officer says and what to do on the catapult.
-    fun draw(paint.Paint g, u32 where, int w, int h) {
-        if (!there) return;
-        String t1 = call == "" ? "" : "LSO: {call}";
-        u32 colour = (u32) (waveoff ? 0xFF4040FF : 0xFF50C8FF);
-        if (t1 == "" && phase == "hold") {
-            t1 = p.f.throttle < 0.7 ? "Mancınık {cat + 1} · R ile gazı sonuna kadar ver" : "Mancınık {cat + 1} · Enter ile selam ver";
-            colour = 0xFFE8E7E6;
-        }
-        if (t1 == "") return;
-        g.begin(where, w, h, false);
-        fight.fonts(h);
-        fight.say(g, fight.strong, t1, w / 2.0, h * 0.235, colour, paint.CENTER);
-        g.end();
+    // What the landing signal officer says (#lso of the page).
+    fun fill(dom.Node n, bool flying) {
+        n.show(flying && there && call != "");
+        if (call != "") n.say("LSO: " + call);
     }
 
     // ---- the ship to look at ----

@@ -43,7 +43,8 @@
     X(SDL_GL_CreateContext) X(SDL_GL_DeleteContext) X(SDL_GL_MakeCurrent) X(SDL_GL_SwapWindow) X(SDL_GL_SetSwapInterval) \
     X(SDL_GL_GetDrawableSize) X(SDL_GL_GetProcAddress) X(SDL_GetWindowSize) X(SDL_PollEvent) X(SDL_GetMouseState) X(SDL_SetRelativeMouseMode) \
     X(SDL_SetWindowFullscreen) X(SDL_RaiseWindow) X(SDL_ShowSimpleMessageBox) X(SDL_OpenAudioDevice) X(SDL_PauseAudioDevice) \
-    X(SDL_CloseAudioDevice) X(SDL_LockAudioDevice) X(SDL_UnlockAudioDevice) X(SDL_CreateRGBSurfaceFrom) X(SDL_SetWindowIcon) X(SDL_FreeSurface)
+    X(SDL_CloseAudioDevice) X(SDL_LockAudioDevice) X(SDL_UnlockAudioDevice) X(SDL_CreateRGBSurfaceFrom) X(SDL_SetWindowIcon) X(SDL_FreeSurface) \
+    X(SDL_MaximizeWindow) X(SDL_CreateSystemCursor) X(SDL_SetCursor) X(SDL_ShowCursor)
 #define DECLARE(n) static __typeof__(&n) p_##n;
 ALL_SDL(DECLARE)
 
@@ -368,6 +369,27 @@ int32_t rpd_key(const char *name, bool n) {
 
 int16_t GetAsyncKeyState(int32_t key) { return key > 0 && key < 256 && down[key] ? (int16_t)0x8000 : 0; }
 int64_t GetForegroundWindow(void) { return focused ? 1 : 2; }
+int32_t ShowWindow(int64_t window, int32_t how) { if (win && how == 3) p_SDL_MaximizeWindow(win); return 1; }
+/* The shape of the pointer, by the numbers Windows has for them. */
+void *LoadCursorW(void *module, int64_t name) {
+    static const struct { int name; SDL_SystemCursor kind; } all[] = {{32512, SDL_SYSTEM_CURSOR_ARROW}, {32513, SDL_SYSTEM_CURSOR_IBEAM}, {32514, SDL_SYSTEM_CURSOR_WAIT},
+        {32515, SDL_SYSTEM_CURSOR_CROSSHAIR}, {32642, SDL_SYSTEM_CURSOR_SIZENWSE}, {32643, SDL_SYSTEM_CURSOR_SIZENESW}, {32644, SDL_SYSTEM_CURSOR_SIZEWE},
+        {32645, SDL_SYSTEM_CURSOR_SIZENS}, {32646, SDL_SYSTEM_CURSOR_SIZEALL}, {32649, SDL_SYSTEM_CURSOR_HAND}};
+    for (size_t i = 0; i < sizeof all / sizeof *all; i++) if (all[i].name == name) return win ? p_SDL_CreateSystemCursor(all[i].kind) : NULL;
+    return NULL;
+}
+void *SetCursor(void *shape) {
+    static void *now = (void *)1;
+    void *before = now;
+    if (!win || shape == now) return before;
+    now = shape;
+    if (shape) p_SDL_SetCursor(shape);
+    p_SDL_ShowCursor(shape ? SDL_ENABLE : SDL_DISABLE);
+    return before;
+}
+uint64_t SetClassLongPtrW(void *window, int32_t what, void *value) { if (what == -12) SetCursor(value); return 0; }
+/* 0x4A: are letters to have smooth edges? */
+int32_t SystemParametersInfoW(uint32_t what, uint32_t a, void *b, uint32_t c) { if (what == 0x4A && b) *(int32_t *)b = 1; return 1; }
 uint32_t GetWindowThreadProcessId(int64_t window, uint32_t *process) { if (process) *process = window == 1 ? (uint32_t)getpid() : 0; return 1; }
 uint32_t GetCurrentProcessId(void) { return (uint32_t)getpid(); }
 int32_t GetKeyboardState(uint8_t *keys) { for (int i = 0; i < 256; i++) keys[i] = down[i] ? 0x80 : 0; return 1; }
@@ -649,6 +671,8 @@ uint32_t waveOutClose(void *handle) { p_SDL_CloseAudioDevice(card); return 0; }
    what they lack comes from DejaVu Sans. */
 typedef struct { const char *face; int most; const char *file; float wide; } Kind;
 static const Kind kinds[] = {
+    {"Segoe UI Semibold", 1000, "selawksb.ttf", 1}, {"Bahnschrift SemiBold", 1000, "Barlow-SemiBold.ttf", 1}, {"Segoe UI Symbol", 1000, "DejaVuSans.ttf", 1}, {"Cambria Math", 1000, "DejaVuSans.ttf", 1},
+    {"Cascadia Mono", 550, "LiberationMono-Regular.ttf", 0.976f}, {"Cascadia Mono", 1000, "LiberationMono-Bold.ttf", 0.976f},
     {"Segoe UI", 325, "selawkl.ttf", 1}, {"Segoe UI", 375, "selawksl.ttf", 1}, {"Segoe UI", 550, "selawk.ttf", 1}, {"Segoe UI", 650, "selawksb.ttf", 1}, {"Segoe UI", 1000, "selawkb.ttf", 1},
     {"Arial", 550, "LiberationSans-Regular.ttf", 1}, {"Arial", 1000, "LiberationSans-Bold.ttf", 1},
     {"Arial Narrow", 550, "LiberationSans-Regular.ttf", 0.82f}, {"Arial Narrow", 1000, "LiberationSans-Bold.ttf", 0.82f},
@@ -657,7 +681,8 @@ static const Kind kinds[] = {
     {"Bahnschrift", 450, "Barlow-Regular.ttf", 1}, {"Bahnschrift", 550, "Barlow-Medium.ttf", 1}, {"Bahnschrift", 650, "Barlow-SemiBold.ttf", 1}, {"Bahnschrift", 1000, "Barlow-Bold.ttf", 1},
     {"Bahnschrift SemiCondensed", 550, "Barlow-Medium.ttf", 0.9f}, {"Bahnschrift SemiCondensed", 1000, "Barlow-SemiBold.ttf", 0.9f},
     {NULL, 550, "LiberationSans-Regular.ttf", 1}, {NULL, 1000, "LiberationSans-Bold.ttf", 1}};
-typedef struct { const char *file; stbtt_fontinfo info; bool good; } Book;
+typedef struct { uint16_t first, second; int32_t by; } Pair;
+typedef struct { const char *file; stbtt_fontinfo info; bool good; Pair *pairs; int pair_n; } Book;
 static Book books[32];
 static int book_n;
 static pthread_mutex_t book_m = PTHREAD_MUTEX_INITIALIZER;
@@ -702,7 +727,66 @@ void *CreateFontA(int32_t high, int32_t wide, int32_t slope, int32_t turn, int32
 }
 void *SelectObject(void *dc, void *what) { Dc *d = dc; void *before = d->face; d->face = what; return before; }
 int32_t DeleteObject(void *what) { free(what); return 1; }
-/* GGO_GRAY8_BITMAP: about = width, height, left, up (int), step (short); 65 steps of grey, rows of whole fours. */
+int32_t GetDeviceCaps(void *dc, int32_t what) { return what == 88 || what == 90 ? 96 : 0; }
+/* Height, points above and below the line. */
+int32_t GetTextMetricsW(void *dc, void *about) {
+    Face *f = ((Dc *)dc)->face;
+    int up = 0, down = 0, gap = 0, *a = about;
+    if (!f || !f->main) return 0;
+    stbtt_GetFontVMetrics(&f->main->info, &up, &down, &gap);
+    float s = stbtt_ScaleForMappingEmToPixels(&f->main->info, (float)f->high);
+    a[1] = (int)lroundf((float)up * s);
+    a[2] = (int)lroundf((float)-down * s);
+    a[0] = a[1] + a[2];
+    a[3] = 0;
+    return 1;
+}
+/* How much closer two letters stand; worked out once for a font, for the letters and signs of ASCII. */
+uint32_t GetKerningPairsW(void *dc, uint32_t many, void *pairs) {
+    Face *f = ((Dc *)dc)->face;
+    if (!f || !f->main) return 0;
+    Book *b = f->main;
+    pthread_mutex_lock(&book_m);
+    if (!b->pairs) {
+        int g[95];
+        b->pairs = malloc(sizeof(Pair) * 95 * 95);
+        for (int i = 0; i < 95; i++) g[i] = stbtt_FindGlyphIndex(&b->info, 32 + i);
+        for (int i = 0; b->pairs && i < 95 * 95; i++) {
+            int by = stbtt_GetGlyphKernAdvance(&b->info, g[i / 95], g[i % 95]);
+            if (by) b->pairs[b->pair_n++] = (Pair){(uint16_t)(32 + i / 95), (uint16_t)(32 + i % 95), by};
+        }
+    }
+    pthread_mutex_unlock(&book_m);
+    if (!pairs || !b->pairs) return (uint32_t)b->pair_n;
+    float s = stbtt_ScaleForMappingEmToPixels(&b->info, (float)f->high) * f->wide;
+    Pair *to = pairs;
+    uint32_t n = many < (uint32_t)b->pair_n ? many : (uint32_t)b->pair_n;
+    for (uint32_t i = 0; i < n; i++) { to[i] = b->pairs[i]; to[i].by = (int32_t)lroundf((float)to[i].by * s); }
+    return n;
+}
+/* GGO_NATIVE: every outline is a head (its bytes, 24, the first point), then pieces: 1 = straight lines, 2 = bows; numbers with 16 bits behind the point. */
+static uint32_t outline(stbtt_fontinfo *i, int g, float sx, float sy, uint32_t size, uint8_t *to) {
+    stbtt_vertex *v;
+    int n = stbtt_GetGlyphShape(i, g, &v);
+    uint32_t at = 0, head = 0;
+#define PUT32(x) do { if (to && at + 4 <= size) *(int32_t *)(to + at) = (int32_t)(x); at += 4; } while (0)
+#define PUT16(x) do { if (to && at + 2 <= size) *(uint16_t *)(to + at) = (uint16_t)(x); at += 2; } while (0)
+#define SPOT(x, y) do { PUT32(lroundf((float)(x) * sx * 65536)); PUT32(lroundf((float)(y) * sy * 65536)); } while (0)
+    for (int k = 0; k <= n; k++) {
+        if (k == n || v[k].type == STBTT_vmove) {
+            if (at > head && to && head + 4 <= size) *(uint32_t *)(to + head) = at - head;
+            if (k == n) break;
+            head = at;
+            PUT32(0);
+            PUT32(24);
+            SPOT(v[k].x, v[k].y);
+        } else if (v[k].type == STBTT_vline) { PUT16(1); PUT16(1); SPOT(v[k].x, v[k].y); }
+        else { PUT16(2); PUT16(2); SPOT(v[k].cx, v[k].cy); SPOT(v[k].x, v[k].y); }
+    }
+    stbtt_FreeShape(i, v);
+    return at;
+}
+/* kind 2 = the outline; else GGO_GRAY8_BITMAP: about = width, height, left, up (int), step (short); 65 steps of grey, rows of whole fours. */
 uint32_t GetGlyphOutlineW(void *dc, uint32_t letter, uint32_t kind, void *about, uint32_t size, void *data, void *matrix) {
     Face *f = ((Dc *)dc)->face;
     if (!f || !f->main) return UINT32_MAX;
@@ -722,6 +806,7 @@ uint32_t GetGlyphOutlineW(void *dc, uint32_t letter, uint32_t kind, void *about,
     a[3] = -y0;
     ((int16_t *)about)[8] = (int16_t)lroundf((float)step * s * wide);
     ((int16_t *)about)[9] = 0;
+    if (kind == 2) return outline(i, g, s * wide, s, data ? size : 0, data);
     if (w <= 0 || h <= 0) return 0;
     int line = (w + 3) / 4 * 4;
     uint32_t need = (uint32_t)(line * h);

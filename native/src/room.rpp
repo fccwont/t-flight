@@ -1,12 +1,13 @@
 // Flying with others: the rooms "Sivil" and "Askeri" of the game's server (tools/mp/server.mjs), with the same messages as the browser game
 // (sim/net/multiplayer.js), so both meet in one room. Positions travel as latitude and longitude, times in milliseconds of the server's clock.
 pack combat;
+pack css;
+pack doc;
+pack dom;
 pack earth;
 pack fleet;
-pack font;
 pack frame;
 pack json;
-pack mouse;
 pack mx;
 pack opengl;
 pack os;
@@ -17,10 +18,9 @@ pack wire;
 
 final int GUN = 1; final int DEAD = 2; final int PAUSED = 4; final int GROUND = 8; final int BURNER = 16; final int GEAR = 32;
 priv final String[] SERVERS = {"web.raincloud.com.tr:40036", "77.90.14.102:40036"};     // the same machine by name and by address
-priv final u32 PANEL = 0xDB1B1918; priv final u32 LINE = 0x1FFFFFFF; priv final u32 TEXT = 0xFFE8E7E6; priv final u32 DIM = 0xFFA29D9A; priv final u32 WHITE = 0xFFFFFFFF; priv final u32 WARN = 0xFF2EA9E8; priv final u32 SHADE = 0xD0000000;
 String server = "";                                      // another one, for tests: 127.0.0.1:41037
 
-priv final String[] CALLED = {"a320", "A320", "a380", "A380", "b737", "737-800", "b744", "747-400", "b779", "777-9", "b77f", "777F", "concorde", "Concorde", "c172", "Cessna 172", "c402", "Cessna 402", "sf50", "Vision Jet", "g120tp", "G 120TP", "lj35", "Learjet 35", "an225", "An-225", "sr22", "SR22", "pa18", "Super Cub", "b58", "Baron 58", "b350", "King Air", "g115", "G 115", "cap10", "CAP 10", "ea300", "Extra 300", "f22", "F-22", "f15", "F-15", "f14", "F-14", "f18", "F/A-18", "mig29", "MiG-29", "su35", "Su-35", "b2", "B-2", "f117", "F-117", "sr71", "SR-71", "a400", "A400M", "c17", "C-17"};
+priv final String[] CALLED = {"a320", "A320", "a380", "A380", "b737", "737-800", "b744", "747-400", "b779", "777-9", "b77f", "777F", "concorde", "Concorde", "c172", "Cessna 172", "c402", "Cessna 402", "sf50", "Vision Jet", "g120tp", "G 120TP", "lj35", "Learjet 35", "an225", "An-225", "sr22", "SR22", "pa18", "Super Cub", "b58", "Baron 58", "b350", "King Air", "g115", "G 115", "cap10", "CAP 10", "ea300", "Extra 300", "f22", "F-22", "f15", "F-15", "f14", "F-14", "f18", "F/A-18", "a10", "A-10", "mig29", "MiG-29", "su35", "Su-35", "b2", "B-2", "f117", "F-117", "sr71", "SR-71", "a400", "A400M", "c17", "C-17"};
 String called(String ac) {
     int i = CALLED.indexof(ac);
     return i >= 0 ? CALLED[i + 1] : ac;
@@ -287,7 +287,6 @@ class Room extends combat.Link {
     priv double airsent; priv double airseen; priv double airnext;
     priv earth.Geo geo; priv wire.Wire line; priv int which; priv bool joined; priv bool retry = true; priv double again; priv double pause = 2000; priv double since; priv double begun = -1;
     priv double[][] pings = {}; priv double pinged; priv int pingnumber; priv double sent; priv Said[] feed = {}; priv Hit[] hits = {}; priv double hitssent; priv bool wasdead; priv int hitter; priv double hitat = -1e9; priv double spawned;
-    priv font.Font text; priv font.Font strong; priv int high; priv bool held; priv double left; priv double wide; priv double rowhigh;
 
     Room(String what, String aircraft, String pilot, earth.Geo map) {
         kind = what;
@@ -362,6 +361,8 @@ class Room extends combat.Link {
         if (line != null) line.shut();
         line = null;
         status = "off";
+        if (bar != null) bar.leave();
+        if (names1 != null) names1.leave();
     }
     priv fun clear() {
         for (m : mates) m.gone(this);
@@ -622,90 +623,115 @@ class Room extends combat.Link {
             if (m.has(GUN) && m.b.alive && dt > 0) fight.theirgun(m.b, dt);
         }
     }
-    // Names over the others (tags; the marks of a fighter have names themselves), how the room is, who is there, who came and went.
-    fun draw(paint.Paint g, frame.Cam c, u32 target, int w, int h, bool tags, bool night) {
-        double k = mx.clamp(h / 900.0, 0.75, 3);
-        if (high != h) {
-            high = h;
-            if (text != null) for (f : {text, strong}) f.forget();
-            text = new font.Font("Segoe UI", (int) (12 * k + 0.5), 400);
-            strong = new font.Font("Segoe UI", (int) (12 * k + 0.5), 600);
+    // ---- the player list and the names over the others: elements of the page (#mp-bar, #mp-tags), as in sim/net/multiplayer.js ----
+    priv doc.Doc page; priv dom.Node names1; priv dom.Node bar; priv dom.Node button; priv dom.Node list; priv dom.Node lately; priv Map<int, dom.Node> labels = new Map(); priv double filled = -1; priv String listed = ""; priv String said = "";
+    priv dom.Node made(String id1) {
+        var old = page.of("#" + id1);
+        if (old != null) old.leave();
+        var n = new dom.Node("div");
+        n.set("id", id1);
+        page.body.add(n);
+        return n;
+    }
+    fun join(doc.Doc d) {
+        page = d;
+        names1 = made("mp-tags");
+        bar = made("mp-bar");
+        bar.html("<button title=\"Oyuncu listesi\"></button><div class=\"mp-list hidden\"></div><div class=\"mp-news\"></div>");
+        button = bar.find("button");
+        list = bar.find(".mp-list");
+        lately = bar.find(".mp-news");
+    }
+    // Is the mouse at the button of the room or at its list?
+    bool pointed() { return bar != null && page.over != null && page.over.within(bar); }
+    // After the page has looked at the mouse: the button opens the list.
+    fun look() {
+        if (page == null || page.clicked == null || !page.clicked.within(button)) return;
+        open = !open;
+        filled = -1;
+    }
+    priv String line_(String who, String aircraft, int ups, int downs, bool here) {
+        return "<div><span>{dom.safe(who)}</span><span>{called(aircraft)}{here ? "" : " · Tenby"}</span>{kind == "mil" ? "<span>{ups} / {downs}</span>" : ""}</div>";
+    }
+    // on = the flight is to be seen (no page over it); tags = names over the others (the marks of a fighter have names themselves).
+    fun fill(frame.Cam c, int w, int h, bool on, bool tags) {
+        if (page == null) return;
+        bar.turn("off", !on);
+        names1.show(on);
+        if (!on) return;
+        if (clock() - filled > 0.2) {
+            filled = clock();
+            button.say(status == "on" ? titleof(kind) + " · {mates.length + 1}/10" : status == "lost" ? why : "Bağlanıyor…");
+            button.set("class", status);
+            list.show(open && status == "on");
+            if (open) {
+                String s = line_(name, ac, downed, lost, true);
+                for (m : mates) s += line_(m.name, m.ac, m.k, m.d, m.here);
+                if (s != listed) list.html(s);
+                listed = s;
+            }
+            Said[] still = {};
+            String s = "";
+            for (n : feed) if (n.until > clock()) {
+                still.add(n);
+                s += "<div>{dom.safe(n.text)}</div>";
+            }
+            feed = still;
+            if (s != said) lately.html(s);
+            said = s;
         }
-        g.begin(target, w, h, false);
+        int[] gone = {};
+        for (k : labels.keys()) {
+            bool there = false;
+            for (m : mates) if (m.id == k) there = true;
+            if (!there) gone.add(k);
+        }
+        for (k : gone) {
+            labels[k].leave();
+            labels.remove(k);
+        }
+        for (m : mates) {
+            double off = !tags || !m.shown || !m.seen || m.has(DEAD) ? 1e9 : mx.hypot3(m.pos[0] - eye[0], m.pos[1] - eye[1], m.pos[2] - eye[2]);
+            bool there = off < 40000 && project(c, m.pos[0], m.pos[1] + m.box[4] * 0.8, m.pos[2], w, h);
+            if (!labels.has(m.id)) {
+                if (!there) cont;
+                var n = new dom.Node("div");
+                n.set("class", "mp-tag");
+                n.wear("transform:translate(-50%,-100%)");
+                names1.add(n);
+                labels[m.id] = n;
+            }
+            var n = labels[m.id];
+            n.show(there);
+            if (!there) cont;
+            double km = off / 1000;
+            n.say("{m.name} · {called(m.ac)}" + (off > 400 ? " · {km:1} km" : ""));
+            n.slide = px / css.scale;
+            n.sink = py / css.scale - 8;
+        }
+    }
+    // The lamps of the others from far away: red on the left wing, green on the right one.
+    fun draw(paint.Paint g, frame.Cam c, u32 target, int w, int h, bool night) {
+        bool any = false;
+        double k = css.scale;
         for (m : mates) {
             if (!m.shown || !m.seen || m.has(DEAD)) cont;
-            double dx = m.pos[0] - eye[0];
-            double dy = m.pos[1] - eye[1];
-            double dz = m.pos[2] - eye[2];
-            double off = mx.hypot3(dx, dy, dz);
-            if (off > 40000) cont;
-            // its lamps from far away: red on the left wing, green on the right one
-            if (off < 25000 && (night || off > 1500)) {
-                double[] o = {0, 0, 0};
-                for (i : 0..1) {
-                    mx.turn(m.q, i == 0 ? m.box[0] : m.box[3], (m.box[1] + m.box[4]) * 0.35 - m.h, m.box[5] * 0.2, o);
-                    if (!project(c, m.pos[0] + o[0], m.pos[1] + o[1], m.pos[2] + o[2], w, h)) cont;
-                    for (n : 0..1) {
-                        g.start();
-                        g.arc(px, py, (n == 0 ? 2.6 : 1.2) * k, 0, 2 * mx.PI);
-                        g.area = (u32) (i == 0 ? n == 0 ? (u32) 0x502A3CFF : (u32) 0xFF8A96FF : n == 0 ? (u32) 0x5050FF20 : (u32) 0xFFA0FF90);
-                        g.fill();
-                    }
+            double off = mx.hypot3(m.pos[0] - eye[0], m.pos[1] - eye[1], m.pos[2] - eye[2]);
+            if (off > 25000 || !night && off <= 1500) cont;
+            double[] o = {0, 0, 0};
+            for (i : 0..1) {
+                mx.turn(m.q, i == 0 ? m.box[0] : m.box[3], (m.box[1] + m.box[4]) * 0.35 - m.h, m.box[5] * 0.2, o);
+                if (!project(c, m.pos[0] + o[0], m.pos[1] + o[1], m.pos[2] + o[2], w, h)) cont;
+                if (!any) g.begin(target, w, h, false);
+                any = true;
+                for (n : 0..1) {
+                    double r = (n == 0 ? 2.6 : 1.2) * k;
+                    g.panel(px - r, py - r, 2 * r, 2 * r, r, (u32) (i == 0 ? n == 0 ? (u32) 0x502A3CFF : (u32) 0xFF8A96FF : n == 0 ? (u32) 0x5050FF20 : (u32) 0xFFA0FF90));
                 }
             }
-            if (!tags || !project(c, m.pos[0], m.pos[1] + m.box[4] * 0.8, m.pos[2], w, h)) cont;
-            String t = m.name + " · " + called(m.ac);
-            if (off > 400) t += " · " + say.fixed(off / 1000, 1) + " km";
-            double y = py - 8 * k;
-            for (a : {-1, 1}) g.write(text, t, px + a, y + 1, SHADE, paint.CENTER);
-            g.write(text, t, px, y, WHITE, paint.CENTER);
         }
-        // the room
-        String s = status == "on" ? titleof(kind) + " · " + (mates.length + 1) + "/10" : status == "lost" ? why : "Bağlanıyor…";
-        wide = text.wide(s) + 20 * k;
-        left = w - 12 * k - wide;
-        rowhigh = 24 * k;
-        double y = 12 * k;
-        bool o = mouse.x >= left && mouse.x < left + wide && mouse.y >= y && mouse.y < y + rowhigh;
-        if (o && mouse.left && !held) open = !open;
-        held = mouse.left;
-        g.panel(left, y, wide, rowhigh, 3 * k, PANEL, o ? (u32) 0x60FFFFFF : LINE);
-        g.write(text, s, left + 10 * k, y + 16 * k, status == "lost" ? WARN : TEXT);
-        y += rowhigh + 4 * k;
-        if (open && status == "on") {
-            double lw = 260 * k;
-            double lx = w - 12 * k - lw;
-            g.panel(lx, y, lw, rowhigh * (mates.length + 1), 3 * k, PANEL, LINE);
-            line_(g, lx, y, lw, k, name, ac, downed, lost, true);
-            for (m : mates) {
-                y += rowhigh;
-                g.area = LINE;
-                g.fillbox(lx, y, lw, 1);
-                line_(g, lx, y, lw, k, m.name, m.ac, m.k, m.d, m.here);
-            }
-            y += rowhigh + 4 * k;
-        }
-        Said[] still = {};
-        for (n : feed) if (n.until > clock()) still.add(n);
-        feed = still;
-        for (n : feed) {
-            g.write(text, n.text, w - 12 * k + 1, y + 15 * k + 1, SHADE, paint.RIGHT);
-            g.write(text, n.text, w - 12 * k, y + 15 * k, WHITE, paint.RIGHT);
-            y += 18 * k;
-        }
-        g.end();
+        if (any) g.end();
     }
-    priv fun line_(paint.Paint g, double x, double y, double w, double k, String who, String aircraft, int ups, int downs, bool here) {
-        g.write(strong, who, x + 10 * k, y + 16 * k, WHITE);
-        double at = x + w - 10 * k;
-        if (kind == "mil") {
-            g.write(text, ups + " / " + downs, at, y + 16 * k, DIM, paint.RIGHT);
-            at -= 52 * k;
-        }
-        g.write(text, called(aircraft) + (here ? "" : " · Tenby"), at, y + 16 * k, DIM, paint.RIGHT);
-    }
-    // Is the mouse at the button of the room?
-    bool pointed() { return mouse.x >= left && mouse.y < 12 * high / 900.0 + rowhigh && mouse.y >= 0 && status != "off"; }
     priv double px; priv double py;
     priv bool project(frame.Cam c, double x, double y, double z, int w, int h) {
         double a = c.view[0] * x + c.view[4] * y + c.view[8] * z + c.view[12];

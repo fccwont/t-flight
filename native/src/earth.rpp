@@ -45,6 +45,7 @@ class Tile {
     double open;                        // how much of it is open water without a piece of ground, 0 to 1 (ground.rpp)
     int users;                          // threads that read it now: it must not go away
     u8* trees;                          // cells x cells, how much of the ground is under trees
+    u8* towns;                          // half as many cells each way: houses, for the map
 
     Tile(int la, int lo, double off, double sc, Geo g) {
         lat = la;
@@ -104,9 +105,16 @@ class Tile {
                 wat[k] = l[area * 3 + k];
                 wood[k] = l[k];
             }
+            int half = cells / 2;
+            u8* town = alloc(half * half);
+            for (i : 0..half - 1) for (j : 0..half - 1) {
+                u8* q = &l[area + i * 2 * cells + j * 2];
+                town[i * half + j] = (u8) (((int) q[0] + (int) q[1] + (int) q[cells] + (int) q[cells + 1]) / 4);
+            }
             water = wat;
             cover = cov;
             trees = wood;
+            towns = town;
         }
         c.drop();
     }
@@ -216,6 +224,7 @@ class Tile {
             if (cover != null) free(cover);
             if (relief != null) free(relief);
             if (trees != null) free(trees);
+            if (towns != null) free(towns);
             if (low != null) free(low);
             if (high != null) free(high);
             height = null;
@@ -223,6 +232,7 @@ class Tile {
             cover = null;
             relief = null;
             trees = null;
+            towns = null;
             low = null;
             high = null;
         }

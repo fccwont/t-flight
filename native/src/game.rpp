@@ -31,8 +31,8 @@ pack fleet;
 pack files;
 pack flight;
 pack frame;
+pack front;
 pack hands;
-pack hangar;
 pack haze;
 pack flame;
 pack hud;
@@ -68,6 +68,7 @@ pack spec;
 pack views;
 pack weather;
 pack voices;
+pack wake;
 pack warlist;
 pack wear;
 pack wood;
@@ -148,7 +149,9 @@ priv fun needs(chooser.Chooser page, jets.Type t) {
     page.plane = t.id;
     page.need(t.shortest, t.ships, t.civil, t.grass);
 }
-priv chooser.Start torange(chooser.Start here, jets.Type type) { return strike.way(here.lat, here.lon, type.photos, option("run", type.hauls ? "14000" : "0").todouble()); }
+priv chooser.Start torange(chooser.Start here, jets.Type type) { return strike.way(here.lat, here.lon, type.photos, option("run", type.hauls ? "14000" : type.mixed ? "16000" : "0").todouble()); }
+// A start of the page that names an airport and means the way to the training range beside it.
+priv bool ranged(chooser.Start s, jets.Type type) { return type.mixed ? s.how == "strike" && s.code != "" : s.how == "fight" && (type.bomber || type.hauls); }
 class Game {
     frame.Frame f;
     pilot.Pilot p;
@@ -159,24 +162,25 @@ class Game {
     fleet.Fleet fleet; combat.Combat fight; strike.Strike strike;           // aircraft of others, the air combat, bombs and photographs
     tanker.Refuel refuel;                                                   // the tanker of the F-22, the hoses of the A400M
     room.Room others;                                                       // the other players, null = alone
+    wake.Wake wave;                                                         // the water below a low aircraft
     wear.Wear worn;                                                         // smoke of the tyres, rubber on the runway, sparks
     flame.Flames flames; flame.Puff puff = new flame.Puff();                // behind the nozzles
     traffic.Traffic crowd;                                                  // airliners flown by the computer
     ramp.Services crew; tug.Tug puller;                                     // who works at a civil aircraft on the ground, and the pushback
     coats.Coat coat; priv coats.Suit suit;                                  // the paint of the own aircraft
     acls.Lander lander; carrier.Ship ship;                                  // the aircraft carrier at its station near this map (only for aircraft with a hook)
-    chooser.Chooser chooser; chooser.Start from;        // the page with the airports; where the flight begins (null = where the recording was made)
+    chooser.Chooser chooser; chooser.Start from;        // the airports; where the flight begins (null = where the recording was made)
+    front.Front pages; priv String craftid;             // the pages over the picture: home, aircraft, airport, settings, loading
     aids.Aids aids;                                     // the windows over the picture: map, destination, autopilot
-    bool choosing; bool foreseeing;                     // the page with the airports or the window with hour and weather is open
     double top; double startx; double startz;           // the runway: its height and where the flight begins
     jets.Type type; craft.Craft craft;
     jet.Jet jet; office.Office office;                  // moving parts and cockpit of the ones from FlightGear; the F-22 has panels and hands
     captain.Captain cap; cab.Cab pit; liner.Liner body; // a civil aircraft: its pilot with the systems, its flight deck, its outside
     numbers.Numbers d = new numbers.Numbers(); paint.Paint g; hud.Hud hud; panels.Panels panels; overlay.Overlay over; hands.Hands hands; haze.Haze haze; sound.Sound sound = new sound.Sound();
-    bool leave; bool anew; String folder;               // anew = the program shall start again, with the page for the aircraft
+    bool leave; bool anew; String folder;               // anew = the program shall start again, for a flight with another aircraft
     frame.Thing part; bool hudoutside;
     double sharp;                                       // points of the picture for every point of the window, 0 = as many as the graphics chip can do
-    priv double points = 921600; priv double roof = 2073600; priv double span; priv int counted; priv double calm;
+    priv int fine; priv double points = 921600; priv double roof = 2073600; priv double span; priv int counted; priv double calm;
     priv frame.Live[] lamps = {}; priv double[][] lampways = {};
     priv u32 copy; priv u32 nothing;                    // puts the finished picture on the window
 
@@ -191,13 +195,15 @@ class Game {
         String small = "{root}/native/data/packed/{name}.tfc";
         return !given("raw") && fileexists(small) ? small : "{root}/native/data/frames/{name}.tfc";
     }
-    Game(String root, String scene, String id, paint.Paint painter, chooser.Chooser page, chooser.Start start) {
+    Game(String root, String scene, String id, paint.Paint painter, chooser.Chooser page, chooser.Start start, front.Front front1) {
         cab.root = root;
         folder = root;
         g = painter;
         chooser = page;
+        pages = front1;
+        craftid = id;
         from = start;
-        over = new overlay.Overlay(g);
+        over = new overlay.Overlay();
         wait("Pist ve çevre yükleniyor", 0);
         if (!os.isfolder("{root}/native/data/cache")) os.newfolder("{root}/native/data/cache");
         if (!given("fresh")) ready.open("{root}/native/data/cache/programs.bin");
@@ -243,6 +249,7 @@ class Game {
         p.ap.slowest = type.holds[0];
         p.ap.fastest = type.holds[1];
         if (type.bomber) p.bayname = type.id == "sr71" ? "Sensör bölmesi" : "Bomba yuvaları";
+        if ("f14 f15 su35 mig29 f18 a10".contains(type.id)) p.bayname = "";      // missiles on rails and pylons
         if (type.hauls) {
             p.hauls = true;
             p.baytime = type.ramp;
@@ -264,6 +271,10 @@ class Game {
             v.orbityaw = 2.5;
             v.orbitpitch = 0.15;
             v.mast = () -> mast();
+        } else {
+            v.tower = id == "c17" ? 72 : id == "a400" ? 60 : id == "b2" ? 55 : id == "sr71" ? 36 : id == "f117" ? 25 : 22;
+            v.mast = () -> edge();
+            v.towername = "Pist kenarı";
         }
         // where the aircraft stands in the recording; from now on the one that was chosen stands there
         var m = f.nodes[f.own.moving.root].own;
@@ -309,7 +320,7 @@ class Game {
         memory("before the map");
         startheading = atan2(-m[8], m[10]) / mx.DEG;
         if (given("oldground") || given("oldfields")) from = null;
-        if (from != null && from.how == "fight" && (type.bomber || type.hauls)) toward();
+        if (from != null && ranged(from, type)) toward();
         earth = new earth.Earth("{root}/scenery/earth", "{root}/native/data/earth", from == null ? 41 : from.lat, from == null ? 28.75 : from.lon);
         if (from != null) stand();
         if (!given("oldground")) land = new land.Land(f, earth);
@@ -356,15 +367,15 @@ class Game {
             wait("Rakipler yükleniyor", 0.95);
             fleet = new fleet.Fleet(f, fields, root);
             fight = new combat.Combat(f, p, fleet, sound);
+            fight.level = prefs.level;
             fight.foes = type.foes;
             fight.heatmost = type.heat;
             fight.radarmost = type.radar;
             fight.shellmost = type.shells;
             fight.gunat = type.gun;
+            fight.tough = type.tough;
             if (type.display) {                         // an air show: no weapons and no opponents, smoke instead
                 fight.quiet = true;
-                over.task = "Gösteri uçuşu";
-                over.peace = true;
             }
             if (jet != null) fight.station = (kind, left) -> jet.station(kind, left);
             fight.ground = (x, z) -> ground(x, z);
@@ -378,8 +389,6 @@ class Game {
                 strike.ready();
                 strike.sure = given("sure");
                 if (option("run", "") != "") strike.run = option("run", "").todouble();
-                over.task = type.photos ? "Keşif uçuşu" : "Bombardıman: eğitim sahası";
-                over.guns = true;
             } else if (type.hauls) {
                 fight.quiet = true;
                 var load = new cargo.Drop(f, p, fleet, fight, sound);
@@ -389,10 +398,21 @@ class Game {
                 strike.ready();
                 strike.sure = given("sure");
                 if (option("run", "") != "") strike.run = option("run", "").todouble();
-                over.task = "Yük atma: ikmal bölgeleri";
-                over.guns = true;
             }
             else if (!type.display) for (id : fight.foes) fleet.ready(id);
+            if (type.mixed) {                           // both: opponents in the air and targets on the ground
+                strike = new strike.Strike(f, p, fleet, fight, sound, type.bombs, false);
+                strike.mixed = true;
+                strike.ground = (x, z) -> earth.height(x, z);
+                if (jet != null) strike.rack = (left) -> jet.station("bomb", left);
+                strike.ready();
+                strike.sure = given("sure");
+                if (option("run", "") != "") strike.run = option("run", "").todouble();
+                fight.arms = {"ir", "bomb", "gun"};
+                fight.cannon(type.calibre, type.rate, type.muzzle, type.shell, 3.4, 1.7);
+                fight.fewer = 1;
+                fight.struck = (a, b) -> strike.strafed(a, b);
+            }
             if (type.ships && p.s.bar.length == 3) {
                 ship = new carrier.Ship(p, fleet, fight, sound, root);
                 if (!ship.good) ship = null;
@@ -447,13 +467,21 @@ class Game {
         }
         worn = new wear.Wear(f, p.f, p.s.mass, fight == null ? null : fight.smoke, fight == null ? null : fight.fire);
         worn.dense = id == "ea300";
+        wave = new wake.Wake(f, p.f);
+        wave.floor1 = (x, z) -> max(0.0, earth.height(x, z));
+        wave.wet = (x, z) -> {
+            if (pavement(x, z) > -1e8 || ship != null && ship.over(x, z, p.f.pos[1]) > -1e8) return false;
+            var t = earth.tileat(x, z);
+            return t == null || t.at(x, z) <= 0 || t.waterat(x, z) > 0.5;
+        };
+        v.wet = wave.wet;
         if (type.display) worn.jet({-0.52, 0.015, 6.2});
         if (id == "ea300") worn.exhaust = {0, -0.72, -0.55};
         if (id == "cap10") worn.exhaust = {0.16, -0.56, -1.05};
-        aids = new aids.Aids(g, earth, root, p, cap);
+        pages.flown = id;
+        aids = new aids.Aids(pages.sheet(), earth, root, p, cap);
         aids.order = (what) -> ordered(what);
         aids.click = () -> sound.click();
-        aids.wishes.turned = () -> { v.zoom = prefs.fov; };
         aids.aim = (s) -> aimed(s);
         if (cap != null && pit != null) {
             aids.read(civil.lists(id, cap, pit.face), type.name);
@@ -519,6 +547,8 @@ class Game {
             hud.low = office.hudlow > 0 ? office.hudlow : 90;
         }
         over.who = cap;
+        over.join(pages.sheet());
+        if (others != null) others.join(pages.sheet());
         f.unknown();
         glEnable(GL_FRAMEBUFFER_SRGB);
         errors("the displays");
@@ -533,7 +563,7 @@ class Game {
         if (part > 0 && part < 1 && clock() - waited < 0.1) return;
         waited = clock();
         glDisable(GL_FRAMEBUFFER_SRGB);
-        over.waiting(opengl.width(), opengl.height(), what, part);
+        if (opengl.width() >= 16 && opengl.height() >= 16) pages.loading(opengl.width(), opengl.height(), craftid, what, part);
         opengl.open();
         glEnable(GL_FRAMEBUFFER_SRGB);
     }
@@ -600,11 +630,11 @@ class Game {
         if (ship != null && ship.there) d.beacons.add(ship.beacon);
         if (from != null && from.ship && ship != null) d.goal = ship.goal;
         field = d.goal;
+        if (navaid.stations.length == 0) navaid.read("{folder}/native/data/navaids.txt");       // (the map of the fighters shows them too)
+        navaid.lay(earth.geo.lat0, earth.geo.lon0, earth.geo.east, earth.geo.south);
         if (cap != null) {
             cap.world.airports = d.fields;
             cap.world.geo = earth.geo;
-            if (navaid.stations.length == 0) navaid.read("{folder}/native/data/navaids.txt");
-            navaid.lay(earth.geo.lat0, earth.geo.lon0, earth.geo.east, earth.geo.south);
             navaid.ports = {};
             for (a : d.fields) {
                 var q = new navaid.Port();
@@ -656,16 +686,17 @@ class Game {
     // What was chosen in the bar at the upper edge.
     priv fun ordered(String what) {
         switch (what) {
-            case "menu": {
-                over.menu = true;
-                p.paused = true;
-            }
+            case "home": openmenu();
             case "view": v.choose(v.order[(v.order.indexof(v.view) + 1) % v.order.length]);
-            case "keys": over.help = true;
-            case "pause": p.paused = !p.paused;
+            case "help": pages.order(what);
+            case "settings": pages.order(what);
+            case "pause": p.pause();
             case "look": v.choose(views.ORBIT);
             case "again": menu("again");
-            case "plane": menu("plane");
+            case "newflight": {
+                openmenu();
+                pages.choice();
+            }
         }
     }
     // For the player's Discord: the aircraft and the city of the nearest airport.
@@ -692,10 +723,72 @@ class Game {
         chart.Blip[] all = {};
         if (others != null) for (m : others.mates) if (m.shown) all.add(blip(m.name, m.b.pos.x, m.b.pos.y, m.b.pos.z, atan2(m.b.fwd.x, -m.b.fwd.z), chart.PLAYER));
         if (crowd != null) for (o : crowd.all) all.add(blip(o.call, o.pos[0], o.pos[1], o.pos[2], o.yaw, chart.TRAFFIC));
-        if (ship != null && ship.there) all.add(blip("CVN", ship.goal.x, 0, ship.goal.z, ship.heading * mx.DEG, chart.SHIP));
-        if (fight != null) for (b : fight.bandits) if (!b.dead && !b.other) all.add(blip("", b.pos.x, b.pos.y, b.pos.z, atan2(b.fwd.x, -b.fwd.z), chart.FOE));
-        if (strike != null && fight.active()) for (b : strike.bases) if (b.placed && !b.taken) all.add(blip(b.code, b.x, b.y, b.z, 0, chart.TARGET));
         aids.map.others = all;
+        if (cap == null) aids.map.war = tactics();
+    }
+    // What the map of a fighter shows besides, as tactical() of sim/f22/main.js.
+    priv chart.Tactics tactics() {
+        var t = new chart.Tactics();
+        if (ship != null && ship.there) {
+            t.ship = mark("CVN-78", ship.x, ship.z, ship.heading);
+            t.course = ship.heading - carrier.ANGLED;
+        }
+        if (strike != null && fight.active()) for (b : strike.bases) {
+            if (!b.placed) cont;
+            if (type.hauls) {
+                var m = mark(b.name, b.x, b.z, 0);
+                m.on = !b.taken;
+                m.left = b.got;
+                t.zones.add(m);
+            } else {
+                var m = mark(b.name + (strike.photos && b.taken ? " · FOTO ✓" : ""), b.x, b.z, 0);
+                m.on = strike.photos ? !b.taken : b.alive;
+                if (!strike.photos) {
+                    m.left = 0;
+                    for (q : b.targets) if (q.alive) m.left++;
+                }
+                t.bases.add(m);
+            }
+            for (q : b.targets) if (q.kind == "aa") {
+                var m = mark("", q.pos.x, q.pos.z, 0);
+                m.on = q.alive;
+                m.far = 7500;
+                t.guns.add(m);
+            }
+            if (strike.photos) {
+                var m = mark("", b.x, b.z, 0);
+                m.far = 45000;
+                t.guns.add(m);
+            }
+        }
+        if (fight != null) for (b : fight.bandits) if (!b.dead && !b.other) t.foes.add(mark(b.name, b.pos.x, b.pos.z, atan2(b.fwd.x, -b.fwd.z)));
+        if (refuel != null && refuel.phase != "away") t.tanker = mark(refuel.phase == "join" ? "buluşmaya" : refuel.phase == "track" ? "ikmal rotası" : "üsse dönüş", refuel.pos[0], refuel.pos[2], atan2(refuel.vel[0], -refuel.vel[2]));
+        // where to go: the load's airport, the nearest open drop zone or target, the tanker, the nearest opponent, the ship
+        if (load != null) t.aim = mark(from.to, load.x, load.z, 0);
+        else if (t.zones.length + t.bases.length > 0 && (!type.mixed || strike.seen)) t.aim = nearest(type.hauls ? t.zones : t.bases);
+        else if (t.tanker != null) t.aim = mark("TANKER", t.tanker.x, t.tanker.z, 0);
+        else if (t.foes.length > 0) t.aim = nearest(t.foes);
+        else if (t.ship != null) t.aim = t.ship;
+        return t;
+    }
+    priv chart.Mark mark(String name, double x, double z, double yaw) {
+        var m = new chart.Mark();
+        m.name = name;
+        m.x = x;
+        m.z = z;
+        m.yaw = yaw;
+        return m;
+    }
+    priv chart.Mark nearest(chart.Mark[] all) {
+        chart.Mark best = null;
+        double least = 1e12;
+        for (m : all) {
+            double r = mx.hypot2(m.x - p.f.pos[0], m.z - p.f.pos[2]);
+            if (!m.on || r >= least) cont;
+            least = r;
+            best = m;
+        }
+        return best;
     }
     priv chart.Blip blip(String name, double x, double y, double z, double yaw, int kind) {
         var b = new chart.Blip();
@@ -769,10 +862,10 @@ class Game {
     }
     fun travel(chooser.Start to) {
         wait("{to.name}", 0.02);
-        if (to.how != "strike") home = to;
+        if (to.how != "strike" || ranged(to, type)) home = to;
         else if (home == null) home = from;
         from = to;
-        if (to.how == "fight" && strike != null) toward();
+        if (strike != null && ranged(to, type)) toward();
         to = from;
         var (x, z) = earth.geo.toxz(to.lat, to.lon);
         if (mx.hypot2(x, z) > 60000) {
@@ -805,6 +898,7 @@ class Game {
         f.unknown();
         glEnable(GL_FRAMEBUFFER_SRGB);
         warm();
+        pages.close();
     }
     // Hour and weather of the flight: the sky, the light, the shadows, the clocks and what burns at night.
     fun weathering() {
@@ -849,6 +943,7 @@ class Game {
         // on a parking place: parked aircraft and vehicles that would be in the way are not there
         if (fields != null) fields.keep(startx, startz, startheading, from != null && !from.ship && from.title.startswith("Park") && {"stand", "cold"}.indexof(how) >= 0 ? from.size : {});
         if (worn != null) worn.clear();
+        if (wave != null) wave.clear();
         if (crew != null) {
             crew.reset();
             puller.reset();
@@ -896,8 +991,8 @@ class Game {
         } else if (how == "strike") {
             // over land on the way to the training range; the SR-71 high and fast
             double low = strike.bases.length > 0 ? max(0.0, earth.height(strike.bases[0].x, strike.bases[0].z)) : 0.0;
-            double h = strike.photos ? 23775 : type.hauls ? max(low + 457, strike.highest(startx, startz) + 150) : max(3658.0, strike.highest(startx, startz) + 1500);
-            p.begin(startx, h, startz, startheading, strike.photos ? 3.0 * flight.speedofsound(h) : type.hauls ? 92.6 * (1 + h * 4.8e-5) : 205.0, false, p.s.fuelref * 0.75);
+            double h = strike.photos ? 23775 : type.hauls ? max(low + 457, strike.highest(startx, startz) + 150) : type.mixed ? max(low + 1100, strike.highest(startx, startz) + 600) : max(3658.0, strike.highest(startx, startz) + 1500);
+            p.begin(startx, h, startz, startheading, strike.photos ? 3.0 * flight.speedofsound(h) : type.hauls ? 92.6 * (1 + h * 4.8e-5) : type.mixed ? flight.trueair(type.pace, h) : 205.0, false, p.s.fuelref);
             p.gear = 0;
             p.f.throttle = type.task;
         } else if (how == "show") {                     // low and fast towards the airport, along its runway
@@ -907,9 +1002,17 @@ class Game {
             p.gear = 0;
             p.f.throttle = type.task;
         } else {
-            p.begin(startx - sin(k) * 9000, top + type.height, startz + cos(k) * 9000, startheading, type.pace, false, p.s.fuelref * 0.7);
+            // 20 or 25 miles before the runway or the ship; into battle 15 km beyond it. Never lower than 900 m over what is on the way.
+            bool battle = how == "fight";
+            double far1 = battle ? -15000.0 : sea || type.hauls ? 37040.0 : 46300.0;
+            double high = battle ? type.high : type.height;
+            for (i : 0..40) {
+                double q = battle ? far1 - i * 750.0 : far1 * i / 40;
+                high = max(high, ground(startx - sin(k) * q, startz + cos(k) * q) + 900);
+            }
+            p.begin(startx - sin(k) * far1, high, startz + cos(k) * far1, startheading, flight.trueair(battle ? type.pace : type.knots, high), false, p.s.fuelref);
             p.gear = 0;
-            p.f.throttle = type.lever;
+            p.f.throttle = battle ? type.battle : type.lever;
         }
         if (cold) {
             p.dark();
@@ -921,29 +1024,87 @@ class Game {
         way = how;
         weathering();
         p.paused = false;
-        if (fight != null) fight.reset(how == "fight" ? 6 : how.startswith("final") || how == "aar" ? 600 : 40);     // (nobody disturbs a landing)
+        if (fight != null) fight.reset(how == "fight" ? 6 : how.startswith("final") || how == "aar" || how == "strike" ? 600 : type.mixed ? 240 : 40);     // (nobody disturbs a landing)
+        if (fight != null && type.mixed) fight.chosen = how == "strike" ? "gun" : "ir";
         if (strike != null) strike.reset();
         opened = false;
         d.maxg = 1;
+        over.rested();
         fallen = false;
         said = false;
         v.choose(v.view);
-        if (cold) {
-            p.say("Her şey kapalı. Kontrol listesi sağda: akü, {p.e.starter}, motorlar\nCtrl+E: otomatik marş · Shift+C: liste", 10);
-            aids.desk.show("check", true);
-        } else if (how == "aar") p.say("Havada yakıt ikmali: tanker önünde\nProbu sepete 1-2 m/s ile sok · Shift+A otomatik", 9);
-        else if (how == "tanker") p.say("Tanker görevi: Shift+M ile hortumları aç\nSabit uç, F-22'ler gelip yakıt alır", 9);
-        else if (how == "strike" && type.hauls) p.say("Havadan ikmal: DZ A 14 km önde\nM kargo rampası · J palet at · halka yeşil olunca bırak", 8);
-        else if (how == "strike") p.say(strike.photos ? "Keşif uçuşu: üç hedefi fotoğrafla\nJ kamera · Shift+O otopilot" : "Bombardıman: eğitim hedefleri önde\nM bomba yuvaları · J bırak · Shift+O otopilot", 7);
-        else if (how == "show") p.say((sea ? "Gösteri uçuşu: gemi önünde" : "Gösteri uçuşu: pist önünde") + "\nF8 duman · Shift+R tam kuru güç · R basılı: art yakıcı", 7);
-        else if (sea && how == "stand") p.say("Güvertedesin: V park freni, R gaz\nMancınığın üstünde dur, Enter ile bağlan", 7);
-        else if (sea && how == "cat") p.say("Mancınık {from.spot + 1} bağlı\nR ile tam gaz, sonra Enter (selam)", 7);
-        else if (sea && how != "air" && how != "fight") p.say("Uçak gemisine iniş: kanca ve takım aşağıda\nTopu ortada tut, güvertede tam gaz ver", 7);
-        else p.say(how == "final" ? "İnişe hazır, pist önünde" : runway ? "Hazır: V park freni, R gaz" : how == "fight" && fight != null && fight.active() ? "Hava savaşı: rakipler önde\nTab silah · J ateş · Shift+Tab hedef · 6 ısı fişeği" : "Havadasın", how == "fight" ? 6 : 4);
+        if (cold) aids.desk.show("check", true);
+        greet(how, cold, sea, runway);
+    }
+    // What to do now, at the beginning of a military flight.
+    priv fun greet(String how, bool cold, bool sea, bool runway) {
+        String port = from != null && from.name != "" ? from.name : "LTFM";
+        String level1 = "AoA {type.civil ? 0 : (int) p.s.onspeed}°";
+        bool on = fight != null && fight.active();
+        String off = "Muharebe kapalı\nMenüden zorluk seç";
+        if (cold) p.say("Cold & Dark · {type.name}\nHer şey kapalı. Sağdaki kontrol listesini takip et: kokpitte BATT → {p.e.starter} → motor şalterleri (veya Ctrl+E otomatik marş) · Shift+C liste", 10);
+        else if (sea && how == "cat") p.say("CAT {from.spot + 1}\nCAT {from.spot + 1} bağlandı — gazı MIL/AB'ye ver, Enter ile selam ver", 7);
+        else if (sea && how == "stand") p.say("Güvertede park\nPark freni çekili (V bırakır). Ön tekeri bir katapultun mekiğine getir, Enter ile bağlan", 7);
+        else if (sea && how.startsWith("final")) p.say("Gemiye yaklaşma\nTakım ve kanca aşağıda. {level1} (HUD braketi FPM'de), köfteyi (sağdaki turuncu ışık) yeşil çizgide tut", 7);
+        else if (how == "aar") p.say("Havada yakıt ikmali · FL150\nÖnündeki A400M tankerin kanat altındaki sepetlerden birine probu (burnun sağında) sok: hizala, 1-2 m/s ile yaklaş. Bağlıyken yakıt akar; geri çekilerek ayrıl. Yakıtın az!", 11);
+        else if (how == "tanker") p.say("Tanker görevi · FL150\nShift+M ile ikmal hortumlarını aç ve sabit uç (yatış < 30°, 170-285 kt). F-22'ler arkana gelip sepete girer ve yakıt alır", 10);
+        else if (how == "strike" && type.hauls) p.say(on ? "Havadan ikmal\nDZ A önde 14 km · M kargo rampası · J palet at (basılı: seri) · yerdeki halka paletin düşeceği yer, yeşil olunca bırak · uçaksavara karşı 6 flare" : off + " (ikmal görevi için)", 10);
+        else if (how == "strike" && strike.photos) p.say(on ? "Stratejik keşif · FL780 · Mach 3\nÜç hedefi fotoğrafla: J kameraları aç, hedefleri ekrandaki kamera şeridine al (yükseklik arttıkça şerit genişler). SAM'lar 79.000 ft üstüne çıkamaz — yüksek ve hızlı kal. Sonra üsse dön, in, N paraşüt" : off, 12);
+        else if (how == "strike" && type.mixed) p.say(on ? "Yer taarruzu\nEğitim hedefi A önde 16 km · Tab silah: top, füze, bomba · J ateş (basılı tut: seri) · yerdeki halka merminin veya bombanın düşeceği yer · uçaksavarlar 7 km'den ateş eder · 6 flare" : off, 10);
+        else if (how == "strike") p.say(on ? "Bombardıman görevi\nEğitim hedefi A önde 30 km · M bomba yuvaları · J bomba bırak (basılı tut: seri) · yerdeki daire bombanın düşeceği yer · uçaksavarlara dikkat" : off, 9);
+        else if (how == "show") p.say((sea ? "Gösteri uçuşu · gemi önde" : "Gösteri uçuşu · pist önde") + "\nF8 duman · Shift+R tam kuru güç · R basılı: art yakıcı", 7);
+        else if (hauling()) { }
+        else if (how == "stand") p.say("{from.called != "" ? from.called : from.title} · {port}\nPark freni çekili (V bırakır). Piste kadar taksi yap; Q / E burun tekerini çevirir", 7);
+        else if (how == "fight") p.say(on ? "Hava muharebesi\nHaydutlar önde · Tab silah · J ateş · Shift+Tab hedef · 6 flare · {sea ? "gemiye" : "piste"} inip dur = yeniden silahlan" : off, 8);
+        else if (how == "final") p.say("Piste yaklaşma · 3 NM · {port}\nTakım aşağıda. {level1}, 3° süzülüş, ~150 kt", 7);
+        else if (!runway) {
+            String more = "";
+            switch (type.id) {
+                case "a400": more = "M kargo rampası · N spoiler";
+                case "c17": more = "M kargo rampası · N spoiler";
+                case "sr71": more = "F4 tam güç + afterburner ile tırman: Mach 3, 80.000 ft";
+                case "f117": more = "M silah yuvaları · N ruddervator hava freni";
+                case "b2": more = "M bomba yuvaları · N drag rudder (hava freni)";
+                def: more = sea ? "G takım · K kanca" : "G takım · N hava freni";
+            }
+            String where = type.hauls ? "8.000 ft · 220 kt" : type.mixed ? "10.000 ft · {type.knots:0} kt" : type.height > 7000 ? "FL250 · 300 kt" : "15.000 ft · 400 kt";
+            p.say("{where}\n{sea ? "Gemi önünde 20 NM. " : type.hauls ? "Havalimanına 20 NM. " : "Havalimanına 25 NM. "}{more}", where.startsWith("15") ? 5 : 6);
+        } else switch (type.id) {
+            case "sr71": p.say("Kara pisti · SR-71\nF4 tam güç + afterburner (2× J58), ~210 kt'ta S ile kaldır, G takım. İnişte N sürükleme paraşütü", 8);
+            case "c17": p.say("Kara pisti · C-17\nF4 tam güç (4× F117), 120 kt'ta S ile kaldır, G takım · M rampa", 7);
+            case "a400": p.say("Kara pisti · A400M\nF4 tam güç (4× TP400 turboprop), 110 kt'ta S ile kaldır, G takım", 7);
+            case "f117": p.say("Kara pisti · F-117\nF4 tam güç (2× F404, afterburner yok), 165 kt'ta S ile kaldır, G takım. Gece daha iyi: menüden saati 22:00 yap", 7);
+            case "b2": p.say("Kara pisti · B-2\nF4 tam güç (4× F118, afterburner yok), 140 kt'ta S ile kaldır, G takım", 7);
+            case "a10": p.say("Kara pisti · A-10\nF4 tam güç (2× TF34, afterburner yok), 130 kt'ta S ile kaldır, G takım · Tab silah: füze, bomba, top", 7);
+            case "f22": p.say("Kara pisti\nF4 tam afterburner, 145 kt'ta S ile kaldır, G takım", 6);
+            def: p.say("Kara pisti · {type.label}\nF4 tam afterburner, {type.rotate:0} kt'ta S ile kaldır, G takım", 6);
+        }
+    }
+    // A load for another air base (Start.to): it is the destination, and delivered when the aircraft stands there.
+    priv chart.Spot load; priv double loaded;
+    priv bool hauling() {
+        load = null;
+        loaded = 0;
+        if (from == null || from.to == "" || {"runway", "stand", "cold"}.indexof(way) < 0) return false;
+        for (s : aids.trip.all) if (s.name.startswith(from.to + " ")) load = s;
+        if (load == null) return false;
+        aids.trip.choose(load);
+        int miles = (int) mx.round(mx.hypot2(load.x - startx, load.z - startz) / 1852);
+        p.say("Kargo uçuşu → {load.name.substring(from.to.length + 1)}\n{from.name} pistinden kalk, {miles} NM uzaktaki üsse uç, in ve dur. HUD'daki ok ve mesafe üssü gösterir · F4 tam güç, 110 kt'ta kaldır", 10);
+        return true;
+    }
+    priv fun hauled(double dt) {
+        if (load == null) return;
+        loaded += dt;
+        if (!p.f.onground || p.f.crashed != "" || mx.hypot2(p.f.vel[0], p.f.vel[2]) > 1 || mx.hypot2(p.f.pos[0] - load.x, p.f.pos[2] - load.z) > 2500) return;
+        int all = (int) loaded;
+        String seconds = "" + all % 60;
+        p.say("^KARGO TESLİM EDİLDİ\n{load.name.substring(from.to.length + 1)} · uçuş süresi {all / 60} dk {seconds.length < 2 ? "0" : ""}{seconds} sn · M ile rampayı aç", 12);
+        load = null;
     }
     // A new flight of a civil aircraft: runway, stand (engines running), cold (everything off), ils (5 miles before the runway), final (3), air.
     priv fun start(String how) {
-        String h = {"runway", "stand", "cold", "roll", "ils", "final", "air", "lesson"}.indexof(how) >= 0 ? how : "air";
+        String h = {"runway", "stand", "cold", "roll", "ils", "final", "air", "lesson", "strait"}.indexof(how) >= 0 ? how : "air";
         if (h == "lesson" && aids.course == null) h = "ils";
         way = h;
         cap.paused = false;
@@ -957,18 +1118,25 @@ class Game {
         fallen = false;
         flown = 0;
         v.choose(v.view);
-        String place = from == null ? "LTBA · Pist 05" : from.title == "" ? from.code : "{from.code} · {from.title}";
+        String place = from == null ? "LTBA · Pist 05" : (from.code == "" ? "" : from.code + " · ") + titled(h);
         if (h == "cold") {
-            p.say("{place}\nHer şey kapalı. Kontrol listesini izleyerek kokpitten çalıştır (K)", 9);
+            int n = p.e.e.length;
+            p.say("^{place}\nUçak tamamen kapalı (Cold & Dark). Kontrol listesini takip ederek {n > 4 ? "altı motoru" : n > 2 ? "dört motoru" : n > 1 ? "iki motoru" : "motoru"} kokpitten çalıştır — K", 9);
             aids.desk.show("check", true);
+        } else {
+            p.say("^*{place}", 3);
+            if (h == "lesson" && cap.beam != null) aids.course.begin(cap.beam, cap.vref);
         }
-        else if (h == "stand" || h == "runway") p.say("{place}\nHazır: V park freni, R gaz", 5);
-        else if (h == "lesson") {
-            p.say("{place}\nİniş kursu: sağdaki pencereyi izle", 5);
-            if (cap.beam != null) aids.course.begin(cap.beam, cap.vref);
-        } else if (h == "ils") p.say("{place}\nİnişe 5 mil, ILS ayarlı", 5);
-        else if (h == "final") p.say("{place}\nİnişe 3 mil", 5);
-        else p.say("{place}\nHavadasın", 4);
+    }
+    // What the start of a civil flight is called.
+    priv String titled(String h) {
+        switch (h) {
+            case "lesson": return "İniş kursu (adım adım)";
+            case "ils": return cap.beam == null ? "ILS · 5 NM" : "ILS {cap.beam.id} · 5 NM";
+            case "final": return "3 NM final · {from.title}";
+            case "air": return "FL" + numbers.padded(numbers.round(p.f.pos[1] * 3.28084 / 100), 3) + " seyir";
+        }
+        return from.called != "" ? from.called : from.title;
     }
     // The next seat.
     priv fun seat(int step) {
@@ -977,13 +1145,35 @@ class Game {
         if (v.view != views.COCKPIT) v.choose(views.COCKPIT);
         v.lookyaw = 0;
         v.lookpitch = pit.pitch;
-        p.say("{name}\nJ: sonraki koltuk", 2);
+        p.say("~{name}\n(J: sonraki koltuk)", 2);
     }
     // The tower of the nearest airport.
     priv double[] mast() {
         var a = cap.world.nearest(p.f.pos[0], p.f.pos[2]);
         if (a == null) return {startx + 150, top + 20, startz};
         return {a.airport.x + 150, a.airport.height + 20, a.airport.z};
+    }
+    // The military side: beside the longest runway, 300 m in from its beginning; on the ship the platform of the landing signal officer.
+    priv double[] edge() {
+        if (from != null && from.ship && ship != null && ship.there) {
+            var q = ship.landing(22, -30);
+            return {q[0], ship.deck + 2.2, q[1]};
+        }
+        numbers.Runway best = null;
+        numbers.Airport home1 = null;
+        for (a : d.fields) if (from == null || a.code == from.code) for (r : a.runways) if (best == null || r.length > best.length) {
+            best = r;
+            home1 = a;
+        }
+        double x = startx;
+        double z = startz;
+        double k = startheading * mx.DEG;
+        if (best != null) {
+            k = best.heading * mx.DEG;
+            x = best.x - sin(k) * best.length / 2;
+            z = best.z + cos(k) * best.length / 2;
+        }
+        return {x + sin(k) * 300 + cos(k) * 70, (home1 != null ? home1.height : top) + 2, z - cos(k) * 300 + sin(k) * 70};
     }
     // On the carrier: hooked to a catapult, parked, or on the way down to it.
     priv fun aboard(String how) {
@@ -1009,45 +1199,77 @@ class Game {
     }
     String way = "runway";                              // how the flight began
     priv bool fallen; priv bool said; priv double gearbefore = 1; priv double brakebefore;
-    // Keys of the program itself; gives false while the menu is open.
-    priv fun keys() {
-        if (choosing) {
-            if (opengl.pressed("escape")) choosing = false;
+    // ---- the pages over the picture ----
+    priv String todo = "";                              // what was chosen there; done once the picture is finished
+    fun openmenu() {
+        double high = mx.round(p.f.pos[1] * 3.28084);
+        pages.about = "Çizilen görüntü {f.nowwide} × {f.nowhigh}, pencere {opengl.width()} × {opengl.height()}";
+        pages.menu("IAS {(int) mx.round(p.dials.ias)} kt · {(int) high} ft");
+        over.menu = true;
+        p.paused = true;
+    }
+    priv fun paged() {
+        String w = pages.look();
+        over.menu = pages.page != front.NONE;
+        if (w == "") return;
+        sound.click();
+        if (w == "fly") {
+            todo = w;
             return;
         }
-        if (foreseeing) {
-            if (opengl.pressed("escape")) foreseeing = false;
+        p.paused = false;
+        if (w == "checks") aids.desk.show("check", true);
+    }
+    // Nothing in the cockpit is touched.
+    priv fun handsoff() {
+        if (hands != null) hands.update(v, false);
+        else if (office != null) office.hands(v, false);
+        v.taken = false;
+        v.blocked = true;
+        over.hint = "";
+        if (pages.page == front.NONE) mouse.shape(pages.sheet().pointer());
+        if (fight != null) fight.trigger = false;
+        if (strike != null) strike.trigger = false;
+    }
+    // Keys and mouse of the program itself.
+    priv fun keys(double dt) {
+        if (pages.page != front.NONE) {
+            handsoff();
+            if (opengl.pressed("f11")) full();
+            paged();
             return;
         }
-        bool free = !over.menu && !over.help;
-        if (free) {
-            aids.desk.look(opengl.width(), opengl.height());
-            if (!aids.keys()) {
-                v.blocked = true;
-                return;
-            }
+        pages.look();
+        if (pages.reading()) {
+            handsoff();
+            if (opengl.pressed("escape") || opengl.pressed("h")) pages.order("help");
+            return;
         }
-        v.blocked = free && aids.desk.pointed;
+        if (others != null) others.look();
+        aids.desk.away = p.stickonmouse;
+        if (!aids.keys(dt)) {
+            handsoff();
+            return;
+        }
+        if (over.menu) return;                          // (the bar has opened it)
+        v.blocked = aids.desk.pointed || others != null && others.pointed();
         if (opengl.pressed("escape")) {
-            if (over.help) over.help = false;
-            else if (!over.menu && aids.desk.closed()) return;
-            else {
-                over.menu = !over.menu;
-                p.paused = over.menu;
-            }
+            openmenu();
+            return;
         }
-        if (opengl.pressed("h")) over.help = !over.help;
+        if (opengl.pressed("h")) pages.order("help");
         if (opengl.pressed("i")) {
-            prefs.strip = !prefs.strip;
+            if (cap != null) prefs.hud = !prefs.hud;
+            else prefs.strip = !prefs.strip;
             prefs.keep();
         }
         if (opengl.pressed("f11")) full();
         if (opengl.pressed("backspace")) begin(way);
         if (cap == null && opengl.pressed("u")) {
             hudoutside = !hudoutside;
-            p.say("Takip görünümünde HUD {hudoutside ? onword : offword}", 1);
+            p.say("Takip görünümü HUD {hudoutside ? onword : offword}", 1);
         }
-        bool mine = v.view == views.COCKPIT && !over.menu && !over.help && !v.blocked && (others == null || !others.pointed());
+        bool mine = v.view == views.COCKPIT && !v.blocked;
         if (hands != null) {
             hands.update(v, mine);
             v.taken = hands.taken;
@@ -1057,9 +1279,9 @@ class Game {
             v.taken = office.taken;
             over.hint = office.hint;
         }
-        if (fight != null) fight.trigger = !over.menu && opengl.key("j");
-        if (strike != null) strike.trigger = fight.trigger;
-        if (over.menu) return;
+        mouse.shape(v.blocked ? pages.sheet().pointer() : p.stickonmouse ? 8 : mouse.named(hands != null ? hands.pointer() : office.pointer()));
+        if (fight != null) fight.trigger = opengl.key("j") || squeezed;
+        if (strike != null) strike.trigger = fight.trigger && (!type.mixed || fight.chosen == "bomb");
         p.keys();
         v.hands();
         if (fight == null) return;
@@ -1073,6 +1295,7 @@ class Game {
         if (type.display && opengl.pressed("f8")) act("smoke");
     }
     bool smoking;                                       // the smoke of an air show is on
+    priv bool squeezed;                                 // for tests: the trigger is held
     // The display aircraft: smoke instead of weapons.
     priv fun showing(String what) {
         switch (what) {
@@ -1127,6 +1350,27 @@ class Game {
             if (w[1] == "engine.throttle") cap.f.throttle = w[2].todouble();
             return;
         }
+        if (what.startswith("shoot=")) {                        // for tests: the trigger is held, shoot=1, shoot=0
+            squeezed = what.endswith("1");
+            if (fight != null) fight.trigger = squeezed;
+            if (strike != null) strike.trigger = squeezed && (!type.mixed || fight.chosen == "bomb");
+            return;
+        }
+        if (cap == null && what.startswith("dive=")) {          // for tests: the nose and the way go down by so many degrees
+            double a = what.substring(5, what.length).todouble() * mx.DEG;
+            double h = d.heading * mx.DEG;
+            double fast = mx.hypot3(p.f.vel[0], p.f.vel[1], p.f.vel[2]);
+            p.f.vel[0] = sin(h) * cos(a) * fast;
+            p.f.vel[1] = -sin(a) * fast;
+            p.f.vel[2] = -cos(h) * cos(a) * fast;
+            double ch = cos(-h / 2);
+            double sh = sin(-h / 2);
+            double ca = cos(-a / 2);
+            double sa = sin(-a / 2);
+            double[] turned = {ch * sa, sh * ca, -sh * sa, ch * ca};
+            for (i : 0..3) p.f.q[i] = turned[i];
+            return;
+        }
         if (office != null && what.startswith("set=")) {        // for tests: a switch or knob of a military cockpit, set=f18/n/flood=1
             var w = what.split("=");
             office.c.store[w[1]] = w[2].todouble();
@@ -1158,7 +1402,7 @@ class Game {
         }
         if (what == "cat") {
             if (ship != null) ship.key();
-            else p.say("{type.name} mancınıktan kalkamaz, kara pistini kullan", 2);
+            else p.say("!{type.name} katapulttan kalkamaz — kara pistini kullan", 2);
             return;
         }
         if (what == "goal+" || what == "goal-") {
@@ -1174,7 +1418,7 @@ class Game {
             return;
         }
         String said = "";
-        if (strike != null) {
+        if (strike != null && !type.mixed) {
             switch (what) {
                 case "fire": said = strike.fire();
                 case "hold": strike.trigger = true;
@@ -1191,10 +1435,16 @@ class Game {
         switch (what) {
             case "cycle": said = fight.cycle();
             case "next": said = fight.next();
-            case "fire": said = fight.fire_();
+            case "fire": said = strike != null && fight.chosen == "bomb" ? strike.fire() : fight.fire_();
             case "cm": fight.countermeasures();
-            case "hold": fight.trigger = true;
-            case "loose": fight.trigger = false;
+            case "hold": {
+                fight.trigger = true;
+                if (strike != null) strike.trigger = fight.chosen == "bomb";
+            }
+            case "loose": {
+                fight.trigger = false;
+                if (strike != null) strike.trigger = false;
+            }
             def: p.act(what);
         }
         if (said != "") p.say(said, 1.4);
@@ -1305,12 +1555,29 @@ class Game {
         bool still = p.paused || over.menu;
         fight.landing = p.f.gearpos > 0.5 || (refuel != null && refuel.busy);
         double under = ground(p.f.pos[0], p.f.pos[2]);
+        bool mixed = strike != null && type.mixed;
+        if (mixed) {
+            strike.seen = way == "strike" || fight.chosen == "bomb";
+            fight.bombs = strike.bombs;
+            fight.bombmost = strike.most;
+            fight.about = strike.seen ? strike.title() : "";
+            fight.bombing = strike.line();
+        }
+        fight.within = v.view == views.COCKPIT;
         fight.update(still ? 0 : dt, p.f.pos[1] - under - p.s.restheight, v.at, v.angle, p.f.crashed == "", d.night);
         if (jet != null) {
             jet.loaded("ir", fight.heat);
             jet.loaded("rdr", fight.radar);
         }
-        if (strike != null) {
+        if (mixed) {
+            if (fight.filled) strike.bombs = strike.most;
+            fight.filled = false;
+            strike.update(still ? 0 : dt, p.f.crashed == "");
+            if (jet != null) jet.loaded("bomb", strike.bombs);
+            d.bombs = strike.bombs;
+            if (strike.seen && strike.aim != null) d.goal = strike.aim;
+            else if (strike.aim != null && d.goal != null && d.goal.kind == "target") d.goal = field;
+        } else if (strike != null) {
             strike.update(still ? 0 : dt, p.f.crashed == "");
             if (jet != null) jet.loaded("cargo", strike.bombs);
             if (office != null) strike.inform(office.c);
@@ -1318,10 +1585,12 @@ class Game {
             d.weapon = type.hauls ? "cargo" : "bomb";
             d.bombs = strike.bombs;
             d.kills = fight.kills;
-            over.level = fight.levelname();
             return;
         }
-        if (office != null) fight.inform(office.c);
+        if (office != null) {
+            fight.inform(office.c);
+            if (mixed) strike.inform(office.c);
+        }
         if (!type.bays) opened = false;
         else if (fight.baying() && !opened) {
             opened = true;
@@ -1337,9 +1606,7 @@ class Game {
         d.gun = fight.shells;
         d.flares = fight.cm;
         d.kills = fight.kills;
-        over.level = fight.levelname();
     }
-    priv bool wide;
     priv fun full() {
         wide = !wide;
         opengl.fullscreen(wide);
@@ -1347,39 +1614,10 @@ class Game {
     priv fun menu(String what) {
         if (what == "") return;
         sound.click();
-        if (what == "go" || what == "again" || what == "air" || what == "fight") {
-            over.menu = false;
+        if (what == "again") {
             p.paused = false;
-            if (what == "go") return;
-            bool range = what == "fight" && strike != null;
-            String how = what == "again" ? way == "air" || way == "fight" || way == "strike" ? "runway" : way : range ? "strike" : what;
-            // the range is far from the airport: another map
-            if (range && way != "strike") wanted = strike.approach(from == null ? 40.98 : from.lat, from == null ? 28.8 : from.lon);
-            else if (!range && way == "strike" && home != null) {
-                home.how = how;
-                wanted = home;
-            } else begin(how);
-        } else if (what == "place") choosing = chooser != null && fields != null;
-        else if (what == "weather" && chooser != null && chooser.today != null) {
-            foreseeing = true;
-            chooser.enter();
-            chooser.sheet.changed = false;
+            begin(way);
         }
-        else if (what == "level") {
-            fight.harder();
-            if (!fight.active()) fight.reset(40);
-        } else if (what == "keys") over.help = true;
-        else if (what == "wishes") {
-            over.menu = false;
-            p.paused = false;
-            aids.desk.show("wishes", true);
-        }
-        else if (what == "full") full();
-        else if (what == "sound") sound.muted = !sound.muted;
-        else if (what == "plane") {
-            anew = true;
-            leave = true;
-        } else if (what == "quit") leave = true;
     }
     // What is heard.
     // ---- the sounds of a civil aircraft (voices.rpp) ----
@@ -1440,8 +1678,8 @@ class Game {
             if (e.what == flight.IMPACT || e.what == flight.COLLAPSE || e.what == flight.STRIKE || e.what == flight.DETACHED) {
                 v.impact(hard);
                 aids.report.hardest = max(aids.report.hardest, hard);
-                if (x.crashed == "" && e.what == flight.STRIKE) p.say("Pervane yere vurdu!", 2.5);
-                else if (x.crashed == "" && e.what != flight.IMPACT) p.say("{aids.report.named(e.part)} {e.what == flight.COLLAPSE ? "çöktü" : "koptu"}!", 2.5);
+                if (x.crashed == "" && e.what == flight.STRIKE) p.say("!^Pervane yere vurdu!", 2.5);
+                else if (x.crashed == "" && e.what != flight.IMPACT) p.say("!^{aids.report.named(e.part)} {e.what == flight.COLLAPSE ? "çöktü" : "koptu"}!", 2.5);
             }
             else if (e.what == flight.BOUNCE) v.impact(hard * 0.35);
             else if (e.what == flight.SPLASH) v.splash(hard);
@@ -1468,6 +1706,12 @@ class Game {
         calls.update(dt, aloft);
         if (crowd != null && r.powered) {
             calls.tcas(crowd.state, crowd.clear);
+            if (crowd.state != "" && crowd.state != nearby) {
+                String w = "{crowd.range:1} NM · " + (abs(crowd.dh) < 100 ? "aynı yükseklikte" : "{numbers.round(abs(crowd.dh) / 100) * 100} ft {crowd.dh > 0 ? "yukarıda" : "aşağıda"}");
+                if (crowd.state == "TA") p.say("~Yakında uçak var\n{w}", 4);
+                else p.say("!{crowd.state == "climb" ? "TIRMAN" : "ALÇAL"}\nTCAS · {w}", 4);
+            }
+            nearby = crowd.state;
             crowd.clear = false;
         }
     }
@@ -1495,21 +1739,28 @@ class Game {
             touched = p.f.landedat;
             if (flown > 1 && cap == null) sound.chirp(min(1, abs(p.f.sink) * 196.85 / 600));
             if (flown > 1.2 && cap != null) settled(abs(p.f.sink) * 196.85);
-            else if (flown > 3 && (ship == null || ship.over(p.f.pos[0], p.f.pos[2], p.f.pos[1]) < 0)) p.say("İniş: {numbers.round(abs(p.f.sink) * 196.85)} ft/dk", 4);
+            else if (flown > 1.2 && cap == null && (ship == null || ship.over(p.f.pos[0], p.f.pos[2], p.f.pos[1]) < 0)) {
+                int down = numbers.round(abs(p.f.sink) * 196.85);
+                p.say("~{down < 150 ? "Yumuşak iniş" : down < 400 ? "İniş" : "Sert iniş"}\n{down > 0 ? "-" : ""}{down} ft/dk", 3);
+            }
         }
+        if (cap != null && p.f.scraping && p.f.crashed == "" && p.time > p.sayuntil) p.say("!Kuyruk sürtüyor!", 1);
         flown = d.ground ? 0 : flown + dt;
         if (p.f.crashed != "" && !fallen) {
             fallen = true;
             if (cap != null) sound.civil.burst(1.2, 260, 1); else sound.impact(1);
         }
     }
+    priv String nearby = "";                                // what the traffic warning said last
     priv double touched = -1; priv double flown;           // the last touch of the wheels, seconds in the air
     // How the landing was (feet per minute).
     priv fun settled(double sink) {
         for (i : 7..9) if (p.f.state[i] != flight.FINE) return;             // a leg broke
         for (i : 0..p.f.touching - 1) if (p.f.contacts[i].what == flight.METALLIC) return;   // on the belly
         String word = sink < 80 ? "Kaymak gibi!" : sink < 200 ? "Yumuşak iniş" : sink < 400 ? "Sert iniş" : "Çok sert iniş";
-        p.say("{word}\n{numbers.round(sink)} ft/dk", 4);
+        String kind = pavement(p.f.pos[0], p.f.pos[2]) > -1e8 || earth.height(p.f.pos[0], p.f.pos[2]) <= 0 ? "" : " · grass";
+        int down = numbers.round(sink);
+        p.say("^~{word}\n{down > 0 ? "-" : ""}{down} ft/dk{kind}", 4);
     }
     // The height of runways, taxiways and aprons, -1e9 where there are none. Without the airports of the map (--oldfields) everything
     // around the start is level.
@@ -1565,7 +1816,7 @@ class Game {
         m.h = p.s.restheight;
         m.ground = p.f.onground;
         m.crashed = p.f.crashed != "";
-        m.paused = p.paused || over.menu || choosing || resting;
+        m.paused = p.paused || over.menu || resting;
         m.gear = p.f.gearpos;
         m.burner = d.ab;
         others.update(dt);
@@ -1600,10 +1851,15 @@ class Game {
     // What the player has set to taste in the window "Ayarlar".
     bool fixedsize;                                     // the option --sharp counts
     priv fun wished() {
-        over.strip = prefs.strip;
         sound.volume = prefs.volume;
-        if (!fixedsize && sharp != prefs.points) {
+        if (!fixedsize && (sharp != prefs.points || fine != prefs.quality)) {
             sharp = prefs.points;
+            fine = prefs.quality;
+            double k = fine == 1 ? 0.6 : fine == 3 ? 1.25 : fine == 4 ? 1.5 : 1.0;
+            if (city != null) city.sight(k);
+            if (wood != null) wood.far = 4800 * k;
+            points = 921600;
+            roof = 2073600;
             calm = 0;
             span = 0;
             counted = 0;
@@ -1612,11 +1868,33 @@ class Game {
         if (prefs.traffic == 0 && crowd.density > 0) crowd.stop();
         crowd.density = prefs.traffic;
     }
+    bool clicking;                                      // for tests: the clicks of --clicks= go to the windows of the flight
+    // The right end of the bar at the upper edge: the nearest airport, hour and wind.
+    priv double statednext; priv String stated = "";
+    priv fun state1(double dt) {
+        statednext -= dt;
+        if (statednext > 0) return;
+        statednext = 0.5;
+        numbers.Airport best = null;
+        double least = 1e12;
+        for (a : d.fields) {
+            double m = mx.hypot2(a.x - p.f.pos[0], a.z - p.f.pos[2]);
+            if (m >= least) cont;
+            least = m;
+            best = a;
+        }
+        stated = (cap == null ? type.name + " · " : "") + (best == null ? "" : "{best.code} {numbers.fixed(least / numbers.NM, 1)} nm · ") + today.hour() + " · rüzgâr {numbers.three(today.windfrom)}/{(int) mx.round(today.wind)}";
+        aids.desk.about(stated);
+    }
     fun advance(double dt, bool alone) {
         spent("between");
         wished();
         status(dt);
-        if (!alone) keys();
+        if (!alone || clicking) keys(dt);
+        else {
+            pages.look();
+            aids.desk.look(dt);
+        }
         p.advance(dt, alone || over.menu || aids.typing());
         spent("flight");
         v.update(dt);
@@ -1629,7 +1907,10 @@ class Game {
         craft.night = d.night;
         craft.update(dt, inside, off);
         if (jet != null) jet.update(p.paused ? 0 : dt, inside);
-        if (type.hauls) route();
+        if (type.hauls) {
+            route();
+            hauled(p.paused || over.menu ? 0 : dt);
+        }
         trailing();
         spent("craft");
         if (foe > 0 && strike != null) above();
@@ -1643,6 +1924,7 @@ class Game {
             worn.oil = cap != null ? (cap.sys.flagged("smoke.on") || cap.sys.flagged("smoke") && cap.sys.r.running ? 1 : 0) : smoking && p.e.n2() > 40 && p.f.crashed == "" ? 1 : 0;
             worn.update(p.paused || over.menu || resting ? 0 : dt, sky != null && sky.light.good() ? 1 - 0.91 * sky.light.night : 1.0, v.angle);
         }
+        if (wave != null && wave.good()) wave.update(p.paused || over.menu || resting ? 0 : dt, p.f, d.nz, sky != null && sky.light.good() ? 1 - 0.965 * sky.light.night : 1.0);
         shipping(dt);
         refuelling(dt);
         if (foe > 0 && strike == null && fight != null && fight.bandits.length >= foe) beside(fight.bandits[foe - 1]);
@@ -1699,9 +1981,23 @@ class Game {
         if (office != null) office.shine(c);
         haze.update(dt, c, inside || type.civil);
         d.read(p, dt, ground(p.f.pos[0], p.f.pos[2]));
-        aids.update(dt, d);
+        aids.update(dt, d, over.menu);
+        state1(dt);
+        over.told = aids.report != null && (aids.report.told || p.f.crashed != "" && aids.report.waited > 4);
+        if (cap == null) {
+            over.hook = p.s.hooked ? "Kanca|" + (p.hookgoal > 0 ? "aşağı" : "yukarı") : "";
+            over.aims = aids.trip.goal != null;
+            over.helped = p.steered;
+        }
+        over.update(dt, d, p, inside, v.name());
+        if (cap == null && !p.paused && !over.menu) over.feel(dt, d.nz);
+        if (ship != null) {
+            var page1 = pages.sheet();
+            ship.fill(page1.of("#lso"), !over.menu);
+            lander.fill(page1.of("#acls"), dt, !over.menu);
+        }
         if (pit != null) pit.sought = inside ? aids.guide() : "";
-        if (aids.map.open) company1();
+        if (aids.map.there()) company1();
         noise(dt, inside);
         spent("numbers");
         craft.armed = d.armed;
@@ -1732,9 +2028,14 @@ class Game {
         chip = each;
         if (sharp > 0) return;
         double all = min(opengl.width() * 1.0 * opengl.height(), 2073600.0);
-        if (each > 0.023 && calm > 4 && points > 480000) {
+        // "Kalite": between how many points it may choose
+        double least = fine == 1 ? min(all, 300000.0) : fine == 3 ? all * 0.56 : fine == 4 ? all : min(all, 480000.0);
+        if (fine == 1) all *= 0.42;
+        else if (fine == 2) all *= 0.72;
+        if (points > all || points < least) points = mx.clamp(points, min(least, all), all);
+        if (each > 0.023 && calm > 4 && points > least) {
             roof = min(points, all) * 0.95;
-            points = max(480000.0, min(points, all) * max(0.7, 0.019 / each));
+            points = max(least, min(points, all) * max(0.7, 0.019 / each));
             calm = 0;
         } else if (each < 0.013 && calm > 12 && points < min(all, roof)) {
             points = min(min(all, roof), points * 1.25);
@@ -1813,50 +2114,33 @@ class Game {
         glBindVertexArray(nothing);
         glDrawArrays(GL_TRIANGLES, 0, 3);
         bool inside = v.view == views.COCKPIT;
+        hud.field = null;
         if (d.power && p.f.crashed == "" && (office == null || office.hudon) && (inside || hudoutside && v.view == views.CHASE)) hud.draw(target, w, h, f.cams[f.main[0]], inside, p.s.eye, p.f.pos, p.f.q, d, last);
-        if (ship != null && !over.menu && !choosing && !over.help) {
-            ship.draw(g, target, w, h);
-            lander.draw(g, fight, target, w, h);
-        }
-        if (refuel != null && !over.menu && !choosing && !over.help) refuel.draw(g, f.cams[f.main[0]], target, w, h);
-        if (fight != null && !over.menu && !choosing && !over.help) {
-            double foot = over.strip && !inside ? 80 * mx.clamp(h / 900.0, 0.75, 3) : 0;
+        if (cap == null && inside && p.f.crashed == "") over.dim(g, target, w, h);
+        if (refuel != null && !over.menu) refuel.draw(g, f.cams[f.main[0]], target, w, h);
+        if (fight != null && !over.menu) {
+            double foot = over.foot();
             fight.overlay(g, target, w, h, f.cams[f.main[0]], v.angle, foot);
+            if (strike != null) strike.free = hud.field;
             if (strike != null && !fueling()) strike.overlay(g, target, w, h, f.cams[f.main[0]], foot);
         }
-        if (others != null && !over.menu && !choosing && !over.help) others.draw(g, f.cams[f.main[0]], target, w, h, fight == null, d.night);
-        if (pit != null && inside && !over.menu && !choosing && !over.help) pit.outline(g, target, w, h, f.cams[f.main[0]]);
-        if (!over.menu && !choosing && !over.help && !foreseeing) {
-            aids.desk.about = "{from == null ? "LTBA" : from.code} · {today.title()}";
-            aids.draw(target, w, h, inside || !over.strip ? 8 : 66);
-        } else aids.low = 0;
-        over.lower = aids.low;
-        over.told = aids.report != null && (aids.report.told || p.f.crashed != "" && aids.report.waited > 4);
-        over.mute = sound.muted;
-        String about = from == null ? "İstanbul Atatürk" : "{from.name}";
-        String what = "";
-        if (foreseeing && !choosing) {
-            if (chooser.foresee(target, w, h) && target == 0) {
-                foreseeing = false;
-                chooser.remember();
-            }
-        } else if (!choosing) what = over.draw(target, w, h, d, p, inside, "{type.name} · {about}");
-        else {
-            String said = chooser.draw(target, w, h, "Geri");
-            if (said != "" && target == 0) choosing = false;
-            if (said == "go" && target == 0) wanted = chooser.choice();
+        if (others != null) {
+            others.fill(f.cams[f.main[0]], w, h, !over.menu, fight == null || fight.quiet);
+            if (!over.menu) others.draw(g, f.cams[f.main[0]], target, w, h, d.night);
         }
-        if (target == 0) menu(what);
+        if (pit != null && inside && !over.menu) pit.outline(g, target, w, h, f.cams[f.main[0]]);
+        pages.draw(target, w, h);
     }
-    // What was chosen on the page with the airports, once the picture is finished.
+    // Another place to fly from, once the picture is finished.
     priv chooser.Start wanted;
     priv double foreseen;
-    // Hour or weather were changed during the flight: seen at once.
+    // Hour or weather were changed on a page: seen at once.
     priv fun foresee() {
-        if (!foreseeing || !chooser.sheet.changed || chooser.sheet.busy() && clock() - foreseen < 0.12) return;
-        chooser.sheet.changed = false;
+        if (!pages.blown || clock() - foreseen < 0.12) return;
+        pages.blown = false;
         blown();
         foreseen = clock();
+        chooser.remember();
     }
     // The weather has been changed during the flight.
     priv fun blown() {
@@ -1872,6 +2156,22 @@ class Game {
         if (others != null && others.airnew) {          // another player has changed it
             others.airnew = false;
             blown();
+        }
+        if (pages.turned) {
+            pages.turned = false;
+            v.zoom = prefs.fov;
+            if (fight != null) fight.level = prefs.level;
+        }
+        if (todo == "fly") {
+            todo = "";
+            // another aircraft, or with others instead of alone: the program starts again, the memory is surely free then
+            if (pages.plane != type.id || company.on != (others != null)) {
+                anew = true;
+                leave = true;
+                pages.loading(opengl.width(), opengl.height(), pages.plane, "Uçak değiştiriliyor…", 0);
+                return;
+            }
+            wanted = chooser.choice();
         }
         if (wanted == null) return;
         var to = wanted;
@@ -1907,39 +2207,38 @@ class Game {
     priv u32 whole; priv u32 wholepicture;
 }
 
-// The pages for the aircraft and the airport before anything else is read; null = the window was closed.
-priv chooser.Start choose(hangar.Hangar first, chooser.Chooser page, double test, String shots) {
+// The pages before a flight, until one begins; false = the window was closed.
+extern "user32" long GetForegroundWindow();
+extern "user32" int ShowWindow(long window, int how);
+priv bool wide = false;
+priv bool choose(front.Front pages, double test, String shots) {
     double t = clock();
-    bool plane = first != null;
-    if (plane) mouse.lead(option("clicks", ""));
+    int n = 0;
+    mouse.lead(option("clicks", ""));
     while (opengl.open()) {
-        sleep(8);
+        sleep(6);
         int w = opengl.width();
         int h = opengl.height();
         if (w < 16 || h < 16) cont;
         mouse.look(clock() - t);
-        if (plane) {
-            if (first.draw(0, w, h) == "go") {
-                plane = false;
-                page.plane = first.id;
-                needs(page, jets.of(first.id));
-                page.mission = jets.of(first.id).mission;
-                page.enter();
-            }
-        } else {
-            String said = page.draw(0, w, h, first != null ? "Uçak seç" : "");
-            if (said == "go") return page.choice();
-            if (said == "back") {
-                plane = true;
-                first.enter();
-            }
+        if (opengl.pressed("f11")) {
+            wide = !wide;
+            opengl.fullscreen(wide);
         }
+        if (pages.look() == "fly") return true;
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glViewport(0, 0, w, h);
+        glClearColor(0, 0, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        pages.draw(0, w, h);
+        n++;
         if (test > 0 && clock() - t > option("pages", "2.5").todouble()) {            // for tests: --choose, a picture of the page, then on with the flight
+            println("{n} pictures of the pages in {clock() - t:1} s");
             if (shots != "") snapshot("{shots}/page.rgba", w, h);
-            return page.choice();
+            return true;
         }
     }
-    return null;
+    return false;
 }
 // The program once more, for another aircraft: the memory is surely free then.
 extern "shell32" long ShellExecuteW(long window, u16* verb, u16* file, u16* words, u16* folder, int show);
@@ -1947,9 +2246,12 @@ extern "kernel32" u32 GetModuleFileNameW(long module, u16* name, u32 room);
 priv fun again() {
     unsafe {
         u16* name = alloc(1024);
+        u16* words = alloc(200);
         GetModuleFileNameW(0, name, 1024);
-        ShellExecuteW(0, null, name, null, null, 1);
+        MultiByteToWideChar(65001, 0, "--go{company.on ? " --together" : ""}{wide ? " --wide" : ""}{given("opengl") ? " --opengl" : ""}", -1, words, 200);
+        ShellExecuteW(0, null, name, words, null, 1);
         free(name);
+        free(words);
     }
 }
 priv fun snapshot(String to, int w, int h) {
@@ -2023,6 +2325,14 @@ fun play(String root) {
     for (w : os.args()) if (!w.startswith("--")) scene = w;
     var size = option("size", "1280x720").split("x");
     opengl.window("T-Flight", size[0].toint(), size[1].toint());
+    if (option("size", "") == "" && option("test", "0") == "0") {             // as large as the screen, like the browser game
+        opengl.open();
+        ShowWindow(GetForegroundWindow(), 3);
+        if (given("wide")) {
+            wide = true;
+            opengl.fullscreen(true);
+        }
+    }
     double t0 = clock();
     var painter = new paint.Paint();
     var page = new chooser.Chooser(painter, root);
@@ -2047,7 +2357,8 @@ fun play(String root) {
     if (option("mp", "") != "") {                      // for tests: flying with others under this name
         company.on = true;
         company.name = option("mp", "");
-    } else if (test > 0 && !given("choose")) company.on = false;
+    } else company.on = given("together");              // alone, unless the room was chosen on the home page
+    var pages = new front.Front(painter, page, today, company, root);
     chooser.Start start = null;
     String plane = option("ac", "f22");
     needs(page, jets.of(plane));
@@ -2056,23 +2367,22 @@ fun play(String root) {
         if (option("from", "") != "") {
             page.ask(option("from", ""));
             start = page.choice();
+        } else if (given("go")) {
+            pages.again();
+            plane = pages.plane;
+            start = page.choice();
         } else if (test <= 0 || given("choose")) {
-            hangar.Hangar first = null;
-            if (option("ac", "") == "") {
-                String[] ids = {};
-                for (t : jets.all()) if (fileexists("{root}/native/data/packed/ac_{t.id}.tfc") || fileexists("{root}/native/data/frames/ac_{t.id}.tfc")) ids.add(t.id);
-                first = new hangar.Hangar(painter, root, ids, page.plane);
-                first.lobby = company;
-                if (!first.good()) first = null;
-            }
             presence.tell("", "");
-            start = choose(first, page, test, shots);
-            if (start == null) return;
-            if (first != null) plane = page.plane;
+            if (option("ac", "") != "") plane = option("ac", "");
+            if (given("choose") && option("ac", "") != "" && !jets.of(plane).civil) pages.war(plane, option("tab", "ac"));
+            else pages.home();
+            if (!choose(pages, test, shots)) return;
+            if (pages.plane != "") plane = pages.plane;
+            start = page.choice();
         }
     }
     t0 = clock();
-    var g = new Game(root, scene, plane, painter, page.good() ? page : null, start);
+    var g = new Game(root, scene, plane, painter, page.good() ? page : null, start, pages);
     g.sharp = option("sharp", test > 0 ? "1" : "0").todouble();
     g.fixedsize = test > 0 || option("sharp", "") != "";
     if (test <= 0) hurry();
@@ -2081,6 +2391,7 @@ fun play(String root) {
     g.v.choose(option("view", "0").toint());
     if (option("yaw", "") != "") g.v.orbityaw = option("yaw", "").todouble();
     if (option("away", "") != "") g.v.away = option("away", "").todouble();
+    if (option("high", "") != "") g.v.orbitpitch = option("high", "").todouble();
     if (option("eye", "") != "") for (w : option("eye", "").split(":")) g.v.fixed.add(w.todouble());
     g.foe = option("foe", "0").toint();
     if (option("hide", "") != "") for (n : option("hide", "").split(",")) for (i : g.part.first..g.part.last) if (g.f.nodes[i].name == n || "{i}" == n) g.f.nodes[i].visible = false;      // for tests: without these parts
@@ -2093,8 +2404,7 @@ fun play(String root) {
         g.p.f.parking = false;
         if (g.cap != null) g.cap.sys.set("engine.throttle", 1);
     }
-    if (given("menu")) g.over.menu = true;
-    if (given("help")) g.over.help = true;
+    g.clicking = option("clicks", "") != "" && start != null && !given("choose");
     if (given("air")) g.begin("air");
     if (option("start", "") != "") {                    // in the air anywhere, for tests: x:height:z:heading:m/s
         double[] n = {};
@@ -2120,6 +2430,9 @@ fun play(String root) {
         g.v.choose(g.v.view);
     }
     if (!given("cold")) g.warm();
+    pages.close();
+    if (given("help")) g.pages.order("help");
+    if (given("menu")) g.openmenu();
     memory("after the first pictures");
     String voices = g.cap != null ? "{root}/assets/sounds/voice" : "{root}/assets/sounds/voice/betty";
     if (test <= 0 && !given("quiet")) g.sound.start(voices);

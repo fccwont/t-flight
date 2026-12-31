@@ -1,0 +1,559 @@
+// Style sheets of the pages: reads what tools/native/webui.mjs made of those of the browser game, finds the rules that go with an
+// element and works out how it looks. All lengths come out in points of the screen (scale = points per CSS pixel).
+pack dom;
+pack mx;
+
+double scale = 1; int wide = 1280; int high = 720;          // the window
+
+// properties, numbered as in webui.mjs
+final int DISPLAY = 0; final int POSITION = 1; final int LEFT = 2; final int RIGHT = 3; final int TOP = 4; final int BOTTOM = 5; final int WIDTH = 6; final int HEIGHT = 7;
+final int MINWIDTH = 8; final int MAXWIDTH = 9; final int MINHEIGHT = 10; final int MAXHEIGHT = 11; final int MARGINTOP = 12; final int MARGINRIGHT = 13; final int MARGINBOTTOM = 14; final int MARGINLEFT = 15;
+final int PADTOP = 16; final int PADRIGHT = 17; final int PADBOTTOM = 18; final int PADLEFT = 19; final int EDGETOP = 20; final int EDGERIGHT = 21; final int EDGEBOTTOM = 22; final int EDGELEFT = 23;
+final int INKTOP = 24; final int INKRIGHT = 25; final int INKBOTTOM = 26; final int INKLEFT = 27; final int RADIUS = 28; final int BACK = 29; final int PICTURE = 30; final int PICTURESIZE = 31;
+final int PICTUREAT = 32; final int ORIGIN = 33; final int COLOUR = 34; final int FAMILY = 35; final int SIZE = 36; final int WEIGHT = 37; final int LINE = 38; final int LETTERS = 39; final int ALIGN = 40;
+final int SPACES = 41; final int CUT = 42; final int OVERX = 43; final int OVERY = 44; final int OPACITY = 45; final int VISIBLE = 46; final int LAYER = 47; final int GROW = 48; final int SHRINK = 49;
+final int BASIS = 50; final int DIRECTION = 51; final int WRAP = 52; final int ROWGAP = 53; final int COLUMNGAP = 54; final int ITEMS = 55; final int SELF = 56; final int CONTENT = 57; final int CELLS = 58;
+final int CELL = 59; final int COLUMNS = 60; final int ROWS = 61; final int MOREROWS = 62; final int COLUMN = 63; final int ROW = 64; final int ASPECT = 65; final int SHADOW = 66; final int LETTERSHADOW = 67;
+final int MOVES = 68; final int EASES = 69; final int SAYS = 70; final int CURSOR = 71; final int POINTER = 72; final int RAISED = 73; final int DOTTED = 74; final int ALL = 76;
+// ways to be shown
+final int NONE = 0; final int BLOCK = 1; final int INLINE = 2; final int INBLOCK = 3; final int FLEX = 4; final int GRID = 5; final int TABLE = 6; final int TABLEROW = 7; final int TABLECELL = 8; final int INFLEX = 9;
+// what a length can be besides a number
+final int SUM = 0; final int AUTO = 1; final int NO = 2; final int CONTENTWIDE = 3; final int BETWEEN = 4; final int LEAST = 5; final int MOST = 6; final int LIKE = 7;
+// alignment
+final int NORMAL = 0; final int STRETCH = 1; final int START = 2; final int MIDDLE = 3; final int END = 4; final int APART = 5; final int BASELINE = 6;
+// states of an element
+final int HOVER = 1; final int ACTIVE = 2; final int FOCUS = 4; final int OFF = 8; final int KEYED = 16;
+
+class Length {
+    double px; double em; double vw; double vh; double pc; int how; Length[] of = {};
+    // in points of the screen, without the part that depends on the room there is
+    double now(double letter) {
+        if (how >= BETWEEN) {
+            double a = of[0].now(letter);
+            double b = of[1].now(letter);
+            if (how == LEAST) return min(a, b);
+            if (how == MOST) return max(a, b);
+            return max(a, min(b, of[2].now(letter)));
+        }
+        return px * scale + em * letter + vw * wide / 100 + vh * high / 100;
+    }
+}
+Length length(String s) {
+    var l = new Length();
+    if (s == "a") l.how = AUTO;
+    else if (s == "n") l.how = NO;
+    else if (s == "x") l.how = CONTENTWIDE;
+    else if (s.endswith(")")) {
+        l.how = s.startswith("c") ? BETWEEN : s.startswith("m") ? LEAST : MOST;
+        for (p : s.substring(2, s.length - 1).split("|")) l.of.add(length(p));
+    } else {
+        var p = s.split(",");
+        l.px = p[0].todouble();
+        if (p.length > 1) l.em = p[1].todouble();
+        if (p.length > 2) l.vw = p[2].todouble();
+        if (p.length > 3) l.vh = p[3].todouble();
+        if (p.length > 4) l.pc = p[4].todouble();
+    }
+    return l;
+}
+// A colour written as a number (alpha, blue, green, red).
+u32 ink(String s) { return (u32) s.tolong(); }
+
+class Layer { String path = ""; String icon = ""; u32 colour; double turn; u32[] colours = {}; double[] at = {}; }      // a picture, an icon or a slope behind an element
+class Shade { bool inside; double x; double y; double soft; double grow; u32 colour; }
+class Track { int kind; double part; Length wide; }                 // of a grid: 0 fixed, 1 a share, 2 a share that may be nothing, 3 as big as what is in it
+class Move { bool turns; double angle; Length x; Length y; }
+
+final int LENGTH = 0; final int NUMBER = 1; final int CURRENT = 2; final int LINES = 3; final int LAYERS = 4; final int FITS = 5; final int PLACE = 6; final int TRACKS = 7; final int CELLAT = 8;
+final int SHADES = 9; final int MOVED = 10; final int EASED = 11; final int WORDS = 12; final int LIKEUP = 13;
+class Decl { int prop; int kind; double v; double w; int how; Length len; Length other; Layer[] layers = {}; Shade[] shades = {}; Track[] tracks = {}; Move[] moves = {}; String said = ""; }
+
+Shade[] shadesof(String v) {
+    Shade[] l = {};
+    if (v == "n") return l;
+    for (q : v.split("|")) {
+        var p = q.split(" ");
+        var s = new Shade();
+        s.inside = p[0] == "i";
+        s.x = p[1].todouble();
+        s.y = p[2].todouble();
+        s.soft = p[3].todouble();
+        s.grow = p[4].todouble();
+        s.colour = ink(p[5]);
+        l.add(s);
+    }
+    return l;
+}
+Move[] movesof(String v) {
+    Move[] l = {};
+    if (v == "n") return l;
+    var p = v.split(" ");
+    int i = 0;
+    while (i < p.length) {
+        var m = new Move();
+        if (p[i] == "r") {
+            m.turns = true;
+            m.angle = p[i + 1].todouble() * mx.DEG;
+            i += 2;
+        } else {
+            m.x = length(p[i + 1]);
+            m.y = length(p[i + 2]);
+            i += 3;
+        }
+        l.add(m);
+    }
+    return l;
+}
+Layer[] layersof(String v) {
+    Layer[] l = {};
+    if (v == "n") return l;
+    for (q : v.split("|")) {
+        var a = new Layer();
+        var p = q.split(":");
+        if (p[0] == "u") a.path = p[1];
+        else if (p[0] == "i") {
+            a.icon = p[1];
+            a.colour = ink(p[2]);
+        } else {
+            a.turn = p[1].todouble();
+            for (i : 2..p.length - 1) {
+                var c = p[i].split("@");
+                a.colours.add(ink(c[0]));
+                a.at.add(c[1].todouble() / 100);
+            }
+        }
+        l.add(a);
+    }
+    return l;
+}
+Track[] tracksof(String v) {
+    Track[] l = {};
+    if (v == "n") return l;
+    for (q : v.split(" ")) {
+        var t = new Track();
+        if (q == "a") t.kind = 3;
+        else if (q.startswith("p")) t.wide = length(q.substring(1));
+        else {
+            t.kind = q.startswith("f") ? 1 : 2;
+            t.part = q.substring(1).todouble();
+        }
+        l.add(t);
+    }
+    return l;
+}
+// "6L 0,0,0,0,100"
+Decl decl(String line) {
+    var d = new Decl();
+    int at = line.indexof(" ");
+    String k = line.charat(at - 1);
+    String v = line.substring(at + 1);
+    d.prop = line.substring(0, at - 1).toint();
+    if (v == "i") {
+        d.kind = LIKEUP;
+        return d;
+    }
+    if (k == "L") {
+        d.kind = LENGTH;
+        d.len = length(v);
+    } else if (k == "C") {
+        d.kind = v == "k" ? CURRENT : NUMBER;
+        if (v != "k") d.v = v.todouble();
+    } else if (k == "H") {
+        d.kind = LINES;
+        d.how = v == "a" ? 0 : v.startswith("x") ? 1 : 2;
+        if (v != "a") d.v = v.substring(1).todouble();
+    } else if (k == "G") {
+        d.kind = LAYERS;
+        d.layers = layersof(v);
+    } else if (k == "Z") {
+        d.kind = FITS;
+        d.how = v.substring(0, 1).toint();
+        if (d.how == 3) d.len = length(v.substring(2));
+    } else if (k == "Y") {
+        d.kind = PLACE;
+        var p = v.split(" ");
+        d.len = length(p[0]);
+        d.other = p.length > 1 ? length(p[1]) : length("0,0,0,0,50");
+    } else if (k == "T") {
+        d.kind = TRACKS;
+        d.tracks = tracksof(v);
+    } else if (k == "K") {
+        d.kind = CELLAT;
+        var p = v.split(" ");
+        d.v = p[0].todouble();
+        d.w = p[1].todouble();
+    } else if (k == "B") {
+        d.kind = SHADES;
+        d.shades = shadesof(v);
+    } else if (k == "M") {
+        d.kind = MOVED;
+        d.moves = movesof(v);
+    } else if (k == "E" || k == "c") {
+        d.kind = k == "E" ? EASED : WORDS;
+        d.said = v;
+    } else if (k == "v") {
+        d.kind = LINES;
+        d.how = v == "b" ? 0 : v == "t" ? 2 : v == "m" ? 3 : 1;
+        if (d.how == 1) d.v = v.substring(1).todouble();
+    } else {
+        d.kind = NUMBER;
+        d.v = v.todouble();
+    }
+    return d;
+}
+
+// style="left:50%;top:60px;transform:translateX(-50%)" as pages have it
+priv final String[] NAMES = {"display", "left", "right", "top", "bottom", "width", "height", "min-width", "max-width", "max-height", "margin-top", "opacity", "transform", "flex-grow"};
+priv final int[] PROPS = {0, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 45, 68, 48};
+priv final String[] WAYS = {"none", "block", "inline", "inline-block", "flex", "grid"};
+priv String simple(String v) {
+    if (v == "auto") return "a";
+    if (v.endswith("%")) return "0,0,0,0," + v.substring(0, v.length - 1);
+    if (v.endswith("vh")) return "0,0,0," + v.substring(0, v.length - 2);
+    if (v.endswith("vw")) return "0,0," + v.substring(0, v.length - 2);
+    if (v.endswith("em")) return "0," + v.substring(0, v.length - 2);
+    return v.endswith("px") ? v.substring(0, v.length - 2) : v;
+}
+Decl[] plain(String s) {
+    Decl[] l = {};
+    for (p : s.split(";")) {
+        int at = p.indexof(":");
+        if (at < 0) cont;
+        String k = p.substring(0, at).trim();
+        String v = p.substring(at + 1).trim();
+        if (k == "background-image" && v.startswith("url(")) {
+            l.add(decl("30G u:" + v.substring(4, v.length - 1)));
+            cont;
+        }
+        int i = NAMES.indexof(k);
+        if (i < 0) cont;
+        int n = PROPS[i];
+        if (n == DISPLAY) l.add(decl("0D {WAYS.indexof(v)}"));
+        else if (n == OPACITY || n == GROW) l.add(decl("{n}N {v}"));
+        else if (n == MOVES) {
+            int o = v.indexof("(");
+            if (o < 0) {
+                l.add(decl("68M n"));
+                cont;
+            }
+            String name = v.substring(0, o);
+            var a = v.substring(o + 1, v.length - 1).split(",");
+            if (name == "rotate") l.add(decl("68M r " + a[0].replace("deg", "")));
+            else if (name == "translateX") l.add(decl("68M t {simple(a[0].trim())} 0"));
+            else if (name == "translateY") l.add(decl("68M t 0 {simple(a[0].trim())}"));
+            else if (name == "translate") l.add(decl("68M t {simple(a[0].trim())} {simple(a[1].trim())}"));
+        } else l.add(decl("{n}L {simple(v)}"));
+    }
+    return l;
+}
+
+// How an element looks: a number for every property, for lengths also the part in percent.
+class Style {
+    double[] n; double[] pc; int[] how;
+    Layer[] layers = {}; Shade[] shades = {}; Shade[] lettershades = {}; Track[] columns = {}; Track[] rows = {}; Track[] morerows = {}; Move[] moves = {}; String eases = ""; String says = "";
+    Length atx; Length aty; Length fit;
+    int display = INLINE; int position;
+
+    Style(Style up) {
+        if (blank == null) prepare();
+        n = blank.copy();
+        pc = zeros.copy();
+        how = hows.copy();
+        if (up == null) return;
+        for (p : HANDED) {
+            n[p] = up.n[p];
+            how[p] = up.how[p];
+        }
+        lettershades = up.lettershades;
+    }
+    u32 colour(int p) { return (u32) (long) n[p]; }
+    // the length p when there is `room`, or `other` when it is not a number
+    double of(int p, double room, double other = 0) { return how[p] == SUM ? n[p] + pc[p] * room / 100 : other; }
+    bool given(int p) { return how[p] == SUM; }
+    double sides() { return n[PADLEFT] + n[PADRIGHT] + n[EDGELEFT] + n[EDGERIGHT]; }
+    double caps() { return n[PADTOP] + n[PADBOTTOM] + n[EDGETOP] + n[EDGEBOTTOM]; }
+
+    // the size of the letters first: other lengths may be given in it
+    fun letters(Decl d, Style up) {
+        double from = up == null ? 16 * scale : up.n[SIZE];
+        if (d.kind == LIKEUP) n[SIZE] = from;
+        else n[SIZE] = d.len.px * scale + d.len.em * from + d.len.pc * from / 100 + (d.len.how >= BETWEEN ? d.len.now(from) : d.len.vw * wide / 100 + d.len.vh * high / 100);
+    }
+    fun take(Decl d, Style up) {
+        int p = d.prop;
+        switch (d.kind) {
+            case 0:                                                 // length
+                if (d.len.how == AUTO || d.len.how == NO || d.len.how == CONTENTWIDE) {
+                    how[p] = d.len.how;
+                    n[p] = 0;
+                    pc[p] = 0;
+                } else {
+                    how[p] = SUM;
+                    n[p] = d.len.now(n[SIZE]);
+                    pc[p] = d.len.pc;
+                    if (p >= EDGETOP && p <= EDGELEFT) n[p] = n[p] > 0 ? max(1.0, floor(n[p] + 0.001)) : 0.0;
+                }
+            case 1:                                                 // number
+                n[p] = d.v;
+                how[p] = SUM;
+                if (p == DISPLAY) display = (int) d.v;
+                if (p == POSITION) position = (int) d.v;
+            case 2:                                                 // the colour of the letters
+                how[p] = LIKE;
+            case 3:                                                 // height of a line, raised letters
+                how[p] = d.how;
+                n[p] = d.how == 2 || p == RAISED ? d.v * scale : d.v;
+            case 4:
+                layers = d.layers;
+            case 5:
+                how[p] = d.how;
+                fit = d.len;
+            case 6:
+                atx = d.len;
+                aty = d.other;
+            case 7:
+                if (p == COLUMNS) columns = d.tracks;
+                else if (p == ROWS) rows = d.tracks;
+                else morerows = d.tracks;
+            case 8:
+                n[p] = d.v;
+                pc[p] = d.w;
+            case 9:
+                if (p == SHADOW) shades = d.shades;
+                else lettershades = d.shades;
+            case 10:
+                moves = d.moves;
+            case 11:
+                eases = d.said == "n" ? "" : d.said;
+            case 12:
+                says = d.said;
+            case 13:
+                if (up != null) {
+                    n[p] = up.n[p];
+                    pc[p] = up.pc[p];
+                    how[p] = up.how[p];
+                }
+        }
+    }
+    // after everything is known
+    fun finish() {
+        for (p : INKTOP..INKLEFT) if (how[p] == LIKE) n[p] = n[COLOUR];
+        if (how[BACK] == LIKE) n[BACK] = n[COLOUR];
+        if (how[COLOUR] == LIKE) how[COLOUR] = SUM;
+        n[DISPLAY] = display;
+    }
+}
+priv double[] blank = null; priv double[] zeros = null; priv int[] hows = null;
+priv final int[] HANDED = {34, 35, 36, 37, 38, 39, 40, 41, 46, 71, 72};       // what children take over from their parents
+priv fun prepare() {
+    blank = {0.0};
+    zeros = {0.0};
+    hows = {0};
+    for (i : 1..ALL - 1) {
+        blank.add(0.0);
+        zeros.add(0.0);
+        hows.add(0);
+    }
+    blank[DISPLAY] = INLINE;
+    blank[COLOUR] = 0xFFE8E7E6;
+    blank[SIZE] = 16 * scale;
+    blank[WEIGHT] = 400;
+    blank[OPACITY] = 1;
+    blank[SHRINK] = 1;
+    for (p : {LEFT, RIGHT, TOP, BOTTOM, WIDTH, HEIGHT, MINWIDTH, MINHEIGHT, BASIS}) hows[p] = AUTO;
+    hows[MAXWIDTH] = NO;
+    hows[MAXHEIGHT] = NO;
+    for (p : INKTOP..INKLEFT) hows[p] = LIKE;
+}
+// (after the scale has changed)
+fun fresh() { blank = null; }
+
+// ---- rules ----
+class Part {
+    int comb; int tag; int id; int[] classes = {}; String[] has = {}; String[] names = {}; String[] values = {}; int need; int nth; bool first; bool last; bool empty; int pseudo; Part[] nots = {};
+}
+class Rule { Part[] parts = {}; String media; Decl[] does = {}; int order; int pseudo; }
+
+priv fun one(Part p, String w) {
+    String k = w.substring(0, 1);
+    String v = w.length > 2 ? w.substring(2) : "";
+    if (k == "t") p.tag = dom.word(v);
+    else if (k == "i") p.id = dom.word(v);
+    else if (k == "c") p.classes.add(dom.word(v));
+    else if (k == "a") p.has.add(v);
+    else if (k == "v") {
+        int at = v.indexof(":");
+        p.names.add(v.substring(0, at));
+        p.values.add(v.substring(at + 1));
+    } else if (k == "h") p.need |= HOVER;
+    else if (k == "A") p.need |= ACTIVE;
+    else if (k == "f") p.need |= FOCUS;
+    else if (k == "V") p.need |= KEYED;
+    else if (k == "D") p.need |= OFF;
+    else if (k == "F") p.first = true;
+    else if (k == "L") p.last = true;
+    else if (k == "E") p.empty = true;
+    else if (k == "N") p.nth = v.toint();
+    else if (k == "P") p.pseudo = v == "before" ? 1 : v == "after" ? 2 : 3;
+    else if (k == "!") {
+        var q = new Part();
+        one(q, w.substring(1));
+        p.nots.add(q);
+    }
+}
+bool fits(dom.Node n, Part p) {
+    if (p.tag != 0 && p.tag != n.tagword || p.id != 0 && p.id != n.idword) return false;
+    if (p.need != 0 && (n.state & p.need) != p.need) return false;
+    for (c : p.classes) if (!n.classes.has(c)) return false;
+    for (a : p.has) if (!n.given(a)) return false;
+    for (i : 0..p.names.length - 1) if (!n.given(p.names[i]) || n.get(p.names[i]) != p.values[i]) return false;
+    if (p.first || p.last || p.nth > 0) {
+        if (n.up == null) return false;
+        int at = 0;
+        int all = 0;
+        for (k : n.up.kids) {
+            if (k.letters) cont;
+            all++;
+            if (k == n) at = all;
+        }
+        if (p.first && at != 1 || p.last && at != all || p.nth > 0 && at != p.nth) return false;
+    }
+    if (p.empty && n.kids.length > 0) return false;
+    for (q : p.nots) if (fits(n, q)) return false;
+    return true;
+}
+priv bool goes(dom.Node n, Part[] parts, int at) {
+    if (!fits(n, parts[at])) return false;
+    if (at == 0) return true;
+    int comb = parts[at].comb;
+    if (comb == 2) {                                                // directly after
+        dom.Node before = null;
+        if (n.up != null) for (k : n.up.kids) {
+            if (k == n) break;
+            if (!k.letters) before = k;
+        }
+        return before != null && goes(before, parts, at - 1);
+    }
+    var u = n.up;
+    while (u != null) {
+        if (goes(u, parts, at - 1)) return true;
+        if (comb == 1) return false;
+        u = u.up;
+    }
+    return false;
+}
+class Sheet {
+    priv Map<int, Rule[]> ids = new Map(); priv Map<int, Rule[]> classes = new Map(); priv Map<int, Rule[]> tags = new Map(); priv Rule[] any = {}; Rule[] rules = {};
+
+    Sheet(String path) {
+        Rule r = null;
+        for (line : readfile(path).split("\n")) {
+            if (line == "") cont;
+            if (!line.startswith("@")) {
+                r.does.add(decl(line));
+                cont;
+            }
+            r = new Rule();
+            r.order = rules.length;
+            rules.add(r);
+            var p = line.split(" ");
+            r.media = p[1] == "-" ? "" : p[1];
+            for (i : 2..p.length - 1) {
+                var q = new Part();
+                var w = p[i].split(";");
+                q.comb = w[0] == ">" ? 1 : w[0] == "+" ? 2 : 0;
+                for (j : 1..w.length - 1) one(q, w[j]);
+                r.parts.add(q);
+            }
+            var e = r.parts[r.parts.length - 1];
+            r.pseudo = e.pseudo;
+            if (e.id != 0) into(ids, e.id, r);
+            else if (e.classes.length > 0) into(classes, e.classes[0], r);
+            else if (e.tag != 0) into(tags, e.tag, r);
+            else any.add(r);
+        }
+    }
+    priv fun into(Map<int, Rule[]> where, int k, Rule r) {
+        if (!where.has(k)) where[k] = {};
+        var l = where[k];
+        l.add(r);
+    }
+    priv bool counts(Rule r) {
+        if (r.media == "") return true;
+        for (m : r.media.split("|")) {
+            int most = m.substring(1).toint();
+            if (m.startswith("w") ? wide / scale <= most : high / scale <= most) return true;
+        }
+        return false;
+    }
+    // Does an element look different when this state of it changes (below the mouse, pressed …)? Then its look has to be worked out again.
+    priv Map<int, Part[]> moods = new Map();
+    bool moody(dom.Node n, int bit) {
+        if (!moods.has(bit)) {
+            Part[] l = {};
+            for (r : rules) for (p : r.parts) {
+                bool with = (p.need & bit) != 0;
+                for (q : p.nots) if ((q.need & bit) != 0) with = true;
+                if (with) l.add(p);
+            }
+            moods[bit] = l;
+        }
+        for (p : moods[bit]) if (about(n, p)) return true;
+        return false;
+    }
+    priv bool about(dom.Node n, Part p) {
+        if (p.tag != 0 && p.tag != n.tagword || p.id != 0 && p.id != n.idword) return false;
+        for (c : p.classes) if (!n.classes.has(c)) return false;
+        return true;
+    }
+    priv fun gather(Rule[] from, dom.Node n, int[] found) {
+        for (r : from) if (goes(n, r.parts, r.parts.length - 1) && counts(r)) found.add(r.order);
+    }
+    // Works out the look of an element; its ::before and ::after come along when there are rules for them.
+    fun dress(dom.Node n, Style up) {
+        int[] found = {};
+        gather(any, n, found);
+        if (tags.has(n.tagword)) gather(tags[n.tagword], n, found);
+        for (c : n.classes) if (classes.has(c)) gather(classes[c], n, found);
+        if (n.idword != 0 && ids.has(n.idword)) gather(ids[n.idword], n, found);
+        found.sort();
+        n.style = made(found, 0, up, n.own);
+        n.before = null;
+        n.after = null;
+        n.hint = null;
+        for (i : found) {
+            int k = rules[i].pseudo;
+            if (k == 1 && n.before == null) n.before = extra(n, found, 1);
+            if (k == 2 && n.after == null) n.after = extra(n, found, 2);
+            if (k == 3 && n.hint == null) n.hint = made(found, 3, n.style, null);
+        }
+    }
+    priv Style made(int[] found, int pseudo, Style up, Decl[] own) {
+        var s = new Style(up);
+        int last = -1;
+        for (i : found) if (i != last && rules[i].pseudo == pseudo) {
+            last = i;
+            for (d : rules[i].does) if (d.prop == SIZE) s.letters(d, up);
+        }
+        last = -1;
+        for (i : found) if (i != last && rules[i].pseudo == pseudo) {
+            last = i;
+            for (d : rules[i].does) if (d.prop != SIZE) s.take(d, up);
+        }
+        if (own != null) for (d : own) s.take(d, up);
+        s.finish();
+        return s;
+    }
+    priv dom.Node extra(dom.Node n, int[] found, int which) {
+        var s = made(found, which, n.style, null);
+        if (s.says == "" && s.position == 0 && s.display == INLINE) return null;
+        var e = new dom.Node("");
+        e.tag = "::";
+        e.up = n;
+        e.style = s;
+        String t = s.says.startswith("@") ? n.get(s.says.substring(1)) : s.says;
+        if (t != "") e.say(t);
+        for (k : e.kids) k.style = s;
+        return e;
+    }
+}

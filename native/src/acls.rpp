@@ -6,10 +6,9 @@
 //   trap       a wire has it: idle
 // and goes round again after a wave-off or when no wire held it. The stick in the pilot's hand takes over at once.
 pack carrier;
-pack combat;
+pack dom;
 pack mx;
 pack numbers;
-pack paint;
 pack pilot;
 
 priv final double NM = 1852; priv final double FT = 3.28084; priv final double DOWN = 62;     // the hook: ten metres before the second wire; the wheels
@@ -32,8 +31,8 @@ class Lander {
             stop("ACLS ayrıldı");
             return;
         }
-        if (!ship.there) p.say("Yakında uçak gemisi yok", 2);
-        else if (p.f.onground || p.f.crashed != "") p.say("ACLS yalnızca havada devreye girer", 2);
+        if (!ship.there) p.say("!Yakında uçak gemisi yok", 2);
+        else if (p.f.onground || p.f.crashed != "") p.say("ACLS yalnız havada devreye girer", 2);
         else {
             active = true;
             p.steered = true;
@@ -48,7 +47,7 @@ class Lander {
             held = 0;
             pitch = 0;
             roll = 0;
-            p.say("ACLS devrede: gemiye otomatik iniş\nLövyeye dokununca ayrılır", 4);
+            p.say("ACLS DEVREDE — gemiye otomatik iniş", 2);
         }
     }
     fun stop(String why = "") {
@@ -62,7 +61,7 @@ class Lander {
     fun fly(double dt) {
         if (!active) return;
         if (p.grabbed) {
-            stop("Lövye hareketi: ACLS ayrıldı");
+            stop("Lövye hareketi — ACLS ayrıldı");
             return;
         }
         rest += dt;
@@ -229,27 +228,47 @@ class Lander {
         aside = v;
         wanted = speed;
         byangle = angle;
+        seen = {heading, height, g, track, alt, up, kcas, alpha};
     }
     // How far to turn in towards the centre line.
     priv double lined(double v, double dist, double soft) { return mx.clamp(atan2(v, mx.clamp(dist * soft, 160, 3000)) / mx.DEG, -35, 35); }
 
-    // A small panel on the left.
-    fun draw(paint.Paint g, combat.Combat fight, u32 where, int w, int h) {
-        if (!active) return;
-        String name = phase == "transit" ? "gemiye gidiyor" : phase == "approach" ? "yaklaşma" : phase == "glide" ? "süzülüş" : phase == "ball" ? "son bölüm" : phase == "trap" ? "telde" : "pas geçiyor";
-        double k = mx.clamp(h / 900.0, 0.75, 3);
-        g.begin(where, w, h, false);
-        fight.fonts(h);
-        double x = 14 * k;
-        double y = h * 0.34;
-        String below = "Takım {p.f.gearpos > 0.98 ? "aşağıda" : "yukarıda"} · kanca {p.hook > 0.9 ? "aşağıda" : "yukarıda"} · Shift+A bırakır";
-        g.panel(x, y, max(236 * k, fight.small.wide(below) + 24 * k), (note != "" ? 98 : 80) * k, 3 * k, 0xE61E1C1B, 0xFF44403E);
-        u32 text = 0xFFE8E7E6;
-        u32 dim = 0xFFA29D9A;
-        fight.say(g, fight.strong, "ACLS · {name}", x + 12 * k, y + 22 * k, text, paint.LEFT);
-        fight.say(g, fight.small, "{far / NM:1} mil · {p.f.pos[1] * FT:0} ft · {p.dials.ias:0} kt · AOA {p.c.alpha:1}", x + 12 * k, y + 44 * k, text, paint.LEFT);
-        fight.say(g, fight.small, below, x + 12 * k, y + 64 * k, dim, paint.LEFT);
-        if (note != "") fight.say(g, fight.small, note, x + 12 * k, y + 84 * k, 0xFF50C8FF, paint.LEFT);
-        g.end();
+    // ---- the panel on the left (#acls of the page), ten times a second ----
+    priv double[] seen = {0, -1, 0, 0, 0, 0, 0, 0};             // wanted: heading, height, way down; what it is: track, height, slope seen from the deck, knots, angle of attack
+    priv double shown = 9;
+    priv String cell(String name, String value, String more) { return "<div><label>{name}</label><b>{value}</b><small>{more}</small></div>"; }
+    priv String whole(double v) { return "{(int) mx.round(v)}"; }
+    fun fill(dom.Node n, double dt, bool flying) {
+        var at = ship.spot(p.f.pos[0], p.f.pos[2]);
+        n.show(flying && ship.there && p.f.crashed == "" && (active || mx.hypot2(at[0], at[1]) < 60 * NM));
+        shown += dt;
+        if (!n.shown() || shown < 0.1) return;
+        shown = 0;
+        n.turn("on", active);
+        if (!active) {
+            n.html("<div class=\"ac-off\"><b>ACLS</b> KAPALI · <kbd>Shift</kbd>+<kbd>A</kbd> gemiye otomatik iniş</div>");
+            return;
+        }
+        String[] ids = {"transit", "approach", "glide", "ball", "trap"};
+        String[] names = {"TRANSİT", "YAKLAŞMA", "SÜZÜLÜŞ", "TOP", "TEL"};
+        int now = ids.indexof(phase);
+        String h = "<div class=\"ac-h\"><b>ACLS</b><span>OTOMATİK GEMİ İNİŞİ</span><em>{phase == "goround" ? "PAS" : "CPL"}</em></div><div class=\"ac-ph\">";
+        for (i : 0..4) h += "<span class=\"{i == now ? "cur" : now > i ? "done" : ""}\">{names[i]}</span>";
+        h += "</div>";
+        if (note != "") h += "<div class=\"ac-note\">{note}</div>";
+        double off = seen[5] - carrier.SLOPE;
+        bool close = far < 10 * NM && far > 0;
+        h += "<div class=\"ac-g\"><div class=\"ac-t\">" + cell("CVN", numbers.fixed(far / NM, 1), "NM") + cell("HDG", whole((seen[3] + 360) % 360), "CMD " + whole((seen[0] + 360) % 360));
+        h += cell("ALT", whole(seen[4] * FT), seen[1] >= 0 ? "CMD " + whole(seen[1] * FT) : "FPA " + numbers.fixed(seen[2], 1) + "°");
+        h += cell("SPD", whole(seen[6]), byangle ? "AOA " + numbers.fixed(seen[7], 1) + "° / " + numbers.fixed(p.s.onspeed, 0) : "CMD " + whole(wanted)) + cell("THR", whole(p.f.throttle * 100), "%");
+        int down = 50 + (int) mx.round(mx.clamp(-off, -1, 1) * 42);
+        int side = 50 + (int) mx.round(mx.clamp(-aside / 30, -1, 1) * 42);
+        h += "</div><div class=\"ac-dev {close ? "" : "dim"}\"><div class=\"ac-box\"><i class=\"h\" style=\"top:{down}%\"></i><i class=\"v\" style=\"left:{side}%\"></i></div>";
+        h += "<small>GS " + (close ? (off >= 0 ? "+" : "") + numbers.fixed(off, 1) + "°" : "—") + "<br>LU " + (close ? (aside >= 0 ? "R" : "L") + whole(abs(aside)) + "m" : "—") + "</small></div></div>";
+        String yes = "<i class=\"g\">DN</i>";
+        String no = "<i>UP</i>";
+        h += "<div class=\"ac-cfg\">GEAR " + (p.f.gearpos > 0.98 ? yes : no) + " HOOK " + (p.hookgoal > 0.5 ? yes : no) + " FLAP " + (p.f.flap > 0.5 ? yes : no) + " SB " + (p.slow > 0.5 ? "<i class=\"a\">OUT</i>" : "<i>IN</i>") + "</div>";
+        h += "<div class=\"ac-f\"><kbd>Shift</kbd>+<kbd>A</kbd> ayır · lövyeye dokunmak ayırır</div>";
+        n.html(h);
     }
 }

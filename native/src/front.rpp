@@ -1,0 +1,266 @@
+// The pages over the game: those of the civil side (civilui.rpp: home, aircraft, airport, hour and weather, settings, keys, rooms, loading)
+// and that of the military side (jetsui.rpp). Before a flight they fill the window; during the flight Esc opens them over the paused picture.
+// They are the pages of the browser game, flight.html and f22.html. A page is only read when it is needed for the first time.
+pack chooser;
+pack civilui;
+pack coats;
+pack css;
+pack doc;
+pack jets;
+pack jetsui;
+pack mouse;
+pack opengl;
+pack paint;
+pack prefs;
+pack room;
+pack viewer;
+pack weather;
+
+final int NONE = 0; final int CIVIL = 1; final int WAR = 2;
+
+class Front {
+    int page;                                                       // which page is over the picture
+    String flown = "";                                              // the aircraft of the flight that is there, "" = none
+    String plane = "";                                              // the aircraft of the flight that begins
+    String about = "";                                              // how the graphics do, for the settings
+    bool blown; bool turned;                                        // hour or weather have been changed, a setting has been changed
+    civilui.Civil civ; jetsui.Jets mil; chooser.Chooser logic; weather.Weather today; room.Lobby company;
+    priv viewer.Viewer show; priv paint.Paint g; priv String file; priv Map<String, String> kept = new Map(); priv String doing = ""; priv double before; priv bool fresh = true;
+
+    Front(paint.Paint painter, chooser.Chooser places, weather.Weather sky, room.Lobby rooms, String root) {
+        doc.folder = root + "/";
+        css.scale = doc.screenscale();
+        coats.read(root);
+        g = painter;
+        logic = places;
+        today = sky;
+        company = rooms;
+        show = new viewer.Viewer(root);
+        file = "{root}/native/data/cache/pages.txt";
+        if (!prefs.quiet && fileexists(file)) for (l : readfile(file).split("\n")) {
+            int i = l.indexof("=");
+            if (i > 0) kept[l.substring(0, i)] = l.substring(i + 1).trim();
+        }
+        // (the first time: what the pages before these ones have kept)
+        if (!kept.has("last")) kept["last"] = jets.of(logic.plane).civil ? "civil" : "war";
+        if (kept.has("cold")) logic.off = kept["cold"] == "1";
+    }
+    // What was chosen, for the next time.
+    fun keep() {
+        if (civ != null) {
+            kept["civil"] = civ.ac;
+            kept["civilstart"] = civ.start;
+        }
+        if (mil != null) {
+            kept["war"] = mil.ac;
+            kept["warstart"] = mil.start;
+            kept["base"] = mil.base;
+            kept["site"] = mil.site;
+            kept["end"] = mil.end;
+        }
+        kept["cold"] = logic.off ? "1" : "0";
+        if (prefs.quiet) return;
+        String s = "";
+        for (k : kept.keys()) s += "{k}={kept[k]}\n";
+        writefile(file, s);
+        logic.keep();
+    }
+    priv bool civil(String id) { return jets.of(id).civil; }
+    priv String known(String key, bool liner, String other) {
+        String id = kept.getor(key, civil(logic.plane) == liner ? logic.plane : other);
+        for (t : jets.all()) if (t.id == id && t.civil == liner) return id;
+        return other;
+    }
+    priv fun readcivil() {
+        if (civ != null) return;
+        bool first = !kept.has("civilstart");
+        String id = known("civil", true, "a320");
+        civ = new civilui.Civil(g, logic, today, show, company);
+        civ.open(id, first ? "" : kept["civilstart"]);
+    }
+    priv fun readwar() {
+        if (mil != null) return;
+        String id = known("war", false, "f22");
+        mil = new jetsui.Jets(g, logic, today, show, company);
+        mil.ac = id;
+        mil.base = kept.getor("base", "LTAG");
+        mil.site = kept.getor("site", "CVNM");
+        mil.end = kept.getor("end", "");
+        mil.start = kept.getor("warstart", "");
+    }
+
+    // ---- which page ----
+    // The home page: "Devam et" when there is a civil flight behind it.
+    fun home() {
+        readcivil();
+        bool there = flown != "" && civil(flown);
+        civ.loaded = flown;
+        civ.about = about;
+        civ.open(there ? flown : civ.ac, civ.start);
+        civ.home(there, there ? doing : "");
+        if (mil != null) mil.hide();
+        page = CIVIL;
+    }
+    // The military page with this aircraft ("" = the last one), its first or second step.
+    fun war(String id, String step) {
+        readwar();
+        bool there = flown != "" && !civil(flown);
+        mil.loaded = flown;
+        mil.open(id != "" ? id : there ? flown : mil.ac, there, step);
+        if (civ != null) civ.hide();
+        page = WAR;
+    }
+    // Esc during the flight; `what` = what the aircraft is doing.
+    fun menu(String what) {
+        doing = what;
+        if (civil(flown)) home(); else war("", "ac");
+    }
+    // At once to the choice of the aircraft.
+    fun choice() {
+        if (flown != "" && !civil(flown)) {
+            war("", "ac");
+            return;
+        }
+        home();
+        civ.config();
+    }
+    // The flight that was put together the last time, without a page (the program was started again for another aircraft).
+    fun again() {
+        if (kept["last"] == "war") {
+            readwar();
+            mil.suit(mil.ac);
+            mil.settle();
+            plane = mil.ac;
+        } else {
+            readcivil();
+            civ.settle();
+            plane = civ.ac;
+        }
+    }
+    fun close() {
+        page = NONE;
+        if (civ != null) {
+            civ.hide();
+            civ.loaded1();
+        }
+        if (mil != null) {
+            mil.hide();
+            mil.loaded1();
+        }
+    }
+
+    // ---- the flight ----
+    // The page of this side: strip, messages and windows of the flight are on it too.
+    doc.Doc sheet() {
+        if (civil(flown)) return civ;
+        return mil;
+    }
+    // The bar at the upper edge: "settings", "help" (opens and closes).
+    fun order(String what) {
+        if (page != NONE) return;
+        if (civil(flown)) {
+            var w = civ.of(what == "help" ? "#helpwin" : "#setwin");
+            if (!w.shown() && what == "settings") {
+                civ.about = about;
+                civ.refresh();
+            }
+            w.show(!w.shown());
+        } else if (what == "help") mil.of("#help").show(!mil.of("#help").shown());
+    }
+    // The keys of the military side cover the picture: only Esc and H count.
+    bool reading() { return page == NONE && mil != null && !civil(flown) && mil.of("#help").shown(); }
+
+    // ---- once for every picture ----
+    // What the game has to do: "fly" (a new flight), "resume", "checks" (back to the flight, with the list of checks) or "".
+    String look() {
+        String w = looked();
+        if (page != NONE) mouse.shape(page == CIVIL ? civ.pointer() : mil.pointer());
+        return w;
+    }
+    priv String looked() {
+        double now = clock();
+        double dt = min(0.1, now - before);
+        before = now;
+        if (page == NONE) {
+            if (flown == "") return "";
+            if (civil(flown)) {
+                civ.look(dt);
+                turned = turned || civ.turned;
+            } else mil.look(dt);
+            return "";
+        }
+        if (page == CIVIL) {
+            if (opengl.pressed("escape")) {
+                civ.back();
+                if (civ.wish == "resume") return resume();
+            } else if (opengl.pressed("h") && civ.focus == null) civ.of("#helpwin").show(!civ.of("#helpwin").shown());
+            civ.look(dt);
+            blown = blown || civ.blown;
+            turned = turned || civ.turned;
+            String w = civ.wish;
+            if (w == "fly") return begin(civ.ac, "civil");
+            if (w == "resume") return resume();
+            if (w == "checks") {
+                if (flown == "") {
+                    home();
+                    civ.note("Kontrol listesi uçuş sırasında açılır.");
+                    return "";
+                }
+                page = NONE;
+                return "checks";
+            }
+            if (w == "mil") war("", "ac");
+            else if (w == "jets") war("", "ac");
+            else if (w.startswith("jets:")) war(w.substring(5), "loc");
+            return "";
+        }
+        if (opengl.pressed("escape")) {
+            if (!mil.back()) home();
+            else if (mil.wish == "resume") return resume();
+            return "";
+        }
+        if (opengl.pressed("h") && mil.focus == null) mil.of("#help").show(!mil.of("#help").shown());
+        if (opengl.pressed("enter")) mil.blue();
+        String w = mil.wish;
+        mil.look(dt);
+        if (mil.wish != "") w = mil.wish;
+        mil.wish = "";
+        blown = blown || mil.blown;
+        turned = turned || mil.turned;
+        if (w == "fly") return begin(mil.ac, "war");
+        if (w == "resume") return resume();
+        if (w == "home") home();
+        return "";
+    }
+    priv String begin(String id, String side) {
+        plane = id;
+        kept["last"] = side;
+        keep();
+        return "fly";
+    }
+    priv String resume() {
+        close();
+        return "resume";
+    }
+    fun draw(u32 target, int w, int h) {
+        if (page == CIVIL || page == NONE && civil(flown)) civ.draw(target, w, h);
+        else if (page == WAR || flown != "") mil.draw(target, w, h);
+    }
+    // The picture while the game is being read.
+    fun loading(int w, int h, String id, String what, double part) {
+        if (civil(id)) {
+            readcivil();
+            civ.loading(id, what, part);
+            page = CIVIL;
+        } else {
+            readwar();
+            mil.loading(id, what, part);
+            page = WAR;
+        }
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glViewport(0, 0, w, h);
+        glClearColor(0, 0, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        draw(0, w, h);
+    }
+}

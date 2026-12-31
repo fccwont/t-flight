@@ -2,17 +2,13 @@
 // heading tape stands in plain words where the place is: distance, course, which way to turn, how long. On the ground also the runway the
 // aircraft stands on. Port of sim/ui/goto.js.
 pack chart;
+pack doc;
+pack dom;
 pack mx;
 pack numbers;
-pack opengl;
-pack outer;
-pack paint;
 pack say;
-pack typing;
-pack web;
 pack windows;
 
-priv final double ROW = 32; priv final double HEAD = 28; priv final double LIST = 378;
 priv final String[] KINDS = {"Yapı", "Şehir", "Havalimanı"}; priv final String[] HEADS = {"Ünlü yapılar", "Şehirler", "Havalimanları"};
 
 // The same letters for ö and o, İ and i ...
@@ -20,22 +16,22 @@ String fold(String s) {
     String t = s.replace("İ", "i").replace("I", "i").replace("Ş", "s").replace("Ğ", "g").replace("Ç", "c").replace("Ö", "o").replace("Ü", "u").replace("Â", "a").tolower();
     return t.replace("ı", "i").replace("ş", "s").replace("ğ", "g").replace("ç", "c").replace("ö", "o").replace("ü", "u").replace("â", "a");
 }
-priv class Row { chart.Spot spot; String head = ""; double away; }
+priv class Row { chart.Spot spot; int n; double away; }
+// Signs that mean something in HTML.
+String plain(String s) { return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"); }
 
 class Journey extends windows.Window {
     chart.Spot goal; fun(chart.Spot) chosen;                    // the destination, null = none; what happens when another one is chosen
     double[] pos = {0, 0, 0}; double heading; double gs; bool ground;      // the own aircraft
-    chart.Spot[] all = {}; Row[] rows = {};
-    priv typing.Typing search = new typing.Typing(40); priv String shown = "-"; priv double down1; priv double asked; priv String runway = ""; priv double looked = -9;
+    chart.Spot[] all = {};
+    priv dom.Node field; priv dom.Node list; priv String shown = "-"; priv String runway = ""; priv double looked = -9;
     numbers.Airport[] ports = {};
 
-    Journey() {
-        id = "goto";
-        title = "Nereye?";
-        w = 420;
-        h = 500;
-        edge = web.CENTER;
-        x = 0;
+    Journey() { id = "goto"; }
+    fun made(doc.Doc page) {
+        body.html("<input type=\"text\" class=\"gt-q\" placeholder=\"Yer, şehir veya havalimanı ara…\"><div class=\"gt-list\"></div><div class=\"gt-foot\"><span>Haritada bir yere tıklayarak da seçebilirsin.</span><button class=\"btn gt-off\">Hedefi kaldır</button></div>");
+        field = body.find(".gt-q");
+        list = body.find(".gt-list");
     }
     // All places of this map.
     fun places(chart.Spot[] known, numbers.Airport[] fields) {
@@ -56,25 +52,26 @@ class Journey extends windows.Window {
         goal = null;
         shown = "-";
     }
-    fun opened() {
-        search.text = "";
-        search.on = false;
-        search.look();                                          // (keys that are down now do not count)
-        search.on = true;
+    fun opened(doc.Doc page) {
+        field.typed = "";
+        page.enter(field);
         shown = "-";
-        down1 = 0;
+        list.scroll = 0;
+        list.wants = 0;
     }
-    bool typing() { return open && search.on; }
-    // The keyboard; every picture while the window is open.
-    fun look() {
-        search.look();
-        if (!open || !search.done) return;
-        if (opengl.key("escape")) open = false;
-        else for (r : rows) if (r.spot != null) {
-            choose(r.spot);
-            open = false;
-            break;
-        }
+    fun shut(doc.Doc page) { if (page.focus == field) page.enter(null); }
+    fun change(dom.Node n) { fill(); }
+    // Enter: the first one of the list.
+    fun first() {
+        var n = list.find("[data-i]");
+        if (n != null) press(n);
+    }
+    fun press(dom.Node n) {
+        var r = n.near("[data-i]");
+        if (r != null) choose(all[r.get("data-i").toint()]);
+        else if (n.near(".gt-off") != null) choose(null);
+        else return;
+        win.show(false);
     }
     fun choose(chart.Spot s) {
         goal = s;
@@ -99,86 +96,33 @@ class Journey extends windows.Window {
         }
         choose(best);
     }
-    priv fun fill() {
-        String now = "{search.text}/{(int) (pos[0] / 2000)}/{(int) (pos[2] / 2000)}";
+    fun fill() {
+        String now = "{field.typed}/{(int) (pos[0] / 2000)}/{(int) (pos[2] / 2000)}";
         if (now == shown) return;
         shown = now;
-        String f = fold(search.text.trim());
-        rows = {};
+        String f = fold(field.typed.trim());
         Row[] some = {};
-        for (s : all) {
+        for (i : 0..all.length - 1) {
+            var s = all[i];
             if (f != "" && !fold(s.name).contains(f)) cont;
             var r = new Row();
             r.spot = s;
+            r.n = i;
             r.away = mx.hypot2(s.x - pos[0], s.z - pos[2]);
             some.add(r);
         }
         some.sortby((a, b) -> a.away < b.away);
+        String h = "";
         for (k : 0..2) {
             int n = 0;
             for (r : some) {
                 if (r.spot.kind != KINDS[k] || n >= (f == "" ? 12 : 30)) cont;
-                if (n == 0) {
-                    var t = new Row();
-                    t.head = HEADS[k];
-                    rows.add(t);
-                }
-                rows.add(r);
+                if (n == 0) h += "<div class=\"gt-h\">{HEADS[k]}</div>";
+                h += "<div class=\"gt-r{r.spot == goal ? " on" : ""}\" data-i=\"{r.n}\"><b>{plain(r.spot.name)}</b><span>{(int) mx.round(r.away / 1000)} km</span></div>";
                 n++;
             }
         }
-        if (rows.length == 0) {
-            var t = new Row();
-            t.head = "Bulunamadı";
-            rows.add(t);
-        }
-    }
-    fun draw(windows.Pane p) {
-        fill();
-        bool o = p.over(12, 12, w - 24, 32);
-        p.panel(12, 12, w - 24, 32, windows.BG0, search.on ? windows.ACC : o ? windows.LINE3 : windows.LINE2);
-        if (o && p.click) search.on = true;
-        double tw = search.text == "" ? 0.0 : p.text(p.cut(search.text, w - 60, 14), 24, 33, windows.TXT, 14);
-        if (search.text == "") p.text("Yer, şehir veya havalimanı ara…", 26, 33, windows.MUTE, 14);
-        if (search.on && clock() % 1 < 0.55) p.area(24 + tw + 1, 20, 1.5, 17, windows.TXT);
-        double high = 0;
-        for (r : rows) high += r.spot == null ? HEAD : ROW;
-        double most = max(0.0, high - LIST);
-        if (p.over(12, 52, w - 24, LIST)) down1 -= p.wheel * 60;
-        down1 = mx.clamp(down1, 0, most);
-        p.panel(12, 52, w - 24, LIST, windows.BG0, windows.LINE2);
-        p.g.save();
-        p.g.start();
-        p.g.box(13, 53, w - 26, LIST - 2);
-        p.g.clip();
-        double y1 = 53 - down1;
-        for (r : rows) {
-            double rh = r.spot == null ? HEAD : ROW;
-            if (y1 + rh > 52 && y1 < 52 + LIST) {
-                if (r.spot == null) {
-                    p.area(13, y1, w - 26, rh, windows.BG2);
-                    p.text(r.head, 24, y1 + 19, windows.DIM, 12, 600);
-                } else {
-                    bool over1 = p.over(13, max(53.0, y1), w - 26, min(rh, 52 + LIST - y1)) && p.py < 52 + LIST;
-                    if (over1 || r.spot == goal) p.area(13, y1, w - 26, rh, r.spot == goal ? windows.ACCBG : windows.BG2);
-                    p.area(13, y1 + rh - 1, w - 26, 1, windows.LINE);
-                    p.text(p.cut(r.spot.name, w - 140), 24, y1 + 21, windows.TXT, 13, 600);
-                    p.text("{say.whole(mx.round(r.away / 1000))} km", w - 28, y1 + 21, windows.DIM, 12, 400, paint.RIGHT, "Bahnschrift");
-                    if (over1 && p.click) {
-                        choose(r.spot);
-                        open = false;
-                    }
-                }
-            }
-            y1 += rh;
-        }
-        if (most > 0) p.panel(w - 18, 54 + down1 / high * (LIST - 4), 4, LIST / high * (LIST - 4), windows.LINE3, 0, 2);
-        p.g.restore();
-        p.text("Haritada bir yere tıklayarak da seçebilirsin.", 12, h - 32, windows.DIM, 12);
-        if (p.button("Hedefi kaldır", w - 128, h - 50, 116, 32, goal == null ? windows.DEAD : windows.PLAIN)) {
-            choose(null);
-            open = false;
-        }
+        list.html(h == "" ? "<div class=\"gt-h\">Bulunamadı</div>" : h);
     }
 
     // ---- the line under the heading tape ----
@@ -206,58 +150,26 @@ class Journey extends windows.Window {
     }
     double bearing() { return goal == null ? 0.0 : (atan2(goal.x - pos[0], -(goal.z - pos[2])) / mx.DEG + 360) % 360; }
     double away() { return goal == null ? 0.0 : mx.hypot2(goal.x - pos[0], goal.z - pos[2]); }
-    // Draws it with its upper edge at y; gives how high it is.
-    double banner(windows.Pane p, double wide, double y1) {
-        double high = 0;
+    // The words of the line under the heading tape (#gobar) as HTML: the runway the aircraft stands on; the destination, how far, which way.
+    double turn;                                                // where its arrow points: degrees from straight ahead
+    String banner() {
         if (clock() - looked > 0.3) {
             looked = clock();
             runway = ground ? under() : "";
         }
+        String h = "";
         if (runway != "") {
             var t = runway.split("|");
-            double a = p.wide("Pist ", 12);
-            double b = p.wide(t[0], 15, 600, "Bahnschrift");
-            String rest = " · " + t[1];
-            double all1 = a + b + p.wide(rest, 12) + 20;
-            double x1 = floor((wide - all1) / 2);
-            p.panel(x1, y1, all1, 24, 0xDB1B1918, 0x1FFFFFFF);
-            p.text("Pist ", x1 + 10, y1 + 17, windows.TXT, 12);
-            p.text(t[0], x1 + 10 + a, y1 + 17.5, windows.WHITE, 15, 600, 0, "Bahnschrift");
-            p.text(rest, x1 + 10 + a + b, y1 + 17, windows.TXT, 12);
-            high = 28;
+            h = "<div class=\"gb-r\">Pist <b>{t[0]}</b> · {plain(t[1])}</div>";
         }
-        if (goal == null) return high;
-        double turn = (bearing() - heading + 540) % 360 - 180;
+        if (goal == null) return h;
+        turn = (bearing() - heading + 540) % 360 - 180;
         double much = abs(turn);
         double km = away() / 1000;
         double minutes = gs > 40 ? away() / numbers.NM / gs * 60 : 0;
         String side = turn > 0 ? "sağa" : "sola";
-        String what = ground && much >= 4 ? "Kalkınca {say.whole(mx.round(much))}° {side} dön" : ground ? "Kalk, düz git" : km < 1.2 ? "Vardın: aşağıya bak" : much < 4 ? "Düz devam et" : much > 170 ? "Arkanda: geri dön" : "{say.whole(mx.round(much))}° {side} dön";
-        String far = (km < 20 ? say.fixed(km, 1).replace(".", ",") : say.whole(mx.round(km))) + " km · yön " + say.padded(say.whole(mx.round(bearing()) % 360), 3, "0") + "°" + (minutes > 0 ? " · " + (minutes < 1 ? "1 dk'dan az" : say.whole(mx.round(minutes)) + " dk") : "");
-        double nw = max(p.wide(goal.name, 13, 600), p.wide(far, 12, 400, "Bahnschrift"));
-        double ww = p.wide(what, 14, 600);
-        double all2 = 10 + 26 + 12 + nw + 12 + 13 + ww + 14;
-        double x2 = floor((wide - all2) / 2);
-        double y2 = y1 + high;
-        p.panel(x2, y2, all2, 44, 0xDB1B1918, 0x1FFFFFFF);
-        var g = p.g;
-        g.save();
-        g.shift(x2 + 23, y2 + 22);
-        g.turn(turn * mx.DEG);
-        g.pen = windows.WARN;
-        g.width = 2.6;
-        g.start();
-        g.move(0, 10);
-        g.line(0, -9);
-        g.move(-6, -3);
-        g.line(0, -9.5);
-        g.line(6, -3);
-        g.stroke();
-        g.restore();
-        p.text(goal.name, x2 + 48, y2 + 19, windows.TXT, 13, 600);
-        p.text(far, x2 + 48, y2 + 35, windows.TXT2, 12, 400, 0, "Bahnschrift");
-        p.area(x2 + 60 + nw, y2 + 8, 1, 28, 0x1FFFFFFF);
-        p.text(what, x2 + 73 + nw, y2 + 27, much < 4 || km < 1.2 ? windows.OK : windows.WARN, 14, 600);
-        return high + 48;
+        String what = ground && much >= 4 ? "Kalkınca {(int) mx.round(much)}° {side} dön" : ground ? "Kalk, düz git" : km < 1.2 ? "Vardın — aşağıya bak" : much < 4 ? "Düz devam et" : much > 170 ? "Arkanda — geri dön" : "{(int) mx.round(much)}° {side} dön";
+        String far = (km < 20 ? say.fixed(km, 1).replace(".", ",") : "" + (int) mx.round(km)) + " km · yön " + say.padded("" + (int) (mx.round(bearing()) % 360), 3, "0") + "°" + (minutes > 0 ? " · " + (minutes < 1 ? "1 dk'dan az" : (int) mx.round(minutes) + " dk") : "");
+        return h + "<div class=\"gb-d\"><i style=\"transform:rotate({(int) mx.round(turn)}deg)\">↑</i><div><b>{plain(goal.name)}</b><span>{far}</span></div><em class=\"{much < 4 || km < 1.2 ? "ok" : ""}\">{what}</em></div>";
     }
 }

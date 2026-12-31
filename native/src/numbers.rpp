@@ -13,12 +13,16 @@ class Runway { double lat; double lon; double x; double z; double heading; doubl
 // A place of the flight plan; the end of a runway with its landing course (height in metres).
 class Point { String name; double x; double z; }
 class Beacon { String code; String end; double course; double x; double z; double height; }
-class Airport { String code; String name; String kind; double lat; double lon; double x; double z; double height; Runway[] runways = {}; }
+class Airport { String code; String name; String kind; double lat; double lon; double x; double z; double height; double level; Runway[] runways = {}; }      // height = of the highest end of its runways, level = of its middle
 
 // Reads native/data/airports.txt (tools/native/airports.mjs); places in metres of this map.
 Airport[] airports(String path, earth.Geo geo) {
     Airport[] all = {};
     if (!fileexists(path)) return all;
+    // the airports that are drawn: their names and heights as on the pages
+    Map<String, String> known = new Map();
+    String more = path.replace("airports.txt", "fields/plans.txt");
+    if (fileexists(more)) for (l : readfile(more).split("\n")) if (l.startswith("airport;")) known[l.split(";")[1]] = l.trim();
     for (l : readfile(path).split("\n")) {
         var w = l.trim().split(";");
         if (w.length < 7) cont;
@@ -29,6 +33,12 @@ Airport[] airports(String path, earth.Geo geo) {
         a.lat = w[3].todouble();
         a.lon = w[4].todouble();
         a.height = w[5].todouble() * 0.3048;
+        a.level = a.height;
+        if (known.has(a.code)) {
+            var q = known[a.code].split(";");
+            a.name = q[2];
+            if (q.length > 5) a.level = q[5].todouble();
+        }
         var (x, z) = geo.toxz(a.lat, a.lon);
         a.x = x;
         a.z = z;

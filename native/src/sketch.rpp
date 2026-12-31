@@ -1,0 +1,155 @@
+// What is written over the flight: marks at the targets, weapons, fuel. Drawn like the canvas of the browser version does it (sim/f22/combat.js,
+// aar.js, tags.js): letters and lines with a soft dark shadow. u = one point of the page in points of the window; all places are points of the window.
+pack css;
+pack font;
+pack mx;
+pack paint;
+
+final int LINE = 0;                        // y = the line the letters stand on ..
+final int TOP = 1;                         // .. their upper edge, middle or lower edge
+final int MIDDLE = 2;
+final int BOTTOM = 3;
+
+// Letters as the browser sets them: every one at a whole point. soft: only their blurred copy.
+fun signs(paint.Paint p, font.Type t, String text, double x, double y, u32 colour, double apart, double soft) {
+    double at = x;
+    double line = floor(y + 0.5);
+    int last = 0;
+    for (i : 0..text.length - 1) {
+        int c = text.code(i);
+        var l = soft > 0 ? t.blurred(c, soft) : t.sign(c);
+        if (last > 0) at += t.between(last, c);
+        last = c;
+        if (l.w > 0) p.image(l.picture, floor(at + 0.5) + l.left, line - l.up, l.w, l.h, l.u0, l.v0, l.u1, l.v1, colour);
+        at += (t.rule == null ? l.step : t.step(c)) + apart;
+    }
+}
+
+class Sketch {
+    paint.Paint g; double u = 1; int w; int h; font.Type type;
+    double dark = 0.75;                    // the shadow; 0 = none
+    priv double[] rows = {};               // names that are written already: middle, height, half of the width
+
+    fun begin(paint.Paint to, u32 target, int wide, int high) {
+        g = to;
+        w = wide;
+        h = high;
+        u = min(2.0, css.scale);
+        dark = 0.75;
+        rows = {};
+        g.begin(target, w, h, false);
+    }
+    fun end() { g.end(); }
+    // ---- letters ----
+    fun letters(double size, int weight = 600) { type = font.type("Segoe UI", (int) mx.round(size * u), weight); }
+    double wide(String s) { return type.wide(s); }
+    fun say(String s, double x, double y, u32 colour, int side = 0, int base = 0) {
+        double at = x - (side == paint.CENTER ? type.wide(s) / 2 : side == paint.RIGHT ? type.wide(s) : 0.0);
+        double line = y + (base == TOP ? 0.77578 : base == MIDDLE ? 0.27578 : base == BOTTOM ? -0.22422 : 0.0) * type.size;
+        double solid = (int) (colour >> 24) / 255.0;
+        if (dark > 0) signs(g, type, s, at, line, paint.ink(0, 0, 0, dark * solid), 0, 1.5 * u);
+        signs(g, type, s, at, line, colour, 0, 0);
+    }
+    // Names of targets, drop zones: three of them in one direction do not lie on top of each other, each takes the next free row below (way -1:
+    // above). top: y is the upper edge.
+    fun tag(String s, double x, double y, u32 colour, bool top = false, int way = 1) {
+        double tall = 14 * u;
+        double half = type.wide(s) / 2 + 3 * u;
+        double at = max(half + 3 * u, min(w - half - 3 * u, x));         // (a target at the edge of the picture: its name stays readable)
+        double c = top ? y + tall / 2 : y;
+        for (n : 0..7) {
+            int hit = -1;
+            for (i : 0..rows.length / 3 - 1) if (hit < 0 && abs(rows[i * 3] - at) < rows[i * 3 + 2] + half && abs(rows[i * 3 + 1] - c) < tall - 0.5) hit = i;
+            if (hit < 0) break;
+            c = rows[hit * 3 + 1] + way * tall;
+        }
+        for (v : {at, c, half}) rows.add(v);
+        say(s, at, top ? c - tall / 2 : c, colour, paint.CENTER, top ? TOP : MIDDLE);
+    }
+    // The name of something out of the picture, beside its arrow at x, y that points along the angle a: on the inner side, clear of the arrow.
+    fun beside(String s, double x, double y, double a, u32 colour) {
+        double half = type.wide(s) / 2 + 16 * u;
+        tag(s, x - mx.clamp(cos(a) * 1.6, -1, 1) * half, y - sin(a) * 22 * u, colour, false, sin(a) > 0.3 ? -1 : 1);
+    }
+    // ---- lines and areas ----
+    // The shadow of the path: its blurred copy, made of three wider lines.
+    priv fun halo(double solid, double thick, bool area) {
+        if (dark <= 0) return;
+        double s = 1.5 * u;
+        double z = thick / (2.8284 * s);
+        double most = area ? 0.5 : sqrt(1 - mx.exp(-1.2732 * z * z));
+        for (k : {1.2, 2.4, 4.0}) {
+            g.pen = paint.ink(0, 0, 0, dark * solid * most / 3);
+            g.width = mx.hypot2(thick, k * s);
+            g.stroke();
+        }
+    }
+    priv fun strike(u32 colour, double width) {
+        halo((int) (colour >> 24) / 255.0, width * u, false);
+        g.pen = colour;
+        g.width = width * u;
+        g.stroke();
+    }
+    // From point to point: x, y, x, y for each piece.
+    fun lines(double[] p, u32 colour, double width) {
+        g.start();
+        for (i : 0..p.length / 4 - 1) {
+            g.move(p[i * 4], p[i * 4 + 1]);
+            g.line(p[i * 4 + 2], p[i * 4 + 3]);
+        }
+        strike(colour, width);
+    }
+    priv fun trace(double[] p, bool shut) {
+        g.start();
+        g.move(p[0], p[1]);
+        for (i : 1..p.length / 2 - 1) g.line(p[i * 2], p[i * 2 + 1]);
+        if (shut) g.close();
+    }
+    // Through all of these points, shut = back to the first one.
+    fun through(double[] p, u32 colour, double width, bool shut = true) {
+        trace(p, shut);
+        strike(colour, width);
+    }
+    fun area(double[] p, u32 colour) {
+        trace(p, true);
+        halo((int) (colour >> 24) / 255.0, 0, true);
+        g.area = colour;
+        g.fill();
+    }
+    fun square(double x, double y, double r, u32 colour, double width) { through({x - r, y - r, x + r, y - r, x + r, y + r, x - r, y + r}, colour, width); }
+    fun diamond(double x, double y, double r, u32 colour, double width) { through({x, y - r, x + r, y, x, y + r, x - r, y}, colour, width); }
+    fun ring(double x, double y, double r, u32 colour, double width) {
+        double thick = width * u;
+        double solid = (int) (colour >> 24) / 255.0;
+        if (dark > 0) {
+            double s = 1.5 * u;
+            double z = thick / (2.8284 * s);
+            double most = sqrt(1 - mx.exp(-1.2732 * z * z));
+            for (k : {1.2, 2.4, 4.0}) hoop(x, y, r, paint.ink(0, 0, 0, dark * solid * most / 3), mx.hypot2(thick, k * s));
+        }
+        hoop(x, y, r, colour, thick);
+    }
+    priv fun hoop(double x, double y, double r, u32 colour, double thick) {
+        double far = r + thick / 2;
+        g.panel(x - far, y - far, 2 * far, 2 * far, far, 0, colour, min(thick, far));
+    }
+    fun spot(double x, double y, double r, u32 colour) { g.panel(x - r, y - r, 2 * r, 2 * r, r, colour); }
+    // A rectangle, with the shadow of the letters.
+    fun bar(double x, double y, double wide1, double tall, u32 colour) {
+        if (wide1 <= 0) return;
+        if (dark > 0) g.shade(x, y, wide1, tall, 3 * u, paint.ink(0, 0, 0, dark * (int) (colour >> 24) / 255.0));
+        g.area = colour;
+        g.fillbox(x, y, wide1, tall);
+    }
+    // Points towards the angle a.
+    fun arrow(double x, double y, double a, u32 colour) { area(turned({11, 0, -6, -7, -3, 0, -6, 7}, x, y, a), colour); }
+    fun wedge(double x, double y, double a, u32 colour) { area(turned({14, 0, -6, -9, -6, 9}, x, y, a), colour); }
+    priv double[] turned(double[] p, double x, double y, double a) {
+        double[] out = {};
+        for (i : 0..p.length / 2 - 1) {
+            out.add(x + (p[i * 2] * cos(a) - p[i * 2 + 1] * sin(a)) * u);
+            out.add(y + (p[i * 2] * sin(a) + p[i * 2 + 1] * cos(a)) * u);
+        }
+        return out;
+    }
+}

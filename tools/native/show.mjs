@@ -1,6 +1,6 @@
 // Aircraft for the page where one is chosen, and the pictures of their cards: node tools/native/show.mjs [id ...]   -> native/data/show/{<id>.gz, card_<id>.png, s_*.jpg|png, list.txt}
 import fs from 'node:fs'; import path from 'node:path'; import zlib from 'node:zlib'; import { spawnSync } from 'node:child_process';
-const ids = process.argv.slice(2).length ? process.argv.slice(2) : ['f22', 'f15', 'f14', 'f18', 'mig29', 'su35', 'b2', 'f117', 'sr71', 'a400', 'c17'], tmp = '_dbg/out/show', out = 'native/data/show';
+const ids = process.argv.slice(2).length ? process.argv.slice(2) : ['f22', 'f15', 'f14', 'f18', 'a10', 'mig29', 'su35', 'b2', 'f117', 'sr71', 'a400', 'c17'], tmp = '_dbg/out/show', out = 'native/data/show';
 fs.rmSync(tmp, { recursive: true, force: true }); fs.mkdirSync(tmp, { recursive: true }); fs.mkdirSync(out, { recursive: true });
 const r = spawnSync(process.execPath, ['tools/native/page.mjs', 'tools/native/fly.html', `fly.shows(${JSON.stringify(ids)}, ${+(process.env.MOST || 1024)})`, '110'], { env: { ...process.env, OUT: tmp }, encoding: 'utf8' }); console.log((r.stdout + r.stderr).trim());
 if (r.status || /FAILED|error/.test(r.stdout)) process.exit(1);

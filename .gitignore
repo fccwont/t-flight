@@ -46,6 +46,7 @@ node_modules/
 /native/data/*
 !/native/data/aircraft/
 !/native/data/fonts/
+!/native/data/ui/
 !/native/data/*.txt
 !/native/data/gse.jpg
 /native/test/build/

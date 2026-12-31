@@ -3,17 +3,16 @@
 // invented for the game: names, numbers and behaviour describe no real weapon.
 pack dust;
 pack fleet;
-pack font;
 pack frame;
 pack mx;
 pack paint;
 pack pilot;
+pack sketch;
 pack sound;
 pack state;
 
 priv final double G = 9.81;
-priv final u32 BOX = 0xDB1B1918; priv final u32 EDGE = 0x1FFFFFFF; priv final u32 BRIGHT = 0xFFE8E7E6; priv final u32 DULL = 0xFFA8A3A0;
-priv final u32 RED = 0xFF4050FF; priv final u32 PALE = 0xFFF2F2F2; priv final u32 SHADE = 0xB3000000;
+priv final u32 RED = 0xFF4050FF; priv final u32 PALE = 0xFFF2F2F2;
 priv final int FLARES = 60;
 
 // Three numbers: a place, a speed or a direction.
@@ -91,6 +90,13 @@ class Combat {
     Body lock; Body seeker; Body me = new Body(); Body[] bandits = {}; Missile[] missiles = {}; double health = 100;
     String[] foes = {"su35", "mig29"};                  // models of the opponents
     double[] gunat = {1.05, 0.55, -4.6};
+    String[] arms = {"ir", "rdr", "gun"};               // what the aircraft carries, in the order of the list; "bomb" = strike.rpp lets them go
+    double rate = RATE; double muzzle = MUZZLE; double shell = SHELL; double lasts = 2.2; double dust1 = 1;      // its gun: shells a second, m/s, what one of them does, how many seconds it flies, how much dust it throws up
+    double tough = 1; int fewer;                        // how much of a hit it feels; so many opponents less in a wave
+    bool within;                                        // the pilot looks out of the cockpit: the flash of a gun below the nose must not hide the glass
+    int bombs; int bombmost; bool filled;               // bombs that are left and that it can carry (strike.rpp); new ones have come
+    String about = ""; String bombing = "";             // the title of the list and the line above it while bombs are chosen, from strike.rpp
+    fun(V, V) -> bool struck;                           // a shell of ours flew from here to there, close to the ground: did it hit something
     fun(double, double) -> double ground;
     fun(String, int) -> double[] station;               // where a missile leaves from; null = the bays of the F-22
     priv pilot.Pilot p; priv fleet.Fleet fleet; priv sound.Sound sound; dust.Dust smoke; dust.Dust fire; priv dust.Lines lines;
@@ -111,6 +117,7 @@ class Combat {
         weapon("ir", "KM-2", "kısa menzil · ısı", {2.4, 290, 1.0e-4, 40, 22, 9, 4, 55, 7500, 300, 0});
         weapon("rdr", "OM-7", "orta menzil · radar", {6, 210, 0.7e-4, 32, 80, 13, 3.5, 65, 36000, 900, 9000});
         weapon("gun", "TOP", "20 mm", {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
+        weapon("bomb", "GB-500", "serbest düşüşlü bomba", {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
         hard("easy", "Kolay", 2, 5.5, 0, 0.014, 0.5, 0.12);
         hard("normal", "Orta", 3, 7, 2, 0.008, 0.36, 0.2);
         hard("hard", "Zor", 4, 8.5, 4, 0.005, 0.25, 0.3);
@@ -146,10 +153,19 @@ class Combat {
         l.theirs = theirs;
         levels[id] = l;
     }
+    // The gun of this aircraft.
+    fun cannon(String calibre, double a_second, double fast, double each, double seconds, double dusty) {
+        weapons["gun"].what = calibre;
+        rate = a_second;
+        muzzle = fast;
+        shell = each;
+        lasts = seconds;
+        dust1 = dusty;
+    }
+    bool radio() { return arms.indexof("rdr") >= 0; }    // it has a radar; without one an opponent has to be near enough to be seen
     bool active() { return level != "off" || link != null; }
     priv Level how() { return levels[level == "off" ? "normal" : level]; }
     String levelname() { return level == "off" ? "kapalı" : levels[level].name.replace("Kolay", "kolay").replace("Orta", "orta").replace("Zor", "zor"); }
-    fun harder() { level = level == "off" ? "easy" : level == "easy" ? "normal" : level == "normal" ? "hard" : "off"; }
     priv fun load() {
         heat = heatmost;
         radar = radarmost;
@@ -180,7 +196,7 @@ class Combat {
     }
     // ---- what the pilot does ----
     String cycle() {
-        chosen = chosen == "ir" ? "rdr" : chosen == "rdr" ? "gun" : "ir";
+        chosen = arms[(arms.indexof(chosen) + 1) % arms.length];
         seeker = null;
         sound.click();
         var w = weapons[chosen];
@@ -189,17 +205,18 @@ class Combat {
     // The next opponent in front, by the angle to the nose.
     String next() {
         Body[] l = {};
-        for (b : bandits) if (b.alive && off(b.pos) < 60 && b.pos.away(me.pos) < 45000) l.add(b);
+        double far = radio() ? 45000 : 12000;
+        for (b : bandits) if (b.alive && off(b.pos) < 60 && b.pos.away(me.pos) < far) l.add(b);
         if (l.length == 0) {
             lock = null;
-            return "Radar: hedef yok";
+            return radio() ? "Radar: hedef yok" : "Görünürde hedef yok";
         }
         l.sortby((a, b) -> off(a.pos) < off(b.pos));
         int at = -1;
         for (i : 0..l.length - 1) if (l[i] == lock) at = i;
         lock = l[(at + 1) % l.length];
         sound.beep(1400, 0.06, 2);
-        return "Radar kilidi: {lock.name}";
+        return radio() ? "Radar kilidi: {lock.name}" : "Hedef: {lock.name}";
     }
     fun countermeasures() {
         if (!me.alive) return;
@@ -207,13 +224,13 @@ class Combat {
         else salvo = min(salvo + 4, cm);
     }
     String fire_() {
-        if (!active()) return "Hava savaşı kapalı, menüden zorluk seç";
-        if (!me.alive || chosen == "gun") return "";
+        if (!active()) return "Muharebe kapalı — menüden zorluk seç";
+        if (!me.alive || chosen == "gun" || chosen == "bomb") return "";
         var w = weapons[chosen];
         bool heats = chosen == "ir";
         if ((heats ? heat : radar) == 0) {
             sound.beep(300, 0.15);
-            return "{w.name} kalmadı, piste in ve dur: yeniden silahlan";
+            return "{w.name} kalmadı — gemiye/piste in, dur: yeniden silahlan";
         }
         if (p.f.onground) return "Yerde silah kullanılamaz";
         Body target = heats ? seeker : lock;
@@ -381,7 +398,7 @@ class Combat {
         if (waiting > 0) return;
         wave++;
         var l = how();
-        int n = min(6, l.many + (wave - 1) / 2);
+        int n = min(6 - fewer * 3, max(1, l.many - fewer) + (wave - 1) / (2 + fewer));
         // in front, 17 to 22 km away, at a sensible height
         double h = atan2(me.fwd.x, -me.fwd.z);
         double d = dust.between(17000, 22000);
@@ -430,14 +447,15 @@ class Combat {
         return 7500 * (0.5 + 0.35 * (mx.clamp(los.dot(b.fwd), -1, 1) + 1) / 2 + 0.15 * b.ab) * 1.1;
     }
     priv fun sensors() {
-        if (lock != null && (!lock.alive || off(lock.pos) > 62 || lock.pos.away(me.pos) > 48000)) {
+        if (lock != null && (!lock.alive || off(lock.pos) > 62 || lock.pos.away(me.pos) > (radio() ? 48000 : 13000))) {
             lock = null;
             sound.beep(500, 0.12);
         }
-        if (lock == null && chosen != "ir" && me.alive) {
+        if (lock == null && chosen != "ir" && chosen != "bomb" && me.alive) {
             double least = 25;
+            double far = radio() ? 40000 : 6000;
             for (b : bandits) {
-                if (!b.alive || b.pos.away(me.pos) > 40000) cont;
+                if (!b.alive || b.pos.away(me.pos) > far) cont;
                 double a = off(b.pos);
                 if (a >= least) cont;
                 least = a;
@@ -487,7 +505,7 @@ class Combat {
             loose = 0;
             return;
         }
-        loose += dt * RATE;
+        loose += dt * rate;
         var at = body(gunat[0], gunat[1], gunat[2]);
         at.add(me.pos);
         while (loose >= 1 && shells > 0) {
@@ -495,12 +513,13 @@ class Combat {
             shells--;
             bullet(at, me.fwd, SPREAD, me, shells % 3 == 0, 1, 0.75, 0.35);
         }
-        fire.spawn(at.x, at.y, at.z, me.vel.x, me.vel.y, me.vel.z, 0.05, 1.2, 2.2, 1, 6, 4, 1.6, 3, 1.2, 0.2);
+        double wide = within ? 0.3 : 0.8;
+        fire.spawn(at.x, at.y, at.z, me.vel.x, me.vel.y, me.vel.z, 0.05, wide, wide * 1.8, within ? 0.35 : 0.8, 6, 4, 1.6, 3, 1.2, 0.2);
     }
     priv fun bullet(V at, V way, double spread, Body owner, bool tracer, double r, double g, double b) {
         var d = new V(way.x + dust.between(-spread, spread), way.y + dust.between(-spread, spread), way.z + dust.between(-spread, spread));
         d.unit();
-        d.times(MUZZLE);
+        d.times(owner.mine ? muzzle : MUZZLE);
         d.add(owner.vel);
         var s = new Shell();
         s.pos = at.copy();
@@ -600,7 +619,7 @@ class Combat {
         killed = 2;
     }
     priv fun rearming(double dt) {
-        bool whole = heat == heatmost && radar == radarmost && shells == shellmost && cm == FLARES && health >= 100;
+        bool whole = heat == heatmost && radar == radarmost && shells == shellmost && cm == FLARES && bombs == bombmost && health >= 100;
         bool still = p.f.onground && mx.hypot2(p.f.vel[0], p.f.vel[2]) < 2 && me.alive;
         if (whole || !still) {
             rearm = 0;
@@ -609,6 +628,7 @@ class Combat {
         rearm += dt;
         if (rearm < 4) return;
         load();
+        filled = true;
         health = 100;
         rearm = 0;
         news("Yeniden silahlandı · onarıldı", "info");
@@ -804,7 +824,7 @@ class Combat {
         if (!b.alive) return;
         String who = by == null ? "Düşman" : by.name;
         if (b.mine) {
-            much *= quiet ? 0.6 : 0.75;     // a near miss is survived; bombers and transports cannot turn away
+            much *= (quiet ? 0.6 : 0.75) * tough;     // a near miss is survived; bombers and transports cannot turn away
             health -= much;
             hurt = 0.6;
             sound.impact(min(1.0, much / 60));
@@ -974,7 +994,8 @@ class Combat {
             u.vel.y -= G * dt;
             u.vel.times(1 - 0.25 * dt);
             u.pos.add(u.vel, dt);
-            bool done = u.t > 2.2;
+            bool own = u.owner.mine && !u.ghost;
+            bool done = u.t > (own ? lasts : 2.2);
             Body[] targets = {me};
             if (u.ghost) targets = {};
             else if (u.owner.mine) targets = bandits;
@@ -991,7 +1012,7 @@ class Combat {
                 double t = l > 0 ? mx.clamp(-(ax * bx + ay * by + az * bz) / l, 0, 1) : 0.0;
                 if (mx.hypot3(ax + bx * t, ay + by * t, az + bz * t) >= 6.5) cont;
                 done = true;
-                damage(b, SHELL, u.owner, "top");
+                damage(b, own ? shell : SHELL, u.owner, "top");
                 double x = from.x + (u.pos.x - from.x) * t;
                 double y = from.y + (u.pos.y - from.y) * t;
                 double z = from.z + (u.pos.z - from.z) * t;
@@ -1000,10 +1021,14 @@ class Combat {
             }
             if (!done) {
                 double floor_ = max(0.0, ground(u.pos.x, u.pos.z));
-                if (u.pos.y < floor_) {
+                if (own && struck != null && u.pos.y < floor_ + 25 && struck(from, u.pos)) done = true;
+                else if (u.pos.y < floor_) {
                     done = true;
                     bool sea = floor_ < 1;
-                    if (u.pos.away(me.pos) < 4000) smoke.spawn(u.pos.x, floor_ + 1, u.pos.z, 0, 6, 0, 1.2, 1, 5, 0.6, sea ? 0.95 : 0.45, sea ? 0.97 : 0.4, sea ? 1 : 0.35, sea ? 0.95 : 0.45, sea ? 0.97 : 0.4, sea ? 1 : 0.35);
+                    double big = own ? dust1 : 1.0;
+                    // where it met the ground, not where this picture's step ended
+                    double k = from.y > u.pos.y ? mx.clamp((from.y - floor_) / (from.y - u.pos.y), 0, 1) : 1.0;
+                    if (u.pos.away(me.pos) < 4000) smoke.spawn(from.x + (u.pos.x - from.x) * k, floor_ + 1, from.z + (u.pos.z - from.z) * k, 0, 6 * big, 0, 1.2 * big, big, 5 * big, 0.6, sea ? 0.95 : 0.45, sea ? 0.97 : 0.4, sea ? 1 : 0.35, sea ? 0.95 : 0.45, sea ? 0.97 : 0.4, sea ? 1 : 0.35);
                 }
             }
             if (!done) still.add(u);
@@ -1066,19 +1091,8 @@ class Combat {
     }
 
     // ---- written over the picture ----
-    font.Font tiny; font.Font small; font.Font mid; font.Font strong; font.Font large; priv int high;
+    sketch.Sketch pen = new sketch.Sketch();
     double px; double py; bool behind; double cx; double cy;          // what where() found
-    fun fonts(int h) {
-        if (high == h) return;
-        high = h;
-        double k = mx.clamp(h / 900.0, 0.75, 3);
-        if (tiny != null) for (f : {tiny, small, mid, strong, large}) f.forget();
-        tiny = new font.Font("Segoe UI", (int) (11 * k + 0.5), 500);
-        small = new font.Font("Segoe UI", (int) (12 * k + 0.5), 600);
-        mid = new font.Font("Segoe UI", (int) (13 * k + 0.5), 600);
-        strong = new font.Font("Segoe UI", (int) (15 * k + 0.5), 700);
-        large = new font.Font("Segoe UI", (int) (24 * k + 0.5), 700);
-    }
     fun where(V v, frame.Cam c, int w, int h) {
         double x = c.view[0] * v.x + c.view[4] * v.y + c.view[8] * v.z + c.view[12];
         double y = c.view[1] * v.x + c.view[5] * v.y + c.view[9] * v.z + c.view[13];
@@ -1090,135 +1104,116 @@ class Combat {
         px = (c.projection[0] * x / q + 1) / 2 * w;
         py = (1 - c.projection[5] * y / q) / 2 * h;
     }
-    fun say(paint.Paint g, font.Font f, String t, double x, double y, u32 colour, int side) {
-        g.write(f, t, x + 1, y + 1, SHADE, side);
-        g.write(f, t, x, y, colour, side);
+    // Is what where() found out of the picture?
+    bool outside() { return behind || px <= 0 || px >= pen.w || py <= 0 || py >= pen.h; }
+    // Its direction from the middle of the picture; the place of an arrow that points there is `at`.
+    double[] at = {0, 0};
+    double towards(double part = 0.42) {
+        double a = behind && mx.hypot2(cx, cy) < 0.001 ? mx.PI / 2 : atan2(-cy, cx);
+        double r = min(pen.w, pen.h) * part;
+        at[0] = pen.w / 2.0 + cos(a) * r;
+        at[1] = pen.h / 2.0 + sin(a) * r;
+        return a;
     }
-    fun line(paint.Paint g, double[] p, u32 colour, double width) {
-        for (n : 0..1) {
-            g.start();
-            for (i : 0..p.length / 4 - 1) {
-                g.move(p[i * 4], p[i * 4 + 1]);
-                g.line(p[i * 4 + 2], p[i * 4 + 3]);
-            }
-            g.pen = n == 0 ? SHADE : colour;
-            g.width = width + (n == 0 ? 2 : 0);
-            g.stroke();
-        }
-    }
-    fun circle(paint.Paint g, double x, double y, double r, u32 colour, double width) {
-        for (n : 0..1) {
-            g.start();
-            g.arc(x, y, r, 0, 2 * mx.PI);
-            g.pen = n == 0 ? SHADE : colour;
-            g.width = width + (n == 0 ? 2 : 0);
-            g.stroke();
-        }
-    }
-    fun arrow(paint.Paint g, double x, double y, double a, double s, u32 colour) {
-        g.save();
-        g.shift(x, y);
-        g.turn(a);
-        g.start();
-        g.move(11 * s, 0);
-        g.line(-6 * s, -7 * s);
-        g.line(-3 * s, 0);
-        g.line(-6 * s, 7 * s);
-        g.close();
-        g.area = colour;
-        g.fill();
-        g.restore();
-    }
-    // foot = how much of the lower edge is taken by the strip with the flight data.
+    // foot = how much of the lower edge is taken by the strip with the flight data (points of the window).
     fun overlay(paint.Paint g, u32 target, int w, int h, frame.Cam c, double angle, double foot) {
         if (!active() && !quiet) return;
-        fonts(h);
-        double k = mx.clamp(h / 900.0, 0.75, 3);
-        g.begin(target, w, h, false);
+        pen.begin(g, target, w, h);
+        double u = pen.u;
+        double zoom = h / 2.0 / tan(angle * mx.DEG / 2);
         double[] taken = {};
         for (b : bandits) {
             if (!b.alive) cont;
             double d = b.pos.away(me.pos);
             double km = d / 1000;
             where(b.pos, c, w, h);
-            if (!behind && px > 0 && px < w && py > 0 && py < h) {
-                double r = mx.clamp(10 / max(1.0, d) * (h / 2.0) / tan(angle * mx.DEG / 2) + 6 * k, 12 * k, 60 * k);
+            if (!outside()) {
+                double x = px;
+                double y = py;
+                double r = mx.clamp(10 / max(1.0, d) * zoom + 6 * u, 12 * u, 60 * u);
                 double q = r * 0.55;
-                line(g, {px - r, py - q, px - r, py - r, px - r, py - r, px - q, py - r, px + r, py - q, px + r, py - r, px + r, py - r, px + q, py - r, px - r, py + q, px - r, py + r, px - r, py + r, px - q, py + r, px + r, py + q, px + r, py + r, px + r, py + r, px + q, py + r}, RED, 1.6 * k);
-                if (b == lock) {
-                    double e = r + 7 * k;
-                    line(g, {px, py - e, px + e, py, px + e, py, px, py + e, px, py + e, px - e, py, px - e, py, px, py - e}, RED, 1.6 * k);
-                }
-                double ly = free(taken, px, py + r + 14 * k, 60 * k, 14 * k);
-                say(g, small, "{km:1} km", px, ly, RED, paint.CENTER);
+                pen.lines({x - r, y - q, x - r, y - r, x - r, y - r, x - q, y - r, x + r, y - q, x + r, y - r, x + r, y - r, x + q, y - r, x + r, y + q, x + r, y + r, x + r, y + r, x + q, y + r, x - r, y + q, x - r, y + r, x - r, y + r, x - q, y + r}, RED, 1.6);
+                if (b == lock) pen.diamond(x, y, r + 7 * u, RED, 1.6);
+                pen.letters(12);
+                pen.say("{km:1} km", x, free(taken, x, y + r + 4 * u, 60 * u, 14 * u), RED, paint.CENTER, sketch.TOP);
                 if (d < 9000 || b == lock) {
-                    String left = b.hp < 100 ? " · %{(int) max(0.0, b.hp)}" : "";
-                    say(g, tiny, "{b.name}{left}", px, py - r - 5 * k, RED, paint.CENTER);
+                    pen.letters(11, 500);
+                    String left = b.hp < 100 ? " · %{(int) max(0.0, mx.round(b.hp))}" : "";
+                    pen.say("{b.name}{left}", x, y - r - 3 * u, RED, paint.CENTER, sketch.BOTTOM);
                 }
             } else {
-                double a = atan2(-cy, cx);
-                if (behind && mx.hypot2(cx, cy) < 0.001) a = mx.PI / 2;
-                double r = min(w, h) * 0.42;
-                arrow(g, w / 2.0 + cos(a) * r, h / 2.0 + sin(a) * r, a, k, RED);
-                double lx = w / 2.0 + cos(a) * (r - 18 * k);
-                double ly = free(taken, lx, h / 2.0 + sin(a) * (r - 18 * k) + 4 * k, 30 * k, 13 * k);
-                say(g, tiny, "{km:1}", lx, ly, RED, paint.CENTER);
+                double a = towards();
+                g.alpha = b == lock ? 1.0 : 0.8;
+                pen.arrow(at[0], at[1], a, RED);
+                g.alpha = 1;
+                pen.letters(11);
+                double lx = at[0] - cos(a) * 18 * u;
+                pen.say("{km:1}", lx, free(taken, lx, at[1] - sin(a) * 18 * u, 30 * u, 13 * u), RED, paint.CENTER, sketch.MIDDLE);
             }
         }
         for (m : missiles) {
             where(m.pos, c, w, h);
             if (behind || m.pos.away(me.pos) > 12000) cont;
-            g.start();
-            g.arc(px, py, 2.5 * k, 0, 2 * mx.PI);
-            g.area = m.owner.mine ? 0xD9FFFFFF : RED;
-            g.fill();
+            pen.spot(px, py, 2.5 * u, m.owner.mine ? (u32) 0xD9FFFFFF : RED);
         }
-        var nose = me.pos.copy();
-        nose.add(me.fwd, 3000);
         if (me.alive) {
+            var nose = me.pos.copy();
+            nose.add(me.fwd, 3000);
             if (!quiet && !landing && chosen == "ir" && heat > 0) {
                 where(seeker != null ? seeker.pos : nose, c, w, h);
-                if (!behind) circle(g, px, py, max(10 * k, SEEK * mx.DEG * (h / 2.0) / tan(angle * mx.DEG / 2)), seeker != null ? RED : PALE, (seeker != null ? 2 : 1.4) * k);
+                if (!behind) pen.ring(px, py, max(10 * u, SEEK * mx.DEG * zoom), seeker != null ? RED : PALE, seeker != null ? 2 : 1.4);
             }
-            if (!quiet && !landing && chosen == "gun") lead(g, c, w, h, k);
+            if (!quiet && !landing && chosen == "gun") lead(c, w, h);
             where(nose, c, w, h);
-            if (!behind && !quiet && !landing) line(g, {px - 9 * k, py, px - 3 * k, py, px + 3 * k, py, px + 9 * k, py, px, py - 9 * k, px, py - 3 * k, px, py + 3 * k, px, py + 9 * k}, 0xB3F2F2F2, 1.2 * k);
+            if (!behind && !quiet && !landing) pen.lines({px - 9 * u, py, px - 3 * u, py, px + 3 * u, py, px + 9 * u, py, px, py - 9 * u, px, py - 3 * u, px, py + 3 * u, px, py + 9 * u}, 0xB3F2F2F2, 1.2);
             double x = w / 2.0;
             double y = h / 2.0;
-            if (hit > 0) line(g, {x - 8 * k, y - 8 * k, x - 16 * k, y - 16 * k, x + 8 * k, y - 8 * k, x + 16 * k, y - 16 * k, x + 8 * k, y + 8 * k, x + 16 * k, y + 16 * k, x - 8 * k, y + 8 * k, x - 16 * k, y + 16 * k}, PALE, 2 * k);
-            if (killed > 0) say(g, large, "İMHA EDİLDİ", x, h * 0.3, PALE, paint.CENTER);
-            if (warned && time * 3 % 1 < 0.6) say(g, large, "FÜZE UYARISI", x, h * 0.22, RED, paint.CENTER);
+            if (hit > 0) {
+                g.alpha = min(1.0, hit / 0.25);
+                pen.lines({x - 8 * u, y - 8 * u, x - 16 * u, y - 16 * u, x + 8 * u, y - 8 * u, x + 16 * u, y - 16 * u, x + 8 * u, y + 8 * u, x + 16 * u, y + 16 * u, x - 8 * u, y + 8 * u, x - 16 * u, y + 16 * u}, PALE, 2);
+                g.alpha = 1;
+            }
+            if (killed > 0) {
+                g.alpha = min(1.0, killed * 1.5);
+                pen.letters(26, 700);
+                pen.say(triumph != "" ? triumph : "İMHA EDİLDİ", x, h * 0.3, PALE, paint.CENTER, sketch.MIDDLE);
+                g.alpha = 1;
+            } else triumph = "";
+            if (warned && time * 3 % 1 < 0.6) {
+                pen.letters(22, 700);
+                pen.say("FÜZE UYARISI", x, h * 0.22, RED, paint.CENTER, sketch.MIDDLE);
+            }
             if (warned) for (m : missiles) {
                 if (m.dead || m.target != me) cont;
                 where(m.pos, c, w, h);
-                double a = atan2(-cy, cx);
-                double r = min(w, h) * 0.16;
-                arrow(g, x + cos(a) * r, y + sin(a) * r, a, 1.4 * k, RED);
+                double a = towards(0.16);
+                pen.wedge(at[0], at[1], a, RED);
             }
             if (hurt > 0) {
-                g.area = (u32) (int) (hurt * 0.35 * 255) * 16777216 + 160;
+                g.area = paint.ink(160, 0, 0, hurt * 0.35);
                 g.fillbox(0, 0, w, h);
             }
         }
-        if (!quiet) panel(g, w, h, k, foot);
-        g.end();
+        if (!quiet) panel(foot);
+        pen.end();
     }
+    String triumph = "";                    // what is written big in the middle instead of "İMHA EDİLDİ"
     // A place for a label where no other one stands.
     double free(double[] taken, double x, double y, double wide, double high_) {
-        double at = y;
+        double line = y;
         int i = 0;
         while (i < taken.length / 2) {
-            if (abs(taken[i * 2] - x) < wide && abs(taken[i * 2 + 1] - at) < high_) {
-                at += high_;
+            if (abs(taken[i * 2] - x) < wide && abs(taken[i * 2 + 1] - line) < high_) {
+                line += high_;
                 i = 0;
             } else i++;
         }
         taken.add(x);
-        taken.add(at);
-        return at;
+        taken.add(line);
+        return line;
     }
     // Where the nose has to point for the shells to meet the target.
-    priv fun lead(paint.Paint g, frame.Cam c, int w, int h, double k) {
+    priv fun lead(frame.Cam c, int w, int h) {
         Body t = lock;
         if (t == null) {
             double least = 2500;
@@ -1232,7 +1227,7 @@ class Combat {
         if (t == null || !t.alive) return;
         double d = t.pos.away(me.pos);
         if (d >= 2500) return;
-        double s = d / MUZZLE;
+        double s = d / muzzle;
         V aim = null;
         for (i : 1..4) {
             aim = t.pos.copy();
@@ -1240,95 +1235,90 @@ class Combat {
             aim = aim.minus(me.pos);
             aim.add(me.vel, -s);
             aim.y += 0.5 * G * s * s;
-            s = aim.length() / MUZZLE;
+            s = aim.length() / muzzle;
         }
         aim.unit();
-        var at = me.pos.copy();
-        at.add(aim, 3000);
-        where(at, c, w, h);
+        var far = me.pos.copy();
+        far.add(aim, 3000);
+        where(far, c, w, h);
         if (behind) return;
-        u32 colour = d < 1000 ? RED : PALE;
-        circle(g, px, py, 7 * k, colour, 1.6 * k);
-        circle(g, px, py, 1.5 * k, colour, 1.6 * k);
+        pen.ring(px, py, 7 * pen.u, d < 1000 ? RED : PALE, 1.6);
+        pen.spot(px, py, 1.5 * pen.u, RED);
     }
-    priv fun panel(paint.Paint g, int w, int h, double k, double foot) {
+    priv fun panel(double foot) {
         int alive = 0;
         for (b : bandits) if (b.alive) alive++;
         String[] rows = {};
-        for (id : {"ir", "rdr", "gun"}) {
+        for (id : arms) {
+            int many = id == "ir" ? heat : id == "rdr" ? radar : id == "bomb" ? bombs : shells;
             rows.add(weapons[id].name);
             rows.add(weapons[id].what);
-            rows.add("{id == "ir" ? heat : id == "rdr" ? radar : shells}");
+            rows.add("{many}");
         }
-        rows.add("Fişek");
-        rows.add("6 tuşu");
-        rows.add("{cm}");
         String st = "";
         bool strongly = false;
-        if (!landing && chosen == "ir" && heat > 0) {
+        if (chosen == "ir") {
             strongly = seeker != null;
-            if (strongly) {
-                double km = seeker.pos.away(me.pos) / 1000;
-                st = "Isı kilidi · {seeker.name} · {km:1} km";
-            } else st = "Hedefi daireye al";
+            if (heat > 0) {
+                if (strongly) {
+                    double km = seeker.pos.away(me.pos) / 1000;
+                    st = "ISI KİLİDİ · {seeker.name} · {km:1} km";
+                } else st = "Arayıcı: hedefi daireye al";
+            }
         } else if (chosen == "rdr") {
             strongly = lock != null;
             if (strongly) {
                 double d = lock.pos.away(me.pos);
                 double km = d / 1000;
-                st = "Radar kilidi · {lock.name} · {km:1} km · {d < 900 ? "çok yakın" : d > 36000 ? "menzil dışı" : "menzilde"}";
-            } else st = "Hedef yok · Shift+Tab ile seç";
-        } else if (lock != null) {
+                st = "RADAR KİLİDİ · {lock.name} · {km:1} km · {d < 900 ? "ÇOK YAKIN" : d > 36000 ? "MENZİL DIŞI" : "MENZİLDE"}";
+            } else st = "Radar: hedef yok (Shift+Tab)";
+        } else if (chosen == "bomb") st = bombing;
+        else if (lock != null) {
             double km = lock.pos.away(me.pos) / 1000;
             st = "{lock.name} · {km:2} km";
         }
-        if (rearm > 0) st = "Yeniden silahlanıyor · {(int) ceil(4 - rearm)}";
-        board(g, w, h, k, foot, link != null ? "Düşürme {link.downed} · Düşme {link.lost}" : "Rakip {alive} · Dalga {wave} · İmha {kills}", rows, chosen == "ir" ? 0 : chosen == "rdr" ? 1 : 2, st, strongly);
+        if (rearm > 0) st = "Yeniden silahlanıyor… {(int) ceil(4 - rearm)}";
+        board(foot, about != "" ? about : link != null ? "Düşürme {link.downed} · Düşme {link.lost}" : "İmha {kills} · Dalga {wave} · Haydut {alive}", rows, arms.indexof(chosen), st, strongly, true);
     }
-    // Weapons and damage as a box in the look of the flight strip; above it a line about the target, at the top the news. rows = name, what
-    // it is, how many of it for every line; on = the chosen line.
-    fun board(paint.Paint g, int w, int h, double k, double foot, String title, String[] rows, int on, String st, bool strongly) {
-        double wide = 224 * k;
-        double tall = (54 + rows.length / 3 * 23) * k;
-        double x = floor(w - 12 * k - wide);
-        double y = floor(h - 12 * k - tall - (w < 1430 * k ? foot : 0));      // (beside the strip when there is room)
-        g.panel(x, y, wide, tall, 3 * k, BOX, EDGE);
-        double right = x + wide - 12 * k;
-        g.write(tiny, title, x + 12 * k, y + 17 * k, DULL);
-        double ry = y + 25 * k;
-        for (i : 0..rows.length / 3 - 1) {
-            if (i == on) {
-                g.area = 0xFF3C3734;
-                g.fillbox(x + 1, ry, wide - 2, 23 * k);
-                g.area = 0xFFD18F3D;
-                g.fillbox(x + 1, ry, 3 * k, 23 * k);
-            }
-            String n = rows[i * 3 + 2];
-            g.write(mid, rows[i * 3], x + 12 * k, ry + 16 * k, i == on ? BRIGHT : DULL);
-            g.write(small, rows[i * 3 + 1], x + 78 * k, ry + 16 * k, DULL);
-            g.write(i == on ? strong : mid, n, right, ry + 16 * k, n == "0" ? RED : i == on ? BRIGHT : DULL, paint.RIGHT);
-            ry += 23 * k;
-        }
+    // Lower right corner: damage, flares, weapons, what the lock is doing; upper right corner: the news. rows = name, what it is, how many of
+    // it for every line; on = the chosen line.
+    fun board(double foot, String title, String[] rows, int on, String st, bool strongly, bool flares) {
+        double u = pen.u;
+        var g = pen.g;
+        pen.dark = 0.8;
+        double x = pen.w - 22 * u;
+        double line = 20 * u;
+        double y = pen.h - 40 * u - foot;
         double part = mx.clamp(health, 0, 100) / 100;
-        g.write(small, "Gövde", x + 12 * k, ry + 17 * k, DULL);
-        g.area = 0xFF44403E;
-        g.fillbox(x + 78 * k, ry + 10 * k, 90 * k, 5 * k);
-        g.area = part > 0.5 ? 0xFFE8E7E6 : part > 0.25 ? 0xFF40B0FF : RED;
-        g.fillbox(x + 78 * k, ry + 10 * k, 90 * k * part, 5 * k);
-        g.write(small, "%{(int) (part * 100 + 0.5)}", right, ry + 17 * k, part > 0.5 ? BRIGHT : RED, paint.RIGHT);
-        if (st != "") boxed(g, small, st, w - 12 * k, y - 28 * k, k, strongly ? 0xFF6E7DFF : BRIGHT);
-        double fy = 44 * k;
+        pen.bar(x - 130 * u, y - 7 * u, 130 * u, 5 * u, 0x2EFFFFFF);
+        pen.bar(x - 130 * u, y - 7 * u, 130 * u * part, 5 * u, (u32) (part > 0.5 ? 0xFFE8E8E8 : part > 0.25 ? 0xFF40B0FF : 0xFF4050FF));
+        pen.letters(11, 500);
+        pen.say("GÖVDE %{(int) mx.round(part * 100)}", x - 136 * u, y - u, 0xBFF0F0F0, paint.RIGHT);
+        y -= line * 1.1;
+        if (flares) {
+            pen.letters(13);
+            pen.say("Karşı tedbir  {cm}", x, y, (u32) (cm > 0 ? 0xFFF0F0F0 : 0xFF6070FF), paint.RIGHT);
+            y -= line * 1.3;
+        } else y -= line * 0.3;
+        for (n : 0..rows.length / 3 - 1) {
+            int i = rows.length / 3 - 1 - n;
+            String many = rows[i * 3 + 2];
+            pen.letters(i == on ? 15 : 13, i == on ? 700 : 500);
+            pen.say((i == on ? "▸ " : "") + rows[i * 3] + "  " + rows[i * 3 + 1] + "   " + many, x, y, (u32) (many == "0" ? 0xCC5A6EFF : i == on ? 0xFFFFFFFF : 0x99F0F0F0), paint.RIGHT);
+            y -= line;
+        }
+        pen.letters(11, 500);
+        pen.say(title, x, y - 2 * u, 0x8CF0F0F0, paint.RIGHT);
+        pen.letters(13);
+        if (st != "") pen.say(st, x, y - line * 1.35, (u32) (strongly ? 0xFF586AFF : 0xD9F0F0F0), paint.RIGHT);
+        double fy = 70 * u;
         for (n : feed) {
             g.alpha = mx.clamp(n.t, 0, 1);
-            boxed(g, n.kind == "kill" ? mid : small, n.text, w - 12 * k, fy, k, (u32) (n.kind == "warn" ? 0xFF6E7DFF : 0xFFFFFFFF));
-            fy += 27 * k;
+            pen.letters(13, n.kind == "kill" ? 700 : 500);
+            pen.say(n.text, x, fy, (u32) (n.kind == "kill" ? 0xFFFFFFFF : n.kind == "warn" ? 0xFF667AFF : 0xD9F0F0F0), paint.RIGHT);
+            fy += 20 * u;
         }
         g.alpha = 1;
-    }
-    // A line of text in a box of its own; right = its right edge.
-    priv fun boxed(paint.Paint g, font.Font f, String t, double right, double y, double k, u32 colour) {
-        double wide = f.wide(t) + 20 * k;
-        g.panel(floor(right - wide), floor(y), wide, 23 * k, 3 * k, BOX, EDGE);
-        g.write(f, t, right - 10 * k, floor(y) + 16 * k, colour, paint.RIGHT);
+        pen.dark = 0.75;
     }
 }

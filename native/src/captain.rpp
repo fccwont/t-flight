@@ -27,11 +27,7 @@ final double KT = 1.94384;
 final double FT = 3.28084;
 
 // True airspeed (m/s) of this indicated one (knots) at a height (m).
-double tasfor(double kias, double h) {
-    double cas = kias / KT / 340.294;
-    double qc = 101325 * (pow(1 + 0.2 * cas * cas, 3.5) - 1);
-    return sqrt(5 * (pow(qc / flight.airpressure(h) + 1, 2.0 / 7) - 1)) * flight.speedofsound(h);
-}
+double tasfor(double kias, double h) { return flight.trueair(kias, h); }
 
 class Captain extends pilot.Pilot {
     systems.Systems sys; outer.World world = new outer.World(); outer.Craft outside = new outer.Craft();
@@ -155,6 +151,7 @@ class Captain extends pilot.Pilot {
             double pz = z;
             double path = 0;
             double fast = 0;
+            double goal = 0;
             double course = heading;
             if (how == "lesson") {                                        // the landing course: 12 miles before the runway, 3000 ft above it, level
                 double far = 12 * 1852.0;
@@ -174,12 +171,16 @@ class Captain extends pilot.Pilot {
                 f.flaps = jetlike ? approachflap[how == "ils" ? 0 : 1] : 1.0 / 3;
                 f.trim = jetlike ? approachtrim : 0.05;
             } else {
-                double feet = cruise[0];
-                if (ground * FT + 1500 > feet) feet = ground * FT + 3000;
+                bool strait = how == "strait";                             // above the Bosphorus: right there, 3000 ft
+                double feet = strait ? 3000.0 : cruise[0];
+                if (!strait && ground * FT + 1500 > feet) feet = ground * FT + 3000;
                 py = feet / FT;
-                px = x - sin(h) * 6000;
-                pz = z + cos(h) * 9000;
-                fast = cruise[2] > 0 ? cruise[2] * flight.speedofsound(py) : jetlike ? tasfor(feet < 12000 ? min(250.0, cruise[1]) : cruise[1], py) : 105 / KT;
+                if (!strait) {
+                    px = x - sin(h) * 6000;
+                    pz = z + cos(h) * 9000;
+                }
+                goal = feet;
+                fast = !strait && cruise[2] > 0 ? cruise[2] * flight.speedofsound(py) : jetlike ? tasfor(cruise[1] <= 0 ? 250.0 : feet < 12000 ? min(250.0, cruise[1]) : cruise[1], py) : 105 / KT;
                 f.trim = jetlike ? cruisetrim : 0.03;
             }
             f.throttle = jetlike ? f.throttle : down ? 0.42 : 0.75;
@@ -193,7 +194,7 @@ class Captain extends pilot.Pilot {
             if (how == "lesson") tune(x, z, heading);
             if (!down) {
                 sys.set("ap.hdgBug", course);
-                sys.set("ap.altTarget", cruise[0]);
+                sys.set("ap.altTarget", goal);
             } else sys.set("ap.hdgBug", course);
             if (jetlike) trimmed(px, py, pz, course, fast, path, down);
             else sys.set("engine.throttle", f.throttle);
@@ -230,6 +231,15 @@ class Captain extends pilot.Pilot {
         sys.set("ap.hdgBug", mx.round(best.course));
     }
 
+    // Concorde: what nose and visor do, for the flight strip (its name, how it stands); others: nothing.
+    String[] nose() {
+        if (!supersonic) return {};
+        double v = f.flap;
+        double down = v <= 1.0 / 3 ? 0.0 : v <= 2.0 / 3 ? 15 * (v - 1.0 / 3) : 5 + 22.5 * (v - 2.0 / 3);
+        if (down > 0.2) return {"BURUN", numbers.fixed(down, abs(down - floor(down + 0.5)) < 0.05 ? 0 : 1).replace(".", ",") + "°"};
+        double k = mx.smooth(0, 1, mx.clamp(v * 3, 0, 1));
+        return {"VİZÖR", k > 0.98 ? "AŞAĞI" : k < 0.02 ? "YUKARI" : "HAREKETTE"};
+    }
     // The start in the air is flown hands off: nose, trim and thrust are looked for with short trials of the flight model.
     priv double[] put = {0, 0, 0, 0, 0, 0}; priv bool putdown;
     priv fun place(double nose) {
@@ -320,7 +330,7 @@ class Captain extends pilot.Pilot {
                 if (single || !jetlike) return;
                 bool down = f.gear >= 0.5;
                 if (down && f.onground) {
-                    say("Yerdeyken iniş takımı toplanamaz", 1.5);
+                    say("!Yerdeyken iniş takımı toplanamaz", 1.5);
                     return;
                 }
                 sys.set("gear.handle", down ? 0.0 : 1.0);
@@ -355,7 +365,7 @@ class Captain extends pilot.Pilot {
             case "reheat": {
                 if (!reheats) return;
                 sys.st.reheat = !sys.st.reheat;
-                say(sys.st.reheat ? "Reheat HAZIR: gaz kolları tam ileride yanar" : "Reheat KAPALI", 1.8);
+                say(sys.st.reheat ? "Reheat (afterburner) HAZIR — gaz kolları tam ileride yanar" : "Reheat (afterburner) KAPALI", 1.8);
             }
             case "cargo": {
                 String t = outside.cargodoor();
@@ -390,7 +400,7 @@ class Captain extends pilot.Pilot {
     }
     fun keys() {
         bool shift = opengl.key("shift");
-        if (opengl.pressed("p") && !shift) paused = !paused;
+        if (opengl.pressed("p") && !shift) pause();
         if (opengl.pressed("v")) act("park");
         if (opengl.pressed("g") && !shift) act("gear");
         if (opengl.pressed("n")) act("slow");
@@ -473,7 +483,7 @@ class Captain extends pilot.Pilot {
     priv fun reverser(double dt, bool held) {
         if (held && !rev) {
             if (!f.onground) {
-                if (!revwarned) say("Ters itki yalnızca yerde");
+                if (!revwarned) say("!Ters itki yalnızca yerde");
                 revwarned = true;
                 return;
             }

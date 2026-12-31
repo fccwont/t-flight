@@ -1,6 +1,6 @@
 # T-Flight
 
-Türkiye haritasında uçulan uçuş simülatörü: 31 uçak, 73 havalimanı, uçak gemisi, çok oyunculu mod. İki sürümü var:
+Türkiye haritasında uçulan uçuş simülatörü: 32 uçak, 73 havalimanı, uçak gemisi, çok oyunculu mod. İki sürümü var:
 
 - **Masaüstü sürümü** (`native/`): [Rain Plus Plus](https://rowrain.com/rpp) ile yazıldı, Windows'ta Vulkan, Debian'da OpenGL ile çizer, tarayıcı gerekmez. Yeni işler burada yapılıyor. Derlemek ve oynamak için: [native/README.md](native/README.md)
 - **Tarayıcı sürümü**: Three.js ile, aşağıda anlatılıyor. Sivil uçaklar `flight.html`, savaş uçakları `f22.html` sayfasında. Masaüstü sürümünün uçakları bu sürümden kaydediliyor, bu yüzden ikisi de gerekli.

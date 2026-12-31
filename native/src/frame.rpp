@@ -11,6 +11,7 @@ pack files;
 pack opengl;
 pack ready;
 pack rig;
+pack wake;
 
 // A value of the shaders that the game works out itself; every program that knows the name gets it.
 extern "kernel32" int K32GetProcessMemoryInfo(long process, void* out, u32 size);
@@ -744,6 +745,12 @@ class Frame {
             }
             // The grain of paint and cloth in the cockpits was worked out from 32 random numbers for every point: now they are read from a table.
             bool grainy = false;
+            // The water answers an aircraft that flies low over it (wake.rpp).
+            if (fs.contains(wake.SEA[0])) {
+                String[] more = change.copy();
+                for (q : wake.SEA) more.add(q);
+                change = more;
+            }
             for (q : {"vn(vec3 x)", "jn(vec3 p)", "wearN(vec3 p)", "skN(vec3 p)"}) if (fs.contains("float " + q + " { vec3 i = floor(") || fs.contains("float " + q + " {\n  vec3 i = floor(")) {
                 String[] more = change.copy();
                 String from = q == "skN(vec3 p)" ? "uCamo" : "uGrain";

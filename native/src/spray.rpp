@@ -1,0 +1,180 @@
+// Water in the air: mist and drops that something flying low tears out of the sea (wake.rpp). Every piece is a plane turned towards the eye and
+// drawn out along the way it flies; what it looks like - torn mist that dissolves from its edges, or a handful of drops - is worked out in its shader.
+pack dust;
+pack frame;
+pack kit;
+pack mx;
+pack opengl;
+
+priv final int SIZE = 12;               // numbers per piece for the graphics chip: place 3, size; way drawn out 3, kind; seed, share of its life, strength, height
+priv final int KEEP = 11;               // numbers per piece kept here: place 3, speed 3, age, life, sizes 2, strength
+
+priv final String CORNERS = """#version 460 core
+in vec3 position; in vec4 aP; in vec4 aV; in vec4 aS;
+uniform mat4 modelViewMatrix; uniform mat4 projectionMatrix;
+out vec4 vC; flat out vec4 vS; flat out vec2 vK;
+void main() {
+  mat3 turn = mat3(modelViewMatrix);
+  vec3 c = (modelViewMatrix * vec4(aP.xyz, 1.0)).xyz, eye = normalize(-c), m = turn * aV.xyz;
+  m -= eye * dot(m, eye);
+  float l = length(m);
+  vec3 up = turn * vec3(0.0, 1.0, 0.0); up = normalize(up - eye * dot(up, eye) + vec3(1e-4, 0.0, 0.0));
+  vec3 a = normalize(mix(up, m / max(l, 1e-4), smoothstep(0.0, 0.3 * aP.w, l))), b = cross(a, eye);
+  vec3 w = b * (position.x * aP.w) + a * (position.y * (aP.w + l));
+  float h = (transpose(turn) * w).y;
+  vC = vec4(position.xy * vec2(1.0, 1.0 + l / aP.w), aS.w + h, h / aP.w);
+  vS = aS; vK = vec2(aV.w, 1.0 + l / aP.w);
+  gl_Position = projectionMatrix * vec4(c + w, 1.0);
+}
+""";
+priv final String LIGHT = """#version 460 core
+in vec4 vC; flat in vec4 vS; flat in vec2 vK;
+uniform highp sampler3D uGrain; uniform vec3 uLight;
+layout(location = 0) out highp vec4 pc_fragColor;
+float grain(vec2 a, int z) {
+  vec2 e = fract(a); e = e * e * (3.0 - 2.0 * e); ivec2 c = ivec2(floor(a)) & 63;
+  vec4 v = texelFetch(uGrain, ivec3(c, z & 63), 0); v.xy = mix(v.xy, v.zw, e.y);
+  return mix(v.x, v.y, e.x);
+}
+void main() {
+  vec2 r = vec2(vC.x, vC.y / vK.y); float d = 1.0 - length(r), t = vS.y, a, shade = 1.0;
+  if (d <= 0.0) discard;
+  int z = int(vS.x * 63.0); vec2 q = vC.xy + vS.x * vec2(171.0, 93.0);
+  if (vK.x < 0.5) {     // mist: soft at its edges, tears open where it is thin
+    float n = grain(q * 1.3, z) * 0.42 + grain(q * 3.1 + 7.0, z + 9) * 0.32 + grain(q * 7.3 + 3.0, z + 21) * 0.26;
+    a = smoothstep(0.0, 0.75, d) * smoothstep(0.27 + 0.3 * t, 0.86, n + 0.3 * d) * vS.z * 1.25;
+    shade = 0.88 + 0.2 * n + 0.14 * clamp(vC.w, -1.0, 1.0);
+  } else {              // drops: some big ones, many small ones
+    a = 0.0;
+    for (int k = 0; k < 2; k++) {
+      vec2 p = q * (k == 0 ? 4.0 : 8.5), i = floor(p), f = p - i - 0.5; vec4 h = texelFetch(uGrain, ivec3(ivec2(i) & 63, (z + k * 5) & 63), 0);
+      float s = 0.10 + 0.20 * h.z;
+      a = max(a, smoothstep(s, s * 0.35, length(f - (h.xy - 0.5) * 0.5)) * step(0.45 + 0.4 * t, h.w));
+    }
+    a *= smoothstep(0.0, 0.35, d) * vS.z;
+  }
+  a *= smoothstep(-0.1, 0.35, vC.z);
+  if (a < 0.004) discard;
+  pc_fragColor = vec4(uLight * shade, a);
+}""";
+
+class Spray {
+    int n;
+    priv frame.Frame f; priv kit.Kind kind; priv kit.Draw draw; priv u32 buffer; priv float* o; priv float* p; priv int most; priv long offset;
+
+    bool good() { return kind != null; }
+    Spray(frame.Frame scene, int room) {
+        f = scene;
+        most = room;
+        var s = dust.like(f, 12, "aCol");
+        if (s == null) return;
+        int program = f.variant(s.program, {"*", CORNERS, LIGHT}, {"aP", "5", "aV", "6", "aS", "7"});
+        f.grained(program);
+        var like = f.pattern(s, program);
+        like.order = 900400;                                    // after the clouds, which know nothing of it
+        kind = new kit.Kind(f, like, kit.MANY);
+        double[] flat = {-1.0, -1, 0, 1, -1, 0, -1, 1, 0, -1, 1, 0, 1, -1, 0, 1, 1, 0};
+        offset = 256;
+        unsafe {
+            float* v = alloc(flat.length);
+            for (i : 0..flat.length - 1) v[i] = flat[i];
+            glCreateBuffers(1, &buffer);
+            glNamedBufferStorage(buffer, offset + (long) most * SIZE * 4, null, GL_DYNAMIC_STORAGE_BIT);
+            glNamedBufferSubData(buffer, 0, (long) flat.length * 4, v);
+            free(v);
+            o = alloc(most * SIZE);
+            p = alloc(most * KEEP);
+        }
+        draw = kind.take();
+        kind.borrow(draw, buffer);
+        kind.stream(draw, 0, 0, 12);
+        kind.field(draw, 0, kind.place("position"), 3, GL_FLOAT, false, 0);
+        kind.stream(draw, 1, offset, SIZE * 4, 1);
+        kind.field(draw, 1, kind.place("aP"), 4, GL_FLOAT, false, 0);
+        kind.field(draw, 1, kind.place("aV"), 4, GL_FLOAT, false, 16);
+        kind.field(draw, 1, kind.place("aS"), 4, GL_FLOAT, false, 32);
+        kind.show(draw, false);
+    }
+    // s0, s1 = half its size at the beginning and the end, thick = how much it covers, drops = not mist but single drops
+    fun spawn(double x, double y, double z, double vx, double vy, double vz, double life, double s0, double s1, double thick, bool drops) {
+        if (kind == null) return;
+        int i = n;
+        if (n >= most) i = (int) (mx.chance() * (most - 1));
+        else n++;
+        unsafe {
+            float* k = &p[i * KEEP];
+            k[0] = x;
+            k[1] = y;
+            k[2] = z;
+            k[3] = vx;
+            k[4] = vy;
+            k[5] = vz;
+            k[6] = 0;
+            k[7] = life;
+            k[8] = s0;
+            k[9] = s1;
+            k[10] = thick;
+            float* q = &o[i * SIZE];
+            q[7] = drops ? 1 : 0;
+            q[8] = mx.chance();
+        }
+    }
+    fun clear() { n = 0; }
+    // level = height of the water, light = how bright a white thing is, x0, z0 = a place nearby (small numbers for the graphics chip)
+    fun update(double dt, double level, double light, double x0, double z0) {
+        if (kind == null) return;
+        double cx = floor(x0);
+        double cz = floor(z0);
+        unsafe {
+            int i = 0;
+            while (i < n) {
+                float* k = &p[i * KEEP];
+                float* q = &o[i * SIZE];
+                double age = k[6] + dt;
+                double life = k[7];
+                bool drops = q[7] > 0.5;
+                if (age >= life || drops && k[1] < level - 0.5) {
+                    n--;
+                    if (i < n) {
+                        for (c : 0..KEEP - 1) k[c] = p[n * KEEP + c];
+                        for (c : 0..SIZE - 1) q[c] = o[n * SIZE + c];
+                    }
+                    cont;
+                }
+                k[6] = age;
+                double slow = max(0.0, 1 - (drops ? 0.45 : 1.25) * dt);
+                k[3] = k[3] * slow;
+                k[4] = k[4] * slow - (drops ? 9.8 : 2.6) * dt;
+                k[5] = k[5] * slow;
+                k[0] = k[0] + k[3] * dt;
+                k[1] = k[1] + k[4] * dt;
+                k[2] = k[2] + k[5] * dt;
+                if (!drops && k[1] < level + 0.2) {
+                    k[1] = level + 0.2;
+                    if (k[4] < 0) k[4] = 0;
+                }
+                double t = age / life;
+                double e = 1 - (1 - t) * (1 - t);
+                double long1 = drops ? 0.05 : 0.13;             // seconds of its way that it is drawn out
+                q[0] = k[0] - cx;
+                q[1] = k[1];
+                q[2] = k[2] - cz;
+                q[3] = k[8] + (k[9] - k[8]) * e;
+                q[4] = k[3] * long1;
+                q[5] = k[4] * long1;
+                q[6] = k[5] * long1;
+                q[9] = t;
+                q[10] = k[10] * min(1.0, age * 9) * (1 - t * t);
+                q[11] = k[1] - level;
+                i++;
+            }
+            if (n > 0) glNamedBufferSubData(buffer, offset, (long) n * SIZE * 4, o);
+        }
+        if (n > 0) {
+            kind.call(draw, 0, 6, n);
+            kind.put(draw, cx, 0, cz, 1, 0, 0, 0, 1e7);
+            f.set(f.steps[draw.main], "uLight", {light, light, light * 1.01});
+        }
+        kind.show(draw, n > 0);
+    }
+}

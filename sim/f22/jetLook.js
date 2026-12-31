@@ -17,6 +17,7 @@ const JETS = {
   f15: { skin: /^f15_paint/, rough: 0.54, deep: 0.5, calm: true, bare: 'step(4.35, p.z) * step(abs(p.x), 1.62) * step(p.y, 0.62)' },
   f14: { skin: /^f14_(side|tb)/, rough: 0.5, deep: 0.5, bare: 'step(6.55, p.z) * step(abs(p.x), 2.35) * step(p.y, -0.42)' },
   f18: { skin: /^(fuselage|wing-stab|rudder)$/, rough: 0.32, deep: 0.35, calm: true, bare: 'step(6.75, p.z) * step(abs(p.x), 1.12) * step(p.y, 0.7)' },
+  a10: { skin: /^a10_(paint|detail)/, rough: 0.6, deep: 0.45 },
   su35: { skin: /^su35_paint/, rough: 0.47, deep: 0.5, bare: 'step(16.95, p.z) * step(abs(p.x), 2.15) * step(p.y, 0.5) * step(0.62, abs(p.x))' },
   mig29: { skin: /^mig29_[12]$/, rough: 0.5, deep: 0.28, bare: 'step(4.75, p.z) * step(abs(p.x), 1.5) * step(p.y, 0.1) * step(0.2, abs(p.x))' },
 };

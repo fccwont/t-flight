@@ -8,15 +8,17 @@ const $ = (id) => document.getElementById(id);
 const FT = 3.28084, DEG = Math.PI / 180;
 const START_GROUPS = [['Pistler', ['runway']], ['Park yerleri', ['ramp']], ['Yaklaşma', ['ils', 'final']], ['Havada', ['cruise']], ['Görev', ['mission']], ['Uçak gemisi', ['sea']]];
 const REGIONS = [
-  ['Marmara', 'İstanbul Kocaeli Bursa Balıkesir Çanakkale Tekirdağ Yalova Edirne Kırklareli Sakarya Bilecik'],
-  ['Ege', 'İzmir Aydın Muğla Denizli Manisa Uşak Kütahya Afyonkarahisar'],
-  ['Akdeniz', 'Antalya Adana Mersin Hatay Isparta Burdur Kahramanmaraş Osmaniye'],
-  ['İç Anadolu', 'Ankara Konya Kayseri Eskişehir Sivas Nevşehir Aksaray Niğde Karaman Kırşehir Kırıkkale Yozgat Çankırı'],
-  ['Karadeniz', 'Trabzon Samsun Ordu Rize Sinop Kastamonu Zonguldak Amasya Tokat Çorum Giresun Artvin Bolu Düzce Bartın Karabük Gümüşhane Bayburt'],
-  ['Doğu Anadolu', 'Erzurum Van Malatya Elazığ Erzincan Kars Ağrı Iğdır Muş Bingöl Hakkari Bitlis Tunceli Ardahan'],
-  ['Güneydoğu Anadolu', 'Gaziantep Diyarbakır Şanlıurfa Mardin Batman Adıyaman Siirt Şırnak Kilis'],
-].map(([n, c]) => [n, new Set(c.split(' '))]);
-const regionOf = (city) => REGIONS.find((r) => r[1].has(city))?.[0] || 'Diğer';
+  ['Marmara', 'İstanbul,Kocaeli,Bursa,Balıkesir,Çanakkale,Tekirdağ,Yalova,Edirne,Kırklareli,Sakarya,Bilecik'],
+  ['Ege', 'İzmir,Aydın,Muğla,Denizli,Manisa,Uşak,Kütahya,Afyonkarahisar'],
+  ['Akdeniz', 'Antalya,Adana,Mersin,Hatay,Isparta,Burdur,Kahramanmaraş,Osmaniye'],
+  ['İç Anadolu', 'Ankara,Konya,Kayseri,Eskişehir,Sivas,Nevşehir,Aksaray,Niğde,Karaman,Kırşehir,Kırıkkale,Yozgat,Çankırı'],
+  ['Karadeniz', 'Trabzon,Samsun,Ordu,Rize,Sinop,Kastamonu,Zonguldak,Amasya,Tokat,Çorum,Giresun,Artvin,Bolu,Düzce,Bartın,Karabük,Gümüşhane,Bayburt'],
+  ['Doğu Anadolu', 'Erzurum,Van,Malatya,Elazığ,Erzincan,Kars,Ağrı,Iğdır,Muş,Bingöl,Hakkari,Bitlis,Tunceli,Ardahan'],
+  ['Güneydoğu Anadolu', 'Gaziantep,Diyarbakır,Şanlıurfa,Mardin,Batman,Adıyaman,Siirt,Şırnak,Kilis'],
+  ['Yunanistan', 'Attika,Batı Makedonya,Batı Yunanistan,Doğu Makedonya ve Trakya,Epir,Mora,Orta Makedonya,Orta Yunanistan,Teselya'],
+  ['Yunan Adaları', 'Kuzey Ege,Güney Ege,İyon Adaları,Girit,LGKC,LGSK,LGSY'],
+].map(([n, c]) => [n, new Set(c.split(','))]); // provinces; an airport's own code goes before its province
+const regionOf = (a) => (REGIONS.find((r) => r[1].has(a.id)) || REGIONS.find((r) => r[1].has(a.city)))?.[0] || 'Diğer';
 export const esc = (t) => String(t).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]);
 
 export class AptPicker {
@@ -79,7 +81,7 @@ export class AptPicker {
 
   _idOf(st) { return st?.a?.id ?? st?.g ?? '—'; }
   _rank(a) { return a.type === 'large_airport' ? 0 : 1; }
-  _region(a) { return this.world.isEarth ? regionOf(a.city) : 'Tenby Takımadaları'; }
+  _region(a) { return this.world.isEarth ? regionOf(a) : 'Tenby Takımadaları'; }
 
   // regions (one open at a time) with their airports; only airports the selected aircraft can start from
   _renderAirports() {
