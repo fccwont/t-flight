@@ -18,6 +18,12 @@ Depoda çalışmak için paketleri bir klasöre indir, sonra verileri yerlerine 
 
     python tools/native/data.py <paketlerin olduğu klasör>
 
+## Windows'ta oynamak
+
+Kurulum yok: **Releases** sayfasındaki `SCHOOLR++.zip` dosyasını indir, ayıkla, `T-Flight.exe` dosyasını aç. Marmara haritası içinde. Öbür bölgeler için bölge zip'lerini (`T-Flight-Earth-Ege.zip` gibi) oyunun klasörüne kopyala, `Harita ekle.cmd` dosyasına çift tıkla.
+
+Windows 10/11 (64 bit) ve Vulkan 1.3 ya da OpenGL 4.6 bilen bir ekran kartı gerekir.
+
 ## Debian'da oynamak
 
     sudo apt install ./t-flight*.deb
@@ -37,6 +43,10 @@ rpp'nin **0.10.3** sürümü ve Node.js gerekir. Derlenen program oyun klasörü
     sh tools/native/build/win.sh release          # native/build/T-Flight-OpenGL.exe
 
 OpenGL sürümü yedektir: Vulkan 1.3 açılamazsa `T-Flight.exe` yanındaki `T-Flight-OpenGL.exe` dosyasını kendisi başlatır.
+
+İki exe'den ve veriden, ayıklanıp açılan tek bir zip yapmak için:
+
+    python tools/native/portable.py dist/T-Flight.zip --map=marmara    # --map=all: bütün Türkiye
 
 **Debian sürümü** (Windows'ta Git Bash + [zig](https://ziglang.org/download) 0.15 ile, ya da Debian'da gcc ile):
 
