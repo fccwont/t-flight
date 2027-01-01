@@ -23,6 +23,40 @@ button { padding: 1px 6px; text-align: center; border: 2px solid #767676; white-
 input { cursor: text; }
 `;
 
+// The radio with which friends are called (native/src/comms.rpp) exists only in the desktop game: its button, window, line in the table of the
+// keys and look are put into the military page here.
+const RADIO = {
+  css: `
+#radiowin { bottom: 112px; left: 50%; transform: translateX(-50%); width: 660px; }
+.rd-row { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+.rd-row label { flex: none; font-size: 12px; color: var(--dim); }
+.rd-n { flex: none; width: 148px; }
+.rd-k { flex: 1; min-width: 0; }
+.rd-note { flex: 1; min-width: 0; font-size: 12px; line-height: 1.45; color: var(--dim); }
+.rd-note b { display: block; font-size: 15px; font-weight: 600; color: var(--txt); }
+.rd-dial { flex: none; display: flex; align-items: flex-end; gap: 4px; }
+.rd-dial span { width: 30px; height: 36px; line-height: 34px; text-align: center; font-size: 19px; font-weight: 600; background: var(--bg3); border: 1px solid var(--line2); border-radius: 4px; }
+.rd-dial span.now { border-color: var(--acc); }
+.rd-dial em { width: 6px; font-size: 20px; line-height: 30px; text-align: center; color: var(--dim); }
+.rd-foot { font-size: 12px; color: var(--mute); }
+.rd-foot.bad { color: #ffd6d1; }
+/* one button more in the bar: its name must not break into two lines, and the buttons stand closer on a middle-sized screen */
+#topbar .brand { flex: none; white-space: nowrap; }
+@media (max-width: 1640px) {
+  #topbar .brand { padding: 0 10px 0 8px; }
+  #topbar .sep { margin: 0 2px; }
+  #topbar button { gap: 6px; padding: 0 9px; }
+}
+`,
+  put(t) {
+    const before = (at, more) => { const i = t.indexOf(at); if (i < 0) throw new Error('f22.html has no ' + at); t = t.slice(0, i) + more + t.slice(i); };
+    before('<button data-cmd="checklist"', '<button data-cmd="radio" data-icon="radio" data-key="7" title="Telsiz: destek çağır (7)"><i></i><span>Telsiz</span></button>\n');
+    before('<div id="mapwin"', '<div id="radiowin" class="win hidden">\n<div class="title"><i data-icon="radio"></i>Telsiz <span class="sub"></span><span class="x" data-close="radiowin">×</span></div>\n<div class="body"></div>\n</div>\n');
+    before('<tr><td>6 · ', '<tr><td>7</td><td>Telsiz: görev frekansına geç (rakamlar veya Enter), sonra kaç uçağın (1-4) neyle (Tab) geleceğini seç, Enter ile çağır. Gelenler korumaları üstüne alır, düşman yoksa yanında uçar</td></tr>\n');
+    return t;
+  },
+};
+
 // ---- properties: name -> [number, kind of value]; the numbers are those of css.rpp ----
 const NAMES = 'display:D position:P left:L right:L top:L bottom:L width:L height:L min-width:L max-width:L min-height:L max-height:L margin-top:L margin-right:L margin-bottom:L margin-left:L padding-top:L padding-right:L padding-bottom:L padding-left:L border-top-width:L border-right-width:L border-bottom-width:L border-left-width:L border-top-color:C border-right-color:C border-bottom-color:C border-left-color:C border-radius:L background-color:C background-image:G background-size:Z background-position:Y background-origin:O color:C font-family:F font-size:L font-weight:W line-height:H letter-spacing:L text-align:A white-space:S text-overflow:X overflow-x:V overflow-y:V opacity:N visibility:I z-index:N flex-grow:N flex-shrink:N flex-basis:L flex-direction:R flex-wrap:Q row-gap:L column-gap:L align-items:J align-self:J justify-content:J justify-items:J justify-self:J grid-template-columns:T grid-template-rows:T grid-auto-rows:T grid-column:K grid-row:K aspect-ratio:U box-shadow:B text-shadow:B transform:M transition:E content:c cursor:o pointer-events:e vertical-align:v border-style:b animation:a'.split(' ').map((x) => x.split(':'));
 const PROP = Object.fromEntries(NAMES.map(([n, k], i) => [n, [i, k]]));
@@ -245,11 +279,12 @@ function sheet(list) {
 const ui = [read('sim/ui/ui.css'), 'sim/ui/ui.css'], theme = [read('sim/ui/theme.css'), 'sim/ui/theme.css'];
 // what a browser does by itself counts less than any rule: every selector of PLAIN is one name, the rest of the sheets begins with "*"
 fs.writeFileSync(OUT + '/civil.css', sheet([[PLAIN, ''], ui, theme]));
-fs.writeFileSync(OUT + '/jets.css', sheet([[PLAIN, ''], ui, theme, [read('sim/f22/f22.css'), 'sim/f22/f22.css']]));
+fs.writeFileSync(OUT + '/jets.css', sheet([[PLAIN, ''], ui, theme, [read('sim/f22/f22.css'), 'sim/f22/f22.css'], [RADIO.css, '']]));
 
 // ---- pages ----
 for (const [from, to] of [['flight.html', 'civil'], ['f22.html', 'jets']]) {
   let t = read(from); t = t.slice(t.indexOf('<body>') + 6, t.indexOf('</body>')).replace(/<script[\s\S]*?<\/script>/g, '').replace(/<!--[\s\S]*?-->/g, '').replace(/\s*\n\s*/g, '\n').trim();
+  if (to === 'jets') t = RADIO.put(t);
   fs.writeFileSync(`${OUT}/${to}.html`, t + '\n');
 }
 
@@ -289,6 +324,7 @@ function strokes(svg) {
   return L.map(([p, shut]) => (shut ? 'z' : '-') + p.map((q) => num(q[0].toFixed(3)) + ',' + num(q[1].toFixed(3))).join(' ')).join(';');
 }
 const src = read('sim/ui/icons.js'), icons = [...src.slice(src.indexOf('const P = {'), src.indexOf('};')).matchAll(/^\s*(\w+): '(.*)',?$/gm)].map((m) => [m[1], m[2]]);
+icons.push(['radio', '<path d="M12 11v10M8.5 21h7"/><circle cx="12" cy="8" r="2"/><path d="M7.8 12.2a6 6 0 0 1 0-8.4M16.2 3.8a6 6 0 0 1 0 8.4"/>']); // (the radio of the desktop game)
 icons.push(['search', '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>']);
 icons.push(['locate', '<circle cx="12" cy="12" r="6.75"/><path d="M12 1.5v4.5M12 18v4.5M1.5 12h4.5M18 12h4.5"/>']); // (the small sight of the check lists, on their field of 16 x 16)
 fs.writeFileSync(OUT + '/icons.txt', icons.map(([n, s]) => n + '|' + strokes(s)).join('\n') + '\n');

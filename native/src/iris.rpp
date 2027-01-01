@@ -1,0 +1,144 @@
+// The eye gets used to the light in the cockpit. By day the office of an airliner is a hundred times darker than the sky in its windows; a picture with
+// one exposure for both shows either black panels or a white sky. Here the brightness of what belongs to the own aircraft is measured (the alpha of the
+// scene tells it, see crisp.rpp), and its dark parts are lifted as far as a pilot would see them. Displays and the world outside stay as they are.
+pack frame;
+pack mx;
+pack opengl;
+
+final int UNIT = 15;                    // the picture's place in the program of the tone mapping
+priv final String CORNERS = """#version 460 core
+out vec2 v; void main() { v = vec2(gl_VertexID == 1 ? 2.0 : 0.0, gl_VertexID == 2 ? 2.0 : 0.0); gl_Position = vec4(v * 2.0 - 1.0, 0.0, 1.0); }
+""";
+// 32 x 18 parts of the picture: sum of the brightness (logarithm) of what belongs to the aircraft and how much of the part that is; what the
+// pilot looks at, a little below the middle, counts most
+priv final String PARTS = """#version 460 core
+in vec2 v; out vec4 o; layout(binding = 0) uniform sampler2D uNow;
+void main() {
+  vec2 part = vec2(textureSize(uNow, 0)) / vec2(32.0, 18.0), from = floor(v * vec2(32.0, 18.0)) * part;
+  float s = 0.0, n = 0.0;
+  for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) {
+    vec4 c = texelFetch(uNow, ivec2(from + (vec2(x, y) + 0.5) * part * 0.25), 0);
+    float l = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
+    if (c.a < 0.05 && l >= 0.0 && l < 1e5) { s += log2(max(l, 1e-4)); n += 1.0; }
+  }
+  vec2 q = (v - vec2(0.5, 0.36)) * vec2(2.0, 2.8);
+  o = vec4(s, n, 0.0, 16.0) / 16.0 * (0.12 + 0.88 * exp(-dot(q, q)));
+}
+""";
+priv final String USED = """#version 460 core
+in vec2 v; out vec4 o; layout(binding = 0) uniform sampler2D uParts; layout(binding = 1) uniform sampler2D uWas;
+uniform vec4 uGoal;     // wanted brightness, most and least, part of the way in this picture
+uniform vec4 uOpen;     // exposure
+void main() {
+  float s = 0.0, n = 0.0;
+  for (int y = 0; y < 18; y++) for (int x = 0; x < 32; x++) { vec2 c = texelFetch(uParts, ivec2(x, y), 0).rg; s += c.r; n += c.g; }
+  float was = max(texelFetch(uWas, ivec2(0), 0).r, 0.01), goal = was;
+  if (n > 3.0) goal = clamp(pow(uGoal.x / (exp2(s / n) * uOpen.x), 0.9), uGoal.z, uGoal.y);
+  else if (uGoal.w >= 1.0) goal = 1.0;
+  o = vec4(uGoal.w >= 1.0 ? goal : was + (goal - was) * uGoal.w, 0.0, 0.0, 1.0);
+}
+""";
+
+class Iris {
+    bool good;
+    double wanted = 0.07; double most = 9;     // brightness that the panels get on average; how far they are lifted at most
+    priv frame.Frame f; priv int now = -1; priv int place = -1; priv u32[] sheets = {0, 0, 0}; priv u32[] targets = {0, 0, 0}; priv int turn;
+    priv u32 parts; priv u32 used; priv u32 points; priv int goal; priv int open; priv bool was; priv bool fresh = true;
+    priv double day = 1; priv double rate = 1; priv double exposure = 1; priv bool inside;
+
+    Iris(frame.Frame what) {
+        f = what;
+        frame.Pass pass = null;
+        frame.Step step = null;
+        for (q : f.passes) for (i : q.draws) {
+            var s = f.steps[i];
+            if (s.program > 0 && glGetUniformLocation(f.programs[s.program].id, "uInner") >= 0) {
+                pass = q;
+                step = s;
+            }
+        }
+        if (step == null) {
+            println("iris: the program of the tones has no place for it");
+            return;
+        }
+        now = f.picture(step, "tDiffuse");
+        if (now <= 0) return;
+        u32 p = f.programs[step.program].id;
+        glProgramUniform1i(p, glGetUniformLocation(p, "uInner"), UNIT);
+        parts = made(PARTS);
+        used = made(USED);
+        goal = glGetUniformLocation(used, "uGoal");
+        open = glGetUniformLocation(used, "uOpen");
+        unsafe { glCreateVertexArrays(1, &points); }
+        for (i : 0..2) sheet(i, i == 0 ? 32 : 1, i == 0 ? 18 : 1);
+        place = f.adopt(sheets[1], GL_TEXTURE_2D, 1, 1);
+        step.units.add(UNIT);
+        step.pictures.add(place);
+        pass.before = () -> look();
+        good = true;
+    }
+    priv fun sheet(int i, int w, int h) {
+        u32 t = 0;
+        u32 to = 0;
+        unsafe {
+            glCreateTextures(GL_TEXTURE_2D, 1, &t);
+            glCreateFramebuffers(1, &to);
+        }
+        glTextureStorage2D(t, 1, GL_RGBA16F, w, h);
+        for (k : {GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER}) glTextureParameteri(t, (u32) k, GL_NEAREST);
+        for (k : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T}) glTextureParameteri(t, (u32) k, GL_CLAMP_TO_EDGE);
+        glNamedFramebufferTexture(to, GL_COLOR_ATTACHMENT0, t, 0);
+        glBindFramebuffer(GL_FRAMEBUFFER, to);
+        glViewport(0, 0, w, h);
+        glDisable(GL_SCISSOR_TEST);
+        glColorMask(true, true, true, true);
+        glClearColor(1, 1, 1, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        sheets[i] = t;
+        targets[i] = to;
+        f.unknown();
+    }
+    priv u32 made(String text) {
+        u32 p = glCreateProgram();
+        glAttachShader(p, f.shader(GL_VERTEX_SHADER, CORNERS, "iris"));
+        glAttachShader(p, f.shader(GL_FRAGMENT_SHADER, text, "iris"));
+        glLinkProgram(p);
+        return p;
+    }
+    // Before the picture: the eye sits in the cockpit; daylight = 1 by day, 0 at night; light = the exposure without the player's own choice.
+    fun update(double dt, bool within, double daylight, double light) {
+        if (!good) return;
+        if (within != inside) fresh = true;
+        inside = within;
+        day = daylight;
+        exposure = light;
+        rate = fresh ? 1 : min(1.0, dt * 1.2);
+    }
+    priv fun draw(int to, u32 with, int w, int h) {
+        glBindFramebuffer(GL_FRAMEBUFFER, targets[to]);
+        glViewport(0, 0, w, h);
+        glUseProgram(with);
+    }
+    priv fun look() {
+        for (k : {GL_BLEND, GL_DEPTH_TEST, GL_CULL_FACE, GL_SCISSOR_TEST, GL_STENCIL_TEST}) glDisable((u32) k);
+        glColorMask(true, true, true, true);
+        glBindVertexArray(points);
+        if (inside) {
+            draw(0, parts, 32, 18);
+            glBindTextureUnit(0, f.textures[now]);
+            glDrawArrays(GL_TRIANGLES, 0, 3);
+        }
+        draw(2 - turn, used, 1, 1);
+        double top = inside ? 1 + (most - 1) * day : 1.0;
+        glUniform4f(goal, wanted, top, 1, rate);
+        glUniform4f(open, max(0.01, exposure), 0, 0, 0);
+        glBindTextureUnit(0, sheets[0]);
+        glBindTextureUnit(1, sheets[1 + turn]);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        turn = 1 - turn;
+        f.replace(place, sheets[1 + turn]);
+        fresh = false;
+        glViewport(0, 0, f.nowwide, f.nowhigh);
+        f.unknown();
+    }
+}

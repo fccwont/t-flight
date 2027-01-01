@@ -1,0 +1,6 @@
+assets/models/b744_shell.glb
+Room of the flight deck (window frames, ceiling, side consoles, seats, floor) for the Boeing 747-400, taken from the FlightGear
+Boeing 777 family by Franck VMD (https://github.com/franck-vmd/Boeing-777-Flightgear, 777-VMD/Models/CockpitX/flightdeck.ac),
+(c) Franck VMD and the FlightGear 777 contributors.
+Licence: GNU General Public License v2 (GPL-2.0), https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
+Converted (geometry, textures) by tools/gltf/ac2glb.mjs via tools/gltf/pack_b744shell.mjs.

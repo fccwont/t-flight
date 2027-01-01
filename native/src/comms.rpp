@@ -1,0 +1,143 @@
+// The radio with which the player calls friends (support.rpp): a small window at the lower edge. First the frequency that was given at the
+// beginning of the flight, then how many of them come and with what. Keys: digits, Tab, Enter; 7 closes it (no frequency has a 7 in it).
+pack combat;
+pack doc;
+pack dom;
+pack opengl;
+pack sound;
+pack support;
+pack typing;
+pack windows;
+
+class Comms extends windows.Window {
+    int many = 2; int which = 1;                                // what is chosen
+    fun() click; fun() done;                                    // the sound of a key; the window goes away
+    priv combat.Combat fight; priv sound.Sound noise; priv support.Kind[] kinds = support.kinds(); priv String typed = ""; priv String shown = ""; priv String note = ""; priv double noted; priv dom.Node sub;
+    priv typing.Typing pen = new typing.Typing(8);              // digits, also those of the number pad
+
+    Comms(combat.Combat f, sound.Sound s) {
+        id = "radio";
+        every = 0.1;
+        fight = f;
+        noise = s;
+    }
+    fun made(doc.Doc page) { sub = win.find(".sub"); }
+    fun opened(doc.Doc page) {
+        typed = "";
+        note = "";
+        shown = "";
+        if (fight.help.room() > 0) many = min(many, fight.help.room());
+        pen.on = false;                                         // (what is down now does not count)
+        pen.look();
+        pen.on = true;
+        pen.text = "";
+    }
+    // The digits that were pressed since the last picture.
+    priv String digits() {
+        pen.look();
+        String s = "";
+        for (i : 0..pen.text.length - 1) if ("012345689".contains(pen.text.substring(i, i + 1))) s += pen.text.substring(i, i + 1);
+        pen.text = "";
+        return s;
+    }
+    priv fun tell(String s) {
+        note = s;
+        noted = 3.5;
+        again();
+    }
+    fun fill() {
+        var h = fight.help;
+        noted -= every;
+        if (noted <= 0) note = "";
+        String f = support.written(h.frequency);
+        String t;
+        if (!h.tuned) {
+            t = "<div class=\"rd-row\"><span class=\"rd-note\">Görev frekansı<b>{f}</b></span><div class=\"rd-dial\">";
+            for (i : 0..4) {
+                if (i == 3) t += "<em>.</em>";
+                t += "<span class=\"{i == typed.length ? "now" : ""}\">{i < typed.length ? typed.substring(i, i + 1) : ""}</span>";
+            }
+            t += "</div><button class=\"btn primary\" data-r=\"tune\">Frekansa geç</button></div>";
+            t += foot("Frekansı rakamlarla yaz ya da Enter'a bas");
+            sub.say("Bağlı değil");
+        } else {
+            t = "<div class=\"rd-row\"><label>Kaç uçak</label><div class=\"seg small rd-n\">";
+            for (i : 1..4) t += "<button data-n=\"{i}\" class=\"{i == many ? "on" : ""}\">{i}</button>";
+            t += "</div><label>Neyle</label><div class=\"seg small rd-k\">";
+            for (i : 0..kinds.length - 1) t += "<button data-k=\"{i}\" class=\"{i == which ? "on" : ""}\">{kinds[i].name}</button>";
+            t += "</div></div>";
+            var on = h.here();
+            String there = "";
+            for (m : on) there += (there == "" ? "" : ", ") + "{m.b.name} %{(int) max(1.0, m.b.hp / m.b.most * 100)}";
+            t += "<div class=\"rd-row\"><span class=\"rd-note\"><b>{many} × {kinds[which].name}</b>{kinds[which].about}</span><button class=\"btn primary\" data-r=\"call\">Çağır</button></div>";
+            t += foot(h.due > 0 ? "{h.due} {h.coming.name} yolda" : there != "" ? "Yanında: {there} · üste {h.stock} uçak daha var" : "1-4 sayı · Tab uçak · Enter çağır · 7 kapat · üste {h.stock} uçak var");
+            sub.say("{f} · bağlı");
+        }
+        if (t == shown) return;
+        shown = t;
+        body.html(t);
+    }
+    priv String foot(String s) { return "<div class=\"rd-foot{note != "" ? " bad" : ""}\">" + (note != "" ? note : s) + "</div>"; }
+    fun press(dom.Node n) {
+        var q = n.near("[data-n]");
+        if (q != null) many = q.get("data-n").toint();
+        q = n.near("[data-k]");
+        if (q != null) which = q.get("data-k").toint();
+        q = n.near("[data-r]");
+        if (q != null && q.get("data-r") == "tune") tune();
+        else if (q != null) call();
+        if (click != null) click();
+    }
+    // Once for every picture while it is open.
+    fun keys() {
+        bool enter = opengl.pressed("enter");
+        String d = digits();
+        if (fight.help.tuned) {
+            for (i : 0..d.length - 1) {
+                int n = d.substring(i, i + 1).toint();
+                if (n < 1 || n > 4) cont;
+                many = n;
+                pressed();
+            }
+            if (opengl.pressed("tab")) {
+                which = (which + (opengl.key("shift") ? kinds.length - 1 : 1)) % kinds.length;
+                pressed();
+            }
+            if (enter) call();
+            return;
+        }
+        if (d != "") {
+            typed = (typed + d).substring(0, min(5, typed.length + d.length));
+            pressed();
+        }
+        if (opengl.pressed("backspace") && typed.length > 0) {
+            typed = typed.substring(0, typed.length - 1);
+            pressed();
+        }
+        if (enter) tune();
+        else if (typed.length == 5) {
+            if (typed == support.written(fight.help.frequency).replace(".", "")) tune();
+            else {
+                noise.burst(0.7, 1500, 0.25, sound.BAND, 0.7);
+                tell("Cızırtı: {typed.substring(0, 3)}.{typed.substring(3)} frekansında kimse yok");
+                typed = "";
+            }
+        }
+    }
+    priv fun pressed() {
+        if (click != null) click();
+        again();
+    }
+    priv fun tune() {
+        typed = "";
+        fight.help.tuned = true;
+        noise.burst(0.35, 1500, 0.2, sound.BAND, 0.7);
+        fight.help.tell("Üs", "Hattayız. Kaç uçak, neyle?", true);
+        again();
+    }
+    priv fun call() {
+        String no = fight.callup(many, kinds[which]);
+        if (no != "") tell(no);
+        else if (done != null) done();
+    }
+}

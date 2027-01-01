@@ -346,7 +346,14 @@ class Doc {
             }
             else if (n.tag == "input") field(n, x0, y0, x1, y1);
             else if (n.tag == "select") select(n, x0, y0, x1, y1);
-            else inside(n, x, y - n.scroll);
+            else {
+                if (n.scroll != 0 || n.wants != 0) {
+                    double most = max(0.0, n.deep - n.room);
+                    n.scroll = mx.clamp(n.scroll, 0, most);
+                    n.wants = mx.clamp(n.wants, 0, most);
+                }
+                inside(n, x, y - n.scroll);
+            }
         }
         if (n.bar) {
             cx0 = kx0;

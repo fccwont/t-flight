@@ -49,13 +49,14 @@ export class B737FgLook {
         // FG emission (panel / text "lighting" baked into the materials) glows day and night: only the MCP digit
         // drums and legends keep it; the rest is lit by the integral lighting below and the flood lights
         if (m.emissive && !/digits|lettering/.test(name)) m.emissive.setRGB(0, 0, 0);
+        if (m.emissive && /digits/.test(name) && m.map) { m.emissive.setRGB(1, 1, 1); m.emissiveMap = m.map; } // (only the figures glow, not the whole window)
         // FG MASK materials: alpha-test at 0.5 keeps the cut-out bezels crisp
         if (m.alphaTest) m.alphaTest = 0.5;
         if (kind === 'panel' || kind === 'dark' || kind === 'fabric' || kind === 'carpet') microSurface(m, rn, bump);
         else m.userData.noWorld = true;
         // the FG panel art is a light blue-grey: pulled to the real (MSFS reference) neutral Boeing grey
         if (kind === 'panel' && /737-panel|cent-panel|ovhd-texture|pedestal|autopilot-pnl$|efis$/.test(name)) m.color.multiply(new THREE.Color(0.7, 0.7, 0.69));
-        else if (/^atlas/.test(name)) m.color.multiplyScalar(0.88);
+        else if (/^atlas/.test(name)) m.color.multiplyScalar(0.66); // (knobs and bats are pure white in the art: a little darker they keep their shape in the sun)
         if (/clock|ati|standby|vor/.test(name)) m.color.multiplyScalar(0.82);
         // (panel art only: the white switch bats / knobs of the atlases do not glow)
         if (kind === 'panel' && m.map && /737-panel|cent-panel|pedestal|autopilot-pnl$|efis$/.test(name)) this._integral(m);

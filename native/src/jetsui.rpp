@@ -167,6 +167,8 @@ class Jets extends picker.Picker {
         for (s : carrier.stations()) if (s.code == code) return s.name;
         return "";
     }
+    // Can it go for a transport with escorts, or protect one? (Not in a room with other players: there they are the opponents.)
+    priv bool escorted(jets.Type t) { return !t.display && !t.photos && !t.bomber && !t.hauls && !t.civil && !company.on; }
     priv picker.Way[] missions() {
         picker.Way[] l = {};
         var t = jets.of(ac);
@@ -179,6 +181,8 @@ class Jets extends picker.Picker {
             l.add(picker.way("m:strike", "mission", "m:strike", "Yer taarruzu", "Alçak irtifa, hedefe 16 km. Top, füze ve bomba. Hedefleri uçaksavarlar korur."));
             l.add(picker.way("m:fight", "mission", "m:fight", "Hava savaşı", "10.000 ft, düşman uçakları önünde. Silah yenilemek için {home1} in."));
         } else l.add(picker.way("m:fight", "mission", "m:fight", "Hava savaşı", "20.000 ft, düşman uçakları önünde. Silah yenilemek için {home1} in."));
+        if (escorted(t)) l.add(picker.way("m:convoy", "mission", "m:convoy", "Kargo konvoyu", "{t.mixed ? "10.000" : "20.000"} ft, önünde bir C-17 ve onu koruyan F-22'ler. Kargoyu düşür; telsizle destek çağırabilirsin (7)."));
+        if (escorted(t)) l.add(picker.way("m:escort", "mission", "m:escort", "Kargo koruması", "{t.mixed ? "10.000" : "20.000"} ft, bizim C-17'nin yanında iki dost uçakla başlarsın. Üç dalga saldırgan gelir; kargoyu koru."));
         if (t.extrahow == "aar") l.add(picker.way("m:aar", "mission", "m:aar", "Havada yakıt al", "Tankerin 650 m arkasında başlarsın."));
         if (t.extrahow == "tanker") l.add(picker.way("m:tanker", "mission", "m:tanker", "Tanker görevi", "15.000 ft. F-22'lere yakıt ver."));
         return l;
@@ -213,6 +217,10 @@ class Jets extends picker.Picker {
         }
         for (r : p.strips) if (logic.usable(r)) for (e : r.ends) l.add(picker.way("{g}:app:{e}", "final", g, "Pist {e}, inişe hazır"));
         if (!t.ships) l.add(picker.way("{g}:air", "cruise", g, t.hauls ? "Havada, 8.000 ft, meydana 20 NM" : t.bomber ? "Havada, FL250, meydana 25 NM" : t.mixed ? "Havada, 10.000 ft, meydana 25 NM" : "Havada, 15.000 ft, meydana 25 NM"));
+        if (escorted(t)) {
+            l.add(picker.way("{g}:convoy", "mission", g, "Kargo konvoyu avı, {t.mixed ? "10.000" : "20.000"} ft"));
+            l.add(picker.way("{g}:escort", "mission", g, "Kargo koruması, {t.mixed ? "10.000" : "20.000"} ft"));
+        }
         var to = t.hauls ? across(p) : null;
         if (to != null) l.add(picker.way("{g}:cargo", "mission", g, "Kargo uçuşu: {to.name}"));
         for (w : l) w.place = p;
@@ -270,7 +278,7 @@ class Jets extends picker.Picker {
             bool sea = q[1] == "fight" && jets.of(ac).ships;
             logic.how = "runway";
             logic.pick(sea ? site : base);
-            logic.how = q[1] == "aar" || q[1] == "tanker" || q[1] == "strike" && jets.of(ac).mixed ? q[1] : "fight";
+            logic.how = q[1] == "aar" || q[1] == "tanker" || q[1] == "convoy" || q[1] == "escort" || q[1] == "strike" && jets.of(ac).mixed ? q[1] : "fight";
             if (!sea && end != "") for (r : logic.now.strips) if (logic.usable(r)) for (e : r.ends) if (e == end) logic.end = e;
             return;
         }
@@ -285,7 +293,7 @@ class Jets extends picker.Picker {
         if (q.length > 2) logic.end = q[2];
         end = logic.end;
         if (q[1] == "app") logic.how = "final";
-        else if (q[1] == "air") logic.how = "air";
+        else if (q[1] == "air" || q[1] == "convoy" || q[1] == "escort") logic.how = q[1];
         else if (q[1] == "cargo") {
             var to = across(logic.now);
             if (to != null) logic.to = to.code;

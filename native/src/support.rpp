@@ -1,0 +1,464 @@
+// Friends who come when the player calls for them on the radio (comms.rpp is the panel with the frequency, the number and the kind of
+// aircraft). Here: who may come, whom each of them goes for, where it wants to go and when it fires; combat.rpp moves them, counts their hits
+// and draws them. Like convoy.rpp without pictures and without a window, so that tools/native/test/convoy.py can fly it.
+pack combat;
+pack mx;
+
+// What can come: its model and the name for its flame, what it is called, one line about it, g, m/s, missiles, how much its gun does, how much it can take.
+class Kind { String id; String name; String about; double tight; double fast; int missiles; double punch; double hull; double far; }
+priv final String[] KINDS = {
+    "f22|F-22A|çevik, düşman onu geç görür|9|430|3|1|100|4800",
+    "f15|F-15C|hızlı, en çok füzeyi o taşır|7.5|430|4|1|115|4800",
+    "f14|F-14B|füzesini en uzaktan o atar|6.5|420|4|1|120|7500",
+    "su35|Su-35S|en dar dönüşü o yapar|9.5|410|3|1|105|4800",
+    "mig29|MiG-29|yakın dövüşçü|8.5|400|2|1.2|95|4200",
+    "a10|A-10A|yavaş, dayanıklı; 30 mm topla kargoya saldırır|5.5|205|2|3|230|3800"};
+Kind[] kinds() {
+    Kind[] l = {};
+    for (k : KINDS) {
+        var q = k.split("|");
+        var o = new Kind();
+        o.id = q[0];
+        o.name = q[1];
+        o.about = q[2];
+        o.tight = q[3].todouble();
+        o.fast = q[4].todouble();
+        o.missiles = q[5].toint();
+        o.punch = q[6].todouble();
+        o.hull = q[7].todouble();
+        o.far = q[8].todouble();
+        l.add(o);
+    }
+    return l;
+}
+// 264.50
+String written(double f) {
+    int n = (int) mx.round(f * 100);
+    int r = n % 100;
+    return "{n / 100}.{r < 10 ? "0" : ""}" + r;
+}
+
+class Mate {
+    combat.Body b; int number; bool posted; Kind kind; String role = "come"; combat.Body prey; double since; double age; bool away;
+    double side = 1; double out; bool told;                     // flying out before it comes in again; has said that a missile is coming
+    double sees; double wait; double due; int rounds;           // its gun: how long it has had him in the sight, until the next burst, shells of this one that are left
+}
+
+class Support {
+    combat.Body me; combat.Body ward; Mate[] mates = {}; fun(String, String) news;       // ward = a transport of ours that all of them protect (raid.rpp)
+    double frequency; bool tuned; int stock = 8; int kills;     // the one of this flight; the radio is set to it; how many may still come; what they have shot down
+    int due; Kind coming; double until;                         // so many of them are on their way and not to be seen yet
+    bool aloft = true; bool landing; bool empty;                // the player is in the air, is about to land, has nothing left to shoot with
+    combat.V want = new combat.V(0, 0, -1); double load; double speed; bool armed;          // what steer() has decided
+    double time; priv double next; priv double quiet; priv double clear; priv bool met; priv bool calm; priv bool left1; priv bool briefed; priv double contact; priv double down;
+
+    Support() { fresh(); }
+    // A new flight: another frequency, nobody there.
+    fun fresh() {
+        mates = {};
+        // (243 is for emergencies; no 7: that is the key of the radio)
+        do { frequency = 225 + (int) (mx.chance() * 170) + 0.25 * (int) (mx.chance() * 3); } while ((int) frequency == 243 || written(frequency).contains("7"));
+        tuned = false;
+        stock = 8;
+        kills = 0;
+        due = 0;
+        coming = null;
+        met = false;
+        briefed = false;
+        contact = 0;
+        clear = 0;
+        down = 0;
+        ward = null;
+    }
+    Mate[] left() {
+        Mate[] l = {};
+        for (m : mates) if (m.b.alive && !m.away) l.add(m);
+        return l;
+    }
+    // Those who are not on their way home already.
+    Mate[] here() {
+        Mate[] l = {};
+        for (m : left()) if (m.role != "home") l.add(m);
+        return l;
+    }
+    combat.Body[] bodies() {
+        combat.Body[] l = {};
+        for (m : mates) if (m.b.alive && !m.away) l.add(m.b);
+        return l;
+    }
+    Mate of(combat.Body b) {
+        for (m : mates) if (m.b == b) return m;
+        return null;
+    }
+    priv fun say(String text, String how = "radio") { if (news != null) news(text, how); }
+    fun tell(String who, String text, bool must = false) {
+        if (quiet > 0 && !must) return;
+        quiet = 2.4;
+        say("{who}: {text}");
+    }
+    // How many could be called now.
+    int room() {
+        int n = 4 - due;
+        for (m : here()) if (!m.posted) n--;
+        return min(stock, n);
+    }
+    // The player asks for n of them. "" = they come, else why not.
+    String call(int n, Kind k) {
+        if (!tuned) return "Önce destek frekansına geç";
+        if (!aloft) return "Önce havalan, destek havada buluşur";
+        if (stock == 0) return "Üste uçak kalmadı";
+        if (due > 0) return "Destek zaten yolda";
+        if (n > room()) return room() > 0 ? "En fazla {room()} uçak daha gelebilir" : "Yanında zaten dört uçak var";
+        due = n;
+        coming = k;
+        until = 9;
+        stock -= n;
+        say("Sen: Üs, destek lazım. {n} {k.name}");
+        quiet = 2;
+        return "";
+    }
+    priv Mate one(Kind k, int number, int i) {
+        var m = new Mate();
+        m.kind = k;
+        m.number = number;
+        m.side = i % 2 == 0 ? -1 : 1;
+        var b = new combat.Body();
+        b.friend = true;
+        b.name = "Kartal {number}";
+        b.craft = k.id;
+        b.number = number;
+        b.most = k.hull;
+        b.hp = k.hull;
+        b.punch = k.punch;
+        b.missiles = k.missiles;
+        b.mscool = 2 + i * 2.5;
+        m.b = b;
+        return m;
+    }
+    // So many of them are beside the transport already when the flight begins.
+    fun posted(int n, Kind k) {
+        for (i : 0..n - 1) {
+            var m = one(k, i + 1, i);
+            var b = m.b;
+            var dir = flat(ward.vel);
+            b.pos = ward.pos.copy();
+            b.pos.add(across(dir), m.side * 84);
+            b.pos.add(dir, -14);
+            b.pos.y += 6;
+            b.vel = ward.vel.copy();
+            b.fwd = dir;
+            m.role = "form";
+            m.posted = true;
+            mates.add(m);
+        }
+        met = false;
+    }
+    // They appear behind the player, on the side away from the opponents. ground = the highest land around there.
+    fun arrive(combat.Body[] bandits, double ground) {
+        var k = coming;
+        combat.V c = new combat.V(0, 0, 0);
+        int many = 0;
+        for (b : bandits) if (b.alive && b.pos.away(me.pos) < 30000) {
+            c.add(b.pos);
+            many++;
+        }
+        var dir = flat(me.vel);
+        if (many > 0) {
+            c.times(1.0 / many);
+            dir = c.minus(me.pos);
+            if (mx.hypot2(dir.x, dir.z) < 1500) dir = me.vel.copy();
+            dir = flat(dir);
+        }
+        var right = across(dir);
+        bool slow = k.fast < 300;
+        var at = me.pos.copy();
+        at.add(dir, slow ? -4200 : many > 0 ? -12500 : -7000);
+        at.add(right, (mx.chance() - 0.5) * 3000);
+        at.y = mx.clamp(me.pos.y + 500, ground + 900, 10800);
+        int[] free = {};
+        for (i : 1..10) {
+            bool used = false;
+            for (m : left()) if (m.number == i) used = true;
+            if (!used) free.add(i);
+        }
+        Mate[] stay = {};
+        for (m : mates) if (m.b.dead || !m.away) stay.add(m);
+        mates = stay;
+        for (i : 0..min(due, free.length) - 1) {
+            var m = one(k, free[i], i);
+            var b = m.b;
+            b.pos = at.copy();
+            b.pos.add(right, m.side * (60 + 70 * (i / 2)));
+            b.pos.add(dir, -70.0 * i);
+            b.pos.y -= 8 * i;
+            b.vel = dir.copy();
+            b.fwd = dir.copy();
+            b.vel.times(slow ? 190 : 330);
+            mates.add(m);
+        }
+        double km = at.away(me.pos) / 1000;
+        tell(mates[mates.length - 1 - (due - 1)].b.name, "{due} {k.name}, {km:0} km arkandayız, geliyoruz", true);
+        due = 0;
+        met = false;
+        clear = 0;
+    }
+    // Once for every picture, before they move.
+    fun update(double dt, combat.Body[] bandits) {
+        time += dt;
+        quiet = max(0.0, quiet - dt);
+        // in the air, or as soon as there are opponents: on which frequency help can be had
+        contact = aloft ? contact + dt : 0;
+        if (!briefed && contact > (bandits.length > 0 ? 3.5 : 8)) {
+            briefed = true;
+            tell("Üs", "Destek lazımsa frekans {written(frequency)}, telsiz 7", true);
+        }
+        if (due > 0) {
+            double was = until;
+            until = max(0.0, until - dt);
+            if (was > 6 && until <= 6) tell("Üs", "Anlaşıldı, {due} {coming.name} yolda", true);
+        }
+        for (m : mates) {
+            m.since += dt;
+            m.age += dt;
+        }
+        next -= dt;
+        if (next > 0 || mates.length == 0) return;
+        next = 0.5;
+        orders(bandits);
+    }
+    bool ready() { return due > 0 && until <= 0; }
+
+    // ---- who does what ----
+    priv fun become(Mate m, String role) {
+        if (m.role == role) return;
+        m.role = role;
+        m.since = 0;
+    }
+    priv bool after(combat.Body b) {                            // is this one going for the player right now?
+        if (b.heavy || b.pos.away(me.pos) > 4500) return false;
+        if (b.team) return b.guard != null && (b.guard.prey == me || b.guard.prey == null && {"hunt", "flank"}.indexof(b.guard.role) >= 0);
+        return b.foe == null || b.foe == me;
+    }
+    priv fun orders(combat.Body[] bandits) {
+        var on = left();
+        if (on.length == 0) return;
+        combat.Body[] l = {};
+        combat.Body cargo = null;
+        for (b : bandits) {
+            if (!b.alive || b.other || (ward == null ? b.pos.away(me.pos) > 32000 : b.pos.away(ward.pos) > 13500)) cont;
+            if (b.heavy) cargo = b;
+            else if (!b.team || b.guard == null || b.guard.role != "leave") l.add(b);
+        }
+        // the transport belongs to the player, as long as the player can do something about it
+        bool help = cargo != null && (empty || l.length == 0 && clear > 45);
+        clear = l.length == 0 ? clear + 0.5 : 0;
+        if (l.length > 0) calm = false;
+        down = landing ? down + 0.5 : 0;                        // (the wheels may still be out after the start)
+        bool over = ward == null && (down > 6 || !aloft && clear > 20);
+        for (m : on) {
+            var b = m.b;
+            if (m.role == "home") {
+                if (b.pos.away(me.pos) > 26000) m.away = true;
+                cont;
+            }
+            String why = b.hp < b.most * 0.35 ? "Vuruldum, üsse dönüyorum" : over ? "İyi inişler, biz dönüyoruz" : ward == null && (m.age > 420 || clear > 100 && cargo == null) ? "Yakıt azaldı, üsse dönüyoruz" : "";
+            if (why != "") {
+                if (b.hp < b.most * 0.35 || !left1) tell(b.name, why, true);
+                if (b.hp >= b.most * 0.35) left1 = true;
+                m.prey = null;
+                become(m, "home");
+                cont;
+            }
+            left1 = false;
+            combat.Body best = null;
+            double least = 1e9;
+            for (o : l) {
+                double c = b.pos.away(o.pos) / 1000 + (o == m.prey ? -3 : 0) + (after(o) ? -7 : 0) + (ward != null && o.guard != null && o.guard.prey == ward ? -5 : 0) + (o.guard != null && o.guard.prey == b || o.foe == b ? -4 : 0);
+                for (q : on) if (q != m && q.prey == o) c += 5;
+                if (c >= least) cont;
+                least = c;
+                best = o;
+            }
+            if (cargo != null && (best == null && help || m.kind.punch > 2 && b.pos.away(cargo.pos) < 25000)) best = cargo;
+            if (best != m.prey) {
+                if (best != null && met && !best.heavy && after(best)) tell(b.name, "{best.name} arkandaydı, aldım");
+                else if (best != null && best.heavy) tell(b.name, "Kargoya giriyorum");
+                m.prey = best;
+                m.sees = 0;
+            }
+            if (best == null) {
+                if (m.role == "duel" || m.role == "come" && b.pos.away(ward != null ? ward.pos : me.pos) < 2500) {
+                    if (m.role == "duel" && !calm) tell(b.name, cargo != null ? "Korumalar bitti, kargo senin!" : ward != null ? "Temiz, kargonun yanına dönüyoruz" : "Hava temiz, yanına geliyoruz", true);
+                    calm = true;
+                    become(m, "form");
+                }
+            } else if (m.role != "duel" && (m.role == "form" || b.pos.away(best.pos) < 9500)) {
+                if (!met) {
+                    met = true;
+                    tell(b.name, ward != null ? "Temas, karşılıyoruz" : cargo != null && !best.heavy ? "Temas! Korumalar bizde, kargo senin" : "Temas, giriyoruz", true);
+                }
+                become(m, "duel");
+            }
+        }
+    }
+    // One of them has shot somebody down, or was shot down.
+    fun scored(combat.Body by, combat.Body b) {
+        if (!b.heavy) kills++;
+        tell(by.name, "{b.name} düştü!", true);
+    }
+    fun lost(combat.Body b) {
+        for (m : left()) if (m.b != b) {
+            tell(m.b.name, "{b.name} vuruldu!", true);
+            return;
+        }
+    }
+
+    // ---- where each of them wants to go ----
+    priv combat.V flat(combat.V v) {
+        var r = new combat.V(v.x, 0, v.z);
+        if (r.length() < 1e-6) return new combat.V(0, 0, -1);
+        r.unit();
+        return r;
+    }
+    priv combat.V across(combat.V way) { return new combat.V(-way.z, 0, way.x); }        // to the right of it
+    priv fun keep(combat.Body b, combat.V place, combat.V v, double most, double ease) {
+        var e = place.minus(b.pos);
+        double d = e.length();
+        want = v.copy();
+        if (d > 0.01) want.add(e, min(min(ease * d, sqrt(14 * d)), most) / d);
+        speed = want.length();
+        want.unit();
+    }
+    fun steer(Mate m, combat.Missile threat, combat.Body[] bandits, double h) {
+        var b = m.b;
+        armed = false;
+        load = m.kind.tight;
+        speed = m.kind.fast;
+        if (threat != null) {
+            // across the way of the missile and down
+            var los = b.pos.minus(threat.pos);
+            los.unit();
+            want = los.cross(new combat.V(0, 1, 0));
+            if (want.dot(b.fwd) < 0) want.times(-1);
+            want.y = -0.25;
+            want.unit();
+            if (!m.told) tell(b.name, "Füze! Kırıyorum");
+            m.told = true;
+            return;
+        }
+        m.told = false;
+        double room1 = 260;                                     // as near as that it does not come to the player
+        switch (m.role) {
+            case "duel": {
+                if (m.prey != null) attack(m, h);
+                else want = b.fwd.copy();
+            }
+            case "form": {
+                // beside the player, one on each side; one behind the other when he turns hard they fall back a little by themselves
+                room1 = 38;
+                var lead = ward != null && ward.alive ? ward : me;
+                bool big = lead != me;
+                var f = lead.vel.copy();
+                if (f.length() < 60) f = flat(lead.fwd);
+                f.unit();
+                var r = abs(f.y) > 0.9 ? across(flat(b.fwd)) : across(flat(f));
+                int k = (m.number - 1) / 2;
+                var p = lead.pos.copy();
+                p.add(r, (m.number % 2 == 1 ? -1 : 1) * ((big ? 84 : 52) + 46 * k));
+                p.add(f, (big ? -14 : -34) - 40 * k + 2 * sin(time * 0.37 + m.number));
+                p.y += (big ? 6 : -3) - 4 * k + 1.5 * sin(time * 0.47 + m.number * 1.9);
+                if (lead.vel.length() < 95) {                       // he is slow or on the ground: wide circles above him
+                    p = lead.pos.copy();
+                    double a = time * 0.1 + m.number * 1.6;
+                    p.add(new combat.V(cos(a), 0, sin(a)), 2200);
+                    p.y += 900;
+                    keep(b, p, new combat.V(-sin(a) * 200, 0, cos(a) * 200), 120, 0.2);
+                } else keep(b, p, lead.vel, b.pos.away(p) > 3000 ? 190 : 120, 0.42);
+                speed = min(speed, m.kind.fast);
+            }
+            case "home": {
+                want = b.pos.minus(me.pos);
+                want = flat(want);
+                want.y = 0.05;
+                speed = b.hp < b.most * 0.35 ? 260 : 330;
+                load = 4;
+            }
+            def: {
+                var to = (m.prey != null ? m.prey.pos : ward != null ? ward.pos : me.pos).minus(b.pos);
+                want = to;
+                want.unit();
+            }
+        }
+        want.unit();
+        // not into each other, not into the player and not into an opponent
+        for (o : mates) if (o != m && o.b.alive) apart(b, o.b, m.role == "form" ? 30 : 180);
+        apart(b, me, room1);
+        if (ward != null && ward.alive) apart(b, ward, m.role == "form" ? 60 : 200);
+        for (o : bandits) if (o.alive) apart(b, o, o.heavy ? 190 : 110);
+        want.unit();
+        if (b.pos.y > 11500) want.y = min(want.y, -0.1);
+        speed = min(speed, m.kind.fast);
+        if (m.role == "duel" && want.dot(b.fwd) < 0.6) speed = min(speed, m.kind.fast < 300 ? 150 : 215);
+    }
+    priv fun apart(combat.Body b, combat.Body o, double room) {
+        var aside = b.pos.minus(o.pos);
+        double d = max(1.0, aside.length());
+        if (d < room) want.add(aside, 1.6 * (room - d) / room / d);
+    }
+    // In a duel: to where he will be, and with his speed once behind him. Who is too close without having him in front flies out and comes in again.
+    priv fun attack(Mate m, double h) {
+        var b = m.b;
+        var o = m.prey;
+        var to = o.pos.minus(b.pos);
+        double d = max(1.0, to.length());
+        double nose = to.dot(b.fwd) / d;
+        armed = true;
+        double close = o.heavy ? 420 : 380;
+        if (m.out > 0) m.out = d > 2300 ? 0.0 : m.out - h;
+        else if (d < close && (nose < 0.72 || o.heavy)) m.out = o.heavy ? 9 : 5;
+        if (m.out > 0) {
+            want = flat(b.fwd);
+            want.add(to, -0.6 / d);
+            want.add(across(flat(b.fwd)), 0.35 * m.side);
+            want.y = 0.12;
+            speed = m.kind.fast * 0.9;
+            return;
+        }
+        want = to;
+        want.add(o.vel, mx.clamp(d / 950, 0, 2.2));
+        want.unit();
+        speed = d > 2300 ? m.kind.fast : o.vel.length() + mx.clamp((d - close) * 0.12, -45, 130);
+    }
+
+    // ---- when it fires ----
+    // So many shells leave its gun in this step.
+    int shells(Mate m, double dist, double aim, double h) {
+        bool big = m.prey != null && m.prey.heavy;
+        bool on = dist < (big ? 1300 : 850) && aim < (big ? 3 : 4);
+        m.sees = on ? m.sees + h : max(0.0, m.sees - h * 0.5);
+        m.wait -= h;
+        if (m.rounds == 0) {
+            if (!on || m.sees < 0.6 || m.wait > 0) return 0;
+            m.rounds = big ? 30 : 24;
+            m.due = 0;
+        }
+        if (aim > 8) m.rounds = 0;
+        m.due += h * 40;
+        int n = min(m.rounds, (int) m.due);
+        m.due -= n;
+        m.rounds -= n;
+        if (m.rounds == 0) m.wait = 1.8 + 1.4 * mx.chance();
+        return n;
+    }
+    double spread(double dist) { return 0.009 + 7 / max(60.0, dist); }
+    // Does a missile leave it now? face = 1: the other one flies towards it.
+    bool launches(Mate m, double dist, double aim, double h) {
+        m.b.mscool -= h;
+        if (m.b.missiles <= 0 || m.b.mscool > 0 || dist < 1100 || dist > m.kind.far || aim > 15) return false;
+        if (m.prey.heavy && !empty && m.prey.hp < m.prey.most * 0.4) return false;                                // (the last hit is the player's)
+        m.b.missiles--;
+        m.b.mscool = 14 + 8 * mx.chance();
+        for (o : mates) if (o != m) o.b.mscool = max(o.b.mscool, 3.5);
+        return true;
+    }
+}

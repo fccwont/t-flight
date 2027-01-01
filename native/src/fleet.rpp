@@ -9,11 +9,16 @@ pack mx;
 pack opengl;
 
 class Model { String file = ""; String[] ways = {}; String id; fields.Part[] parts = {}; fields.Sheet[] sheets = {}; u32 buffer; bool there; bool failed; bool asked; bool here; int painted; gz.Unpacked data; double[] ball = {0, 0, 0, 0}; }
-class Plane { Model model; kit.Draw[] draws = {}; }
+class Plane {
+    Model model; kit.Draw[] draws = {};
+    // for crisp.rpp: its axes to the right, up, back and its place, now and in the picture before; the states of its draws without a number
+    double[] now = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}; double[] was = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}; bool posed; bool known; int slot = -1; int[] plain = {}; double size; bool wanted;
+}
 
 class Fleet {
     priv frame.Frame f; priv fields.Fields kinds; priv String folder; priv Map<String, Model> models = new Map();
     priv Map<String, String> coats = new Map(); priv Map<String, double[]> boxes = new Map(); priv Model[] wanted = {}; priv bool busy;
+    Plane[] flying = {};                                                // all that were taken and not given back
     Fleet(frame.Frame scene, fields.Fields airports, String root) {
         f = scene;
         kinds = airports;
@@ -169,11 +174,34 @@ class Fleet {
             f.unset(f.steps[d.main], "diffuse");                        // (it may have been a burnt out one)
             f.set(f.steps[d.main], "receiveShadow", {1});               // (what these draws are copied from took none)
             p.draws.add(d);
+            p.plain.add(f.steps[d.main].state);
         }
+        flying.add(p);
         return p;
     }
     // Where it is: place, its axes to the right, up and back. near = close enough for a shadow.
     fun pose(Plane p, double x, double y, double z, double rx, double ry, double rz, double ux, double uy, double uz, double bx, double by, double bz, bool near = false, double size = 1) {
+        if (!p.posed) {                                                 // (twice in one picture counts once)
+            var t = p.was;
+            p.was = p.now;
+            p.now = t;
+        }
+        var l = p.now;
+        l[0] = rx * size;
+        l[1] = ry * size;
+        l[2] = rz * size;
+        l[3] = ux * size;
+        l[4] = uy * size;
+        l[5] = uz * size;
+        l[6] = bx * size;
+        l[7] = by * size;
+        l[8] = bz * size;
+        l[9] = x;
+        l[10] = y;
+        l[11] = z;
+        if (!p.known) for (i : 0..11) p.was[i] = l[i];
+        p.posed = true;
+        p.known = true;
         for (i : 0..p.draws.length - 1) {
             var d = p.draws[i];
             var o = f.nodes[d.node];
@@ -195,7 +223,18 @@ class Fleet {
             p.model.parts[i].sort.kind.shadows(d, near, near);
         }
     }
-    fun hide(Plane p) { for (d : p.draws) f.nodes[d.node].visible = false; }
+    fun hide(Plane p) {
+        for (d : p.draws) f.nodes[d.node].visible = false;
+        p.known = false;
+    }
+    // Its draws leave this number in the alpha of the picture, -1 = the one of everything that stands still.
+    fun seat(Plane p, int slot) {
+        p.slot = slot;
+        for (i : 0..p.draws.length - 1) {
+            var s = f.steps[p.draws[i].main];
+            if (!s.glass) s.state = slot < 0 ? p.plain[i] : f.labelof(p.plain[i], 3 + slot);
+        }
+    }
     // All its colours times this one (burnt out: nearly black).
     fun tint(Plane p, double r, double g, double b) { for (d : p.draws) f.set(f.steps[d.main], "diffuse", {r, g, b}); }
     // A model made while the game runs: n points in the layout of the textured parts (32 bytes each) and the corners of its triangles;
@@ -260,7 +299,12 @@ class Fleet {
         models[name] = m;
     }
     fun leave(Plane p) {
+        if (p == null) return;
+        seat(p, -1);
         for (i : 0..p.draws.length - 1) p.model.parts[i].sort.kind.leave(p.draws[i]);
         p.draws = {};
+        p.plain = {};
+        int i = flying.indexof(p);
+        if (i >= 0) flying.remove(i);
     }
 }

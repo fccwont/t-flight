@@ -28,6 +28,7 @@ simplified and repacked for this simulator, not endorsed by FlyByWire;
 C-17A flight deck: interior of the C-17 for MSFS by Delta Simulations, CC BY-NC 4.0, github.com/Delta-Simulations/MSFS-C-17;  
 simplified and repacked for this simulator, not endorsed by Delta Simulations;  
 Boeing 777-9 - Franck VMD, FlightGear Boeing 777 (GPL-2.0, github.com/franck-vmd/Boeing-777-Flightgear);  
+Boeing 747-400 - Gijs de Rooy and the FlightGear 747-400 authors (GPL-2.0, github.com/Gijsrooy/747-400); window frames, side consoles, seats and ceiling of the flight deck from the FlightGear Boeing 777 by Franck VMD (GPL-2.0);  
 Airbus A320-200 + flight deck - FlightGear A320-family authors (Josh Davidson / Octal450 et al.) (GPL-2.0, github.com/legoboyvdlp/A320-family);  
 dokular / HDRI - Poly Haven (CC0); Three.js (MIT). Ayrıntılar: app/assets/models/*LICENSE*.txt  
 Havayolu boyaları: FlightGear livery yazarları (GPL-2.0, app/assets/liveries/CREDITS.txt).  

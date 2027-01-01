@@ -18,11 +18,27 @@ import { batchStatic } from '../../f22/lod.js';
 import { B779Cockpit } from '../b779/b779Cockpit.js';
 import { b744Lists } from '../../ui/checklist.js';
 import { B744Look } from './b744Look.js';
+import { B779Look } from '../b779/b779Look.js';
 import { B744Displays } from './b744Displays.js';
 import { B744Deck } from './b744Deck.js';
 
 const PIT_URL = new URL('../../../assets/models/b744_pit.glb', import.meta.url).href;
-export const B744PIT_CREDITS = '3D flight deck (GPL-2.0): Boeing 747-400 FlightGear cockpit — Gijs de Rooy and the FlightGear 747-400 authors, https://github.com/Gijsrooy/747-400';
+const ROOM_URL = new URL('../../../assets/models/b744_shell.glb', import.meta.url).href;
+export const B744PIT_CREDITS = '3D flight deck (GPL-2.0): Boeing 747-400 FlightGear cockpit — Gijs de Rooy and the FlightGear 747-400 authors, https://github.com/Gijsrooy/747-400; window frames, side consoles and seats — Franck VMD, https://github.com/franck-vmd/Boeing-777-Flightgear';
+// The FG 747 has detailed panels in a bare room (247 faces, no window frames). The room of the FG 777 deck stands around them instead
+// (tools/gltf/pack_b744shell.mjs): moved so that its glareshield edge meets that of the 747 (right, up, back in the pit frame).
+const ROOM = [0, 2.93, 5.78];
+const float = (m) => m.traverse((o) => { // meshopt-quantised positions / normals -> float (the batching bakes matrices into the vertices)
+  const g = o.geometry;
+  if (!g) return;
+  for (const k of ['position', 'normal']) {
+    const a = g.attributes[k];
+    if (!a || (!a.isInterleavedBufferAttribute && a.array instanceof Float32Array && !a.normalized)) continue;
+    const f = new Float32Array(a.count * a.itemSize);
+    for (let i = 0; i < a.count; i++) { f[i * a.itemSize] = a.getX(i); f[i * a.itemSize + 1] = a.getY(i); if (a.itemSize > 2) f[i * a.itemSize + 2] = a.getZ(i); }
+    g.setAttribute(k, new THREE.BufferAttribute(f, a.itemSize));
+  }
+});
 export const EYE = { captain: [-0.55, 3.8, -24.09], fo: [0.55, 3.8, -24.09] }; // pit frame
 const DEG = Math.PI / 180;
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -42,21 +58,12 @@ export class B744Cockpit extends B779Cockpit {
     progress(0.05, '747 kokpiti yükleniyor…');
     const loader = new GLTFLoader();
     loader.setMeshoptDecoder(MeshoptDecoder);
-    const gltf = await loader.loadAsync(PIT_URL, (e) => e.total && progress(0.05 + (0.7 * e.loaded) / e.total, '747 kokpiti yükleniyor…'));
+    const [gltf, room] = await Promise.all([loader.loadAsync(PIT_URL, (e) => e.total && progress(0.05 + (0.7 * e.loaded) / e.total, '747 kokpiti yükleniyor…')), loader.loadAsync(ROOM_URL)]);
     const ac = this.ac;
     this.PIT = { ox: 0, oy: -ac.CGZ, oz: -ac.CGX };
     const m = (this.model = gltf.scene);
-    // meshopt-quantised positions / normals -> float (the batching bakes matrices into the vertices)
+    float(m);
     m.traverse((o) => {
-      const g = o.geometry;
-      if (!g) return;
-      for (const k of ['position', 'normal']) {
-        const a = g.attributes[k];
-        if (!a || (!a.isInterleavedBufferAttribute && a.array instanceof Float32Array && !a.normalized)) continue;
-        const f = new Float32Array(a.count * a.itemSize);
-        for (let i = 0; i < a.count; i++) { f[i * a.itemSize] = a.getX(i); f[i * a.itemSize + 1] = a.getY(i); if (a.itemSize > 2) f[i * a.itemSize + 2] = a.getZ(i); }
-        g.setAttribute(k, new THREE.BufferAttribute(f, a.itemSize));
-      }
       // FG <knob> with a property + axis = also a rotate animation (APU / pack / demand pump selectors, autobrake...)
       const fg = o.userData?.fg;
       if (fg && !o.userData._knobRot) {
@@ -87,15 +94,19 @@ export class B744Cockpit extends B779Cockpit {
       if (!b.isEmpty()) this.fgBoxes.set(n, b);
       n.traverse((o) => { if (o.isMesh) this.fgMats.set(o, new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld)); });
     }
-    const by = (inst, re) => this.fgNodes.filter((n) => n.userData.inst === inst && re.test(n.userData.obj));
-    this.look.shell({
-      lining: by('interior', /^cockpitshell$/),
-      glass: by('interior', /^cockpit\.windows$/),
+    // the two box seats of the FG deck go as well: the room brings real ones
+    const still = m.getObjectByName('static'), v = new THREE.Vector3();
+    still?.traverse((o) => {
+      const g = o.geometry, ix = g?.index, p = g?.attributes.position;
+      if (!ix) return;
+      const k = new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld), keep = [], rear = (i) => v.fromBufferAttribute(p, ix.getX(i)).applyMatrix4(k).z - this.PIT.oz > -23.55;
+      for (let i = 0; i < ix.count; i += 3) if (!(rear(i) && rear(i + 1) && rear(i + 2))) keep.push(ix.getX(i), ix.getX(i + 1), ix.getX(i + 2));
+      if (keep.length < ix.count) g.setIndex(keep);
     });
-    this.look.seats(by('interior', /seat/));
+    const by = (inst, re) => this.fgNodes.filter((n) => n.userData.inst === inst && re.test(n.userData.obj));
+    for (const n of by('interior', /^(cockpitshell|cockpit\.windows|(captain|firstofficer)seat|.*wiper.*)$/)) { n.removeFromParent(); this.fgBoxes.delete(n); this.fgNodes.splice(this.fgNodes.indexOf(n), 1); }
+    this._room(room.scene);
     this.look.yokeCards(by('interior', /_chart$/));
-    this._carpet(by('interior', /^cockpitshell$/));
-    this._skinPatch();
     this.keep = [];
     this._parkingBrake();
     this.deck.bind();
@@ -124,72 +135,47 @@ export class B744Cockpit extends B779Cockpit {
     return this;
   }
 
-  // the exterior skin around the upper-deck flight deck, seen from inside (back faces, lining colour): closes any slit
-  // between the FG deck shell and the windscreen frame (the exterior is single-sided)
-  _skinPatch() {
-    const M = this.ac.model;
-    if (!M) return;
-    M.updateMatrixWorld(true);
-    this.group.updateMatrixWorld(true);
-    const inv = new THREE.Matrix4().copy(this.group.matrixWorld).invert();
-    const box = new THREE.Box3(this.at3(-2.2, 2.45, -25.6), this.at3(2.2, 4.9, -22.4));
-    const out = [], a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), mm = new THREE.Matrix4(), ctr = new THREE.Vector3(), bb = new THREE.Box3();
-    M.traverse((o) => {
-      if (!o.isMesh || o.isSkinnedMesh || !o.material?.visible || o.material.transparent) return;
-      const g = o.geometry, p = g.attributes.position, idx = g.index;
-      mm.multiplyMatrices(inv, o.matrixWorld);
-      if (!g.boundingBox) g.computeBoundingBox();
-      bb.copy(g.boundingBox).applyMatrix4(mm);
-      if (!bb.intersectsBox(box)) return;
-      const n = idx ? idx.count : p.count;
-      for (let i = 0; i < n; i += 3) {
-        a.fromBufferAttribute(p, idx ? idx.getX(i) : i).applyMatrix4(mm);
-        b.fromBufferAttribute(p, idx ? idx.getX(i + 1) : i + 1).applyMatrix4(mm);
-        c.fromBufferAttribute(p, idx ? idx.getX(i + 2) : i + 2).applyMatrix4(mm);
-        ctr.copy(a).add(b).add(c).multiplyScalar(1 / 3);
-        if (box.containsPoint(ctr)) out.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
-      }
+  // window frames, ceiling, side consoles, lockers, seats and floor: see ROOM
+  _room(r) {
+    float(r);
+    const look = new B779Look({ world: this.world });
+    look.u = this.look.u; // (its lettering glows with that of the panels)
+    look.restyle(r);
+    const parts = [...(r.getObjectByName('animated') || r).children].filter((n) => n.userData?.inst), by = (re) => parts.filter((n) => re.test(n.userData.obj));
+    look.shell({ lining: by(/^cockpit_ORIGINAL$/), floor: by(/^cockpit_floor$/), glass: by(/^Glass.*int/), calm: by(/^(cockpit_Windows.*|Panel\.[LR]wall\.bottom)$/) });
+    look.seats(by(/^(PseatG|PseatD|Pseat.armrest|Cseat.armrest)$/));
+    for (const n of parts) n.userData = {}; // (nothing in the room moves or is switched: no records of the 777's panels)
+    r.position.set(this.PIT.ox + ROOM[0], this.PIT.oy + ROOM[1], this.PIT.oz + ROOM[2]);
+    this.group.add(r);
+    r.updateMatrixWorld(true);
+    try { batchStatic(r, new Set()); } catch (err) { console.warn('747 room batching skipped', err); }
+    r.traverse((o) => {
+      if (!o.isMesh) return;
+      const role = o.material?.userData?.role;
+      o.castShadow = !o.material.transparent && role !== 'glass' && role !== 'lamp';
+      o.receiveShadow = true;
     });
-    if (!out.length) return;
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(out, 3));
-    g.computeVertexNormals();
-    // cabin lining (warm light grey, a little self-light: the walls sit in the fuselage's shadow most of the day)
-    const mat = new THREE.MeshStandardMaterial({ name: 'b744:skin-in', color: 0x9c9a95, roughness: 0.92, metalness: 0, side: THREE.BackSide, emissive: 0x1a1918, envMapIntensity: 1.0 });
-    this.look?.bounce?.push(mat);
-    this.world?.setupMaterial?.(mat);
-    const me = new THREE.Mesh(g, mat);
-    me.name = 'b744-skin-inside';
-    me.receiveShadow = true;
-    this.group.add(me);
-    this.skinTris = out.length / 9;
-  }
-
-  // the deck floor (shell triangles facing up, low): dark carpet instead of the lining
-  _carpet(nodes) {
-    const m = new THREE.MeshStandardMaterial({ name: 'b744:carpet', color: 0x2d2e30, roughness: 1, metalness: 0 });
-    this.world?.setupMaterial?.(m);
-    const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3();
-    const yMax = 2.74 + this.PIT.oy;
-    for (const node of nodes) node.traverse((o) => {
-      if (!o.isMesh || o.userData.carpet) return;
-      const g = o.geometry, pos = g.attributes.position, idx = g.index, mm = this.fgMats.get(o) || o.matrixWorld;
-      const cnt = idx ? idx.count : pos.count, keep = [], floor = [];
-      for (let i = 0; i < cnt; i += 3) {
-        const i0 = idx ? idx.getX(i) : i, i1 = idx ? idx.getX(i + 1) : i + 1, i2 = idx ? idx.getX(i + 2) : i + 2;
-        a.fromBufferAttribute(pos, i0).applyMatrix4(mm); b.fromBufferAttribute(pos, i1).applyMatrix4(mm); c.fromBufferAttribute(pos, i2).applyMatrix4(mm);
-        n.copy(b).sub(a).cross(c.clone().sub(a)).normalize();
-        (Math.abs(n.y) > 0.8 && Math.max(a.y, b.y, c.y) < yMax ? floor : keep).push(i0, i1, i2);
-      }
-      if (!floor.length) return;
-      const fg = g.clone(); fg.setIndex(floor); 
-      g.setIndex(keep);
-      const fm = new THREE.Mesh(fg, m);
-      fm.userData.carpet = true;
-      fm.receiveShadow = true;
-      o.parent.add(fm);
-      fm.position.copy(o.position); fm.quaternion.copy(o.quaternion); fm.scale.copy(o.scale);
-    });
+    // a dark tub behind and below the panels (nothing of the ground is seen through the slits beside them) and a lining above the
+    // overhead panel, which is narrower than the opening in this ceiling
+    const mk = (name, color, sheets) => {
+      const mat = new THREE.MeshStandardMaterial({ name: `b744:${name}`, color, roughness: 1, metalness: 0, side: THREE.DoubleSide, envMapIntensity: 0.3 });
+      this.world?.setupMaterial?.(mat);
+      const q = [], g = new THREE.BufferGeometry();
+      for (const [a, b, c, d] of sheets) q.push(...a, ...b, ...c, ...a, ...c, ...d);
+      g.setAttribute('position', new THREE.Float32BufferAttribute(q, 3));
+      g.computeVertexNormals();
+      const o = new THREE.Mesh(g, mat);
+      o.name = `b744-${name}`;
+      o.receiveShadow = true;
+      o.position.set(this.PIT.ox, this.PIT.oy, this.PIT.oz);
+      this.group.add(o);
+    };
+    const F = -25.12, B = -22.5, X = 1.68, I = 0.84, Y = 2.5, LOW = 3.1, TOP = 3.42;
+    mk('tub', 0x1b1c1e, [[[-X, Y, F], [X, Y, F], [X, LOW, F], [-X, LOW, F]], [[-I, LOW, F], [I, LOW, F], [I, TOP, F], [-I, TOP, F]],
+      [[-X, Y, F], [X, Y, F], [X, Y, B], [-X, Y, B]], ...[-X, X].map((s) => [[s, Y, F], [s, Y, B], [s, LOW, B], [s, LOW, F]])]);
+    const over = (z) => 4.0 + 0.315 * (z + 24.44), W = 0.74; // 3 cm above the sheet of the overhead panel
+    mk('ceiling', 0x505154, [[[-W, over(-24.6), -24.6], [W, over(-24.6), -24.6], [W, over(-22.8), -22.8], [-W, over(-22.8), -22.8]]]);
+    this.room = r;
   }
 
   // parking brake lever (left side of the control stand, as on the 747-400; the FG deck has none): a red-gripped

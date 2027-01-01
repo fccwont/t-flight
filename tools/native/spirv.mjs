@@ -271,15 +271,17 @@ if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {
   } else {
     const dir = path.join(ROOT, 'native/data/shaders'), want = path.join(dir, 'want'), to = path.join(dir, 'all.bin');
     const all = new Map((fs.existsSync(to) ? unpack(fs.readFileSync(to)) : []).map((e) => [e.key, e]));
-    const files = fs.existsSync(want) ? fs.readdirSync(want).filter((f) => f.endsWith('.txt')) : []; let bad = 0, made = 0;
+    const files = fs.existsSync(want) ? fs.readdirSync(want).filter((f) => f.endsWith('.txt')) : []; let bad = 0; const done = [];
     for (const f of files) {
       const key = f.slice(0, -4); if (all.has(key) && !arg.includes('--anew')) { fs.unlinkSync(path.join(want, f)); continue; }
       const t = fs.readFileSync(path.join(want, f), 'utf8'); let i = 0; const line = () => { const j = t.indexOf('\n', i); const s = t.slice(i, j); i = j + 1; return s; };
       const at = Array.from({ length: +line() }, () => { const [a, b] = line().split(' '); return [+a, b]; }); const n = +line();
-      try { const bytes = Buffer.from(t.slice(i), 'utf8'); const c = convert(bytes.subarray(0, n).toString('utf8'), bytes.subarray(n).toString('utf8'), at); all.set(key, { key, ...c, v: spirv(c.vs, 'vertex'), p: spirv(c.ps, 'fragment') }); made++; fs.unlinkSync(path.join(want, f)); } catch (e) { bad++; console.log(f, String(e.message).slice(0, 600)); }
+      try { const bytes = Buffer.from(t.slice(i), 'utf8'); const c = convert(bytes.subarray(0, n).toString('utf8'), bytes.subarray(n).toString('utf8'), at); all.set(key, { key, ...c, v: spirv(c.vs, 'vertex'), p: spirv(c.ps, 'fragment') }); done.push(f); } catch (e) { bad++; console.log(f, String(e.message).slice(0, 600)); }
     }
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(to, pack([...all.values()]));
-    console.log(`${made} new, ${bad} refused, ${all.size} programs, ${(fs.statSync(to).size / 1048576).toFixed(1)} MB`);
+    // (a game that is just starting has the file open: then once more; the wanted texts are only taken away when it is written)
+    for (let i = 0; ; i++) try { fs.writeFileSync(to, pack([...all.values()])); break; } catch (e) { if (i > 60) throw e; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500); }
+    for (const f of done) fs.rmSync(path.join(want, f), { force: true });
+    console.log(`${done.length} new, ${bad} refused, ${all.size} programs, ${(fs.statSync(to).size / 1048576).toFixed(1)} MB`);
   }
 }

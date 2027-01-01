@@ -458,23 +458,32 @@ export async function warmUp(renderer, scene, camera, composer = null) {
   // (normal, roughness, ...: hardly visible), then colour.
   const DATA = new Set(['normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'bumpMap', 'clearcoatNormalMap', 'clearcoatRoughnessMap', 'emissiveMap']);
   const fit = (use) => {
-    const size = (t) => ((t.image.width * t.image.height * 5.33) / 1e6);
-    const L = [...use].filter(([t]) => t.isTexture && !t.isDataTexture && !t.isCompressedTexture && !t.isDataArrayTexture && !t.isCanvasTexture && !t.isVideoTexture && t.image?.width && !t.image.data);
-    let sum = L.reduce((a, [t]) => a + size(t), 0), cut = 0;
-    const budget = /intel|uhd|iris/i.test(gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL || gl.RENDERER)) ? 900 : 2500, sum0 = sum, shrunk = new Map();
+    const size = (im) => ((im.width * im.height * 5.33) / 1e6);
+    // copies of a texture share one picture, which is in the memory only once (the 112 lamps on the overhead panel of the 747 were
+    // counted as 2.5 GB, and every sheet of its cockpit was halved for nothing)
+    const pics = new Map();
+    for (const [t, k] of use) {
+      const im = t.image;
+      if (!t.isTexture || t.isDataTexture || t.isCompressedTexture || t.isDataArrayTexture || t.isCanvasTexture || t.isVideoTexture || !im?.width || im.data) continue;
+      const p = pics.get(im) || pics.set(im, { list: [], use: new Set() }).get(im);
+      p.list.push(t);
+      for (const q of k) p.use.add(q);
+    }
+    let sum = 0, cut = 0;
+    for (const im of pics.keys()) sum += size(im);
+    const budget = /intel|uhd|iris/i.test(gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info')?.UNMASKED_RENDERER_WEBGL || gl.RENDERER)) ? 900 : 2500, sum0 = sum;
     for (const data of [true, false]) {
-      for (const [t, k] of L.filter(([, k]) => [...k].every((q) => DATA.has(q)) === data).sort((a, b) => size(b[0]) - size(a[0]))) {
+      for (const [im, p] of [...pics].filter(([, p]) => [...p.use].every((q) => DATA.has(q)) === data).sort((a, b) => size(b[0]) - size(a[0]))) {
         if (sum <= budget) break;
-        const im = t.image, w = im.width >> 1, h = im.height >> 1;
+        const w = im.width >> 1, h = im.height >> 1;
         if (Math.max(w, h) < 1024) continue;
-        let c = shrunk.get(im); // (textures can share one image)
-        const s0 = size(t);
-        if (!c) { c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(im, 0, 0, w, h); shrunk.set(im, c); cut++; }
-        t.image = c; t.needsUpdate = true; sum -= s0 - size(t);
+        const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(im, 0, 0, w, h);
+        for (const t of p.list) { t.image = c; t.needsUpdate = true; }
+        sum -= size(im) - size(c); cut++;
+        im.close?.();
       }
     }
-    for (const im of shrunk.keys()) im.close?.();
-    if (cut) console.log(`warm-up: textures ${Math.round(sum0)} -> ${Math.round(sum)} MB (${cut} halved)`);
+    console.log(`warm-up: textures ${Math.round(sum0)}${cut ? ` -> ${Math.round(sum)} MB (${cut} halved)` : ' MB'}`);
   };
   const uploadTextures = async () => {
     const list = [], use = new Map();

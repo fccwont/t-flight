@@ -29,6 +29,8 @@ double chance() {
     dice = (dice * 1103515245 + 12345) % 2147483648;
     return dice / 2147483648.0;
 }
+// Another row of numbers than the last time (the same number gives the same row).
+fun shuffle(int n) { dice = ((long) abs(n) * 7919 + 12345) % 2147483648; }
 bool finite(double x) { return abs(x) <= 1.7e308; }
 
 // Length of a vector, rounded the way JavaScript's Math.hypot rounds (Kahan sum of the scaled squares): with these the

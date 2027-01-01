@@ -183,7 +183,7 @@ class Chooser {
         ships = hook;
         civil = liner;
         grass = lawn;
-        if (civil && {"fight", "aar", "tanker", "strike", "cat", "final8"}.indexof(how) >= 0) how = "runway";
+        if (civil && {"fight", "convoy", "escort", "aar", "tanker", "strike", "cat", "final8"}.indexof(how) >= 0) how = "runway";
         if (!civil && (how == "ils" || how == "lesson")) how = "final";
         if (!civil && how == "strait") how = "runway";
         if ((how == "aar" || how == "tanker") && how != extrahow) how = "runway";

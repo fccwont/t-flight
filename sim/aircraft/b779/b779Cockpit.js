@@ -92,7 +92,8 @@ export class B779Cockpit extends B737FgCockpit {
       lining: by('interior', /^cockpit_ORIGINAL$/),
       glare: by('interior', /^(Shield|Shield_Bottom_Tray)$/),
       floor: by('interior', /^cockpit_floor$/),
-      glass: by('interior', /^(cockpit_Windows(\.003)?|Glassinterrieur.*)$/),
+      glass: by('interior', /^Glass.*int/), // (cockpit_Windows = the cladding around the windows, not panes)
+      calm: by('interior', /^(cockpit_Windows.*|Panel\.[LR]wall\.bottom)$/),
     });
     this.look.seats(by('interior', /^(PseatG|PseatD|Pseat.armrest|Cseat.armrest)$/));
     this._skinPatch();

@@ -22,8 +22,10 @@ pack chooser;
 pack coats;
 pack cockpit;
 pack combat;
+pack comms;
 pack city;
 pack craft;
+pack crisp;
 pack earth;
 pack far;
 pack fields;
@@ -34,6 +36,7 @@ pack frame;
 pack front;
 pack hands;
 pack haze;
+pack iris;
 pack flame;
 pack hud;
 pack jet;
@@ -44,6 +47,7 @@ pack lesson;
 pack marks;
 pack mouse;
 pack mx;
+pack say;
 pack navaid;
 pack numbers;
 pack office;
@@ -63,6 +67,7 @@ pack shade;
 pack sky;
 pack sound;
 pack strike;
+pack support;
 pack cargo;
 pack spec;
 pack views;
@@ -169,6 +174,7 @@ class Game {
     ramp.Services crew; tug.Tug puller;                                     // who works at a civil aircraft on the ground, and the pushback
     coats.Coat coat; priv coats.Suit suit;                                  // the paint of the own aircraft
     acls.Lander lander; carrier.Ship ship;                                  // the aircraft carrier at its station near this map (only for aircraft with a hook)
+    comms.Comms dial;                                                       // the radio with which friends are called (null = nobody comes)
     chooser.Chooser chooser; chooser.Start from;        // the airports; where the flight begins (null = where the recording was made)
     front.Front pages; priv String craftid;             // the pages over the picture: home, aircraft, airport, settings, loading
     aids.Aids aids;                                     // the windows over the picture: map, destination, autopilot
@@ -209,6 +215,7 @@ class Game {
         if (!given("fresh")) ready.open("{root}/native/data/cache/programs.bin");
         double t = clock();
         if (option("swap", "") != "") frame.swaps = readfile(option("swap", "")).split("\n=====\n");
+        frame.samples = option("samples", given("plain") ? "0" : "2").toint();        // (the edges are collected from sixteen pictures: two are enough)
         f = new frame.Frame(recording(root, scene), (part) -> wait("Pist ve çevre yükleniyor", part * 0.5), given("work"), patches());
         println("scene {clock() - t:1} s, of that programs {f.compiling:1} s");
         t = clock();
@@ -283,6 +290,8 @@ class Game {
         if (fileexists(file)) {
             f.progress = (share) -> wait("Uçak yükleniyor", 0.5 + share * 0.4);
             f.asking = given("why");
+            String letters = "{root}/native/data/aircraft/soft.txt";
+            if (fileexists(letters)) for (l : readfile(letters).split("\n")) if (l.startswith(id + "|")) f.thin.add(l.substring(id.length + 1).replace("\r", ""));
             part = f.add(file, id);
             f.asking = false;
             for (q : part.sheets) {
@@ -399,7 +408,21 @@ class Game {
                 strike.sure = given("sure");
                 if (option("run", "") != "") strike.run = option("run", "").todouble();
             }
-            else if (!type.display) for (id : fight.foes) fleet.ready(id);
+            else if (!type.display) {
+                for (id : fight.foes) fleet.ready(id);
+                // and the transports with their escorts that it may meet: read while the game goes on, unless the flight is about one
+                fight.convoys = !online;
+                fight.luck = option("convoy", "-1").todouble();                 // (tests: --convoy=1 the first opponents are a convoy, 0 never)
+                fight.slow = type.mixed ? 0.58 : 1;
+                fight.power = min(type.mixed ? 1.0 : pilot.MIL, type.battle + 0.2);
+                fight.slowest = type.pace * 0.42;
+                fight.hidden = id == "f22" ? 0.6 : 1;
+                for (m : fight.convoymodels()) if (from != null && from.how == "convoy") fleet.ready(m); else if (!online) fleet.soon(m);
+                // one of ours that has to be protected: its escorts fly what the player flies
+                fight.pleas = option("plea", "-1").todouble();                  // (tests, with --convoy=1: --plea=1 a transport asks for help, 0 never)
+                for (k : support.kinds()) if (k.id == id && !type.mixed) fight.like = id;
+                for (m : {"up_c17", "up_" + fight.like}) if (from != null && from.how == "escort") fleet.ready(m); else if (!online) fleet.soon(m);
+            }
             if (type.mixed) {                           // both: opponents in the air and targets on the ground
                 strike = new strike.Strike(f, p, fleet, fight, sound, type.bombs, false);
                 strike.mixed = true;
@@ -491,6 +514,17 @@ class Game {
             if (id == "b779" || id == "b77f" || id == "a380") pit.cp.checks = () -> aids.book.paper();
         }
         if (cap == null) aids.read(new warlist.Warlist(p), type.name);
+        bool helped = fight != null && !fight.quiet && others == null;       // friends can be called by radio
+        if (helped) {
+            dial = new comms.Comms(fight, sound);
+            dial.click = () -> sound.click();
+            dial.done = () -> aids.desk.show("radio", false);
+            aids.desk.add(dial);
+        }
+        if (cap == null) {
+            var key = pages.sheet().of("[data-cmd=\"radio\"]");
+            if (key != null) key.show(helped);
+        }
         placed();
         v.ground = (x, z) -> ground(x, z);
         goals();
@@ -762,6 +796,8 @@ class Game {
             }
         }
         if (fight != null) for (b : fight.bandits) if (!b.dead && !b.other) t.foes.add(mark(b.name, b.pos.x, b.pos.z, atan2(b.fwd.x, -b.fwd.z)));
+        if (fight != null && fight.duty != null && fight.duty.cargo.alive) t.mates.add(mark("Kargo", fight.duty.cargo.pos.x, fight.duty.cargo.pos.z, atan2(fight.duty.cargo.fwd.x, -fight.duty.cargo.fwd.z)));
+        if (fight != null) for (m : fight.help.left()) t.mates.add(mark(m.b.name, m.b.pos.x, m.b.pos.z, atan2(m.b.fwd.x, -m.b.fwd.z)));
         if (refuel != null && refuel.phase != "away") t.tanker = mark(refuel.phase == "join" ? "buluşmaya" : refuel.phase == "track" ? "ikmal rotası" : "üsse dönüş", refuel.pos[0], refuel.pos[2], atan2(refuel.vel[0], -refuel.vel[2]));
         // where to go: the load's airport, the nearest open drop zone or target, the tanker, the nearest opponent, the ship
         if (load != null) t.aim = mark(from.to, load.x, load.z, 0);
@@ -938,7 +974,8 @@ class Game {
     // A new flight: on the runway or a parking place (runway, stand), ready to land on it (final) or in the air above it (air).
     fun begin(String how) {
         aids.fresh();
-        if (type.display && how == "fight") how = "show";
+        if (type.display && (how == "fight" || how == "convoy" || how == "escort")) how = "show";
+        if ((how == "convoy" || how == "escort") && (fight == null || !fight.convoys)) how = "air";
         smoking = how == "show";
         // on a parking place: parked aircraft and vehicles that would be in the way are not there
         if (fields != null) fields.keep(startx, startz, startheading, from != null && !from.ship && from.title.startswith("Park") && {"stand", "cold"}.indexof(how) >= 0 ? from.size : {});
@@ -978,7 +1015,7 @@ class Game {
             p.gear = 0;
             p.f.throttle = 0.856;
             refuel.work();
-        } else if (sea && how != "air" && how != "fight" && how != "show") aboard(how);
+        } else if (sea && how != "air" && how != "fight" && how != "convoy" && how != "escort" && how != "show") aboard(how);
         else if (runway) p.begin(startx, top + p.s.restheight, startz, startheading, 0, true, p.s.fuelref);
         else if (how == "roll") {                       // for tests: just touched down
             p.begin(startx, top + p.s.restheight, startz, startheading, 75, true, p.s.fuelref * 0.4);
@@ -1003,16 +1040,16 @@ class Game {
             p.f.throttle = type.task;
         } else {
             // 20 or 25 miles before the runway or the ship; into battle 15 km beyond it. Never lower than 900 m over what is on the way.
-            bool battle = how == "fight";
+            bool battle = how == "fight" || how == "convoy" || how == "escort";
             double far1 = battle ? -15000.0 : sea || type.hauls ? 37040.0 : 46300.0;
             double high = battle ? type.high : type.height;
             for (i : 0..40) {
                 double q = battle ? far1 - i * 750.0 : far1 * i / 40;
                 high = max(high, ground(startx - sin(k) * q, startz + cos(k) * q) + 900);
             }
-            p.begin(startx - sin(k) * far1, high, startz + cos(k) * far1, startheading, flight.trueair(battle ? type.pace : type.knots, high), false, p.s.fuelref);
+            p.begin(startx - sin(k) * far1, high, startz + cos(k) * far1, startheading, how == "escort" ? 228 * fight.slow : flight.trueair(battle ? type.pace : type.knots, high), false, p.s.fuelref);
             p.gear = 0;
-            p.f.throttle = battle ? type.battle : type.lever;
+            p.f.throttle = battle && how != "escort" ? type.battle : type.lever;
         }
         if (cold) {
             p.dark();
@@ -1024,7 +1061,11 @@ class Game {
         way = how;
         weathering();
         p.paused = false;
-        if (fight != null) fight.reset(how == "fight" ? 6 : how.startswith("final") || how == "aar" || how == "strike" ? 600 : type.mixed ? 240 : 40);     // (nobody disturbs a landing)
+        if (fight != null) {
+            fight.planned = how == "convoy";
+            fight.guarding = how == "escort";
+        }
+        if (fight != null) fight.reset(option("waves", "") != "" ? option("waves", "").todouble() : how == "escort" ? 0 : how == "convoy" ? 1.2 : how == "fight" ? 6 : how.startswith("final") || how == "aar" || how == "strike" ? 600 : type.mixed ? 240 : 40);     // (nobody disturbs a landing)
         if (fight != null && type.mixed) fight.chosen = how == "strike" ? "gun" : "ir";
         if (strike != null) strike.reset();
         opened = false;
@@ -1042,6 +1083,7 @@ class Game {
         String level1 = "AoA {type.civil ? 0 : (int) p.s.onspeed}°";
         bool on = fight != null && fight.active();
         String off = "Muharebe kapalı\nMenüden zorluk seç";
+        String radio = dial != null ? "\nDestek frekansı {support.written(fight.help.frequency)} · 7 telsizi açar" : "";
         if (cold) p.say("Cold & Dark · {type.name}\nHer şey kapalı. Sağdaki kontrol listesini takip et: kokpitte BATT → {p.e.starter} → motor şalterleri (veya Ctrl+E otomatik marş) · Shift+C liste", 10);
         else if (sea && how == "cat") p.say("CAT {from.spot + 1}\nCAT {from.spot + 1} bağlandı — gazı MIL/AB'ye ver, Enter ile selam ver", 7);
         else if (sea && how == "stand") p.say("Güvertede park\nPark freni çekili (V bırakır). Ön tekeri bir katapultun mekiğine getir, Enter ile bağlan", 7);
@@ -1055,7 +1097,9 @@ class Game {
         else if (how == "show") p.say((sea ? "Gösteri uçuşu · gemi önde" : "Gösteri uçuşu · pist önde") + "\nF8 duman · Shift+R tam kuru güç · R basılı: art yakıcı", 7);
         else if (hauling()) { }
         else if (how == "stand") p.say("{from.called != "" ? from.called : from.title} · {port}\nPark freni çekili (V bırakır). Piste kadar taksi yap; Q / E burun tekerini çevirir", 7);
-        else if (how == "fight") p.say(on ? "Hava muharebesi\nHaydutlar önde · Tab silah · J ateş · Shift+Tab hedef · 6 flare · {sea ? "gemiye" : "piste"} inip dur = yeniden silahlan" : off, 8);
+        else if (how == "convoy") p.say(on ? "Kargo konvoyu\n{type.mixed ? "3,5" : "6"} km önünde bir C-17 ve {fight.escorts()} F-22 koruma, kargoyu düşür · Tab silah · J ateş · Shift+Tab hedef · 6 flare · arkadan sessizce yaklaşırsan seni geç fark ederler{radio}" : off, 11);
+        else if (how == "escort") p.say(on ? "Kargo koruması\nSol önündeki C-17 bizim. Saldırganlar üç dalga halinde gelir, bir kısmı ona bir kısmı size saldırır; onu düşürtme · Tab silah · J ateş · Shift+Tab hedef · 6 flare{radio}" : off, 11);
+        else if (how == "fight") p.say(on ? "Hava muharebesi\nHaydutlar önde · Tab silah · J ateş · Shift+Tab hedef · 6 flare · {sea ? "gemiye" : "piste"} inip dur = yeniden silahlan{radio}" : off, 10);
         else if (how == "final") p.say("Piste yaklaşma · 3 NM · {port}\nTakım aşağıda. {level1}, 3° süzülüş, ~150 kt", 7);
         else if (!runway) {
             String more = "";
@@ -1252,9 +1296,15 @@ class Game {
             return;
         }
         if (over.menu) return;                          // (the bar has opened it)
+        // the radio takes the digits, Tab, Enter and Backspace as long as it is open
+        bool dialing = dial != null && aids.desk.isopen("radio");
+        if (opengl.pressed("7") && type != null && fight != null) aids.act("radio");
+        else if (dialing) dial.keys();
+        v.mute = dialing;
         v.blocked = aids.desk.pointed || others != null && others.pointed();
         if (opengl.pressed("escape")) {
-            openmenu();
+            if (dialing) aids.desk.show("radio", false);
+            else openmenu();
             return;
         }
         if (opengl.pressed("h")) pages.order("help");
@@ -1264,7 +1314,7 @@ class Game {
             prefs.keep();
         }
         if (opengl.pressed("f11")) full();
-        if (opengl.pressed("backspace")) begin(way);
+        if (opengl.pressed("backspace") && !dialing) begin(way);
         if (cap == null && opengl.pressed("u")) {
             hudoutside = !hudoutside;
             p.say("Takip görünümü HUD {hudoutside ? onword : offword}", 1);
@@ -1285,13 +1335,13 @@ class Game {
         p.keys();
         v.hands();
         if (fight == null) return;
-        if (opengl.pressed("tab")) act(opengl.key("shift") ? "next" : "cycle");
-        if (opengl.pressed("enter")) act("cat");
+        if (opengl.pressed("tab") && !dialing) act(opengl.key("shift") ? "next" : "cycle");
+        if (opengl.pressed("enter") && !dialing) act("cat");
         if (opengl.pressed("a") && opengl.key("shift")) act("acls");
         if (opengl.pressed("t") && opengl.key("shift")) act("tanker");
         if (opengl.pressed("m") && opengl.key("shift")) act("hoses");
         if (opengl.pressed("j")) act("fire");
-        if (opengl.pressed("6")) act("cm");
+        if (opengl.pressed("6") && !(dialing && !fight.help.tuned)) act("cm");
         if (type.display && opengl.pressed("f8")) act("smoke");
     }
     bool smoking;                                       // the smoke of an air show is on
@@ -1417,6 +1467,7 @@ class Game {
             p.act(what);
             return;
         }
+        if (fight.staged(what)) return;
         String said = "";
         if (strike != null && !type.mixed) {
             switch (what) {
@@ -1449,8 +1500,8 @@ class Game {
         }
         if (said != "") p.say(said, 1.4);
     }
-    // For tests (--foe=1): the camera next to an opponent.
-    int foe;
+    // For tests (--foe=1, --mate=1): the camera next to an opponent, next to a friend (9 = the transport that we protect).
+    int foe; int friend;
     // ... and next to a group of targets, or behind a bomb (--foe=9).
     priv fun above() {
         if (foe == 9) {
@@ -1481,7 +1532,8 @@ class Game {
     }
     priv fun beside(combat.Body b) {
         var right = b.fwd.cross(b.up);
-        double[] o = {right.x * 12 + b.fwd.x * 13 + b.up.x * 4, right.y * 12 + b.fwd.y * 13 + b.up.y * 4, right.z * 12 + b.fwd.z * 13 + b.up.z * 4};
+        double k = b.heavy ? 3.6 : 1;
+        double[] o = {(right.x * 12 + b.fwd.x * 13 + b.up.x * 4) * k, (right.y * 12 + b.fwd.y * 13 + b.up.y * 4) * k, (right.z * 12 + b.fwd.z * 13 + b.up.z * 4) * k};
         double l = mx.hypot3(o[0], o[1], o[2]);
         v.at[0] = b.pos.x + o[0];
         v.at[1] = b.pos.y + o[1];
@@ -1540,7 +1592,7 @@ class Game {
         mx.turn(x.q, 0, 0, 1, aft);
         double[] air = {x.vel[0] - x.wind[0], x.vel[1] - x.wind[1], x.vel[2] - x.wind[2]};
         flames.aircraft(type.id, x.pos, right, up, aft, air, p.e.lit ? p.e.ab : 0.0, (p.e.n2() - 70) / 30, p.c.tvc, puff, dt);
-        if (fight != null) for (o : fight.bandits) {
+        if (fight != null) for (o : fight.others()) {
             if (!o.alive || o.dead || o.gone || o.craft == "" || mx.hypot3(o.pos.x - v.at[0], o.pos.y - v.at[1], o.pos.z - v.at[2]) > 9000) cont;
             var r = o.fwd.cross(o.up);
             r.unit();
@@ -1931,6 +1983,8 @@ class Game {
         shipping(dt);
         refuelling(dt);
         if (foe > 0 && strike == null && fight != null && fight.bandits.length >= foe) beside(fight.bandits[foe - 1]);
+        if (friend > 0 && fight != null && fight.help.left().length >= friend) beside(fight.help.left()[friend - 1].b);
+        if (friend == 9 && fight != null && fight.duty != null) beside(fight.duty.cargo);
         burning(p.paused || over.menu ? 0 : dt);
         spent("fight");
         // the camera
@@ -2094,7 +2148,17 @@ class Game {
         sky.resized();
         if (given("strict")) errors("the new size {w} x {h}");
     }
+    priv crisp.Crisp steady;                                // collects several pictures into a finer one
+    priv iris.Iris pupil;                                   // and lets the eye get used to the dark of the cockpit
     fun draw() {
+        if (steady == null) {                               // now all parts of the aircraft are there
+            steady = new crisp.Crisp(f, !given("plain"));
+            steady.talk = given("ways");
+            steady.others = fleet;
+            if (steady.good && !given("unlit")) pupil = new iris.Iris(f);
+        }
+        if (pupil != null) pupil.update(last, v.view == views.COCKPIT, sky.light.good() ? 1 - sky.light.night : 1.0, sky.light.open / max(0.1, prefs.light));
+        steady.update(f.cams[f.main[0]], p.f.q, p.f.pos, v.view, opengl.width(), opengl.height());
         metered(true);
         f.draw();
         metered(false);
@@ -2112,10 +2176,13 @@ class Game {
         for (what : off) glDisable(what);
         glColorMask(true, true, true, true);
         glViewport(0, 0, w, h);
-        glUseProgram(copy);
-        glBindTextureUnit(0, f.picture);
-        glBindVertexArray(nothing);
-        glDrawArrays(GL_TRIANGLES, 0, 3);
+        if (steady.good) steady.draw(target, w, h);
+        else {
+            glUseProgram(copy);
+            glBindTextureUnit(0, f.picture);
+            glBindVertexArray(nothing);
+            glDrawArrays(GL_TRIANGLES, 0, 3);
+        }
         bool inside = v.view == views.COCKPIT;
         hud.field = null;
         if (d.power && p.f.crashed == "" && (office == null || office.hudon) && (inside || hudoutside && v.view == views.CHASE)) hud.draw(target, w, h, f.cams[f.main[0]], inside, p.s.eye, p.f.pos, p.f.q, d, last);
@@ -2324,6 +2391,7 @@ fun play(String root) {
     String shots = option("shots", "");
     double step = option("step", "0.0333333").todouble();
     double every = option("every", "2").todouble();
+    double since = option("since", "0").todouble();                         // no test picture before this second
     String scene = "ltba";
     for (w : os.args()) if (!w.startswith("--")) scene = w;
     var size = option("size", "1280x720").split("x");
@@ -2340,6 +2408,8 @@ fun play(String root) {
     var painter = new paint.Paint();
     var page = new chooser.Chooser(painter, root);
     prefs.quiet = test > 0;
+    // chance differs from start to start; a test always meets the same, --seed=<number> something else
+    mx.shuffle(test > 0 ? option("seed", "0").toint() : (say.count(os.now("%j")) * 24 + say.count(os.now("%H"))) * 3600 + say.count(os.now("%M")) * 60 + say.count(os.now("%S")));
     company = new room.Lobby(root);
     today = new weather.Weather();
     prefs.read("{root}/native/data/cache/settings.txt");
@@ -2392,12 +2462,13 @@ fun play(String root) {
     if (test <= 0) hurry();
     println("{scene} read in {clock() - t0:1} s, height of the runway {g.top:2} m, terrain says {g.earth.height(g.startx, g.startz):2} m");
     errors("the start");
-    g.v.choose(option("view", "0").toint());
+    g.v.choose(option("view", "0").toint(), true);          // (the greeting of the flight is on the screen)
     if (option("yaw", "") != "") g.v.orbityaw = option("yaw", "").todouble();
     if (option("away", "") != "") g.v.away = option("away", "").todouble();
     if (option("high", "") != "") g.v.orbitpitch = option("high", "").todouble();
     if (option("eye", "") != "") for (w : option("eye", "").split(":")) g.v.fixed.add(w.todouble());
     g.foe = option("foe", "0").toint();
+    g.friend = option("mate", "0").toint();
     if (option("hide", "") != "") for (n : option("hide", "").split(",")) for (i : g.part.first..g.part.last) if (g.f.nodes[i].name == n || "{i}" == n) g.f.nodes[i].visible = false;      // for tests: without these parts
     if (given("watch")) g.f.watch = true;
     if (given("costs")) g.f.measuring = true;
@@ -2511,7 +2582,7 @@ fun play(String root) {
         if (full && frames < 3) g.p.say("Bilgisayarın belleği doldu\nTarayıcı gibi büyük programları kapatıp yeniden başlat", 20);
         if (frames > 5) slowest = max(slowest, clock() - now);
         double played = test > 0 ? frames * step : now - begin0;
-        if (shots != "" && played >= pictures * every) {
+        if (shots != "" && played >= since + pictures * every) {
             g.shot("{shots}/live{pictures}.rgba");
             pictures++;
         }

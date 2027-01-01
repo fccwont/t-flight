@@ -40,6 +40,7 @@ class Panels {
             u32 state = glCheckNamedFramebufferStatus(p.target, GL_FRAMEBUFFER);
             if (state != GL_FRAMEBUFFER_COMPLETE) println("display {n}: cannot be painted ({state})");
             panels.add(p);
+            f.painted.add(s.picture);
         }
     }
     int find(String name) {

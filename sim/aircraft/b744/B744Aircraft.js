@@ -33,6 +33,27 @@ const DOOR_TIME = 12; // s, forward cargo door
 // wheels: FG object -> our wheel (0 nose, 1 left mains, 2 right mains)
 const wheelOf = (n) => (/^GearNoseWheels/.test(n) ? 0 : /^[wb]lg\.l[fr]$/.test(n) ? 1 : /^[wb]lg\.r[fr]$/.test(n) ? 2 : -1);
 
+// place of the dummy walls of the upper deck (pit frame) and the cut of an unindexed geometry into [inside the box, outside] parts
+const DUMMY = new THREE.Box3(new THREE.Vector3(-2.1, 2.3, -23.35), new THREE.Vector3(2.05, 4.35, -20.9));
+function splitByBox(g, box) {
+  const p = g.attributes.position, v = new THREE.Vector3(), lists = [[], []];
+  for (let i = 0; i < p.count; i += 3) {
+    let all = true;
+    for (let k = 0; k < 3 && all; k++) all = box.containsPoint(v.fromBufferAttribute(p, i + k));
+    lists[all ? 0 : 1].push(i, i + 1, i + 2);
+  }
+  if (!lists[0].length) return [[false, g]];
+  return lists.map((list, n) => {
+    const part = new THREE.BufferGeometry();
+    for (const [name, a] of Object.entries(g.attributes)) {
+      const q = new Float32Array(list.length * a.itemSize);
+      list.forEach((j, to) => { for (let c = 0; c < a.itemSize; c++) q[to * a.itemSize + c] = a.getComponent(j, c); });
+      part.setAttribute(name, new THREE.BufferAttribute(q, a.itemSize));
+    }
+    return [n === 0, part];
+  }).filter(([, part]) => part.attributes.position.count);
+}
+
 export class B744Aircraft {
   constructor({ renderer, scene, world, systems, fm, quality = 'medium', modelUrl = MODEL_URL, livery = 'default' } = {}) {
     this.livery = resolveLivery('b744', livery)?.id || 'default';
@@ -125,16 +146,21 @@ export class B744Aircraft {
         if (!m.visible) continue;
         const g = me.geometry.clone().applyMatrix4(me.matrixWorld);
         for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv', 'color'].includes(k)) g.deleteAttribute(k);
-        const key = m.uuid + '|' + Object.keys(g.attributes).sort().join();
-        if (!sgeo.has(key)) sgeo.set(key, { m, geos: [] });
-        sgeo.get(key).geos.push(g.index ? g.toNonIndexed() : g);
+        // the simple walls behind the cockpit windows are for the view from outside only: inside they stand in the real flight deck
+        for (const [dummy, part] of splitByBox(g.index ? g.toNonIndexed() : g, DUMMY)) {
+          const key = m.uuid + '|' + Object.keys(g.attributes).sort().join() + (dummy ? '|dummy' : '');
+          if (!sgeo.has(key)) sgeo.set(key, { m, geos: [], dummy });
+          sgeo.get(key).geos.push(part);
+        }
       }
     }
-    for (const { m, geos } of sgeo.values()) {
+    this.dummies = [];
+    for (const { m, geos, dummy } of sgeo.values()) {
       const g = mergeGeometries(geos, false);
       if (!g) continue;
       const mesh = new THREE.Mesh(g, m);
-      mesh.name = 'static';
+      mesh.name = dummy ? 'deck-dummy' : 'static';
+      if (dummy) this.dummies.push(mesh);
       mesh.castShadow = !m.transparent; mesh.receiveShadow = true;
       M.add(mesh);
     }
@@ -390,6 +416,7 @@ export class B744Aircraft {
   setInterior(inside) {
     this.inside = !!inside;
     if (this.pit) this.pit.visible = this.inside;
+    for (const d of this.dummies || []) d.visible = !this.inside;
     this.cockpit?.setVisible?.(this.inside);
     if (this.spr) for (const k in this.spr) { const s = this.spr[k]; s.scale.setScalar(s.userData.size * (inside ? 0.25 : 1)); }
   }

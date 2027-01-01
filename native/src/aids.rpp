@@ -146,6 +146,7 @@ class Aids {
         clicks();
         switch (what) {
             case "map": desk.toggle("map");
+            case "radio": if (desk.of("radio") != null) desk.toggle("radio"); else p.say("Bu uçuşta destek çağrılamaz", 2);
             case "goto": desk.toggle("goto");
             case "checklist": desk.toggle("check");
             case "services": if (board != null) desk.toggle("services");

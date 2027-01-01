@@ -385,9 +385,7 @@ fun lay(dom.Node n, double w, double h) {
         n.bar = true;
         fillin(n, w, n.h);
     }
-    n.room = n.h - s.caps();
-    n.scroll = mx.clamp(n.scroll, 0, max(0.0, n.deep - n.room));
-    n.wants = mx.clamp(n.wants, 0, max(0.0, n.deep - n.room));
+    n.room = n.h - s.caps();                                        // (how far it may be scrolled: doc.rpp, when it is drawn. Here it may only be tried out at its full height)
 }
 priv fun fillin(dom.Node n, double w, double h) {
     n.runs = {};
@@ -809,7 +807,9 @@ priv double grid(dom.Node n, double left, double top, double inw, double inh) {
         high.add(0.0);
     }
     for (i : g.items) if (i.across == 1 && g.columns[i.column].kind != 0) {
-        low[i.column] = max(low[i.column], least(i.node) + across(i.node));
+        // (a share of the room may become narrower than a text that is cut at its edge)
+        bool cut = g.columns[i.column].kind == 1 && !i.node.letters && !gives(i.node.style, css.OVERX);
+        low[i.column] = max(low[i.column], (cut ? i.node.style.sides() : least(i.node)) + across(i.node));
         high[i.column] = max(high[i.column], most(i.node) + across(i.node));
     }
     var w = sized(g.columns, low, high, inw, gx, s.n[css.SIZE], s.n[css.CONTENT] < 2);

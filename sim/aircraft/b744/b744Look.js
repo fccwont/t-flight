@@ -17,7 +17,7 @@ const KIND = {
 };
 // the colour patches of the knob and button caps in the two atlases [u0, v0, u1, v1]: near-white in the FG art (made for its khaki
 // panels), a mid grey on ours, otherwise the caps are the brightest thing on the whole panel
-const CAPS = { atlas0: [3086 / 4096, -1, 3137 / 4096, 50 / 2048], atlas1a: [457 / 4096, 457 / 1024, 529 / 4096, 529 / 1024] };
+const CAPS = { atlas0: [3086 / 4096, -1, 3137 / 4096, 50 / 2048], atlas1a: [457 / 4096, 457 / 1024, 529 / 4096, 529 / 1024], overhead: [0.0885, 0.0655, 0.1255, 0.1035] };
 const kindOf = (name) =>
   /digits|chronometer/.test(name) ? 'lcd'
     : /seat/.test(name) ? 'fabric'
@@ -85,48 +85,6 @@ export class B744Look {
     return this;
   }
 
-  // deck shell: lining / floor / glareshield / windows (FG node lists from the cockpit)
-  shell({ lining = [], glare = [], floor = [], glass = [] } = {}) {
-    const mk = (name, col, rough, side = THREE.DoubleSide) => {
-      const m = new THREE.MeshStandardMaterial({ name, color: new THREE.Color(col), roughness: rough, metalness: 0, side });
-      return m;
-    };
-    const glareM = mk('b744:glare', '#141516', 0.93);
-    microSurface(glareM, 0.08, 0.8);
-    glareM.userData.role = 'glare';
-    const floorM = mk('b744:floor', '#2b2c2e', 1.0);
-    microSurface(floorM, 0.05, 1.1);
-    floorM.userData.role = 'carpet';
-    const glassM = new THREE.MeshStandardMaterial({ name: 'b744:glass', color: 0x0b0e10, roughness: 0.04, metalness: 0, transparent: true, opacity: 0.08, depthWrite: false, side: THREE.DoubleSide, envMapIntensity: 0.6 });
-    glassM.userData.role = 'glass';
-    glassM.userData.noWorld = true;
-    const liningM = mk('b744:lining', '#9d9a94', 0.86);
-    microSurface(liningM, 0.12, 0.5);
-    liningM.userData.role = 'lining';
-    for (const m of [glareM, floorM, liningM]) this.world?.setupMaterial?.(m);
-    const lined = new Map();
-    const apply = (nodes, mat, keepTex) => {
-      for (const n of nodes) n.traverse((o) => {
-        if (!o.isMesh) return;
-        if (keepTex && o.material.map) {
-          // textured lining: keep the FG art (vents, placards) on a matte cabin-lining finish, FG mint-grey pulled to a
-          // neutral warm grey (own copy: the atlas material is shared with the panels)
-          const src = o.material;
-          let m = lined.get(src);
-          if (!m) { m = src.clone(); m.roughness = 0.85; m.vertexColors = false; m.onBeforeCompile = () => {}; m.customProgramCacheKey = () => 'b744lining'; this._grey(m, 1.05); m.color.setRGB(0.64, 0.64, 0.63); m.emissive.setRGB(0.075, 0.075, 0.074); m.emissiveMap = null; this.bounce.push(m); lined.set(src, m); } // FG shell art without the brown AC3D material colour
-          o.material = m;
-          return;
-        }
-        o.material = mat;
-        if (mat === glassM) { o.renderOrder = 3; o.castShadow = false; }
-      });
-    };
-    apply(lining, liningM, true);
-    apply(glare, glareM);
-    apply(floor, floorM);
-    apply(glass, glassM);
-  }
-
   // the card on each yoke (blank in the FG model): the normal checklist, as on the real 747-400
   yokeCards(nodes) {
     const c = document.createElement('canvas'); c.width = 576; c.height = 891; const g = c.getContext('2d');
@@ -151,14 +109,6 @@ export class B744Look {
       for (let i = 0; i < P.count; i++) { uv[i * 2] = (P.getX(i) - min.x) / (max.x - min.x); uv[i * 2 + 1] = (P.getY(i) - min.y) / (max.y - min.y); }
       q.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); if (q.attributes.color) q.deleteAttribute('color'); o.material = m;
     });
-  }
-
-  // crew seats: the FG seat art reads as fur; dark charcoal fabric / leather like the real (and MSFS) deck
-  seats(nodes) {
-    const m = new THREE.MeshStandardMaterial({ name: 'b744:seat', color: new THREE.Color('#2c2d30'), roughness: 0.78, metalness: 0 });
-    microSurface(m, 0.15, 0.35);
-    m.userData.role = 'fabric';
-    for (const n of nodes) n.traverse((o) => { if (o.isMesh) o.material = m; });
   }
 
   // integral panel lighting: the bright (white legend) texels of the panel art glow warm at night

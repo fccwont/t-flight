@@ -1,0 +1,429 @@
+// A finer picture than the graphics chip draws. Every picture is shifted by a different part of a point, so that the points of sixteen pictures lie
+// close beside each other; here they are collected in a picture as large as the window. For this it has to be known where every point was before: what
+// belongs to the own aircraft stands still with it, all else stands still in the world, but for the larger ones of the other aircraft and vehicles: those
+// are followed one by one. Which of them it is stands in the alpha of the scene: 0 = own aircraft, 0.25 = its displays (they shine by themselves:
+// iris.rpp leaves them as they are), 1 = the world, 32, 34, ... 58 = one of the others.
+pack fleet;
+pack frame;
+pack mx;
+pack opengl;
+
+priv final String CORNERS = """#version 460 core
+out vec2 v; void main() { v = vec2(gl_VertexID == 1 ? 2.0 : 0.0, gl_VertexID == 2 ? 2.0 : 0.0); gl_Position = vec4(v * 2.0 - 1.0, 0.0, 1.0); }
+""";
+priv final String COLLECT = """#version 460 core
+in vec2 v; out vec4 o;
+layout(binding = 0) uniform sampler2D uNow;     // the picture that was just drawn
+layout(binding = 1) uniform sampler2D uDeep;
+layout(binding = 2) uniform sampler2D uPast;    // what was collected: brightness, two colours; distance in half octaves, after the point the fine pattern,
+                                                // above 0.5 for a point of the own aircraft; below zero for one of the others
+uniform vec4 uShift;    // shift of the picture in its points; 1 = nothing was collected yet; share of a new point
+uniform vec4 uLens;     // tangents of half the angles of view now; 1 / the same before
+uniform vec4 uFar;      // distance = x / (depth + y); z = 1: the aircraft is seen from quite another side than in the picture before
+uniform vec4 uOwn;      // how many points of the window the own aircraft has moved over the picture, across and up
+uniform vec4 uWay[48];  // from the eye now to the eye before, three lines for each: what stands still in the world, in the own aircraft, in one of fourteen others
+vec3 coded(vec3 c) { return vec3(dot(c, vec3(0.25, 0.5, 0.25)), 0.5 * (c.r - c.b), dot(c, vec3(-0.25, 0.5, -0.25))); }
+// What was collected at a place between four points without becoming soft (Catmull-Rom in five reads). soft = brightness, a little blurred, and the
+// largest distance close by; last = the alpha of the nearest point, mark = of all the four around.
+vec3 before(vec2 at, vec2 size, float blur, out vec2 soft, out float last, out vec4 mark) {
+  vec2 s = at * size, c = floor(s - 0.5) + 0.5, f = s - c, e = step(0.5, f);
+  if (all(lessThan(abs(f - e), vec2(0.004)))) {
+    vec2 u = (c + e) / size, r = blur / size, q = vec2(r.x, -r.y), n = texture(uPast, u - r).xw;
+    soft = n;
+    n = texture(uPast, u + r).xw; soft.x += n.x; soft.y = max(soft.y, n.y);
+    n = texture(uPast, u + q).xw; soft.x += n.x; soft.y = max(soft.y, n.y);
+    n = texture(uPast, u - q).xw; soft.x = 0.25 * (soft.x + n.x); soft.y = max(soft.y, n.y);
+    vec4 h = texelFetch(uPast, ivec2(c + e), 0);
+    last = h.a; mark = h.aaaa;
+    return h.rgb;
+  }
+  vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)), w1 = 1.0 + f * f * (1.5 * f - 2.5), w2 = f * (0.5 + f * (2.0 - 1.5 * f)), w3 = f * f * (0.5 * f - 0.5);
+  vec2 w = w1 + w2, l = (c - 1.0) / size, m = (c + w2 / w) / size, b = (c + 2.0) / size;
+  float n1 = w.x * w0.y, n2 = w0.x * w.y, n3 = w.x * w.y, n4 = w3.x * w.y, n5 = w.x * w3.y;
+  vec4 t = texture(uPast, vec2(m.x, l.y)); vec3 sum = t.rgb * n1; soft = t.xw;
+  t = texture(uPast, vec2(l.x, m.y)); sum += t.rgb * n2; soft.x += t.x; soft.y = max(soft.y, t.a);
+  t = texture(uPast, vec2(b.x, m.y)); sum += t.rgb * n4; soft.x += t.x; soft.y = max(soft.y, t.a);
+  t = texture(uPast, vec2(m.x, b.y)); sum += t.rgb * n5; soft.x += t.x; soft.y = max(soft.y, t.a);
+  t = texture(uPast, m); sum += t.rgb * n3; soft.x = mix(t.x, 0.25 * soft.x, min(1.0, 0.9 * blur * blur));
+  mark = textureGather(uPast, at, 3);
+  last = mix(mix(mark.w, mark.z, e.x), mix(mark.x, mark.y, e.x), e.y);
+  return sum / (n1 + n2 + n3 + n4 + n5);
+}
+void main() {
+  vec2 big = vec2(textureSize(uPast, 0)), small = vec2(textureSize(uNow, 0)), k = big / small;
+  vec2 p = v * small - uShift.xy;
+  ivec2 at = ivec2(floor(p)), most = ivec2(small) - 1;
+  vec2 d0 = p - vec2(at) - 0.5, side = vec2(d0.x < 0.0 ? -1.0 : 1.0, d0.y < 0.0 ? -1.0 : 1.0);
+  // the nearest of the four points around tells what this is; four more on the other side for the edges
+  vec2 four = (vec2(at) + 0.5 + 0.5 * side) / small;
+  vec4 z = textureGather(uDeep, four), y = textureGather(uDeep, (vec2(at) + 0.5 - 0.5 * side) / small), a = textureGather(uNow, four, 3);
+  float near = max(max(z.x, z.y), max(z.z, z.w)), nearest = max(near, max(max(y.x, y.y), max(y.z, y.w)));
+  float who = near == z.x ? a.x : near == z.y ? a.y : near == z.z ? a.z : a.w, far = uFar.x / (near + uFar.y);
+  // (a point at the edge of one of the others has only the half of its number)
+  int kind = who < 0.9 ? 1 : who < 12.0 ? 0 : clamp(int(who < 31.5 ? who : 0.5 * who) - 14, 2, 15);
+  bool own = kind == 1;
+  vec4 pos = vec4(vec3((v * 2.0 - 1.0) * uLens.xy, -1.0) * far, 1.0);
+  vec3 was = own ? vec3(dot(uWay[3], pos), dot(uWay[4], pos), dot(uWay[5], pos)) : vec3(dot(uWay[0], pos), dot(uWay[1], pos), dot(uWay[2], pos));
+  if (kind > 1) was = vec3(dot(uWay[kind * 3], pos), dot(uWay[kind * 3 + 1], pos), dot(uWay[kind * 3 + 2], pos));
+  vec2 then = was.xy * uLens.zw / max(-was.z, 1e-6) * 0.5 + 0.5, gone = (then - v) * big;
+  vec2 steps = clamp(2.0 * log2(vec2(far, uFar.x / (nearest + uFar.y))) + 10.0, 1.0, 50.0), soft;
+  float last, speed = max(abs(gone.x), abs(gone.y));
+  vec4 mark;
+  vec3 old = before(then, big, 0.65 * k.y, soft, last, mark);
+  // nothing is known of this place: outside the picture before, or something stood in front of it
+  bool lost = !(uShift.z < 0.5 && was.z < -1e-3 && all(lessThan(abs(then - 0.5), vec2(0.5))) && floor(max(abs(last), soft.y)) > steps.y - 1.86);
+  // the points themselves: the four around and two more, once sharply, once as soft as the small picture is. For the world beside an aircraft those do not
+  // count that have a part of the aircraft in them.
+  float limit = kind == 0 ? 1.1 : 1e3;
+  vec3 sum = vec3(0.0), now = vec3(0.0), m1 = vec3(0.0), m2 = vec3(0.0);
+  float w = 0.0, n = 0.0, na = 0.0, tiny = -4.0 * k.x * k.y;
+  for (int i = 0; i < 6; i++) {
+    vec2 t = i == 0 ? vec2(0.0) : i == 1 ? vec2(side.x, 0.0) : i == 2 ? vec2(0.0, side.y) : i == 3 ? side : i == 4 ? vec2(-side.x, 0.0) : vec2(0.0, -side.y);
+    vec4 x = texelFetch(uNow, clamp(at + ivec2(t), ivec2(0), most), 0);
+    bool sound = abs(x.r + x.g + x.b) < 1e3; vec3 e = sound ? coded(x.rgb) : vec3(0.0);     // (a point that is no number would eat up all around it, more with every picture)
+    vec2 d = t - d0;
+    float q = dot(d, d) + (own || x.a > 0.9 && x.a < limit ? 0.0 : 50.0) + (sound ? 0.0 : 20.0), g = exp(tiny * q), h = exp(-2.29 * q), u = exp(-q);
+    sum += g * e; w += g; now += h * e; n += h; m1 += u * e; m2 += u * e * e; na += u;
+  }
+  now = mix(now / n, sum / max(w, 1e-6), smoothstep(0.02, 0.2, w));
+  vec3 mean = m1 / na, dev = sqrt(max(m2 / na - mean * mean, 0.0));
+  float all = mean.x;
+  float fine = clamp(0.45 * dev.x / max(mean.x, 0.01), 0.0, 1.0);
+  if (!lost) fine = max(fine, 0.85 * fract(2.0 * abs(last)) - 0.03);
+  // Has the light changed here (sun and shade that wander, digits, another aircraft)? The fine parts of a pattern do not count: both pictures
+  // are compared a little blurred, and where the pattern is strong the difference has to be larger. A thin line is hit in one picture and missed
+  // in the next: this is why the pattern of the last pictures counts as well.
+  float rough = max(dev.x, 2.5 * fine * soft.x), other = smoothstep(1.0, 2.5, abs(all - soft.x) / (0.04 * max(all, soft.x) + 0.7 * rough + 0.002));
+  // then, and where the world moves past, what was collected may not differ more from the new points around than they do from each other
+  float quick = uFar.z, tight = own ? max(other, 0.8 * quick) : max(other, mix(0.5, 1.0, smoothstep(0.1, 0.6, w)) * clamp(0.3 + speed * 0.2, 0.0, 1.0));
+  if (tight > 0.0) {
+    vec3 r = mix(own ? 2.2 - 1.2 * quick : mix(1.6, 1.0, clamp(speed * 0.1, 0.0, 1.0)), 1.0, other) * dev + 0.002;
+    old = mix(old, clamp(old, mean - r, mean + r), tight);
+  }
+  // Only every fourth point of the window is hit by one of the small picture. Where nothing is to be seen but an even surface all of them get the same
+  // share, or light that changes slowly (the sun in a roll) would show the points just hit as a fine hatching.
+  float even = 1.0 - smoothstep(0.01, 0.06, rough / max(all, 0.01));
+  float share = mix(max(min(1.0, uShift.w * w * (0.5 + 1.5 * clamp(speed * 0.05, 0.0, 1.0))), 0.25 * even), 0.45, other);
+  // something that moves stood here and has gone on: nothing of its outline may stay behind
+  if (kind == 0) {
+    gone = abs(gone - uOwn.xy);
+    if (any(lessThan(mark, vec4(0.0)))) share = 1.0;
+    else if (any(greaterThanEqual(fract(mark), vec4(0.5)))) share = max(share, clamp(2.0 * max(gone.x, gone.y) - 1.0, 0.0, 1.0));
+  } else if (own) share = max(share, 0.6 * quick);
+  fine = floor(steps.x) + (own ? 0.5 : 0.0) + 0.48 * fine;
+  now = lost ? now : mix(old, now, share); o = vec4(abs(now.x + now.y + now.z) < 1e3 ? now : vec3(0.0), kind > 1 ? -fine : fine);
+}
+""";
+// Into the window: a little sharper, and a grain finer than the eye can see against steps in the sky.
+priv final String SHOW = """#version 460 core
+in vec2 v; out vec4 o; layout(binding = 0) uniform sampler2D t; uniform vec4 uKeen;
+void main() {
+  vec2 size = vec2(textureSize(t, 0)), at = floor(v * size);
+  vec3 c = texelFetch(t, ivec2(at), 0).rgb;
+  vec4 a = textureGather(t, (at + 1.0) / size), b = textureGather(t, at / size);      // brightness of the points above and to the right, below and to the left
+  float lo = min(c.x, min(min(a.x, a.z), min(b.x, b.z))), hi = max(c.x, max(max(a.x, a.z), max(b.x, b.z)));
+  float room = sqrt(clamp(min(lo, 1.0 - hi) / max(hi, 1e-4), 0.0, 1.0));
+  c.x += uKeen.x * room * (c.x - 0.25 * (a.x + a.z + b.x + b.z));
+  float s = c.x - c.z;
+  o = vec4(clamp(vec3(s + c.y, c.x + c.z, s - c.y), 0.0, 1.0) + (fract(52.9829189 * fract(dot(at, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0, 1.0);
+}
+""";
+
+class Crisp {
+    bool good;                          // the recording has all that is needed
+    bool talk; priv int told;           // for tests: how the eye has moved
+    double keen = 0.5;                  // how much the picture is sharpened at the end
+    priv frame.Frame f; priv frame.Pass scene; priv int now = -1; priv int deep = -1;
+    priv u32[] sheets = {0, 0}; priv u32[] targets = {0, 0}; priv int turn; priv u32 program; priv u32 show; priv u32 points; priv int wide; priv int high;
+    priv int shift; priv int lens; priv int far; priv int wayat; priv int ownat; priv int keenat;
+    fleet.Fleet others;                 // aircraft and vehicles that move by themselves
+    priv int count; priv bool fresh = true; priv int view = -1; priv float* ways;
+    // axes and place of the eye in the world and in the aircraft, tangents of half the angles of view: now and in the picture before
+    priv double[] w1 = {1, 0, 0, 0, 1, 0, 0, 0, 1}; priv double[] w0 = {1, 0, 0, 0, 1, 0, 0, 0, 1}; priv double[] c1 = {1, 0, 0, 0, 1, 0, 0, 0, 1}; priv double[] c0 = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    priv double[] eye1 = {0, 0, 0}; priv double[] eye0 = {0, 0, 0}; priv double[] in1 = {0, 0, 0}; priv double[] in0 = {0, 0, 0};
+    priv double[] lens1 = {1, 1}; priv double[] lens0 = {1, 1}; priv double[] depth = {1, 0}; priv double jx; priv double jy; priv double reach = 1;
+
+    Crisp(frame.Frame what, bool wanted) {
+        f = what;
+        if (!wanted) return;
+        // the last pass brings the finished picture into the window: this is done here
+        frame.Pass end = null;
+        for (q : f.passes) if (!q.hidden && q.draws.length > 0) end = q;
+        var corner = f.drawwith("tDepth");
+        if (end == null || end.draws.length != 1 || corner == null) return;
+        now = f.picture(f.steps[end.draws[0]], "tDiffuse");
+        deep = f.picture(corner, "tDepth");
+        if (now <= 0 || deep <= 0) return;
+        for (q : f.passes) if (q.cam >= 0 && f.main.indexof(q.cam) >= 0 && q.sorted) scene = q;
+        if (scene == null) return;
+        program = made(COLLECT);
+        show = made(SHOW);
+        shift = glGetUniformLocation(program, "uShift");
+        lens = glGetUniformLocation(program, "uLens");
+        far = glGetUniformLocation(program, "uFar");
+        wayat = glGetUniformLocation(program, "uWay[0]");
+        ownat = glGetUniformLocation(program, "uOwn");
+        keenat = glGetUniformLocation(show, "uKeen");
+        unsafe {
+            ways = alloc(192);
+            glCreateVertexArrays(1, &points);
+        }
+        labels(end);
+        scene.before = () -> begin();
+        scene.after = () -> finer(0);
+        end.instead = () -> collect();
+        for (i : f.main) f.cams[i].shaken = true;
+        good = true;
+    }
+    // What the draws leave in the alpha of the picture.
+    priv fun labels(frame.Pass end) {
+        f.labels = true;
+        for (t : f.things) for (l : t.looks) for (i : l.main) {
+            var s = f.steps[i];
+            bool lit = false;
+            for (x : s.pictures) if (f.painted.indexof(x) >= 0) lit = true;
+            f.label(s, lit ? 2 : s.glass ? 0 : 1);
+        }
+        // and what is laid over the picture later must not change it, nor the distances: after they were copied out of the scene they are left alone
+        bool later = false;
+        bool kept = false;
+        for (q : f.passes) {
+            if (later) {
+                if (q != end) for (i : q.draws) {
+                    if (f.states[f.steps[i].state].blend != 0) f.label(f.steps[i], 0);
+                    f.overlaid(f.steps[i]);
+                }
+                for (i : q.from..q.to) {
+                    var s = f.steps[i];
+                    if (s.op != 26 && s.op != 28 && s.op != 29 && s.op != 36 && s.op != 37) cont;
+                    unsafe {
+                        u32* w = f.words(s.at);
+                        if (s.op == 28 && !kept && (w[8] & 0x100) != 0) {
+                            kept = true;
+                            cont;
+                        }
+                        if (s.op == 26) w[0] = w[0] & 0x4000;
+                        if (s.op == 28) w[8] = w[8] & 0x4000;
+                        if (s.op == 29 || s.op == 37 || s.op == 36 && w[0] == GL_DEPTH) s.hidden = true;
+                    }
+                }
+            }
+            if (q == scene) later = true;
+        }
+    }
+    priv u32 made(String text) {
+        u32 p = glCreateProgram();
+        glAttachShader(p, f.shader(GL_VERTEX_SHADER, CORNERS, "crisp"));
+        glAttachShader(p, f.shader(GL_FRAGMENT_SHADER, text, "crisp"));
+        glLinkProgram(p);
+        return p;
+    }
+    priv fun sized(int w, int h) {
+        wide = w;
+        high = h;
+        for (i : 0..1) {
+            u32 t = sheets[i];
+            u32 to = targets[i];
+            unsafe {
+                if (to != 0) glDeleteFramebuffers(1, &to);
+                if (t != 0) glDeleteTextures(1, &t);
+                glCreateTextures(GL_TEXTURE_2D, 1, &t);
+                glCreateFramebuffers(1, &to);
+            }
+            glTextureStorage2D(t, 1, GL_RGBA16F, w, h);
+            for (k : {GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER}) glTextureParameteri(t, (u32) k, GL_LINEAR);
+            for (k : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T}) glTextureParameteri(t, (u32) k, GL_CLAMP_TO_EDGE);
+            glNamedFramebufferTexture(to, GL_COLOR_ATTACHMENT0, t, 0);
+            sheets[i] = t;
+            targets[i] = to;
+        }
+        fresh = true;
+    }
+    // The next place of a point inside its cell: sixteen places, every four of them in different quarters.
+    priv double part(int i, int[] list) { return (list[i] + 0.5) / 16 - 0.5; }
+    priv final int[] ACROSS = {0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15};
+    priv final int[] UP = {0, 8, 12, 4, 10, 2, 6, 14, 15, 7, 3, 11, 5, 13, 9, 1};
+    // Before the picture: c = its camera, q and at = attitude and place of the aircraft, which = the view, w and h = size of the window.
+    fun update(frame.Cam c, double[] q, double[] at, int which, int w, int h) {
+        if (!good) return;
+        if (w != wide || h != high) sized(w, h);
+        count = (count + 1) % 16;
+        jx = part(count, ACROSS);
+        jy = part(count, UP);
+        f.shiftx = 2 * jx / f.nowwide;
+        f.shifty = 2 * jy / f.nowhigh;
+        var v = c.view;
+        double[] back = {-q[0], -q[1], -q[2], q[3]};
+        double[] a = {0, 0, 0};
+        for (k : 0..2) {                                                // the axes of the eye: right, up, back
+            for (i : 0..2) w1[k * 3 + i] = v[i * 4 + k];
+            mx.turn(back, v[k], v[4 + k], v[8 + k], a);
+            for (i : 0..2) c1[k * 3 + i] = a[i];
+        }
+        mx.turn(back, c.eye[0] - at[0], c.eye[1] - at[1], c.eye[2] - at[2], a);
+        for (i : 0..2) {
+            in1[i] = a[i];
+            eye1[i] = c.eye[i];
+        }
+        reach = which == 0 ? 1.0 : max(1.0, mx.hypot3(in1[0], in1[1], in1[2]));
+        lens1 = {1 / c.projection[0], 1 / c.projection[5]};
+        depth = {c.projection[14], c.projection[10]};
+        number();
+        // another view, another place: nothing of before can be used
+        if (which != view || mx.hypot3(eye1[0] - eye0[0], eye1[1] - eye0[1], eye1[2] - eye0[2]) > 120) fresh = true;
+        view = which;
+    }
+    // Textures are read finer than the few points would need, as fine as the collected picture can show them.
+    priv fun begin() {
+        finer(mx.clamp(mx.log(f.nowhigh * 1.0 / high) / mx.log(2), -2, 0));
+    }
+    priv double level;
+    priv fun finer(double by) {
+        if (by == level) return;
+        level = by;
+        for (u : 0..18) {
+            glActiveTexture((u32) (GL_TEXTURE0 + u));
+            glTexEnvf(GL_TEXTURE_FILTER_CONTROL, GL_TEXTURE_LOD_BIAS, by);
+        }
+        glActiveTexture(GL_TEXTURE0);
+    }
+    // How many points of the window the aircraft has moved over the picture since the one before (at five places, in the mean).
+    priv double across; priv double upward;
+    priv fun moved() {
+        double[] d = {0, 0, 0};
+        across = 0;
+        upward = 0;
+        for (i : 0..4) {
+            double x = i == 0 ? 0.0 : i % 2 == 0 ? 0.5 : -0.5;
+            double y = i == 0 ? 0.0 : i < 3 ? 0.5 : -0.5;
+            for (k : 0..2) d[k] = c1[k] * x * lens1[0] + c1[3 + k] * y * lens1[1] - c1[6 + k] + (in1[k] - in0[k]) / reach;      // where it is seen from the eye before
+            double a = -(c0[6] * d[0] + c0[7] * d[1] + c0[8] * d[2]);
+            if (a < 0.01) {                                             // (behind the eye: far enough)
+                across = 1000;
+                return;
+            }
+            across += ((c0[0] * d[0] + c0[1] * d[1] + c0[2] * d[2]) / a / lens0[0] - x) * 0.1 * wide;
+            upward += ((c0[3] * d[0] + c0[4] * d[1] + c0[5] * d[2]) / a / lens0[1] - y) * 0.1 * high;
+        }
+    }
+    // The others that are large enough in the picture and move get a number of their own in the alpha.
+    priv fun number() {
+        if (others == null) return;
+        fleet.Plane[] list = {};
+        for (p : others.flying) {
+            p.wanted = false;
+            if (!p.known || p.draws.length == 0) cont;
+            var a = p.now;
+            var b = p.was;
+            double d = mx.hypot3(a[9] - eye1[0], a[10] - eye1[1], a[11] - eye1[2]);
+            double r = p.model.ball[3] * mx.hypot3(a[0], a[1], a[2]);
+            double scale = 0.5 * high / lens1[1] / max(d, 1);              // points of the window for a metre at its place
+            if (d > 20000 || r * scale < 4) cont;
+            double moved = mx.hypot3(a[9] - b[9], a[10] - b[10], a[11] - b[11]);
+            if (moved > 100) cont;                                          // (put somewhere else)
+            for (i : 0..8) moved += abs(a[i] - b[i]) * r * 0.3;
+            if (moved * scale < (p.slot < 0 ? 0.25 : 0.05)) cont;
+            p.size = r * scale;
+            list.add(p);
+        }
+        if (list.length > 14) list.sortby((p, q) -> p.size > q.size);
+        for (i : 0..min(13, list.length - 1)) list[i].wanted = true;
+        bool[] used = {false, false, false, false, false, false, false, false, false, false, false, false, false, false};
+        for (p : others.flying) if (p.slot >= 0) {
+            if (p.wanted) used[p.slot] = true;
+            else others.seat(p, -1);
+        }
+        for (p : others.flying) if (p.wanted && p.slot < 0) {
+            int k = used.indexof(false);
+            used[k] = true;
+            others.seat(p, k);
+        }
+    }
+    // Three lines of uWay: from the eye now to the eye before, in the axes a (now) and b (before) of something that stands still.
+    priv fun way(int kind, double[] a, double[] b, double[] at, double[] was) {
+        for (i : 0..2) {
+            double t = 0.0;
+            for (j : 0..2) t += b[i * 3 + j] * (at[j] - was[j]);
+            for (k : 0..2) put(kind, i, k, a[k * 3] * b[i * 3] + a[k * 3 + 1] * b[i * 3 + 1] + a[k * 3 + 2] * b[i * 3 + 2]);
+            put(kind, i, 3, t);
+        }
+        if (talk && told < 12) {
+            told++;
+            unsafe { println("way {kind}: {(double) ways[kind * 12]:5} {(double) ways[kind * 12 + 1]:5} {(double) ways[kind * 12 + 2]:5} {(double) ways[kind * 12 + 3]:4} ..."); }
+        }
+    }
+    priv fun put(int kind, int line, int i, double v) { unsafe { ways[kind * 12 + line * 4 + i] = v; } }
+    // The same for one of the others: where its points were before.
+    priv fun ride(int kind, fleet.Plane p) {
+        var a = p.now;
+        var b = p.was;
+        // (the inverse of its axes: they may be longer than one)
+        double[] n = {a[4] * a[8] - a[5] * a[7], a[5] * a[6] - a[3] * a[8], a[3] * a[7] - a[4] * a[6],
+            a[7] * a[2] - a[8] * a[1], a[8] * a[0] - a[6] * a[2], a[6] * a[1] - a[7] * a[0],
+            a[1] * a[5] - a[2] * a[4], a[2] * a[3] - a[0] * a[5], a[0] * a[4] - a[1] * a[3]};
+        double whole = a[0] * n[0] + a[1] * n[1] + a[2] * n[2];
+        if (abs(whole) < 1e-9) {
+            way(kind, w1, w0, eye1, eye0);
+            return;
+        }
+        for (k : 0..3) {                                                    // the three axes of the eye, then the eye itself
+            double x = k < 3 ? w1[k * 3] : eye1[0] - a[9];
+            double y = k < 3 ? w1[k * 3 + 1] : eye1[1] - a[10];
+            double z = k < 3 ? w1[k * 3 + 2] : eye1[2] - a[11];
+            double[] l = {(n[0] * x + n[1] * y + n[2] * z) / whole, (n[3] * x + n[4] * y + n[5] * z) / whole, (n[6] * x + n[7] * y + n[8] * z) / whole};
+            double[] o = {0, 0, 0};
+            for (i : 0..2) o[i] = b[i] * l[0] + b[3 + i] * l[1] + b[6 + i] * l[2] + (k < 3 ? 0.0 : b[9 + i] - eye0[i]);
+            for (i : 0..2) put(kind, i, k, w0[i * 3] * o[0] + w0[i * 3 + 1] * o[1] + w0[i * 3 + 2] * o[2]);
+        }
+    }
+    priv fun aim(u32 to, u32 with, int w, int h) {
+        for (k : {GL_BLEND, GL_DEPTH_TEST, GL_CULL_FACE, GL_SCISSOR_TEST, GL_STENCIL_TEST, GL_FRAMEBUFFER_SRGB}) glDisable((u32) k);
+        glColorMask(true, true, true, true);
+        glBindFramebuffer(GL_FRAMEBUFFER, to);
+        glViewport(0, 0, w, h);
+        glUseProgram(with);
+        glBindVertexArray(points);
+    }
+    priv fun collect() {
+        double part = f.nowhigh * 1.0 / high;
+        aim(targets[1 - turn], program, wide, high);
+        glUniform4f(shift, jx, jy, fresh ? 1 : 0, 0.045 / min(1.0, 0.785 * part * part));
+        glUniform4f(lens, lens1[0], lens1[1], 1 / lens0[0], 1 / lens0[1]);
+        // how many points of the window the eye has moved past the aircraft
+        double past = mx.hypot3(in1[0] - in0[0], in1[1] - in0[1], in1[2] - in0[2]) / reach * 0.5 * high / lens1[1];
+        glUniform4f(far, depth[0], depth[1], mx.clamp((past - 4) / 16, 0, 1), 0);
+        moved();
+        glUniform4f(ownat, across, upward, 0, 0);
+        way(0, w1, w0, eye1, eye0);
+        way(1, c1, c0, in1, in0);
+        if (others != null) for (p : others.flying) {
+            if (!p.posed) for (i : 0..11) p.was[i] = p.now[i];              // it has not been moved since
+            p.posed = false;
+            if (p.slot >= 0) ride(2 + p.slot, p);
+        }
+        unsafe { glUniform4fv(wayat, 48, ways); }
+        glBindTextureUnit(0, f.textures[now]);
+        glBindTextureUnit(1, f.textures[deep]);
+        glBindTextureUnit(2, sheets[turn]);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        f.unknown();
+        turn = 1 - turn;
+        fresh = false;
+        for (i : 0..8) {
+            w0[i] = w1[i];
+            c0[i] = c1[i];
+        }
+        for (i : 0..2) {
+            eye0[i] = eye1[i];
+            in0[i] = in1[i];
+        }
+        lens0 = {lens1[0], lens1[1]};
+    }
+    // The collected picture into the window (0) or another target.
+    fun draw(u32 to, int w, int h) {
+        aim(to, show, w, h);
+        glUniform4f(keenat, keen, 0, 0, 0);
+        glBindTextureUnit(0, sheets[turn]);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+    }
+}

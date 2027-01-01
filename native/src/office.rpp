@@ -143,6 +143,7 @@ abstract class Office {
             u32 state = glCheckNamedFramebufferStatus(a.target, GL_FRAMEBUFFER);
             if (state != GL_FRAMEBUFFER_COMPLETE) println("display {a.name}: cannot be painted ({state})");
             screens.add(a);
+            f.painted.add(r.picture);
         }
         glow = f.live("uFgGlow", 3, 1, "uCabUp");
         lamp = f.live("uFgLamp", 1, 1, "uCabUp");

@@ -572,7 +572,7 @@ class Daylight {
         sphere.bake(c);
     }
     // The eye gets used to the light: slowly, and less when it looks into a low sun.
-    priv double open = -1;
+    double open = -1;                       // the exposure now
     fun adapt(double dt, double facing, bool inside) {
         if (program == 0) return;
         double ov = over * (1 - mx.smooth(cloud[1] - 350, cloud[1], alt));

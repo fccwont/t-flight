@@ -60,8 +60,8 @@ export class B779Look {
         if (m.alphaTest) m.alphaTest = 0.5;
         if (kind === 'panel' || kind === 'dark' || kind === 'fabric') microSurface(m, rn, bump);
         else m.userData.noWorld = true;
-        // the FG 777 panel art is a light blue-grey: pulled to the neutral Boeing grey of the real deck
-        if (kind === 'panel') { m.color.multiply(new THREE.Color(0.8, 0.8, 0.79)); this._integral(m); }
+        // the FG 777 panel art is a very dark blue-grey: pulled to the mid Boeing grey of the real deck (white legends: see _integral)
+        if (kind === 'panel') { m.color.multiply(new THREE.Color(1.3, 1.28, 1.24)); this._integral(m); }
         this.world?.setupMaterial?.(m);
       }
     });
@@ -69,7 +69,7 @@ export class B779Look {
   }
 
   // deck shell: lining / floor / glareshield / windows (FG node lists from the cockpit)
-  shell({ lining = [], glare = [], floor = [], glass = [] } = {}) {
+  shell({ lining = [], glare = [], floor = [], glass = [], calm = [] } = {}) {
     const mk = (name, col, rough, side = THREE.DoubleSide) => {
       const m = new THREE.MeshStandardMaterial({ name, color: new THREE.Color(col), roughness: rough, metalness: 0, side });
       return m;
@@ -96,7 +96,7 @@ export class B779Look {
           // neutral warm grey (own copy: the atlas material is shared with the panels)
           const src = o.material;
           let m = lined.get(src);
-          if (!m) { m = src.clone(); m.roughness = 0.85; m.color.multiply(new THREE.Color(0.97, 0.9, 0.87)); lined.set(src, m); }
+          if (!m) { m = src.clone(); m.roughness = 0.85; m.color.multiply(new THREE.Color(0.58, 0.55, 0.54)); lined.set(src, m); }
           o.material = m;
           return;
         }
@@ -108,6 +108,28 @@ export class B779Look {
     apply(glare, glareM);
     apply(floor, floorM);
     apply(glass, glassM);
+    for (const n of calm) n.traverse((o) => { if (o.isMesh && o.material.map) o.material = this._calm(o.material); });
+  }
+
+  // window frames and lower walls: their art has white patches of painted light, glaring under the real light. Only the bright
+  // part is pressed together, the shading stays (own copy: the atlas material is shared with the panels)
+  _calm(src) {
+    this.calmed ||= new Map();
+    let m = this.calmed.get(src);
+    if (m) return m;
+    m = src.clone();
+    const prev = src.onBeforeCompile, key = src.customProgramCacheKey?.() || '';
+    m.onBeforeCompile = (sh, r) => {
+      prev?.call(m, sh, r);
+      sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+  {
+    float most = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b));
+    if (most > 0.15) diffuseColor.rgb *= (0.15 + (most - 0.15) * 0.14) / most;
+  }`);
+    };
+    m.customProgramCacheKey = () => key + '|calm';
+    this.calmed.set(src, m);
+    return m;
   }
 
   // crew seats: the FG seat art reads as fur; dark charcoal fabric / leather like the real (and MSFS) deck
@@ -128,10 +150,12 @@ export class B779Look {
       sh.fragmentShader = 'uniform float uInt;\n' + sh.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
   {
     float li = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
-    totalEmissiveRadiance += vec3(1.0, 0.88, 0.66) * smoothstep(0.55, 0.8, li) * uInt;
+    totalEmissiveRadiance += vec3(1.0, 0.88, 0.66) * smoothstep(0.7, 1.0, li) * uInt;
+    float most = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b));
+    if (most > 0.3) diffuseColor.rgb *= (0.3 + (most - 0.3) * 0.4) / most; // (lifted art: white stays below 70 %, with its drawing)
   }`);
     };
-    m.customProgramCacheKey = () => key + '|b779int';
+    m.customProgramCacheKey = () => key + '|b779int3';
     m.needsUpdate = true;
   }
 

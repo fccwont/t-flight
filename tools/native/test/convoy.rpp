@@ -1,0 +1,370 @@
+// Flies a convoy against a pilot who follows a simple plan, without a window: tryconvoy.exe [watch|cargo|nearest|away|dodge] [n] [hunters] [seconds] [hits|dry] [behind|crossing] [seed] [short|full] [slow|fast] [2:f15[:30]]   (slow: like an A-10; dodge: goes for the transport, turns hard when somebody is behind him; the last word: after 30 s he calls two F-15 as friends, support.rpp)
+// One line for every half second: time, phase, then for the pilot and everybody else: x z height role hp
+pack combat;
+pack convoy;
+pack dust;
+pack mx;
+pack os;
+pack support;
+
+String num(double v) { return "{(int) mx.round(v)}"; }
+priv String say1(double t) { return " = DEAD after {t:0} s"; }
+priv double t = 0;
+priv class Shot { combat.Missile m; double t; bool fooled; combat.Body by; double next; }
+priv class Shell { combat.V pos; combat.V vel; double t; combat.Body by; }
+fun main() {
+    var a = os.args();
+    String plan = a.length > 0 ? a[0] : "cargo";
+    int n = a.length > 1 ? a[1].toint() : 6;
+    int hunters = a.length > 2 ? a[2].toint() : 2;
+    double long1 = a.length > 3 ? a[3].todouble() : 180;
+    bool hits = a.length > 4 && a[4] == "hits";
+    mx.shuffle(a.length > 6 ? a[6].toint() : 0);
+    bool brief = a.length > 7 && a[7] == "short";       // only the last line
+    double quick = a.length > 8 && a[8] == "slow" ? 0.57 : 1;             // the pilot flies an A-10
+    double high = quick < 1 ? 3000 : 6100;
+    double near = 1e9;                                  // the nearest anybody came to the pilot, two of them to each other
+    double tight = 1e9;
+    double fell = 0;
+    double alone = 0;
+    double[] rolled = {0.0, 0};                         // closed up, in the fight
+    double[] flown = {0.0, 0};
+    int[] turned = {0, 0};
+    double[] ways = {0.0, 0, 0, 0, 0, 0};
+    var me = new combat.Body();
+    me.name = "Sen";
+    me.mine = true;
+    me.pos = new combat.V(0, high, 0);
+    me.vel = new combat.V(0, 0, -300 * quick);
+    me.fwd = new combat.V(0, 0, -1);
+    var c = new convoy.Convoy();
+    c.me = me;
+    c.hard(hunters);
+    var help = new support.Support();                   // his friends
+    help.me = me;
+    help.tuned = true;
+    help.empty = !hits;
+    var ask = a.length > 9 ? a[9].split(":") : {"0"};
+    double call = ask.length > 2 ? ask[2].todouble() : 30;
+    int there = 0;                                      // so many came, were shot down, flew home hurt; what they have shot down
+    int fallen = 0;
+    int sent = 0;
+    int theirs = 0;
+    String when = "";
+    double decoy = hunters == 1 ? 0.13 : hunters == 2 ? 0.2 : 0.28;       // one flare of an escort leads a missile astray
+    Shell[] flying = {};                                // the shells of the others, as in combat.rpp
+    int met = 0;
+    int bursts = 0;
+    double dies = 0;                                    // a player would be dead by the gun alone
+    if (quick < 1) c.pace *= 0.66;
+    Shot[] shots = {};
+    double reload = 0;
+    double turning = 0;
+    double side = 1;
+    int fired = 0;
+    int left = 8;                                       // missiles of the pilot
+    double shells = 480;
+    double guns = 0;
+    double ready = 0;
+    c.news = (text, how) -> {
+        if (!brief) println("# {t:1} {text}");
+    };
+    help.news = (text, how) -> {
+        if (!brief) println("# {t:1} {text}");
+    };
+    // behind them, or (crossing) far in front of him on a way across, like a chance meeting in combat.rpp
+    if (a.length > 5 && a[5] == "crossing") {
+        double turn = dust.between(60, 115) * mx.DEG * (mx.chance() < 0.5 ? -1 : 1);
+        double d = dust.between(16000, 21000);
+        var way = new combat.V(sin(turn), 0, -cos(turn));
+        var at = new combat.V(0, high + dust.between(200, 1300), -d);
+        at.add(way, -c.pace * (d - 7000) / 300 / quick);
+        c.place(at, way, n, 2);
+    } else c.place(new combat.V(900 * quick, high + 260, -6000 * quick), new combat.V(0.17, 0, -0.985), n, 2);
+    double h = 1 / 30.0;
+    double aim = 0;
+    combat.Body at = null;
+    double wrote = 0;
+    while (t < long1 && !c.over()) {
+        t += h;
+        // the pilot
+        combat.Body goal = null;
+        double least = 1e12;
+        for (b : c.all()) if (b.alive && (plan != "cargo" && plan != "dodge" || b == c.cargo || !c.cargo.alive)) {
+            double d = b.pos.away(me.pos) + (b == at ? -800 : 0);
+            if (plan == "nearest" && b == c.cargo || d >= least) cont;
+            least = d;
+            goal = b;
+        }
+        if (goal != at) aim = 0;
+        at = goal;
+        combat.V want = me.fwd.copy();
+        double speed = 300 * quick;
+        if (goal != null && plan != "away") {
+            want = goal.pos.copy();
+            want.add(goal.vel, mx.clamp(least / 900, 0, 2));
+            want = want.minus(me.pos);
+            want.unit();
+            if (plan == "watch" && least < 5200) speed = c.pace - 13;
+        }
+        if (plan == "away" && t > 60) want = new combat.V(0, 0, 1);
+        // somebody behind him with the nose on him: a hard turn towards him for some seconds
+        if (plan == "dodge") {
+            turning -= h;
+            if (turning < -3) for (g : c.left()) {
+                var to = me.pos.minus(g.b.pos);
+                double d = to.length();
+                to.unit();
+                if (d > 3000 || to.dot(g.b.fwd) < 0.94 || to.dot(me.fwd) < 0.2) cont;
+                turning = 5;
+                side = to.dot(new combat.V(-me.fwd.z, 0, me.fwd.x)) > 0 ? -1 : 1;
+                if (!brief) println("# {t:1} turns away from {g.b.name}, {d:0} m behind");
+                break;
+            }
+            if (turning > 0) want = new combat.V(-me.fwd.z * side, 0.05, me.fwd.x * side);
+        }
+        want.y = mx.clamp(want.y, -0.6, me.pos.y > 11000 ? -0.05 : 0.5);
+        want.unit();
+        combat.onward(me, want, 6, speed, h);
+        if (hits && goal != null) {
+            var to = goal.pos.minus(me.pos);
+            double d = to.length();
+            to.unit();
+            reload -= h;
+            if (d < 900 && to.dot(me.fwd) > 0.9995 && shells > 0) {     // the gun
+                shells -= 100 * h;
+                goal.hp -= 300 * h;
+                if (goal.hp <= 0) {
+                    goal.alive = false;
+                    if (!brief) println("# {t:1} {goal.name} shot down");
+                }
+            } else if (d < 5500 && d > 700 && to.dot(me.fwd) > 0.96 && reload <= 0 && left > 0) {
+                left--;
+                reload = 7;
+                var s = new Shot();
+                s.m = new combat.Missile();
+                s.m.pos = me.pos.copy();
+                s.m.vel = me.vel.copy();
+                s.m.target = goal;
+                shots.add(s);
+                if (!brief) println("# {t:1} missile at {goal.name}");
+            }
+        }
+        for (s : shots) if (!s.m.dead) {
+            s.t += h;
+            var to = s.m.target.pos.minus(s.m.pos);
+            double d = to.length();
+            if (s.by == null) {
+                if (s.t > 1.5 && mx.chance() < 0.25 * h) s.fooled = true;
+            } else if (d < 3500) {                      // (flares as in combat.rpp)
+                s.next -= h;
+                if (s.next <= 0) {
+                    s.next = s.by.friend ? 0.3 : 0.35;
+                    if (mx.chance() < (s.by.friend ? decoy : 0.2)) s.fooled = true;
+                }
+            }
+            if (d < 30 || s.t > 14 || s.fooled) {
+                s.m.dead = true;
+                var b = s.m.target;
+                if (d < 30 && b.alive) {
+                    b.hp -= b.heavy ? 420 : b.friend ? 84 : s.by != null ? 120 : 130;
+                    if (b.hp <= 0) b.alive = false;
+                    if (!brief) println("# {t:1} {b.name} hit{s.by != null ? " by " + s.by.name : ""}, {b.hp:0} left");
+                    if (!b.alive && s.by != null && s.by.friend) {
+                        help.scored(s.by, b);
+                        when += " {t:0}";
+                    } else if (!b.alive && b.friend) help.lost(b);
+                }
+            } else {
+                to.unit();
+                s.m.vel = to;
+                s.m.vel.times(780);
+                s.m.pos.add(s.m.vel, h);
+            }
+        }
+        // his friends
+        if (there == 0 && t > call && ask.length > 1) for (k : support.kinds()) if (k.id == ask[1]) {
+            there = ask[0].toint();
+            String no = help.call(there, k);
+            if (no != "") println("# no support: {no}");
+        }
+        help.update(h, c.all());
+        if (help.ready()) help.arrive(c.all(), 0);
+        for (m : help.mates) if (m.b.alive && !m.away) {
+            var b = m.b;
+            combat.Missile threat = null;
+            for (s : shots) if (!s.m.dead && s.m.target == b) threat = s.m;
+            help.steer(m, threat, c.all(), h);
+            bool calm = m.role == "form";
+            combat.onward(b, help.want, help.load, help.speed, h, calm ? 30 : 22, calm ? 26 : 15, 110, 440, calm ? 2.4 : 3);
+            if (threat != null || !help.armed || m.prey == null || !m.prey.alive) cont;
+            var to = m.prey.pos.minus(b.pos);
+            double d = to.length();
+            to.unit();
+            double off = mx.acos(mx.clamp(to.dot(b.fwd), -1, 1)) / mx.DEG;
+            bool fresh = m.rounds == 0;
+            int many = help.shells(m, d, off, h);
+            if (fresh && m.rounds > 0 && !brief) println("# {t:1} {b.name} fires its gun at {m.prey.name}, {d:0} m");
+            for (i : 1..many) flying.add(bullet(b, m.prey, d, help.spread(d), h));
+            if (!help.launches(m, d, off, h)) cont;
+            shots.add(rocket(b, m.prey));
+            if (!brief) println("# {t:1} {b.name} fires a missile at {m.prey.name}, {d:0} m");
+        }
+        c.others = help.bodies();
+        // the others
+        c.update(h);
+        for (b : c.all()) if (b.alive) {
+            combat.Missile threat = null;
+            for (s : shots) if (!s.m.dead && s.m.target == b) threat = s.m;
+            c.steer(b, threat, h);
+            if (b.heavy) combat.onward(b, c.want, c.load, c.speed, h, 3, 4, 90, 280, 0.8);
+            else {
+                var up = b.up.copy();
+                combat.onward(b, c.want, c.load, c.speed, h, 22, 15, 130, 440, 3);
+                // how quietly it flies: the speed of its roll, and how often it rolls the other way again
+                double roll = mx.asin(mx.clamp(up.cross(b.up).dot(b.fwd), -1, 1)) / mx.DEG / h;
+                int k = c.phase == "calm" ? 0 : 1;
+                rolled[k] += abs(roll) * h;
+                flown[k] += h;
+                if (abs(roll) > 15) {
+                    if (ways[b.number] * roll < 0) turned[k]++;
+                    ways[b.number] = roll;
+                }
+            }
+            // the same rules as in combat.rpp: when would it shoot?
+            if (b.heavy || !c.armed || threat != null) cont;
+            var it = b.guard.prey != null ? b.guard.prey : me;
+            var to = it.pos.minus(b.pos);
+            double d = to.length();
+            to.unit();
+            double off = mx.acos(mx.clamp(to.dot(b.fwd), -1, 1)) / mx.DEG;
+            b.mscool -= h;
+            if (d < 950 && off < 4 && it == me) guns += h;
+            bool fresh = b.guard.rounds == 0;
+            int many = c.shells(b, d, off, h, it == me);
+            if (it != me) {
+                if (fresh && b.guard.rounds > 0 && !brief) println("# {t:1} {b.name} fires its gun at {it.name}, {d:0} m");
+                for (i : 1..many) flying.add(bullet(b, it, d, help.spread(d), h));
+                if (d < 1200 || d > 4500 || off > 18 || to.dot(it.fwd) < -0.3 || b.missiles == 0 || b.mscool > 0) cont;
+                b.missiles--;
+                b.mscool = dust.between(14, 24);
+                shots.add(rocket(b, it));
+                if (!brief) println("# {t:1} {b.name} fires a missile at {it.name}, {d:0} m");
+                cont;
+            }
+            if (fresh && b.guard.rounds > 0) {
+                bursts++;
+                if (!brief) println("# {t:1} {b.name} fires its gun, {d:0} m{b.guard.bursts == 1 ? ", past him" : ""}");
+            }
+            for (i : 1..many) {
+                var s = new Shell();
+                var w = me.pos.copy();
+                w.add(me.vel, d / 1050);
+                w = w.minus(b.pos);
+                w.unit();
+                double wide = c.spread(b, w, d);
+                s.vel = new combat.V(w.x + dust.between(-wide, wide), w.y + dust.between(-wide, wide), w.z + dust.between(-wide, wide));
+                s.vel.unit();
+                s.vel.times(1050);
+                s.vel.add(b.vel);
+                s.pos = b.pos.copy();
+                s.pos.add(b.fwd, 6);
+                s.pos.add(s.vel, mx.chance() * h);
+                flying.add(s);
+            }
+            if (d < 1200 || d > 4500 || off > 18 || to.dot(me.fwd) < -0.3) cont;
+            ready += h;
+            if (b.missiles == 0 || b.mscool > 0) cont;
+            b.missiles--;
+            fired++;
+            b.mscool = dust.between(14, 24);
+            for (o : c.guards) o.b.mscool = max(o.b.mscool, c.pause);
+            if (!brief) println("# {t:1} {b.name} fires a missile, {d:0} m");
+        }
+        for (s : flying) {
+            s.t += h;
+            var from = s.pos.copy();
+            s.pos.add(s.vel, h);
+            combat.Body[] targets = s.by != null && s.by.friend ? c.all() : help.bodies();
+            if (s.by == null || !s.by.friend) targets.add(me);
+            for (b : targets) {
+                if (!b.alive || s.t > 9) cont;
+                double ax = from.x - b.pos.x + b.vel.x * h;
+                double ay = from.y - b.pos.y + b.vel.y * h;
+                double az = from.z - b.pos.z + b.vel.z * h;
+                double bx = s.pos.x - b.pos.x - ax;
+                double by = s.pos.y - b.pos.y - ay;
+                double bz = s.pos.z - b.pos.z - az;
+                double l = bx * bx + by * by + bz * bz;
+                double k = l > 0 ? mx.clamp(-(ax * bx + ay * by + az * bz) / l, 0, 1) : 0.0;
+                if (mx.hypot3(ax + bx * k, ay + by * k, az + bz * k) >= (b.heavy ? 14 : 6.5)) cont;
+                s.t = 99;
+                if (b == me) {
+                    met++;
+                    if (met * 6.75 >= 100 && dies == 0) dies = t;
+                    cont;
+                }
+                b.hp -= 9 * (b.friend ? 0.7 : s.by.punch);
+                if (b.hp > 0) cont;
+                b.alive = false;
+                if (!brief) println("# {t:1} {b.name} shot down by the gun of {s.by.name}");
+                if (b.friend) help.lost(b);
+                else {
+                    help.scored(s.by, b);
+                    when += " {t:0}";
+                }
+            }
+        }
+        flying = flying.filter(s -> s.t < 2.2);
+        var on = c.all();
+        bool kept = false;
+        for (i : 0..on.length - 1) if (on[i].alive) {
+            near = min(near, on[i].pos.away(me.pos));
+            if (i > 0 && on[i].pos.away(c.cargo.pos) < 3500) kept = true;
+            for (k : i + 1..on.length - 1) if (on[k].alive) tight = min(tight, on[i].pos.away(on[k].pos));
+        }
+        if (c.cargo.alive && !kept) alone += h;
+        if (!c.cargo.alive && fell == 0) fell = t;
+        if (t < wrote || brief) cont;
+        wrote += 0.5;
+        String s = "{t:1} {c.phase} {num(me.pos.x)} {num(me.pos.z)} {num(me.pos.y)} me 100 {me.fwd.x:3} {me.fwd.z:3}";
+        for (b : c.all()) s += " {num(b.pos.x)} {num(b.pos.z)} {num(b.pos.y)} {b == c.cargo ? "cargo" : b.guard.role} {(int) max(0.0, b.hp)} {b.fwd.x:3} {b.fwd.z:3}";
+        for (m : help.mates) s += " {num(m.b.pos.x)} {num(m.b.pos.z)} {num(m.b.pos.y)} friend{m.number} {m.away ? 0 : (int) max(0.0, m.b.hp)} {m.b.fwd.x:3} {m.b.fwd.z:3}";
+        println(s);
+    }
+    int on = 0;
+    for (g : c.guards) if (g.b.alive) on++;
+    for (m : help.mates) {
+        if (!m.b.alive) fallen++;
+        else if (m.b.hp < m.b.most * 0.35) sent++;
+    }
+    String aid = there == 0 ? "" : ", {there} {ask[1]} shot down {help.kills}{when != "" ? " (after" + when + " s)" : ""}, {fallen} of them lost, {sent} went home hurt";
+    if (brief) println("{plan} {n} {hunters}: transport {fell > 0 ? "down after" : "flies,"} {fell > 0 ? fell : 100 * c.cargo.hp / c.cargo.most:0}{fell > 0 ? " s" : " %"}, {on} of {n} escorts left, {fired} missiles at him, gun on him {guns:1} s, {bursts} bursts, {met} hits{dies > 0 ? say1(dies) : ""}, nearest to him {near:0} m, nearest to each other {tight:0} m, transport without anybody {alone:0} s{aid}, roll closed up {rolled[0] / max(1.0, flown[0]):1} degrees/s and {turned[0] * 60 / max(1.0, flown[0]):1} times a minute the other way, in the fight {rolled[1] / max(1.0, flown[1]):0} and {turned[1] * 60 / max(1.0, flown[1]):1}");
+    else println("# end {t:1} {c.phase}; missiles at him: {fired}, somebody was placed for a missile {ready:0} s, for the gun {guns:1} s; {bursts} bursts, {met} hits{dies > 0 ? say1(dies) : ""}{aid}");
+}
+// A shell on its way to where he will be, and a missile.
+priv Shell bullet(combat.Body b, combat.Body it, double d, double wide, double h) {
+    var s = new Shell();
+    s.by = b;
+    var w = it.pos.copy();
+    w.add(it.vel, d / 1050);
+    w = w.minus(b.pos);
+    w.unit();
+    s.vel = new combat.V(w.x + dust.between(-wide, wide), w.y + dust.between(-wide, wide), w.z + dust.between(-wide, wide));
+    s.vel.unit();
+    s.vel.times(1050);
+    s.vel.add(b.vel);
+    s.pos = b.pos.copy();
+    s.pos.add(b.fwd, 6);
+    s.pos.add(s.vel, mx.chance() * h);
+    return s;
+}
+priv Shot rocket(combat.Body b, combat.Body it) {
+    var s = new Shot();
+    s.by = b;
+    s.m = new combat.Missile();
+    s.m.pos = b.pos.copy();
+    s.m.vel = b.vel.copy();
+    s.m.target = it;
+    return s;
+}

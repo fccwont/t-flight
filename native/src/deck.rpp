@@ -322,6 +322,7 @@ abstract class Deck extends office.Office {
         glNamedFramebufferTexture(a.target, GL_COLOR_ATTACHMENT0, f.textures[a.picture], 0);
         u32 state = glCheckNamedFramebufferStatus(a.target, GL_FRAMEBUFFER);
         if (state != GL_FRAMEBUFFER_COMPLETE) println("display {a.name}: cannot be painted ({state})");
+        f.painted.add(a.picture);
         return a;
     }
 

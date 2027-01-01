@@ -15,6 +15,7 @@ final String[] NAMES = {"Kokpit", "Takip", "Dış görünüm", "Geçiş", "Kule"
 class Views {
     pilot.Pilot p;
     int view = ORBIT;
+    bool mute;                                                  // the digits belong to something else now
     // the camera: place, axes (right, up, back), angle of view up to down in degrees, nearest distance
     double[] at = {0, 0, 0}; double[] right = {1, 0, 0}; double[] up = {0, 1, 0}; double[] back = {0, 0, 1};
     double angle = 60; double near = 0.3;
@@ -33,11 +34,11 @@ class Views {
 
     Views(pilot.Pilot who) { p = who; }
 
-    fun choose(int which) {
+    fun choose(int which, bool quietly = false) {
         view = which;
         chasing = false;
         standing = false;
-        p.say(name(), 1);
+        if (!quietly) p.say(name(), 1);
     }
     String name() { return view == TOWER ? towername : NAMES[view]; }
     bool taken;                                     // the mouse holds something in the cockpit
@@ -45,7 +46,7 @@ class Views {
     // Keys and mouse.
     fun hands() {
         if (opengl.pressed("c") && !opengl.key("shift")) choose(order[(order.indexof(view) + 1) % order.length]);
-        for (i : 0..order.length - 1) if (opengl.pressed("{i + 1}")) choose(order[i]);
+        if (!mute) for (i : 0..order.length - 1) if (opengl.pressed("{i + 1}")) choose(order[i]);
         if (blocked) return;
         bool drag = mouse.right || mouse.left && !p.stickonmouse && !taken;
         double dx = mouse.dx;

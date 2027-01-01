@@ -1632,6 +1632,41 @@
 24C 4280426267
 @ - d;c=earth-only
 0D 0
+@ - d;c=rd-row
+0D 4
+55J 3
+53L 12
+54L 12
+14L 12
+@ - d;c=rd-n
+48N 0
+49N 0
+50L a
+6L 148
+@ - d;c=rd-k
+48N 1
+49N 1
+50L 0
+8L 0
+@ - d;c=rd-note
+48N 1
+49N 1
+50L 0
+8L 0
+36L 12
+38H x1.45
+34C 4288847258
+@ - d;c=rd-dial
+48N 0
+49N 0
+50L a
+0D 4
+55J 4
+53L 4
+54L 4
+@ - d;c=rd-foot
+36L 12
+34C 4285952366
 @ - d;t=input;v=type:text
 7L 32
 16L 0
@@ -2472,6 +2507,41 @@
 36L 10.5
 34C 4286017898
 71o 1
+@ - d;c=rd-row d;t=label
+48N 0
+49N 0
+50L a
+36L 12
+34C 4288847258
+@ - d;c=rd-note d;t=b
+0D 1
+36L 15
+37W 600
+34C 4293453798
+@ - d;c=rd-dial d;t=span
+6L 30
+7L 36
+38H p34
+40A 1
+36L 19
+37W 600
+29C 4281281322
+30G n
+20L 1
+24C 4282662974
+21L 1
+25C 4282662974
+22L 1
+26C 4282662974
+23L 1
+27C 4282662974
+28L 4
+@ - d;c=rd-dial d;t=em
+6L 6
+36L 20
+38H p30
+40A 1
+34C 4288847258
 @ - d;c=seg d;t=button d;t=b
 37W 600
 34C 4293453798
@@ -3056,6 +3126,8 @@
 34C 4285697887
 @ - d;c=ck-row;c=next
 34C 4294967295
+@ - d;c=rd-foot;c=bad
+34C 4291942143
 @ - d;t=input;!a=type;f
 24C 4291923773
 25C 4291923773
@@ -3259,6 +3331,11 @@
 37W 700
 @ - d;t=body;c=earth d;c=earth-only
 0D 1
+@ - d;c=rd-dial d;t=span;c=now
+24C 4291923773
+25C 4291923773
+26C 4291923773
+27C 4291923773
 @ - d;t=table;c=keys d;t=td;F
 6L 190
 41S 1
@@ -3913,6 +3990,11 @@
 35F 0
 34C 4292400335
 47N 4
+@ - d;i=radiowin
+5L 112
+2L 0,0,0,0,50
+68M t 0,0,0,0,-50 0
+6L 660
 @ - d;i=bar d;t=div
 6L 0
 7L 0,0,0,0,100
@@ -4134,6 +4216,13 @@
 37W i
 38H i
 34C 4292400335
+@ w1640 d;i=topbar d;t=button
+53L 6
+54L 6
+16L 0
+17L 9
+18L 0
+19L 9
 @ - d;i=flightcfg d;t=input;P=placeholder
 34C 4288847258
 @ w1200 d;i=topbar d;t=button d;t=span
@@ -4291,6 +4380,21 @@
 68M n
 29C 3003647750
 30G n
+@ - d;i=topbar d;c=brand
+48N 0
+49N 0
+50L a
+41S 1
+@ w1640 d;i=topbar d;c=brand
+16L 0
+17L 10
+18L 0
+19L 8
+@ w1640 d;i=topbar d;c=sep
+12L 0
+13L 2
+14L 0
+15L 2
 @ - d;i=topbar d;t=button d;c=ico
 34C 4288847258
 @ - d;i=topbar d;t=button;h

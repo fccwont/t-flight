@@ -98,6 +98,7 @@ class Picture {
     u32 aspect; VkImage image; bool made; chip.Room room; VkImageView view; bool viewed; int state; long used; Part[] parts = {};
     u32 small = 0x2702; u32 large = 0x2601; u32 ws = 0x2901; u32 wt = 0x2901; u32 wr = 0x2901; u32 compare; u32 how = 0x203; double sharp = 1; u32[] turned = null;
     VkSampler sampler; bool sampled;
+    VkSampler finer; bool fined; double finerby;                        // the same, but its smaller levels are taken later (TexEnvf)
 }
 Picture[] pictures = {null};
 priv class Held { VkSampler s; }
@@ -396,13 +397,30 @@ priv VkImageView part(Picture p, int level, int layer, bool coded) {
     return q.view;
 }
 priv int wrapping(u32 g) { return g == 0x812F ? 2 : g == 0x8370 ? 1 : g == 0x812D ? 3 : 0; }
+priv double finer = 0;
+// Like glTexEnvf(GL_TEXTURE_FILTER_CONTROL, GL_TEXTURE_LOD_BIAS, …), but at once for all units.
+fun TexEnvf(u32 what, u32 name, double v) { finer = v; }
 priv VkSampler reading(Picture p) {
-    if (p.sampled) return p.sampler;
+    if (finer != 0 && p.small >= 0x2700) {
+        if (!p.fined || p.finerby != finer) {
+            p.finer = lens(p, finer);
+            p.finerby = finer;
+            p.fined = true;
+        }
+        return p.finer;
+    }
+    if (!p.sampled) {
+        p.sampler = lens(p, 0);
+        p.sampled = true;
+    }
+    return p.sampler;
+}
+priv VkSampler lens(Picture p, double bias) {
     bool mips = p.small >= 0x2700;
     int soft = p.small == 0x2600 || p.small == 0x2700 || p.small == 0x2702 ? 0 : 1;
     int between = p.small == 0x2702 || p.small == 0x2703 ? 1 : 0;
     int sharp = (int) max(1.0, min(16.0, p.sharp));
-    int k = soft | (p.large == 0x2600 ? 0 : 2) | between << 2 | (mips ? 8 : 0) | wrapping(p.ws) << 4 | wrapping(p.wt) << 6 | wrapping(p.wr) << 8 | (p.compare != 0 ? 1 << 10 : 0) | (int) (p.how - 0x200) << 11 | sharp << 14;
+    int k = soft | (p.large == 0x2600 ? 0 : 2) | between << 2 | (mips ? 8 : 0) | wrapping(p.ws) << 4 | wrapping(p.wt) << 6 | wrapping(p.wr) << 8 | (p.compare != 0 ? 1 << 10 : 0) | (int) (p.how - 0x200) << 11 | sharp << 14 | (int) round(max(-4.0, min(0.0, bias)) * -16) << 19;
     if (!samplers.has(k)) unsafe {
         VkSamplerCreateInfo i;
         i.minFilter = soft;
@@ -412,6 +430,7 @@ priv VkSampler reading(Picture p) {
         i.addressModeV = wrapping(p.wt);
         i.addressModeW = wrapping(p.wr);
         i.maxLod = mips ? 1000.0 : 0.25;
+        i.mipLodBias = round(max(-4.0, min(0.0, bias)) * 16) / 16;
         if (sharp > 1) {
             i.anisotropyEnable = 1;
             i.maxAnisotropy = sharp;
@@ -426,9 +445,7 @@ priv VkSampler reading(Picture p) {
         h.s = s;
         samplers[k] = h;
     }
-    p.sampler = samplers[k].s;
-    p.sampled = true;
-    return p.sampler;
+    return samplers[k].s;
 }
 fun CreateTextures(u32 what, int n, u32* to) { unsafe { for (i : 0..n - 1) to[i] = (u32) newpicture(what); } }
 fun GenTextures(int n, u32* to) { CreateTextures(0, n, to); }
@@ -471,6 +488,7 @@ fun TextureParameteri(u32 t, u32 name, int v) {
     var p = pictures[(int) t];
     if (p == null) return;
     p.sampled = false;
+    p.fined = false;
     switch ((int) name) {
         case 0x2801: p.small = (u32) v;
         case 0x2800: p.large = (u32) v;
@@ -499,6 +517,7 @@ fun TextureParameterf(u32 t, u32 name, double v) {
     }
     pictures[(int) t].sharp = v;
     pictures[(int) t].sampled = false;
+    pictures[(int) t].fined = false;
 }
 fun TexParameteri(u32 what, u32 name, int v) { TextureParameteri((u32) units[active], name, v); }
 fun TexParameterf(u32 what, u32 name, double v) { TextureParameterf((u32) units[active], name, v); }

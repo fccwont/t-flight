@@ -508,6 +508,7 @@ class Cab extends office.Office {
             u32 state = glCheckNamedFramebufferStatus(s.target, GL_FRAMEBUFFER);
             if (state != GL_FRAMEBUFFER_COMPLETE) println("display {s.name}: cannot be painted ({state})");
             sheets.add(s);
+            f.painted.add(s.number);
             screennames.add(s.name);
             asked("display " + s.name);
         }

@@ -10,6 +10,7 @@
 <button data-cmd="goto" data-icon="pin" data-key="F6" title="Gideceğin yeri seç (F6)"><i></i><span>Nereye?</span></button>
 <button data-cmd="autopilot" data-icon="compass" data-key="⇧O" title="Otopilot: yüksekliği ve yönü tutar, hedef seçiliyse oraya götürür"><i></i><span>Otopilot</span></button>
 <button data-cmd="map" data-icon="map" data-key="F9" title="Harita"><i></i><span>Harita</span></button>
+<button data-cmd="radio" data-icon="radio" data-key="7" title="Telsiz: destek çağır (7)"><i></i><span>Telsiz</span></button>
 <button data-cmd="checklist" data-icon="list" data-key="⇧C" title="Motor çalıştırma adımları"><i></i><span>Kontrol listesi</span></button>
 <button data-cmd="view" data-icon="camera" data-key="C" title="Görünüm"><i></i><span id="viewname">Kokpit</span></button>
 <span class="sep"></span>
@@ -29,6 +30,10 @@
 <div id="fps"></div>
 <div id="gotowin" class="win hidden" style="top:60px;left:50%;transform:translateX(-50%);width:420px">
 <div class="title"><i data-icon="pin"></i>Nereye? <span class="x" data-close="gotowin">×</span></div>
+<div class="body"></div>
+</div>
+<div id="radiowin" class="win hidden">
+<div class="title"><i data-icon="radio"></i>Telsiz <span class="sub"></span><span class="x" data-close="radiowin">×</span></div>
 <div class="body"></div>
 </div>
 <div id="mapwin" class="win hidden" style="top:60px;right:16px;width:560px;height:560px">
@@ -137,6 +142,7 @@
 <tr><td>Tab</td><td>Silah seç: KM-2 kısa menzil ısı güdümlü · OM-7 orta menzil radar güdümlü · top. Sayıları uçağa göre değişir (F-22: 2 + 6, F-15: 4 + 4)</td></tr>
 <tr><td>J · fare lövyede sol tık</td><td>Ateş (top: basılı tut). KM-2: hedefi burundaki daireye al, ton yükselince kilit · OM-7: radar kilidi gerekir</td></tr>
 <tr><td>Shift+Tab</td><td>Radar hedefi değiştir (burun önündeki 60° koni)</td></tr>
+<tr><td>7</td><td>Telsiz: görev frekansına geç (rakamlar veya Enter), sonra kaç uçağın (1-4) neyle (Tab) geleceğini seç, Enter ile çağır. Gelenler korumaları üstüne alır, düşman yoksa yanında uçar</td></tr>
 <tr><td>6 · ` (Esc'in altı)</td><td>Flare + chaff salvosu (füze uyarısında at ve sert dön)</td></tr>
 <tr><td>B-2: M, sonra J</td><td>Bomba yuvalarını aç, GB-500 bırak (basılı tut: iki yuvadan sırayla seri). Yerdeki daire bombanın düşeceği yer; hedefin üstündeyken kırmızı olur</td></tr>
 <tr><td>B-2: Shift+A</td><td>Otopilot (irtifa + başlık tutma; orta paneldeki A/P · A/T otomatik gaz, ALT / HDG / SPD seçicileri, konsoldaki DEP tuş takımıyla değer gir: rakam + ALT/HDG/SPD). Kokpitte gaz kollarını sürükle: dördü birlikte · Shift+sürükle: tek motor. MASTER ARM SAFE iken bomba bırakılmaz</td></tr>

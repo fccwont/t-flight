@@ -1,0 +1,332 @@
+// A transport of ours that the player and his friends protect: convoy.rpp the other way round. The attackers come in waves, every wave from
+// another side. At ten kilometres they share out the work: about half of them go for the transport, the others keep the escorts busy, first of
+// all whoever sits behind one of their own. Who has an escort behind him breaks away, and another one takes his place at the transport. Each of
+// them is a guard of convoy.rpp in the role "duel" (one against one), so they fly and shoot by the same rules. Nothing here needs a window.
+pack combat;
+pack convoy;
+pack dust;
+pack mx;
+
+class Raid extends convoy.Convoy {
+    int level = 2; int wave; int waves = 3; int few; int down; double until = 1e9;      // easy, normal, hard; less of them in every wave; how many have fallen; seconds until the next ones come
+    bool asked; bool told;                                      // the transport has called for help: the player was not there from the beginning; he has been told that it is lost
+    priv double think; priv double begun; priv double ended; priv bool shared; priv double cried = -99; priv double was = 1; priv int named;
+
+    // Our transport at this place, on its way in this direction; the first attackers come after so many seconds.
+    fun lead(combat.V at, combat.V way, int hard1, double first) {
+        level = hard1;
+        hard(hard1);
+        place(at, way, 0, 0);
+        cargo.name = "Kargo";
+        cargo.team = false;
+        cargo.friend = true;
+        until = first;
+    }
+    // Only the attackers: the transport is not one of theirs.
+    combat.Body[] all() {
+        combat.Body[] l = {};
+        for (g : guards) l.add(g.b);
+        return l;
+    }
+    bool due() { return until <= 0 && cargo.alive && wave < waves; }
+    int size(int n) { return max(2, (level == 1 ? n == 3 ? 3 : 2 : level == 2 ? n + 1 : n + 2) - few); }
+    // The next wave is there, 15 km away; combat.rpp gives them their aircraft.
+    combat.Body[] arrive() {
+        wave++;
+        until = 1e9;
+        begun = time;
+        shared = false;
+        int n = size(wave);
+        bool two = wave == waves && n > 2;                      // the last ones come from two sides at once
+        double h = atan2(cargo.vel.x, -cargo.vel.z);
+        double side = mx.chance() < 0.5 ? -1 : 1;
+        double a = h + side * (wave % 2 == 1 ? dust.between(35, 95) : dust.between(110, 165)) * mx.DEG;
+        double b2 = a + dust.between(130, 190) * mx.DEG;
+        combat.Body[] l = {};
+        for (i : 0..n - 1) {
+            bool other = two && i % 2 == 1;
+            double w = other ? b2 : a;
+            int k = two ? i / 2 : i;
+            var to = new combat.V(sin(w), 0, -cos(w));
+            var g = new convoy.Guard();
+            g.number = i + 1;
+            g.side = i % 2 == 0 ? -1 : 1;
+            g.role = "duel";
+            g.prey = cargo;
+            g.b = new combat.Body();
+            named++;
+            g.b.name = "Haydut {named}";
+            g.b.number = i;
+            g.b.missiles = level == 3 && wave == waves ? 2 : 1;
+            g.b.mscool = dust.between(1, 5);
+            g.b.team = true;
+            g.b.guard = g;
+            g.b.pos = cargo.pos.copy();
+            g.b.pos.add(to, 15000 + 350 * k);
+            g.b.pos.add(across(to), (k % 2 == 0 ? 1 : -1) * 260 * ((k + 1) / 2));
+            g.b.pos.y += dust.between(-500, 1300);
+            g.b.fwd = to.copy();
+            g.b.fwd.times(-1);
+            g.b.vel = g.b.fwd.copy();
+            g.b.vel.times(330);
+            guards.add(g);
+            l.add(g.b);
+        }
+        String where1 = hour(a - h);
+        tell("Üs", two ? "Dikkat, iki gruplar! Saat {where1} ve saat {hour(b2 - h)}, {n} uçak" : "Dikkat, kargonun saat {where1} yönünde {n} uçak, 15 km", true);
+        return l;
+    }
+    priv String hour(double a) {
+        int o = (((int) mx.round(a / (mx.PI / 6))) % 12 + 12) % 12;
+        return o == 0 ? "12" : "{o}";
+    }
+    // Those who protect it: the player, as long as he flies, and his friends.
+    priv combat.Body[] escorts() {
+        combat.Body[] l = {};
+        if (me.alive && aloft && me.pos.away(cargo.pos) < 18000) l.add(me);
+        for (o : others) if (o.alive && !o.heavy && o.pos.away(cargo.pos) < 18000) l.add(o);
+        return l;
+    }
+
+    // ---- once for every picture ----
+    fun update(double dt) {
+        time += dt;
+        quiet = max(0.0, quiet - dt);
+        silence -= dt;
+        until -= dt;
+        var on = left();
+        var mine = escorts();
+        double near = 1e9;
+        for (g : on) {
+            g.since += dt;
+            near = min(near, g.b.pos.away(cargo.pos));
+            // has somebody got behind it?
+            combat.Body by = null;
+            for (o : mine) {
+                var to = g.b.pos.minus(o.pos);
+                double d = max(1.0, to.length());
+                if (d < 3000 && to.dot(o.fwd) / d > 0.94 && to.dot(g.b.fwd) / d > 0.2) by = o;
+            }
+            if (by != null) g.chaser = by;
+            g.chased = by != null ? g.chased + dt : max(0.0, g.chased - 2 * dt);
+        }
+        if (cargo.alive) cries();
+        think -= dt;
+        if (think <= 0) {
+            think = 0.5;
+            share(on, near);
+        }
+        if (phase == "over" || phase == "safe") return;
+        if (!cargo.alive) {
+            if (phase != "lost") {
+                phase = "lost";
+                ended = time;
+                tell("Üs", "Kargoyu kaybettik…", true);
+            }
+            if (time - ended > 40 || on.length == 0 && time - ended > 4) phase = "over";
+            return;
+        }
+        int busy = 0;                                           // (who flies home does not count)
+        for (g : on) if (g.role != "leave") busy++;
+        if (busy > 0) phase = near < 13000 ? "fight" : phase;
+        else if (wave == waves) {
+            phase = "safe";
+            tell("Üs", "Hava sahası temiz. Kargo güvende", true);
+        } else {
+            phase = "calm";
+            if (until > 1e6) until = level == 3 ? 9 : 14;
+        }
+        // nobody waits for the last one of a wave for ever
+        if (wave < waves && busy == 1 && time - begun > 75 && until > 1e6) until = 6;
+    }
+    bool over() { return phase == "over" || phase == "safe"; }
+    // What the pilots of the transport say.
+    priv fun cries() {
+        double left1 = cargo.hp / cargo.most;
+        if (left1 < was - 0.001) {
+            if (was > 0.5 && left1 <= 0.5) tell("Kargo", "Motor yanıyor! Fazla dayanamayız", true);
+            else if (was > 0.25 && left1 <= 0.25) tell("Kargo", "Düşüyoruz, acil yardım!", true);
+            else if (time - cried > 9) {
+                cried = time;
+                tell("Kargo", "Vuruluyoruz! Arkamızdan alın şunları");
+            }
+            was = left1;
+        }
+    }
+
+    // ---- who does what ----
+    priv fun turn(convoy.Guard g, String role, combat.Body prey, String does) {
+        if (g.role != role || g.prey != prey) g.since = 0;
+        g.role = role;
+        g.prey = prey;
+        g.b.does = does;
+    }
+    priv fun share(convoy.Guard[] on, double near) {
+        convoy.Guard[] fit = {};
+        for (g : on) {
+            if (g.role == "leave") {
+                if (g.b.pos.away(cargo.pos) > 24000) g.away = true;
+                cont;
+            }
+            bool weak = g.b.hp < 45;
+            if (weak || !cargo.alive || time - begun > 200 && g.b.missiles == 0) {
+                if (weak) tell(g.b.name, "Vuruldum, çekiliyorum");
+                turn(g, "leave", null, "çekiliyor");
+                cont;
+            }
+            fit.add(g);
+        }
+        if (fit.length == 0) return;
+        // from far away all of them together towards the transport
+        if (!shared && near > 9500) {
+            for (g : fit) turn(g, "duel", cargo, "yaklaşıyor");
+            return;
+        }
+        var mine = escorts();
+        // who has had an escort behind him for a moment breaks away
+        convoy.Guard[] free = {};
+        for (g : fit) {
+            if (g.role == "break" && g.since < 6 && (g.chased > 0 || g.since < 2.5)) cont;
+            if (g.chased > 1.3 && g.prey == cargo && fit.length > 1) {
+                g.side = mx.chance() < 0.5 ? -1 : 1;
+                turn(g, "break", null, "kaçıyor");
+                tell(g.b.name, "Arkamda biri var, kırıyorum");
+                cont;
+            }
+            free.add(g);
+        }
+        int n = min(free.length, max(1, (fit.length + 1) / 2));
+        if (mine.length == 0) n = free.length;
+        free.sortby((a, b) -> cost1(a) < cost1(b));
+        convoy.Guard[] cover = {};
+        for (i : 0..free.length - 1) {
+            if (i < n) turn(free[i], "duel", cargo, "kargoya saldırıyor");
+            else cover.add(free[i]);
+        }
+        if (!shared) {
+            shared = true;
+            String who = "";
+            for (i : 0..n - 1) who += (i == 0 ? "" : i == n - 1 ? " ve " : ", ") + free[i].b.name.replace("Haydut ", "");
+            tell(fit[0].b.name, cover.length > 0 ? "{who} kargoya, diğerleri korumaları tutsun" : "Hepimiz kargoya", true);
+        }
+        for (g : cover) {
+            // first whoever is behind one of their own, then the nearest one, not two of them for the same
+            combat.Body best = null;
+            double least = 1e9;
+            for (o : mine) {
+                double c = g.b.pos.away(o.pos) + (o == g.prey ? -2500 : 0);
+                for (q : fit) {
+                    if (q.chased > 1 && q.chaser == o) c -= 6000;
+                    if (q != g && q.prey == o) c += 5000;
+                }
+                if (c >= least) cont;
+                least = c;
+                best = o;
+            }
+            turn(g, "duel", best, best == me ? "sana geliyor" : "{best.name} peşinde");
+        }
+    }
+    // Small = should go for the transport: near it, at it already, with missiles left.
+    priv double cost1(convoy.Guard g) {
+        return g.b.pos.away(cargo.pos) + (g.prey == cargo ? -3000 : 0) + (g.b.missiles == 0 ? 3000 : 0) + g.chased * 1500;
+    }
+
+    // ---- where each of them wants to go ----
+    fun steer(combat.Body b, combat.Missile threat, double h) {
+        var g = b.guard;
+        if (g != null && threat == null && g.role == "duel" && g.prey == cargo && cargo.alive) {
+            storm(g, h);
+            return;
+        }
+        if (g == null || threat != null || g.role != "break") {
+            super.steer(b, threat, h);
+            return;
+        }
+        // out of the sight of whoever is behind him: a hard turn, a little down
+        armed = false;
+        load = tight;
+        want = flat(b.fwd);
+        want.add(across(want), g.side * 2.2);
+        want.y = -0.14;
+        want.unit();
+        speed = 235;
+    }
+    // At the transport: round to its tail, in from behind (a missile from afar, the gun from near), past it, out to the side and in again.
+    priv fun storm(convoy.Guard g, double h) {
+        var b = g.b;
+        var f = flat(cargo.vel);
+        var right = across(f);
+        var off = b.pos.minus(cargo.pos);
+        double d = max(1.0, off.length());
+        double behind = -off.dot(f);
+        double fast = cargo.vel.length();
+        armed = true;
+        load = tight;
+        if (g.out > 0) {
+            g.out = d > 2700 ? 0.0 : g.out - h;
+            want = right.copy();
+            want.times(g.side);
+            want.add(f, behind > 0 ? 0.15 : -0.5);
+            want.y = 0.2;
+            speed = 340;
+            armed = false;
+        } else if (behind > 0.72 * d && d < 7000 || behind > 0.9 * d) {
+            want = cargo.pos.copy();
+            want.add(cargo.vel, mx.clamp(d / 1000, 0, 2.5));
+            want.y += 3;
+            want = want.minus(b.pos);
+            speed = d > 4200 ? 390 : b.missiles > 0 && d > 1300 ? fast + mx.clamp((d - 1300) * 0.06, 8, 100) : fast + mx.clamp(d * 0.1, 40, 125);
+            if (d < 340) {
+                g.out = 10;
+                if (off.dot(right) * g.side < -60) g.side = -g.side;
+            }
+        } else {
+            var p = cargo.pos.copy();
+            p.add(f, -2700);
+            p.add(right, g.side * 800);
+            p.y += 260;
+            p.add(cargo.vel, mx.clamp(p.away(b.pos) / 700, 0, 7));
+            want = p.minus(b.pos);
+            speed = d > 4200 ? 390 : 340;
+        }
+        want.unit();
+        for (o : guards) if (o != g && o.b.alive && !o.away) {
+            var aside = b.pos.minus(o.b.pos);
+            double e = max(1.0, aside.length());
+            if (e < 130) want.add(aside, 1.1 * (130 - e) / 130 / e);
+        }
+        want.unit();
+        if (want.dot(b.fwd) < 0.6) speed = min(speed, 240);
+    }
+    // The transport: along its way, a little to the side away from those who come, slower when it is hurt.
+    fun haul(combat.Missile threat, double h) {
+        double health = cargo.hp / cargo.most;
+        load = 0.4;
+        speed = pace;
+        want = route.copy();
+        want.y = mx.clamp((height - cargo.pos.y) / 700, -0.07, 0.07);
+        if (phase == "fight") {
+            combat.Body by = null;
+            double least = 9000;
+            for (g : guards) if (g.b.alive && !g.away && g.prey == cargo && g.b.pos.away(cargo.pos) < least) {
+                least = g.b.pos.away(cargo.pos);
+                by = g.b;
+            }
+            if (by != null) {
+                want.add(across(route), (by.pos.minus(cargo.pos).dot(across(route)) > 0 ? -1 : 1) * 0.3);
+                speed = pace * 1.1;
+                load = 0.6;
+            }
+            if (threat != null) {
+                var los = cargo.pos.minus(threat.pos);
+                los.unit();
+                want = los.cross(new combat.V(0, 1, 0));
+                if (want.dot(cargo.fwd) < 0) want.times(-1);
+                want.y = -0.05;
+                load = 1;
+            }
+        }
+        if (health < 0.5) speed = min(speed, 120 + 200 * health);
+        want.unit();
+    }
+}

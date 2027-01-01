@@ -29,7 +29,7 @@ class Spot { String name = ""; String kind = ""; double lat; double lon; double 
 final int TRAFFIC = 0; final int PLAYER = 1;
 // What the map of a fighter shows besides: the ship, places to hit or to photograph, guns, drop zones, opponents, the tanker, where to go.
 class Mark { String name = ""; double x; double z; double yaw; bool on = true; double far; int left = -1; }      // on = still there, still open; far = how far its guns reach
-class Tactics { Mark ship; double course; Mark[] bases = {}; Mark[] guns = {}; Mark[] zones = {}; Mark[] foes = {}; Mark tanker; Mark aim; }
+class Tactics { Mark ship; double course; Mark[] bases = {}; Mark[] guns = {}; Mark[] zones = {}; Mark[] foes = {}; Mark[] mates = {}; Mark tanker; Mark aim; }
 class Blip { String name = ""; double x; double y; double z; double yaw; int kind; }
 priv class Label { double pri; int n; String[] text = {}; double[] size = {}; int[] weight = {}; u32[] colour = {}; double[] at = {}; }     // at: x, y, side
 // A painted piece of the chart.
@@ -905,6 +905,14 @@ class Chart extends windows.Window {
             g.line({x1, y1 - 6, x1, y1 + 6});
             keep(x1, y1, 8);
             called(d.name + (d.on ? " {d.left}/2" : " TAMAM"), x1 + 14, y1 + 4, 0xFF2A7017, true);
+        }
+        for (b : war.mates) {
+            double x1 = sx(b.x);
+            double y1 = sy(b.z);
+            if (!near(x1, y1, 40)) cont;
+            sign(g, b, {0.0, -8, 6, 6, 0, 3, -6, 6}, 0xFFB0661A);
+            keep(x1, y1, 8);
+            called(b.name, x1 + 10, y1 - 6, 0xFF90500F, false);
         }
         for (b : war.foes) {
             double x1 = sx(b.x);
