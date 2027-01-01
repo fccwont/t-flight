@@ -116,6 +116,16 @@ priv final String GRAIN = """{
   return mix(v.x, v.y, e.x);
 }
 float NAMEBefore(vec3 q) { vec3 x = q, p = q; """;
+priv final String BROKEN = """bool broken(float x) { return (floatBitsToUint(x) & 0x7f800000u) == 0x7f800000u; }""";
+priv final String MENDED = """vec4 c = texture2D(tDiffuse, vUv);
+          if (broken(c.r) || broken(c.g) || broken(c.b)) {
+            vec4 m = vec4(0.0);
+            for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) {
+              vec4 q = texelFetch(tDiffuse, clamp(ivec2(gl_FragCoord.xy) + ivec2(i, j), ivec2(0), textureSize(tDiffuse, 0) - 1), 0);
+              if (!(broken(q.r) || broken(q.g) || broken(q.b))) m += vec4(q.rgb, 1.0);
+            }
+            c = vec4(m.rgb / max(m.a, 1.0), 1.0);
+          }""";
 String[] swaps = {};                    // pairs of texts for all shaders (tests: what does a part of them cost?)
 
 class Frame {
@@ -715,6 +725,15 @@ class Frame {
                     more.add("texture2D(tDepth, " + q + ").r");
                     more.add("texelFetch(tDepth, clamp(ivec2(" + q + " * vec2(textureSize(tDepth, 0)) + 0.25), ivec2(0), textureSize(tDepth, 0) - 1), 0).r");
                 }
+                change = more;
+            }
+            // A material can meet a number that cannot be worked out (0 / 0 at tiny triangles far away or inside an engine). Some drivers leave a
+            // black square there: the points beside it take its place. And the driver of a Linux inside Windows (D3D12) hands out its packed
+            // distances as they are: no shading of corners there.
+            if (fs.contains("uniform sampler2D tAO;")) {
+                String[] more = change.copy();
+                if (!fs.contains("bool broken(")) for (q : {"uniform vec2 uHalf; varying vec2 vUv;", "uniform vec2 uHalf; varying vec2 vUv;\n" + BROKEN, "vec4 c = texture2D(tDiffuse, vUv);", MENDED}) more.add(q);
+                if (("" + (String) glGetString(GL_RENDERER)).startswith("D3D12")) for (q : {"gl_FragColor = vec4(c.rgb * (s / w), c.a);", "gl_FragColor = c;"}) more.add(q);
                 change = more;
             }
             // Whitewashed houses with a white terrace, as on the Greek islands (tools/earth/greek.mjs marks them; colour of the wall = -1).

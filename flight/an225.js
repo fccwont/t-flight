@@ -60,7 +60,7 @@
     groundEffect: { h: 7, span: 80, tail: 0.35 },
     steer: { deg: 60, v0: 3, v1: 30 },
     vSpeeds: { vs0: 105, vs: 125, vref: 130, vapp: 140, v1: 132, vr: 140, v2: 150, vmca: 115, vy: 250, vmo: 330, mmo: 0.8, vle: 250, vlo: 230, vfe: [250, 220, 190, 165] },
-    approachTune: { flareAgl: 20, locK: [0.03, 0.035], vs: { kp: 0.004, ki: 0.0015, iMin: -6, iMax: 12, min: -8, max: 11 }, flareVs: (h) => -(50 + h * 24) }, // assistant's flare (sim/ui/autopilot.js)
+    approachTune: { flareAgl: 20, locK: [0.03, 0.035], vs: { kp: 0.004, ki: 0.0015, iMin: -6, iMax: 12, min: -8, max: 11 }, flareVs: (h) => -(50 + h * 24), roll: { kp: 0.08, kd: 0.03 } }, // assistant's flare (sim/ui/autopilot.js)
     approachFlaps: { loc: 0.25, gs: 0.75, final: 1 },
     approachIas: { direct: 210, loc: 180, gs: 155 },
     startTrim: { takeoff: -0.1, approach: 0.08, cruise: -0.02 },

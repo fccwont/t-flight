@@ -191,8 +191,18 @@ export class SSAOPass extends Pass {
       vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
       fragmentShader: /* glsl */ `${common}
         uniform sampler2D tDiffuse; uniform sampler2D tAO; uniform vec2 uHalf; varying vec2 vUv;
+        // a number that a material could not work out (0 / 0 at tiny triangles far away): some drivers leave a black square there
+        bool broken(float x) { return (floatBitsToUint(x) & 0x7f800000u) == 0x7f800000u; }
         void main() {
           vec4 c = texture2D(tDiffuse, vUv);
+          if (broken(c.r) || broken(c.g) || broken(c.b)) {
+            vec4 m = vec4(0.0);
+            for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) {
+              vec4 q = texelFetch(tDiffuse, clamp(ivec2(gl_FragCoord.xy) + ivec2(i, j), ivec2(0), textureSize(tDiffuse, 0) - 1), 0);
+              if (!(broken(q.r) || broken(q.g) || broken(q.b))) m += vec4(q.rgb, 1.0);
+            }
+            c = vec4(m.rgb / max(m.a, 1.0), 1.0);
+          } // (the points beside it take its place)
           float d = texture2D(tDepth, vUv).r;
           if (d <= 0.0) { gl_FragColor = c; return; }
           float z = min(viewZ(d), 6e4), s = 1e-5, w = 1e-5;

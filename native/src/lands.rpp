@@ -1,0 +1,98 @@
+// Lands the civil aircraft with the helper "Otomatik iniş", without pictures:   lands [id ...] [--wind=knots from the right] [--far] [--fuel=kg] [--talk]
+// One line for each: how it met the runway and where it stood still. The flying is done by assist.rpp; the decks of the big
+// airliners (their own autothrottle and levers) take no part here.
+pack assist;
+pack captain;
+pack flight;
+pack mx;
+pack numbers;
+pack os;
+pack small;
+pack spec;
+
+final double HIGH = 80;                                 // of the runway above the sea
+final double DT = 1.0 / 60;
+
+bool talk = false;                                      // --talk: a line for every second
+bool far = false;                                       // --far: from 9 miles out, level, clean; otherwise on the glide path at 5 miles
+double load = 0;                                        // --fuel=: kg in the tanks
+fun land(String id, double side) {
+    var s = spec.load(readfile("native/data/aircraft/{id}.json"));
+    var c = new captain.Captain(s, id);
+    c.wire(small.plant(id, c.f));
+    c.f.ground = (x, z, g) -> {
+        g.height = HIGH;
+        g.water = false;
+        g.grass = false;
+        g.kind = 1;
+    };
+    c.world.height = (x, z) -> HIGH;
+    var r = new numbers.Runway();
+    r.length = 3800;
+    r.width = 45;
+    r.surface = "asphalt";
+    r.low = "36";
+    r.high = "18";
+    var port = new numbers.Airport();
+    port.code = "TEST";
+    port.height = HIGH;
+    port.level = HIGH;
+    port.runways = {r};
+    c.world.airports = {port};
+    c.windspeed = side;
+    c.windfrom = 90;
+    c.turbulence = side > 0 ? 2 : 0;
+    var at = c.world.start(port, 0, 0, 0);
+    c.place("ils", at.pos[0], HIGH, at.pos[2], 0);
+    if (far) {
+        double fast = (spec.given(s.raw, "approachIas") ? spec.num(s.raw.get("approachIas"), "loc", 160) : 160) * (spec.speed(s, "vref") < 90 ? 0.6 : 1.0);
+        c.f.reset(at.pos[0], HIGH + 2400 / 3.28084, at.pos[2] + 9 * 1852, 0, fast / 1.9438 * 1.04, false, spec.speed(s, "vref") > 155 ? 8 : 3, 0);
+        c.f.flaps = 0;
+        c.f.flap = 0;
+    }
+    if (load > 0) c.sys.set("fuel.totalLbs", load / 0.45359237);
+    var h = new assist.Assist(c);
+    c.helper = (dt, hands) -> h.step(dt, hands);
+    h.start(port, 0, 0, true);
+    double t = 0;
+    double sink = 0;
+    double hop = 0;
+    bool down = false;
+    double[] strain = {0.0, 0};                          // most load on the nose leg and on a main leg, part of what bends it
+    String line = id + " ".repeat(max(1, 10 - id.length));
+    while (t < 900 && h.active && c.f.crashed == "") {
+        double was = c.f.vel[1];
+        c.paused = false;
+        c.advance(DT, true);
+        t += DT;
+        if (talk && floor(t) != floor(t - DT) && (t < 30 || floor(t) % 5 == 0 || down)) println("  {t:0} s {h.phase} agl {h.agl:0} ias {c.sys.r.ias:0}/{h.wantias:0} climb {c.f.vel[1] * 196.85:0} nose {c.sys.r.truepitch:1} alpha {c.dials.alpha:1} throttle {c.f.throttle:2} n1 {c.sys.r.n1[0]:0} flap {c.f.flap:2} trim {c.f.trim:2} stick {c.f.pitch:2} fuel {c.sys.r.totalfuel:0} run {c.sys.r.engineon[0]} {c.f.engine} heading {c.sys.r.trueheading:1} beside {h.xt:1} yaw {c.f.yaw:2} brake {c.f.brake:2} ground {c.f.onground} bank {c.sys.r.truebank:1} say {c.said}");
+        for (i : 0..s.legs.length - 1) {
+            int k = i == 0 ? 0 : 1;
+            strain[k] = max(strain[k], s.legs[i].loadf / max(1.0, s.legs[i].limit0));
+        }
+        if (down && !c.f.onground) hop = max(hop, h.agl);
+        if (down || !c.f.onground) cont;
+        down = true;
+        sink = -was * 196.85;
+        double past = -h.along;
+        line += " touches at {t:0} s with {sink:0} ft/min, {c.sys.r.ias:0} kt, nose {c.dials.pitch:1}, {past:0} m behind the threshold, {h.xt:1} m beside the line;";
+    }
+    double gone = at.pos[2] - c.f.pos[2];
+    if (c.f.crashed != "") line += " CRASHED: {c.f.crashed} ({gone:0} m, {c.sys.r.ias:0} kt)";
+    else if (!down) line += " NEVER DOWN: phase {h.phase}, {c.f.pos[1] - HIGH:0} m high, {gone:0} m, {c.sys.r.ias:0} kt";
+    else line += " stands after {gone:0} m, {c.f.pos[0] - at.pos[0]:1} m beside, {t:0} s, hop {hop:1} m" + (h.active ? " STILL ROLLING" : "") + (gone > 3800 ? " OVERRUN" : "") + (abs(c.f.pos[0] - at.pos[0]) > 20 ? " OFF THE RUNWAY" : "") + ", legs {strain[0] * 100:0} % and {strain[1] * 100:0} %" + (strain[0] > 1 || strain[1] > 1 ? " BENT" : "");
+    println(line);
+}
+fun main() {
+    String[] ids = {};
+    double side = 0;
+    for (w : os.args()) {
+        if (w.startswith("--wind=")) side = w.substring(7, w.length).todouble();
+        else if (w == "--talk") talk = true;
+        else if (w == "--far") far = true;
+        else if (w.startswith("--fuel=")) load = w.substring(7, w.length).todouble();
+        else ids.add(w);
+    }
+    if (ids.length == 0) ids = {"a320", "b737", "b744", "b779", "b77f", "a380", "an225", "concorde", "lj35", "sf50", "b350", "g120tp", "c402", "b58", "sr22", "g115", "pa18", "cap10", "ea300", "c172"};
+    for (id : ids) land(id, side);
+}

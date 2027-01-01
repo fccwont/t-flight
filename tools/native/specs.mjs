@@ -17,6 +17,9 @@ for (const [id, S] of Object.entries(FS)) {
   const lapse = !S.thrustLapse ? 0 : id === 'CONCORDE' ? 2 : id === 'SF50' ? 3 : 1;
   if (lapse === 1 && (S.thrustLapse(0.4, 0.8) !== 1 || S.thrustLapse(1.2, 0) !== 1)) throw new Error(id + ': unknown thrustLapse');
   const data = JSON.parse(JSON.stringify({ id: id.toLowerCase(), lapse, ...S })); // (functions drop out)
+  // the sink rate of the helper's flare, a straight line over the height: [ft/min at the ground, more for every foot]
+  const sink = S.approachTune?.flareVs;
+  if (sink) data.approachTune.sink = [-sink(0), +((sink(0) - sink(1)) / 3.28084).toFixed(4)];
   fs.writeFileSync(`${out}/${id.toLowerCase()}.json`, JSON.stringify(data));
   n++;
 }

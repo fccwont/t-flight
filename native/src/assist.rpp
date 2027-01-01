@@ -29,6 +29,9 @@ class Plan {
     double[] vsdirect = {-800.0, 700}; double[] vsgs = {-1100.0, 300}; double flare = 7; double brakebelow = 50; double brake = 0.7;
     double[] pull = {0.03, 0.045}; double window = 1e9; double reverseabove = 1e9; double reverse;
     double[] thrust = {0.45, 0.025, 0.004, -0.3, 0.6, 0.05, 1}; double[] climb = {0.006, 0.0012, -6, 10, -8, 12};     // base, kp, ki, least and most of the sum, least and most
+    double[] sink = {100.0, 12}; double idle = 1e9;                                        // flare: ft/min at the ground, more for every foot above it; levers back below this height
+    double[] wings = {0.04, 0.012};                                                      // bank: per degree, against the rolling
+    double[] stick = {0.07, 0.02, 0.03, 0.25};                                           // nose attitude: per degree, against the turning, sum, how fast the trim follows
 
     Plan(spec.Spec s) {
         jet = s.jet;
@@ -70,10 +73,17 @@ class Plan {
         flare = spec.num(t, "flareAgl", flare);
         brakebelow = spec.num(t, "brakeBelow", brakebelow);
         brake = spec.num(t, "brake", brake);
+        idle = spec.num(t, "idle", idle);
+        if (spec.given(t, "sink")) sink = {spec.at(t.get("sink"), 0), spec.at(t.get("sink"), 1)};
         if (spec.given(t, "locK")) pull = {spec.at(t.get("locK"), 0), spec.at(t.get("locK"), 1)};
         if (spec.given(t, "vs")) {
             var q = t.get("vs");
             climb = {spec.num(q, "kp", 0), spec.num(q, "ki", 0), spec.num(q, "iMin", 0), spec.num(q, "iMax", 0), spec.num(q, "min", 0), spec.num(q, "max", 0)};
+        }
+        if (spec.given(t, "roll")) wings = {spec.num(t.get("roll"), "kp", 0.04), spec.num(t.get("roll"), "kd", 0.012)};
+        if (spec.given(t, "pitch")) {
+            var q = t.get("pitch");
+            stick = {spec.num(q, "kp", 0.07), spec.num(q, "kd", 0.02), spec.num(q, "ki", 0.03), spec.num(q, "trim", 0.25)};
         }
     }
 }
@@ -83,7 +93,8 @@ priv final String[] WORDS = {"Final bölgesine yöneliyor", "Pist ekseni yakalan
 
 class Assist {
     captain.Captain c; Plan p; bool active; String phase = "OFF"; bool autoland;
-    numbers.Airport airport; String end = ""; double[] th = {0, 0, 0}; double course;
+    numbers.Airport airport; String end = ""; double[] th = {0, 0, 0}; double course; double long;
+    double[] ias = {};                                                                                        // speeds of this approach: faster than in the plan when too heavy to land
     double along; double xt; double goalheight; double agl; double gs; double wantias; double wantflap;       // for the window
     priv double thrusti; priv double pitchi; priv double elevi; priv double tracki; priv bool geardown; priv flight.Flight f;
 
@@ -98,12 +109,13 @@ class Assist {
         airport = a;
         end = which == 0 ? a.runways[runway].low : a.runways[runway].high;
         th = {s.pos[0], s.pos[1], s.pos[2]};
+        long = a.runways[runway].length;
         course = s.heading;
         autoland = land;
         active = true;
         phase = "DIRECT";
         thrusti = 0;
-        pitchi = 2;
+        pitchi = mx.NIL;                                         // (the nose is taken over as it is)
         elevi = 0;
         tracki = 0;
         if (p.jet) {
@@ -140,6 +152,16 @@ class Assist {
         if (what != "") c.say(what, 2.5);
     }
     // Every picture after the pilot's hands were read; it replaces them.
+    // Heavier than it may land: faster, as the lift needs it, but not faster than the flaps bear.
+    priv double[] speeds() {
+        double most = spec.num(c.s.raw, "mlw", 0);
+        double more = most > 0 ? sqrt(max(1.0, (c.s.mass + f.massdelta) / most)) : 1.0;
+        if (more < 1.01) return p.ias;
+        double bear = 1e9;
+        var v = c.s.raw.get("vSpeeds");
+        if (spec.given(v, "vfe") && v.get("vfe").length() > 0) bear = spec.at(v.get("vfe"), v.get("vfe").length() - 1) - 5;
+        return {p.ias[0] * more, p.ias[1] * more, min(p.ias[2] * more, max(bear, p.ias[2])), min(p.ias[3] * more, max(bear, p.ias[3]))};
+    }
     fun step(double dt, bool pilot) {
         if (!active || dt <= 0) return;
         if (f.crashed != "") {
@@ -167,12 +189,14 @@ class Assist {
         double alt = f.pos[1];
         double bank = 0;
         double climb = 0;
-        wantias = p.ias[0];
+        ias = speeds();
+        wantias = ias[0];
         wantflap = 0;
         double lever = mx.NIL;
         double nose = mx.NIL;
         double yaw = 0;
         double brake = 0;
+        bool tail = false;
 
         // ---- sideways ----
         double want = mx.NIL;
@@ -190,7 +214,7 @@ class Assist {
                 return;
             }
         }
-        if (mx.some(want)) {
+        if (want > mx.NIL) {
             double err = wrap180(want - track);
             if (abs(err) < p.window) tracki = mx.clamp(tracki + err * dt * 0.02, -8, 8);
             double most = agl < 150 ? 10 : 25;
@@ -204,14 +228,14 @@ class Assist {
         if (phase == "DIRECT" || phase == "LOC") {
             climb = mx.clamp((safe - alt) * FT * 2.5, p.vsdirect[0], p.vsdirect[1]);
             wantflap = along < p.flapnm * NM && phase == "LOC" ? p.flaps[0] : 0;
-            wantias = wantflap > 0 ? p.ias[1] : p.ias[0];
+            wantias = ias[wantflap > 0 ? 1 : 0];
             if (phase == "LOC" && along < p.gsnm * NM && abs(xt) < 600 && alt >= goalheight - 15) go("GS", p.jet && !c.fixedgear ? "Süzülüş yolu yakalandı: iniş takımı aşağı, alçalıyor" : "Süzülüş yolu yakalandı: alçalıyor");
         }
         if (phase == "GS") {
             climb = mx.clamp(-gs * tan(3 * mx.DEG) * 196.85 + mx.clamp((goalheight - alt) * FT * 4, -500, 500), p.vsgs[0], p.vsgs[1]);
             bool last = along < p.finalnm * NM;
             wantflap = p.flaps[last ? 2 : 1];
-            wantias = p.ias[last ? 3 : 2];
+            wantias = ias[last ? 3 : 2];
             if (agl < 200 / FT) {
                 if (!autoland) {
                     stop("MİNİMUM (200 ft): kontrol sende, iniş senin!");
@@ -226,8 +250,9 @@ class Assist {
         }
         if (phase == "FLARE") {
             wantflap = p.flaps[2];
-            lever = 0;
-            if (p.jet) climb = -(100 + max(0.0, agl) * FT * 12);
+            wantias = ias[3];
+            if (agl < p.idle) lever = 0;
+            if (p.jet) climb = -(p.sink[0] + max(0.0, agl) * FT * p.sink[1]);
             else nose = mx.clamp(3 + (7 - agl) * 0.6, 3, 7);
             // the wing into the wind stops the drift while the rudder turns the nose to the runway
             double drift = f.vel[0] * rx + f.vel[2] * rz;
@@ -238,10 +263,13 @@ class Assist {
         if (phase == "ROLLOUT") {
             wantflap = p.flaps[2];
             lever = 0;
-            nose = mx.NIL;
-            yaw = mx.clamp(wrap180(course - hdg) * 0.08 - xt * 0.03, -1, 1);
+            nose = r.truepitch;
+            tail = f.s.legs[0].pz > 0;
+            yaw = mx.clamp(wrap180(course - hdg) * 0.08 - xt * 0.03 + (tail ? f.w[1] / mx.DEG * 0.08 : 0.0), -1, 1);      // (a tail wheel wants quick feet)
             bank = 0;
             brake = r.ias < p.brakebelow ? p.brake : 0;
+            double need = gs * gs / (2 * max(60.0, long + along - 200));                // m/s2 to stand before the end of the runway
+            if (need > 1.6 && r.ias < 190) brake = max(brake, mx.clamp(need / 3, 0.5, 1));
             if (gs < 1.5) {
                 f.parking = true;
                 f.flaps = 0;
@@ -266,23 +294,33 @@ class Assist {
         }
 
         // ---- hands ----
-        double roll = mx.clamp((bank - r.truebank) * 0.04 + f.w[2] / mx.DEG * 0.012, -0.7, 0.7);
+        double roll = mx.clamp((bank - r.truebank) * p.wings[0] + f.w[2] / mx.DEG * p.wings[1], -0.7, 0.7);
         double pitch = 0;
-        if (mx.some(nose)) pitch = nose;
+        if (nose > mx.NIL) pitch = nose;
         else {
+            if (pitchi == mx.NIL) pitchi = r.truepitch;
             pitchi = mx.clamp(pitchi + (climb - fpm) * p.climb[1] * dt, p.climb[2], p.climb[3]);
             pitch = mx.clamp(pitchi + (climb - fpm) * p.climb[0], p.climb[4], p.climb[5]);
         }
-        elevi = mx.clamp(elevi + (pitch - r.truepitch) * 0.03 * dt, -0.5, 0.5);
-        double elev = (pitch - r.truepitch) * 0.07 - f.w[0] / mx.DEG * 0.02 + elevi;
-        if (f.onground && phase == "ROLLOUT") elev = 0;
+        elevi = mx.clamp(elevi + (pitch - r.truepitch) * p.stick[2] * dt, -0.5, 0.5);
+        double elev = (pitch - r.truepitch) * p.stick[0] - f.w[0] / mx.DEG * p.stick[1] + elevi;
+        if (phase == "ROLLOUT") {
+            if (tail) elev = 0.9 * mx.smooth(p.ias[3], p.ias[3] * 0.6, r.ias) - f.trim;         // the stick back holds the tail wheel down
+            else if (!p.jet || f.s.legs[0].contact) elev = 0;
+            else {
+                // the nose comes down slowly (a long delta falls on its nose wheel and bends the leg)
+                double miss = -mx.clamp(0.25 * (r.truepitch + 3), 0.8, 2) - f.w[0] / mx.DEG;
+                elevi = mx.clamp(elevi + miss * 0.15 * dt, -0.8, 0.8);
+                elev = miss * 0.12 + elevi;
+            }
+        }
         double sum = mx.clamp(elev + f.trim, -1, 1);
-        f.trim = mx.clamp(f.trim + mx.clamp(sum - f.trim, -1, 1) * 0.25 * dt, -1, 1);
+        f.trim = mx.clamp(f.trim + mx.clamp(sum - f.trim, -1, 1) * p.stick[3] * dt, -1, 1);
         f.pitch = mx.clamp(sum - f.trim, -1, 1);
         f.roll = f.onground ? 0 : roll;
         f.yaw = yaw;
         f.brake = brake;
-        if (mx.some(lever)) f.throttle = lever;
+        if (lever > mx.NIL) f.throttle = lever;               // (0 = idle counts too)
         else {
             double e = wantias - r.ias;
             thrusti = mx.clamp(thrusti + e * p.thrust[2] * dt, p.thrust[3], p.thrust[4]);

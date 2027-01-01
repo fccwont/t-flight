@@ -58,6 +58,10 @@ released one until this one has a setup of its own.
   `bash _dbg/tw/shipnow.sh` release (12-25 min, compiled in four parts, needs 3-5 GB of memory; `VK=1`: Vulkan) into `_dbg/ship/`.
 - `bash _dbg/tw/four.sh "name|seconds|every|words" …` test flights in hidden windows, pictures in `_dbg/out/<name>/`;
   `bash _dbg/tw/pair.sh "…"` the same flight with OpenGL and Vulkan, compared point by point; `bash _dbg/tw/race.sh "words"` their pace.
+- `native/src/lands.rpp`: the automatic landing of all 20 civil types without pictures, one line each (sink rate, place, loads on the legs). Build
+  `rainpack build lands.rpp` in `native/src` (half a minute), run `native/src/lands.exe [id ...] [--wind=15] [--far] [--fuel=kg] [--talk]` from the
+  project folder. Run it after every change of `assist.rpp`, `flight.rpp` or `flight/*.js`. The browser version has the same:
+  `node sim/ui/test/lands.mjs <id> ...`. A function in the aircraft data (`flareVs`) does not reach the JSON by itself: `specs.mjs` turns it into numbers.
 - Never run `rainpack publish`: it makes the code public.
 
 ## Content

@@ -81,6 +81,9 @@
     // approach assistant: nose 5 on the localizer, 12.5 on the glideslope (visor long down), 12.5 for landing
     approachFlaps: { loc: 2 / 3, gs: 1, final: 1 },
     approachIas: { direct: 250, loc: 210, gs: 170 },
+    // the helper of the landing: ~10 deg nose up on the glidepath, a long slow delta (much damping, little trim), the thrust stays
+    // on until just above the runway (the drag at 12 deg eats the speed at once)
+    approachTune: { flareAgl: 17, idle: 5, flareVs: (h) => -(100 + h * 36), vs: { kp: 0.0025, ki: 0.0006, iMin: 0, iMax: 15, min: -2, max: 15 }, pitch: { kp: 0.07, kd: 0.07, ki: 0.01, trim: 0.1 } },
     startTrim: { takeoff: 0.1, approach: 0.32, cruise: 0.06 },
     takeoffFlap: 2 / 3,
     restHeight: 4.72,
@@ -108,7 +111,7 @@
     gear: [
       { name: 'nose', pos: B(0, -2.64, -13.11), k: 2.4e6, c: 1e5, steer: true, radius: 0.46, wheelI: 8,
         oleo: { tireK: 2.4e6, preload: 70000, stroke: 0.4, gamma: 1.3, cc: [40000, 60000], cr: [90000, 50000], kBottom: 2e7 },
-        limit: [6e5, 9e5], rise: 0.2, fStatic: 140000, stub: B(0, 0.9, -13.1) },
+        limit: [8e5, 1.2e6], rise: 0.2, fStatic: 140000, stub: B(0, 0.9, -13.1) }, // (the nose let go after touchdown: ~620 kN)
       { name: 'left', pos: B(-3.565, -2.863, 4.36), k: 1.2e7, c: 4e5, brake: true, radius: 0.64, wheelI: 120, brakeTorque: 1.6e5,
         oleo: { tireK: 1.2e7, preload: 385000, stroke: 0.5, gamma: 1.3, cc: [150000, 300000], cr: [430000, 240000], kBottom: 1e8 },
         limit: [3.2e6, 4.6e6], rise: 0.3, fStatic: 7.7e5, stub: B(-3.0, 0.9, 4.36) },

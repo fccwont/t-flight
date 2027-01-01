@@ -4,6 +4,7 @@
 // and brake to a stop.
 const DEG = Math.PI / 180, FT = 3.28084, NM = 1852, KT = 1.94384;
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 const wrap180 = (a) => ((((a + 180) % 360) + 360) % 360) - 180;
 const $ = (id) => document.getElementById(id);
 
@@ -109,7 +110,11 @@ export class ApproachAssist {
   constructor({ fm, sys, world, env, message }) {
     Object.assign(this, { fm, sys, world, env, message });
     this.active = false;
-    this.P = approachProfile(fm.spec);
+    // idle: levers back below this height in the flare (m) · roll: bank → ailerons · pitch: nose attitude → elevator, trim: how
+    // fast the trim follows
+    this.P = { idle: Infinity, ...approachProfile(fm.spec) };
+    this.P.roll = { kp: 0.04, kd: 0.012, ...this.P.roll };
+    this.P.pitch = { kp: 0.07, kd: 0.02, ki: 0.03, trim: 0.25, ...this.P.pitch };
   }
 
   // a: airport, ri: runway index, end: 0|1
@@ -121,7 +126,7 @@ export class ApproachAssist {
     this.active = true;
     this.phase = 'DIRECT';
     this.thrI = 0;
-    this.pitchI = 2;
+    this.pitchI = null; // (the nose is taken over as it is)
     this.elevI = 0;
     this.trackI = 0;
     if (this.P.jet) {
@@ -180,6 +185,15 @@ export class ApproachAssist {
     return { dir, right, along, xt, gsAlt, agl, gs, track };
   }
 
+  // Heavier than it may land: faster, as the lift needs it, but not faster than the flaps bear.
+  speeds() {
+    const fm = this.fm, S = fm.spec, v = this.P.ias;
+    const more = S.mlw ? Math.sqrt(Math.max(1, (S.mass + (fm.massDelta || 0)) / S.mlw)) : 1;
+    if (more < 1.01) return v;
+    const bear = S.vSpeeds?.vfe?.length ? S.vSpeeds.vfe.at(-1) - 5 : Infinity;
+    return { direct: v.direct * more, loc: v.loc * more, gs: Math.min(v.gs * more, Math.max(bear, v.gs)), final: Math.min(v.final * more, Math.max(bear, v.final)) };
+  }
+
   // Called every frame after the pilot's controls were read (we override them).
   update(dt, r) {
     if (!this.active || dt <= 0) return;
@@ -187,7 +201,9 @@ export class ApproachAssist {
     if (fm.crashed) return this.stop();
     const hdg = r.trueHeading ?? r.heading, pitch = r.truePitch ?? r.pitch, bank = r.trueBank ?? r.bank;
     const vsFpm = fm.vel[1] * 196.85, alt = fm.pos[1];
-    let bankCmd = 0, vsCmd = 0, iasT = P.ias.direct, flaps = 0, thrOverride = null, pitchHold = null, yaw = 0, brake = 0;
+    const ias = this.speeds();
+    let bankCmd = 0, vsCmd = 0, iasT = ias.direct, flaps = 0, thrOverride = null, pitchHold = null, yaw = 0, brake = 0;
+    const tail = fm.spec.gear[0].pos[2] > 0; // a tail wheel
 
     // ---------- lateral ----------
     let desiredTrack;
@@ -223,7 +239,7 @@ export class ApproachAssist {
     if (this.phase === 'DIRECT' || this.phase === 'LOC') {
       vsCmd = clamp((safe - alt) * FT * 2.5, P.vsDirect[0], P.vsDirect[1]);
       flaps = g.along < P.locFlapNm * NM && this.phase === 'LOC' ? P.flaps.loc : 0;
-      iasT = flaps ? P.ias.loc : P.ias.direct;
+      iasT = flaps ? ias.loc : ias.direct;
       if (this.phase === 'LOC' && g.along < P.gsNm * NM && Math.abs(g.xt) < 600 && alt >= g.gsAlt - 15)
         this._setPhase('GS', P.jet ? 'Süzülüş yolu yakalandı — iniş takımı aşağı, flap 20' : 'Süzülüş yolu yakalandı — alçalma başladı, flap 20');
     }
@@ -232,7 +248,7 @@ export class ApproachAssist {
       vsCmd = clamp(base + clamp((g.gsAlt - alt) * FT * 4, -500, 500), P.vsGs[0], P.vsGs[1]);
       const fin = g.along < P.finalNm * NM;
       flaps = fin ? P.flaps.final : P.flaps.gs;
-      iasT = fin ? P.ias.final : P.ias.gs;
+      iasT = fin ? ias.final : ias.gs;
       if (g.agl < 200 / FT) {
         if (!this.autoland) return this.stop('MİNİMUMS (200 ft) — kontrol sende, iniş senin!');
         if (Math.abs(g.xt) > 25) return this.stop('Eksen dışında — otomatik iniş iptal, kontrol sende');
@@ -241,7 +257,8 @@ export class ApproachAssist {
     }
     if (this.phase === 'FLARE') {
       flaps = P.flaps.final;
-      thrOverride = 0;
+      iasT = ias.final;
+      if (g.agl < P.idle) thrOverride = 0;
       if (P.jet) vsCmd = P.flareVs(Math.max(0, g.agl)); // sink-rate flare through the normal VS → pitch loop
       else pitchHold = clamp(3 + (7 - g.agl) * 0.6, 3, 7);
       // wing-low: bank into the crosswind to stop the sideways drift while the rudder aligns the nose
@@ -253,10 +270,13 @@ export class ApproachAssist {
     if (this.phase === 'ROLLOUT') {
       flaps = P.flaps.final;
       thrOverride = 0;
-      pitchHold = null;
-      yaw = clamp(wrap180(crs - hdg) * 0.08 - g.xt * 0.03, -1, 1);
+      pitchHold = pitch;
+      // (a tail wheel wants quick feet)
+      yaw = clamp(wrap180(crs - hdg) * 0.08 - g.xt * 0.03 + (tail ? (fm.w[1] / DEG) * 0.08 : 0), -1, 1);
       bankCmd = 0;
       brake = r.ias < P.brakeBelow ? P.brake : 0;
+      const need = (g.gs * g.gs) / (2 * Math.max(60, this.rw.len + g.along - 200)); // m/s² to stand before the end of the runway
+      if (need > 1.6 && r.ias < 190) brake = Math.max(brake, clamp(need / 3, 0.5, 1));
       if (g.gs < 1.5) {
         c.parkingBrake = true;
         c.flaps = 0;
@@ -285,21 +305,31 @@ export class ApproachAssist {
     // ---------- inner loops ----------
     // roll: bank error → ailerons, damped by roll rate (fm.w[2] > 0 = rolling left)
     const p = -fm.w[2] / DEG;
-    let roll = clamp((bankCmd - bank) * 0.04 - p * 0.012, -0.7, 0.7);
+    let roll = clamp((bankCmd - bank) * P.roll.kp - p * P.roll.kd, -0.7, 0.7);
     // pitch: vertical speed → pitch attitude → elevator (with auto-trim, like a servo with trim follow-up)
     let pitchCmd;
     const V = P.vs;
     if (pitchHold !== null) pitchCmd = pitchHold;
     else {
+      this.pitchI ??= pitch;
       this.pitchI = clamp(this.pitchI + (vsCmd - vsFpm) * V.ki * dt, V.iMin, V.iMax);
       pitchCmd = clamp(this.pitchI + (vsCmd - vsFpm) * V.kp, V.min, V.max);
     }
     const q = fm.w[0] / DEG;
-    this.elevI = clamp(this.elevI + (pitchCmd - pitch) * 0.03 * dt, -0.5, 0.5);
-    let elev = (pitchCmd - pitch) * 0.07 - q * 0.02 + this.elevI;
-    if (fm.onGround && this.phase === 'ROLLOUT') elev = 0;
+    this.elevI = clamp(this.elevI + (pitchCmd - pitch) * P.pitch.ki * dt, -0.5, 0.5);
+    let elev = (pitchCmd - pitch) * P.pitch.kp - q * P.pitch.kd + this.elevI;
+    if (this.phase === 'ROLLOUT') {
+      if (tail) elev = 0.9 * smooth(P.ias.final, P.ias.final * 0.6, r.ias) - c.trim; // the stick back holds the tail wheel down
+      else if (!P.jet || fm.gearState[0].contact) elev = 0;
+      else {
+        // the nose comes down slowly (a long delta falls on its nose wheel and bends the leg)
+        const miss = -clamp(0.25 * (pitch + 3), 0.8, 2) - q;
+        this.elevI = clamp(this.elevI + miss * 0.15 * dt, -0.8, 0.8);
+        elev = miss * 0.12 + this.elevI;
+      }
+    }
     const total = clamp(elev + c.trim, -1, 1);
-    c.trim = clamp(c.trim + clamp(total - c.trim, -1, 1) * 0.25 * dt, -1, 1);
+    c.trim = clamp(c.trim + clamp(total - c.trim, -1, 1) * P.pitch.trim * dt, -1, 1);
     c.pitch = clamp(total - c.trim, -1, 1);
     c.roll = fm.onGround ? 0 : roll;
     c.yaw = yaw;

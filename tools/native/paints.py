@@ -28,10 +28,10 @@ def inside(path, names):                                             # the colou
 def keep(im, path):
     if not os.path.exists(path): os.makedirs(os.path.dirname(path), exist_ok=True); im.convert('RGB').save(path, quality=91, subsampling=0)
     return path
-def shown(ac, names, pics):                                          # which picture of the model on the aircraft page belongs to which material
-    b = inside(f'assets/ui/show/{ac}.glb', names); r = {}
+def shown(ac, names, pics, files):                                   # which pictures of the model on the aircraft page belong to which material
+    b = inside(f'assets/ui/show/{ac}.glb', names); r = {}            # (one that is used with and without transparency is there twice: .jpg and .png)
     for m, im in b.items():
-        s = small(im); d = min((float(np.abs(s - q).mean()), i) for i, q in enumerate(pics)); r[m] = d[1]
+        s = small(im); d = min((float(np.abs(s - q).mean()), i) for i, q in enumerate(pics)); r[m] = [i for i, x in enumerate(files) if x.split('.')[0] == files[d[1]].split('.')[0]]
         if d[0] > 4: print('  not sure', ac, m, d)
     return r
 models = {l.split(' ')[1]: [w.split(':')[0] for w in l.split(' ')[2:]] for l in open('native/data/show/list.txt').read().split('\n') if l.startswith('model ')}
@@ -58,7 +58,7 @@ for ac, a in data.items():
         best[p['id']] = total / max(1, n)
     worn = min(best, key=best.get); order = sorted(best.values())
     print(ac, len(a['paints']), 'paints, recorded:', worn, round(best[worn], 2), 'next', round(order[1], 2) if len(order) > 1 else '', 'missing in the glb:', sorted(names - set(own)))
-    on = shown(ac, names, [small(Image.open('native/data/show/' + x)) for x in models[ac]]); print('   ', on); lines.append('show;' + ac + ';' + ','.join(f'{m}={i}' for m, i in on.items()))
+    on = shown(ac, names, [small(Image.open('native/data/show/' + x)) for x in models[ac]], models[ac]); print('   ', on); lines.append('show;' + ac + ';' + ','.join(f'{m}={i}' for m, l in on.items() for i in l))
     more = flown(ac, names); print('   ', *more); lines += more
     for p in a['paints']:
         files = {}
