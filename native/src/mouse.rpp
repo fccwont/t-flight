@@ -1,5 +1,6 @@
 // The mouse: where it is in the window, how far it went since the picture before, its buttons and its wheel.
-// For tests it can be led: lead("t:x:y t:x:y ..."): at t seconds it goes there and presses for a moment.
+// For tests it can be led: lead("t:x:y t:x:y:dx:dy ..."): at t seconds it goes there and presses for a moment (and pulls by dx, dy).
+pack mx;
 pack opengl;
 
 extern "rpp-draw" void* rpd_handle(int which);
@@ -13,7 +14,7 @@ priv bool known = false; priv double[][] led = {};
 fun lead(String list) {
     for (w : list.replace(",", " ").split(" ")) {
         var p = w.split(":");
-        if (p.length >= 3) led.add({p[0].todouble(), p[1].todouble(), p[2].todouble()});
+        if (p.length >= 3) led.add({p[0].todouble(), p[1].todouble(), p[2].todouble(), p.length > 4 ? p[3].todouble() : 0, p.length > 4 ? p[4].todouble() : 0});      // (4 and 5: pulled so far while it is pressed)
     }
 }
 // Once before every picture; t = seconds since the start.
@@ -29,9 +30,11 @@ fun look(double t) {
         left = false;
         for (p : led) {
             if (t < p[0] - 0.4) cont;
-            nx = p[1];
-            ny = p[2];
-            left = t >= p[0] && t < p[0] + 0.15;
+            bool pull = p[3] != 0 || p[4] != 0;
+            double part = pull ? mx.clamp((t - p[0] - 0.1) / 0.5, 0, 1) : 0;
+            nx = p[1] + p[3] * part;
+            ny = p[2] + p[4] * part;
+            left = t >= p[0] && t < p[0] + (pull ? 0.8 : 0.15);
         }
     }
     dx = known ? nx - x : 0;
