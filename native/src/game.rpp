@@ -1,5 +1,5 @@
 // T-Flight, the native game: rain plus plus and OpenGL, no browser.
-//   game [scene] [--root=folder of the game] [--test=seconds] [--fly] [--view=0..3] [--shots=folder] [--size=WxH]
+//   game [scene] [--root=folder of the game] [--test=seconds] [--fly] [--view=0..3] [--shots=folder] [--size=WxH] [--fine=1..4 picture quality in a test]
 // The picture is a recorded scene of the browser game (native/data/frames/<scene>.tfc): shaders, models and textures are the same.
 // Camera, aircraft, moving parts, shadows, clouds, sea and flight are worked out here.
 pack cab;
@@ -1852,12 +1852,15 @@ class Game {
     bool fixedsize;                                     // the option --sharp counts
     priv fun wished() {
         sound.volume = prefs.volume;
-        if (!fixedsize && (sharp != prefs.points || fine != prefs.quality)) {
-            sharp = prefs.points;
+        bool other = fine != prefs.quality;
+        if (other) {
             fine = prefs.quality;
             double k = fine == 1 ? 0.6 : fine == 3 ? 1.25 : fine == 4 ? 1.5 : 1.0;
             if (city != null) city.sight(k);
             if (wood != null) wood.far = 4800 * k;
+        }
+        if (!fixedsize && (other || sharp != prefs.points)) {
+            sharp = prefs.points;
             points = 921600;
             roof = 2073600;
             calm = 0;
@@ -2336,10 +2339,11 @@ fun play(String root) {
     double t0 = clock();
     var painter = new paint.Paint();
     var page = new chooser.Chooser(painter, root);
+    prefs.quiet = test > 0;
     company = new room.Lobby(root);
     today = new weather.Weather();
-    prefs.quiet = test > 0;
     prefs.read("{root}/native/data/cache/settings.txt");
+    if (test > 0) prefs.quality = option("fine", "0").toint();              // tests: 1 low to 4 ultra
     presence.first = option("discord", "0").toint();                          // tests: the number of a pretended Discord
     if (test <= 0) presence.start(root);
     if (test <= 0) today.read("{root}/native/data/cache/weather.txt");

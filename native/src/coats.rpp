@@ -7,6 +7,7 @@
 pack frame;
 pack jpeg;
 pack opengl;
+pack prefs;
 
 class Coat {
     String ac; String id; String name; bool worn; String[] things = {}; String[] files = {};
@@ -137,6 +138,7 @@ Coat chosen(String ac) {
 }
 fun choose(String ac, String id) {
     picks[ac] = id;
+    if (prefs.quiet) return;            // tests
     String text = "";
     for (k : picks) text += "{k}={picks[k]}\n";
     writefile("{home}/native/data/cache/coats.txt", text);

@@ -12,6 +12,7 @@ pack mx;
 pack opengl;
 pack os;
 pack paint;
+pack prefs;
 pack say;
 pack weather;
 pack wire;
@@ -54,12 +55,12 @@ class Lobby {
     priv String memory; priv double next; priv bool asking; priv int which;
     Lobby(String root) {
         memory = "{root}/native/data/cache/player.txt";
-        if (!fileexists(memory)) return;
+        if (prefs.quiet || !fileexists(memory)) return;     // (tests neither read nor change the player's own choice)
         var w = readfile(memory).trim().split(";");
         on = w[0] == "1";
         if (w.length > 1) name = w[1];
     }
-    fun keep() { writefile(memory, "{on ? 1 : 0};{name.replace(";", " ")}\n"); }
+    fun keep() { if (!prefs.quiet) writefile(memory, "{on ? 1 : 0};{name.replace(";", " ")}\n"); }
     int many(String kind) { return kind == "mil" ? war : civil; }
     // How many are flying: asked every five seconds, on a thread of its own.
     fun look() {
