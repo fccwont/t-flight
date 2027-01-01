@@ -1,5 +1,6 @@
 // Regional scenery packs for distribution (X-Plane style: install any subset), docs/EARTH_WORLD.md "Scenery packs".
 //   node tools/earth/pack_regions.mjs [--out dist/earth] [--only marmara,ege] [--list]
+//   node tools/earth/pack_regions.mjs --join Turkiye=akdeniz,karadeniz,... : several regions in one zip (T-Flight-Earth-Turkiye.zip), nothing else
 // Every 1°x1° tile in scenery/earth/ (tile.json + photo + osm) is assigned to one of the seven geographic regions of
 // Turkey or to Greece. Each region becomes dist/earth/T-Flight-Earth-<Region>.zip (stored, the tile files are already
 // compressed; < 1 GB for the itch.io web uploader) whose root is the content of scenery/earth/:
@@ -107,14 +108,23 @@ if (args.includes('--list')) {
   process.exit(0);
 }
 fs.mkdirSync(OUTD, { recursive: true });
-for (const p of packs) {
-  if (!p.tiles.length || (ONLY && !ONLY.has(p.id))) continue;
-  const t0 = Date.now(), file = path.join(OUTD, p.file), z = new Zip(file + '.part');
+function put(z, p) {
   const info = { id: p.id, name: p.name, version: 1, tiles: p.tiles, bytes: p.bytes, date: new Date().toISOString().slice(0, 10) };
   z.add(`packs/${p.id}.json`, Buffer.from(JSON.stringify(info, null, 1)));
   z.add(`packs/${p.id}-CREDITS.txt`, Buffer.from(CREDITS.replace(/\n/g, '\r\n')));
   for (const n of p.tiles) for (const f of walk(path.join(SCN, n), n)) z.add(f.r, fs.readFileSync(f.p));
-  p.zipBytes = z.close();
+}
+if (val('--join')) {
+  const [name, ids] = val('--join').split('='), file = path.join(OUTD, `T-Flight-Earth-${name}.zip`), z = new Zip(file + '.part'), t0 = Date.now();
+  for (const id of ids.split(',')) { const p = packs.find((q) => q.id === id); if (!p) throw new Error('no region ' + id); put(z, p); }
+  const size = z.close(); fs.renameSync(file + '.part', file);
+  console.log(`${file}: ${ids}, ${(size / 1e6).toFixed(0)} MB in ${((Date.now() - t0) / 1000).toFixed(0)} s${size >= 2147483648 ? '  TOO BIG FOR GITHUB (2 GB)' : ''}`);
+  process.exit(0);
+}
+for (const p of packs) {
+  if (!p.tiles.length || (ONLY && !ONLY.has(p.id))) continue;
+  const t0 = Date.now(), file = path.join(OUTD, p.file), z = new Zip(file + '.part');
+  put(z, p); p.zipBytes = z.close();
   fs.renameSync(file + '.part', file);
   if (p.zipBytes > LIMIT) console.warn(`WARNING ${p.file} is ${(p.zipBytes / 1e9).toFixed(2)} GB > 1 GB (use butler or split the region)`);
   console.log(`${p.file}: ${p.tiles.length} tiles, ${(p.zipBytes / 1e6).toFixed(0)} MB in ${((Date.now() - t0) / 1000).toFixed(0)} s`);

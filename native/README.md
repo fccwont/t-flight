@@ -6,7 +6,7 @@ Nasıl kurulduğu, hangi dosyanın ne yaptığı ve dilin tuzakları: [PLAN.md](
 
 ## Oyunun verisi
 
-Kod bu depoda. Uçak kayıtları, harita ve modeller büyük olduğu için (8 GB) depoda değil, deponun **Releases** sayfasındaki `.deb` paketlerinin içinde:
+Kod bu depoda. Uçak kayıtları, harita ve modeller büyük olduğu için (8 GB) depoda değil, herkese açık [indirme sayfasındaki](https://github.com/fccwont/t-flight-indir/releases/tag/debian) `.deb` paketlerinin içinde:
 
 | Paket | İçinde ne var |
 |---|---|
@@ -21,11 +21,13 @@ Depoda çalışmak için paketleri bir klasöre indir, sonra verileri yerlerine 
 
 ## Windows'ta oynamak
 
-Kurulum yok: **Releases** sayfasındaki `SCHOOLR++.zip` dosyasını indir, ayıkla, `T-Flight.exe` dosyasını aç. Marmara haritası içinde. Öbür bölgeler için bölge zip'lerini (`T-Flight-Earth-Ege.zip` gibi) oyunun klasörüne kopyala, `Harita ekle.cmd` dosyasına çift tıkla.
+[İndirme sayfasındaki](https://github.com/fccwont/t-flight-indir/releases/tag/windows) `SCHOOLR++-Setup.exe` dosyasını indir, çift tıkla, **Kur** de. Yönetici şifresi istemez. Oyun, Marmara ve Ege haritası içinde; GitHub 2 GB'tan büyük dosya almadığı için haritanın kalanı yanında iki dosya: `T-Flight-Earth-Turkiye.zip` ve `T-Flight-Earth-Yunanistan.zip`. Onları da aynı klasöre indirirsen kurulum kendisi bulur, zip'leri açman gerekmez. Sonradan indirirsen kurulumu yeniden çalıştır, yalnız eksikleri ekler.
 
 Windows 10/11 (64 bit) ve Vulkan 1.3 ya da OpenGL 4.6 bilen bir ekran kartı gerekir.
 
 ## Debian'da oynamak
+
+[Paketleri indir](https://github.com/fccwont/t-flight-indir/releases/tag/debian), aynı klasörde:
 
     sudo apt install ./t-flight*.deb
     t-flight
@@ -45,7 +47,12 @@ rpp'nin **0.10.3** sürümü ve Node.js gerekir. Derlenen program oyun klasörü
 
 OpenGL sürümü yedektir: Vulkan 1.3 açılamazsa `T-Flight.exe` yanındaki `T-Flight-OpenGL.exe` dosyasını kendisi başlatır.
 
-İki exe'den ve veriden, ayıklanıp açılan tek bir zip yapmak için:
+İki exe'den ve veriden kurulum programı yapmak için (Windows'un kendi C# derleyicisi ve Python'da Pillow yeter):
+
+    python tools/native/setup/pack.py dist/SCHOOLR++-Setup.exe --map=marmara,ege
+    node tools/earth/pack_regions.mjs --out dist --join Turkiye=akdeniz,ic-anadolu,karadeniz,dogu-anadolu,guneydogu-anadolu
+
+Kurulum yerine ayıklanıp açılan tek bir zip:
 
     python tools/native/portable.py dist/T-Flight.zip --map=marmara    # --map=all: bütün harita
 

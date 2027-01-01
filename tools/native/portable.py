@@ -79,4 +79,4 @@ def pack(out, files):
         while waiting: write()
     os.replace(out + '.part', out)
     print('%s: %d files, %.0f MB -> %.0f MB, %.0f s' % (out, len(seen), whole / 1e6, os.path.getsize(out) / 1e6, time.time() - t0), flush=True)
-pack(to, files)
+if not os.environ.get('LISTONLY'): pack(to, files)                            # (setup/pack.py only takes the list)
