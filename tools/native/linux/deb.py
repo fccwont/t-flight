@@ -1,11 +1,12 @@
 # deb.py <program file> <folder for the packages> [version]: the native game as packages for Debian (.deb), without any Debian tool.
 # t-flight = the program and what every flight needs, t-flight-aircraft = the aircraft, t-flight-map-west / -east = the map of Turkey, -greece = Greece.
-# ONLY=t-flight,...: only these. Z=-2: how hard xz tries, T=0: its threads (0 = as many as the processor has).
+# ONLY=t-flight,...: only these. AIRCRAFT=version: the oldest aircraft package that fits this program (by itself: the one that is made in the same run). Z=-2: how hard xz tries, T=0: its threads (0 = as many as the processor has).
 import io, json, os, re, subprocess, sys, tarfile, time, hashlib
 os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..'))
 program, to = sys.argv[1], sys.argv[2]; version = sys.argv[3] if len(sys.argv) > 3 else time.strftime('1.%Y%m%d')
 os.makedirs(to, exist_ok=True); only = [w for w in os.environ.get('ONLY', '').split(',') if w]
 SHARE = 'usr/share/t-flight/'
+fits = os.environ.get('AIRCRAFT', version if not only or 't-flight-aircraft' in only else '')
 def tree(folder, want=lambda p: True):
     out = []
     for r, d, f in os.walk(folder):
@@ -37,7 +38,7 @@ tiles = sorted(d for d in os.listdir('scenery/earth') if tile.match(d))
 greece = {t for p in json.load(open('scenery/earth/packs.json', encoding='utf-8'))['packs'] if p['id'] == 'yunanistan' for t in p['tiles']}
 def map_(want): return [x for d in tiles if want(d, int(tile.match(d).group(1))) for x in tree('scenery/earth/' + d)]
 PACKAGES = {
-    't-flight': (base, 'amd64', 'libc6 (>= 2.31), libsdl2-2.0-0, libgl1, libgl1-mesa-dri | nvidia-driver-libs, t-flight-aircraft', 't-flight-map-west, t-flight-map-east, t-flight-map-greece', 'curl', 'Uçuş simülatörü: program ve ortak veriler'),
+    't-flight': (base, 'amd64', 'libc6 (>= 2.31), libsdl2-2.0-0, libgl1, libgl1-mesa-dri | nvidia-driver-libs, t-flight-aircraft' + (' (>= %s)' % fits if fits else ''), 't-flight-map-west, t-flight-map-east, t-flight-map-greece', 'curl', 'Uçuş simülatörü: program ve ortak veriler'),
     't-flight-aircraft': (aircraft, 'all', '', '', '', 'T-Flight: uçaklar ve kokpitleri'),
     't-flight-map-west': (map_(lambda d, e: d not in greece and e < 33), 'all', '', '', '', 'T-Flight: Türkiye haritası, batı'),
     't-flight-map-east': (map_(lambda d, e: d not in greece and e >= 33), 'all', '', '', '', 'T-Flight: Türkiye haritası, doğu'),

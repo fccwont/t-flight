@@ -122,7 +122,8 @@ released one until this one has a setup of its own.
   glibc 2.31, so Debian 11 and newer), on Linux with the compiler there. `build.sh` does both. Only changed parts are compiled again.
 - Fonts: Windows' own may not be passed on, `native/data/fonts` holds free ones of the same widths (table `kinds[]` in tflinux.c).
 - File names: Linux tells large from small letters; `TF_SAY=1` reports names that were only found by ignoring that.
-- `tools/native/linux/deb.py` writes the packages without any Debian tool; `t-flight.sh` starts the installed game with the player's own folder
+- `tools/native/linux/deb.py` writes the packages without any Debian tool (the program asks for the aircraft package made in the same run: new recordings and the
+  program that draws them belong together); `t-flight.sh` starts the installed game with the player's own folder
   for settings (`~/.local/share/t-flight`), the data stays in `/usr/share/t-flight`. `tools/native/data.py` unpacks the packages into a working copy.
 - A shader text must begin with `#version`: Mesa reads a text without it as GLSL 1.10 (`frame.desktop()` adds it).
 - Not there yet: a window for the Vulkan version.
