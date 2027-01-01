@@ -123,12 +123,12 @@ export class B737FgLook {
 
   // night flood like the real deck: glareshield strip lights wash the main panel / pedestal, a dim dome light
   floodLights(group) {
-    for (const x of [-0.45, 0.45]) {
+    for (const x of [-0.52, 0.52]) { // (further in, their mirror image lies on the glass of the computer on the other side)
       const l = new THREE.SpotLight(0xffe4c0, 0, 1.6, 1.0, 0.9, 2);
       l.position.set(x, 0.57, -16.5);
       l.target.position.set(x * 0.85, 0.2, -16.62);
       group.add(l, l.target);
-      this.lamps.push([l, 0.7]);
+      this.lamps.push([l, 0.4]);
     }
     const dome = new THREE.PointLight(0xffe9cc, 0, 2.2, 2);
     dome.position.set(0, 0.8, -15.75);

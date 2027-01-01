@@ -140,7 +140,8 @@ export class B779Look {
     for (const n of nodes) n.traverse((o) => { if (o.isMesh) o.material = m; });
   }
 
-  // integral panel lighting: the bright (white legend) texels of the panel art glow warm at night
+  // integral panel lighting: the letters of the panel art (white with dark around them) glow warm at night; white knobs and plates, whose
+  // surroundings in the art are bright as well, are only lit by the lamps. By day white stays below 70 %, so that its drawing can be seen
   _integral(m) {
     if (!m.map) return;
     const prev = m.onBeforeCompile, key = m.customProgramCacheKey?.() || '';
@@ -149,13 +150,13 @@ export class B779Look {
       sh.uniforms.uInt = this.u.uInt;
       sh.fragmentShader = 'uniform float uInt;\n' + sh.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
   {
-    float li = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
-    totalEmissiveRadiance += vec3(1.0, 0.88, 0.66) * smoothstep(0.7, 1.0, li) * uInt;
-    float most = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b));
-    if (most > 0.3) diffuseColor.rgb *= (0.3 + (most - 0.3) * 0.4) / most; // (lifted art: white stays below 70 %, with its drawing)
+    vec3 c = diffuseColor.rgb; float most = max(c.r, max(c.g, c.b));
+    vec4 by = textureLod(map, vMapUv, 4.0);
+    if (uInt>.0) totalEmissiveRadiance += vec3(1.0, 0.88, 0.66) * smoothstep(0.7, 1.0, dot(c, vec3(0.2126, 0.7152, 0.0722))) * smoothstep(-0.55, -0.35, -by.g * by.a) * uInt;
+    if (most > 0.3) diffuseColor.rgb *= (0.3 + (most - 0.3) * 0.4) / most;
   }`);
     };
-    m.customProgramCacheKey = () => key + '|b779int3';
+    m.customProgramCacheKey = () => key + '|b779int4';
     m.needsUpdate = true;
   }
 
@@ -178,18 +179,18 @@ export class B779Look {
 
   // night flood: glareshield strip lights wash the main panel, a pedestal flood, a dim dome light (body frame points)
   floodLights(group, at) {
-    for (const x of [-0.5, 0.5]) {
+    for (const x of [-0.56, 0.56]) { // (further in, their mirror image lies on the glass of the computer on the other side)
       const l = new THREE.SpotLight(0xffe4c0, 0, 1.8, 1.0, 0.9, 2);
       l.position.copy(at(x, 0.56, -30.5));
       l.target.position.copy(at(x * 0.85, 0.3, -30.66));
       group.add(l, l.target);
-      this.lamps.push([l, 1.1]);
+      this.lamps.push([l, 0.5]);
     }
     const ped = new THREE.SpotLight(0xffe4c0, 0, 1.6, 0.9, 0.9, 2);
     ped.position.copy(at(0, 1.0, -29.6));
     ped.target.position.copy(at(0, 0.1, -30.1));
     group.add(ped, ped.target);
-    this.lamps.push([ped, 0.7]);
+    this.lamps.push([ped, 0.3]);
     const dome = new THREE.PointLight(0xffe9cc, 0, 2.6, 2);
     dome.position.copy(at(0, 1.45, -29.4));
     group.add(dome);
@@ -201,7 +202,7 @@ export class B779Look {
     const v = lit ? k : 0;
     if (Math.abs(v - this.k) < 0.01) return;
     this.k = v;
-    this.u.uInt.value = 0.9 * v;
+    this.u.uInt.value = 0.4 * v;
     for (const [l, i] of this.lamps) l.intensity = i * v;
   }
 }

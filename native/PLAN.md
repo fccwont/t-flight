@@ -50,6 +50,9 @@ released one until this one has a setup of its own.
 - Labels: many cockpits have their letters on sheets that are cut out by the alpha; seen from the seat these thin letters fall apart. `frame.rpp`
   `soften()` draws the parts named in `native/data/aircraft/soft.txt` a second time, mixed with the panel behind them. The list is made by
   `python -I tools/native/soft.py <id>|all` from the raw recordings; **run it again after every new recording**.
+- Night: the letters of the panels glow by their brightness in the art (`_integral` in `sim/aircraft/*/*Look.js`). Look at a cockpit whose colours were
+  changed with `--time=21` as well: lifted art also lights the white knobs and makes the lamps too strong. In the 777 letters and knobs are told apart by
+  what lies around them in the art. A lamp under the glareshield must not stand where the glass of a display mirrors it to the pilot.
 - The edges need two samples instead of four as long as pictures are collected (`--samples=4` for comparison).
 - For tests: `--plain` without the collecting, `--unlit` without the lifting, `--patch=<file>` (old line, new line, …) changes the shaders of both
   without a build, `--since=<seconds>` begins the test pictures later.
