@@ -154,7 +154,7 @@ priv fun needs(chooser.Chooser page, jets.Type t) {
     page.plane = t.id;
     page.need(t.shortest, t.ships, t.civil, t.grass);
 }
-priv chooser.Start torange(chooser.Start here, jets.Type type) { return strike.way(here.lat, here.lon, type.photos, option("run", type.hauls ? "14000" : type.mixed ? "16000" : "0").todouble()); }
+priv chooser.Start torange(chooser.Start here, jets.Type type) { return strike.way(here.lat, here.lon, type.photos, option("run", type.hauls ? "14000" : type.slow ? "16000" : type.mixed ? "22000" : "0").todouble()); }
 // A start of the page that names an airport and means the way to the training range beside it.
 priv bool ranged(chooser.Start s, jets.Type type) { return type.mixed ? s.how == "strike" && s.code != "" : s.how == "fight" && (type.bomber || type.hauls); }
 class Game {
@@ -256,7 +256,7 @@ class Game {
         p.ap.slowest = type.holds[0];
         p.ap.fastest = type.holds[1];
         if (type.bomber) p.bayname = type.id == "sr71" ? "Sensör bölmesi" : "Bomba yuvaları";
-        if ("f14 f15 su35 mig29 f18 a10".contains(type.id)) p.bayname = "";      // missiles on rails and pylons
+        if ("f14 f15 f16 su35 mig29 f18 a10".contains(type.id)) p.bayname = "";      // missiles on rails and pylons
         if (type.hauls) {
             p.hauls = true;
             p.baytime = type.ramp;
@@ -413,17 +413,17 @@ class Game {
                 // and the transports with their escorts that it may meet: read while the game goes on, unless the flight is about one
                 fight.convoys = !online;
                 fight.luck = option("convoy", "-1").todouble();                 // (tests: --convoy=1 the first opponents are a convoy, 0 never)
-                fight.slow = type.mixed ? 0.58 : 1;
-                fight.power = min(type.mixed ? 1.0 : pilot.MIL, type.battle + 0.2);
+                fight.slow = type.slow ? 0.58 : 1;
+                fight.power = min(type.slow ? 1.0 : pilot.MIL, type.battle + 0.2);
                 fight.slowest = type.pace * 0.42;
                 fight.hidden = id == "f22" ? 0.6 : 1;
                 for (m : fight.convoymodels()) if (from != null && from.how == "convoy") fleet.ready(m); else if (!online) fleet.soon(m);
                 // one of ours that has to be protected: its escorts fly what the player flies
                 fight.pleas = option("plea", "-1").todouble();                  // (tests, with --convoy=1: --plea=1 a transport asks for help, 0 never)
-                for (k : support.kinds()) if (k.id == id && !type.mixed) fight.like = id;
+                for (k : support.kinds()) if (k.id == id && !type.slow) fight.like = id;
                 for (m : {"up_c17", "up_" + fight.like}) if (from != null && from.how == "escort") fleet.ready(m); else if (!online) fleet.soon(m);
             }
-            if (type.mixed) {                           // both: opponents in the air and targets on the ground
+            if (type.slow || type.mixed && from != null && from.how == "strike") {          // both: opponents in the air and targets on the ground; a fighter carries bombs only when it is sent there
                 strike = new strike.Strike(f, p, fleet, fight, sound, type.bombs, false);
                 strike.mixed = true;
                 strike.ground = (x, z) -> earth.height(x, z);
@@ -431,9 +431,13 @@ class Game {
                 strike.ready();
                 strike.sure = given("sure");
                 if (option("run", "") != "") strike.run = option("run", "").todouble();
-                fight.arms = {"ir", "bomb", "gun"};
-                fight.cannon(type.calibre, type.rate, type.muzzle, type.shell, 3.4, 1.7);
-                fight.fewer = 1;
+                strike.punch = type.shell / 22 * 3.2;
+                fight.arms = {"ir", "rdr", "bomb", "gun"};
+                if (type.slow) {
+                    fight.arms = {"ir", "bomb", "gun"};
+                    fight.cannon(type.calibre, type.rate, type.muzzle, type.shell, 3.4, 1.7);
+                    fight.fewer = 1;
+                }
                 fight.struck = (a, b) -> strike.strafed(a, b);
             }
             if (type.ships && p.s.bar.length == 3) {
@@ -569,6 +573,7 @@ class Game {
             }
         }
         hud = new hud.Hud(g);
+        hud.thick = option("hudline", "1").todouble();
         hud.glass = part.glass;
         if (office == null) {
             panels = new panels.Panels(f, part, g);
@@ -1022,14 +1027,14 @@ class Game {
             p.f.parking = false;
         }
         else if (how == "final") {
-            p.begin(startx - sin(k) * 5500, top + 300, startz + cos(k) * 5500, startheading, type.approach, false, p.s.fuelref * 0.4);
+            p.begin(startx - sin(k) * 5500, top + 300, startz + cos(k) * 5500, startheading, type.approach, false, p.s.fuelref * 0.4, type.nose, type.nose > 2 ? -3.0 : 0.0);
             p.gear = 1;
-            p.f.throttle = 0.35;
+            p.f.throttle = type.settle;
         } else if (how == "strike") {
             // over land on the way to the training range; the SR-71 high and fast
             double low = strike.bases.length > 0 ? max(0.0, earth.height(strike.bases[0].x, strike.bases[0].z)) : 0.0;
-            double h = strike.photos ? 23775 : type.hauls ? max(low + 457, strike.highest(startx, startz) + 150) : type.mixed ? max(low + 1100, strike.highest(startx, startz) + 600) : max(3658.0, strike.highest(startx, startz) + 1500);
-            p.begin(startx, h, startz, startheading, strike.photos ? 3.0 * flight.speedofsound(h) : type.hauls ? 92.6 * (1 + h * 4.8e-5) : type.mixed ? flight.trueair(type.pace, h) : 205.0, false, p.s.fuelref);
+            double h = strike.photos ? 23775 : type.hauls ? max(low + 457, strike.highest(startx, startz) + 150) : type.slow ? max(low + 1100, strike.highest(startx, startz) + 600) : type.mixed ? max(low + 2600, strike.highest(startx, startz) + 900) : max(3658.0, strike.highest(startx, startz) + 1500);
+            p.begin(startx, h, startz, startheading, strike.photos ? 3.0 * flight.speedofsound(h) : type.hauls ? 92.6 * (1 + h * 4.8e-5) : type.slow ? flight.trueair(type.pace, h) : 205.0, false, p.s.fuelref);
             p.gear = 0;
             p.f.throttle = type.task;
         } else if (how == "show") {                     // low and fast towards the airport, along its runway
@@ -1065,8 +1070,8 @@ class Game {
             fight.planned = how == "convoy";
             fight.guarding = how == "escort";
         }
-        if (fight != null) fight.reset(option("waves", "") != "" ? option("waves", "").todouble() : how == "escort" ? 0 : how == "convoy" ? 1.2 : how == "fight" ? 6 : how.startswith("final") || how == "aar" || how == "strike" ? 600 : type.mixed ? 240 : 40);     // (nobody disturbs a landing)
-        if (fight != null && type.mixed) fight.chosen = how == "strike" ? "gun" : "ir";
+        if (fight != null) fight.reset(option("waves", "") != "" ? option("waves", "").todouble() : how == "escort" ? 0 : how == "convoy" ? 1.2 : how == "fight" ? 6 : how.startswith("final") || how == "aar" || how == "strike" ? 600 : type.slow ? 240 : 40);     // (nobody disturbs a landing)
+        if (fight != null && type.mixed) fight.chosen = how != "strike" ? "ir" : type.slow ? "gun" : "bomb";
         if (strike != null) strike.reset();
         opened = false;
         d.maxg = 1;
@@ -1092,12 +1097,12 @@ class Game {
         else if (how == "tanker") p.say("Tanker görevi · FL150\nShift+M ile ikmal hortumlarını aç ve sabit uç (yatış < 30°, 170-285 kt). F-22'ler arkana gelip sepete girer ve yakıt alır", 10);
         else if (how == "strike" && type.hauls) p.say(on ? "Havadan ikmal\nDZ A önde 14 km · M kargo rampası · J palet at (basılı: seri) · yerdeki halka paletin düşeceği yer, yeşil olunca bırak · uçaksavara karşı 6 flare" : off + " (ikmal görevi için)", 10);
         else if (how == "strike" && strike.photos) p.say(on ? "Stratejik keşif · FL780 · Mach 3\nÜç hedefi fotoğrafla: J kameraları aç, hedefleri ekrandaki kamera şeridine al (yükseklik arttıkça şerit genişler). SAM'lar 79.000 ft üstüne çıkamaz — yüksek ve hızlı kal. Sonra üsse dön, in, N paraşüt" : off, 12);
-        else if (how == "strike" && type.mixed) p.say(on ? "Yer taarruzu\nEğitim hedefi A önde 16 km · Tab silah: top, füze, bomba · J ateş (basılı tut: seri) · yerdeki halka merminin veya bombanın düşeceği yer · uçaksavarlar 7 km'den ateş eder · 6 flare" : off, 10);
+        else if (how == "strike" && type.mixed) p.say(on ? "Yer taarruzu\nEğitim hedefi A önde {type.slow ? "16" : "22"} km · Tab silah: {type.slow ? "top, füze, bomba" : "bomba, top, füze"} · J ateş (basılı tut: seri) · yerdeki halka merminin veya bombanın düşeceği yer · uçaksavarlar 7 km'den ateş eder · 6 flare" : off, 10);
         else if (how == "strike") p.say(on ? "Bombardıman görevi\nEğitim hedefi A önde 30 km · M bomba yuvaları · J bomba bırak (basılı tut: seri) · yerdeki daire bombanın düşeceği yer · uçaksavarlara dikkat" : off, 9);
         else if (how == "show") p.say((sea ? "Gösteri uçuşu · gemi önde" : "Gösteri uçuşu · pist önde") + "\nF8 duman · Shift+R tam kuru güç · R basılı: art yakıcı", 7);
         else if (hauling()) { }
         else if (how == "stand") p.say("{from.called != "" ? from.called : from.title} · {port}\nPark freni çekili (V bırakır). Piste kadar taksi yap; Q / E burun tekerini çevirir", 7);
-        else if (how == "convoy") p.say(on ? "Kargo konvoyu\n{type.mixed ? "3,5" : "6"} km önünde bir C-17 ve {fight.escorts()} F-22 koruma, kargoyu düşür · Tab silah · J ateş · Shift+Tab hedef · 6 flare · arkadan sessizce yaklaşırsan seni geç fark ederler{radio}" : off, 11);
+        else if (how == "convoy") p.say(on ? "Kargo konvoyu\n{type.slow ? "3,5" : "6"} km önünde bir C-17 ve {fight.escorts()} F-22 koruma, kargoyu düşür · Tab silah · J ateş · Shift+Tab hedef · 6 flare · arkadan sessizce yaklaşırsan seni geç fark ederler{radio}" : off, 11);
         else if (how == "escort") p.say(on ? "Kargo koruması\nSol önündeki C-17 bizim. Saldırganlar üç dalga halinde gelir, bir kısmı ona bir kısmı size saldırır; onu düşürtme · Tab silah · J ateş · Shift+Tab hedef · 6 flare{radio}" : off, 11);
         else if (how == "fight") p.say(on ? "Hava muharebesi\nHaydutlar önde · Tab silah · J ateş · Shift+Tab hedef · 6 flare · {sea ? "gemiye" : "piste"} inip dur = yeniden silahlan{radio}" : off, 10);
         else if (how == "final") p.say("Piste yaklaşma · 3 NM · {port}\nTakım aşağıda. {level1}, 3° süzülüş, ~150 kt", 7);
@@ -1111,7 +1116,7 @@ class Game {
                 case "b2": more = "M bomba yuvaları · N drag rudder (hava freni)";
                 def: more = sea ? "G takım · K kanca" : "G takım · N hava freni";
             }
-            String where = type.hauls ? "8.000 ft · 220 kt" : type.mixed ? "10.000 ft · {type.knots:0} kt" : type.height > 7000 ? "FL250 · 300 kt" : "15.000 ft · 400 kt";
+            String where = type.hauls ? "8.000 ft · 220 kt" : type.slow ? "10.000 ft · {type.knots:0} kt" : type.height > 7000 ? "FL250 · 300 kt" : "15.000 ft · 400 kt";
             p.say("{where}\n{sea ? "Gemi önünde 20 NM. " : type.hauls ? "Havalimanına 20 NM. " : "Havalimanına 25 NM. "}{more}", where.startsWith("15") ? 5 : 6);
         } else switch (type.id) {
             case "sr71": p.say("Kara pisti · SR-71\nF4 tam güç + afterburner (2× J58), ~210 kt'ta S ile kaldır, G takım. İnişte N sürükleme paraşütü", 8);
@@ -1620,6 +1625,8 @@ class Game {
         if (jet != null) {
             jet.loaded("ir", fight.heat);
             jet.loaded("rdr", fight.radar);
+            jet.loaded("rack", strike != null ? 1 : 0);
+            if (strike == null) jet.loaded("bomb", 0);
         }
         if (mixed) {
             if (fight.filled) strike.bombs = strike.most;

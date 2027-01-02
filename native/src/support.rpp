@@ -9,6 +9,7 @@ class Kind { String id; String name; String about; double tight; double fast; in
 priv final String[] KINDS = {
     "f22|F-22A|çevik, düşman onu geç görür|9|430|3|1|100|4800",
     "f15|F-15C|hızlı, en çok füzeyi o taşır|7.5|430|4|1|115|4800",
+    "f16|F-16C|küçük ve çevik, iyi dönen avcı|9|415|2|1.1|95|4500",
     "f14|F-14B|füzesini en uzaktan o atar|6.5|420|4|1|120|7500",
     "su35|Su-35S|en dar dönüşü o yapar|9.5|410|3|1|105|4800",
     "mig29|MiG-29|yakın dövüşçü|8.5|400|2|1.2|95|4200",

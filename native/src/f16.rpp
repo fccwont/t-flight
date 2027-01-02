@@ -1,0 +1,707 @@
+// F-16C Block 50 Fighting Falcon: outside and office from the FlightGear F-16 (GPL-2.0, github.com/NikolaiVChr/f16).
+// Port of sim/f22/{f16aircraft,f16cockpit}.js.
+pack canvas;
+pack engine;
+pack jet;
+pack jetpages;
+pack mx;
+pack numbers;
+pack office;
+pack state;
+
+priv final String E = "fdm/jsbsim/elec/"; priv final String SW = "fdm/jsbsim/elec/switches/"; priv final String TP = "controls/test/test-panel/"; priv final String LP = "controls/lighting/lighting-panel/";
+priv final String EX = "controls/lighting/ext-lighting-panel/"; priv final String AV = "f16/avionics/"; priv final String EW = "f16/ews/"; priv final String FBW = "fdm/jsbsim/fcs/fly-by-wire/";
+priv final String UHF = "instrumentation/comm/frequencies/current-mhz-digit-"; priv final String MODE = "sim/model/f16/controls/navigation/instrument-mode-panel/mode/rotary-switch-knob";
+priv final String COURSE = "instrumentation/nav/radials/selected-deg"; priv final String BUG = "instrumentation/heading-indicator/heading-bug-deg"; priv final String S = "surface-positions/"; priv final String G = "sim/multiplay/generic/float";
+priv final String AIRSOURCE = "controls/ventilation/airconditioning-source";
+
+class Body extends jet.Jet {
+    Body() {
+        nozzles = {G + "[0]"};
+        steering = 32;
+    }
+    // flaperons 20 degrees down as flaps, 20 up and down for the roll; the tail helps with up to 5 degrees on each side
+    fun law() {
+        var s = p.f;
+        double e = -s.elevator * 25;
+        double d = s.aileron * 5;
+        double l = s.flap * 20;
+        turn("stabL", mx.clamp(e + d, -25, 25));
+        turn("stabR", mx.clamp(e - d, -25, 25));
+        turn("flapL", mx.clamp(l + s.aileron * 20, -23, 20));
+        turn("flapR", mx.clamp(l - s.aileron * 20, -23, 20));
+        turn("rudder", s.rudder * 30);
+    }
+    fun values(double dt) {
+        // leading edge flaps: 1.38 x angle of attack - 9.05 x q / p + 1.45 degrees (flight manual), 2 degrees up with weight on the wheels
+        double thin = max(0.15, 1 - 2.25577e-5 * p.f.pos[1]);
+        double v = mx.hypot3(p.f.vel[0], p.f.vel[1], p.f.vel[2]);
+        double q = 0.5 * 1.225 * pow(thin, 4.2559) * v * v / (101325 * pow(thin, 5.2559));
+        set(S + "flap-pos-norm", ease("lef", p.f.onground ? -2.0 : mx.clamp(1.38 * p.c.alpha - 9.05 * q + 1.45, -2, 25), 35));
+        set(G + "[7]", p.f.onground ? mx.clamp(p.f.steer / 0.5585, -1, 1) : 0.0);
+        set("engines/engine/n1", p.e.n2() * 0.5);
+        set("sim/multiplay/generic/short[5]", p.e.n2() * 0.5);
+        // the wings bend up a little under load
+        double w = p.f.onground ? 0.0 : mx.clamp((p.c.nz - 1) * 0.012, -0.03, 0.09);
+        set("sim/systems/wingflexer/z-m-tip", w);
+        set("sim/systems/wingflexer/z-m-outer", w * 0.66);
+        set("sim/systems/wingflexer/z-m-middle", w * 0.4);
+        set("sim/systems/wingflexer/z-m-inner", w * 0.12);
+    }
+}
+
+// The stations from which the weapons leave one after the other.
+priv int[] RADAR = {1, 9, 2, 8}; priv int[] HEAT = {3, 7}; priv int[] BOMBS = {4, 6, 4, 6, 4, 6};
+priv double[] OX = {98.0, 177, 256, 335, 414}; priv double[] OY = {104.0, 176, 249, 321, 394};          // the buttons round a display
+// springs back: these buttons stay pressed only for a moment
+priv String[] SPRINGS = {"controls/icp/", "controls/MFD", "f16/avionics/rtn-seq", "f16/avionics/ded-up-down", "f16/avionics/emer-jett", "f16/avionics/caution/", "controls/gear/gear-horn", "controls/test/", "f16/ews/jmr-md", "instrumentation/radar/iff"};
+priv String[] FAULTS = {"elec-sys|ELEC  SYS  FAIL", "engine-fault|ENG   A/I  SEC", "fwd-fuel-low|FUEL  FWD  LOW", "aft-fuel-low|FUEL  AFT  LOW", "hook|HOOK  DOWN", "le-flaps|FLCS  LEF  LOCK", "oxy-low|OBOG  LOW", "seat-not-armed|SEAT  NOT  ARMED",
+    "cabin-press|ECS   CAB  PRESS", "probe-heat|PROB  HEAT MON", "avionics|MMC   BUS  FAIL", "equip-hot|ECS   EQP  HOT", "overheat|ENG   HOT", "stores-config|SMS   STORE CAT"};
+
+class Pit extends office.Office {
+    priv Map<String, fun(state.State) -> bool> cautions = new Map(); priv Map<String, fun(state.State) -> bool> reds = new Map(); priv String[] lit = {}; priv bool seen = true;
+    priv String left = "fcr"; priv String right = "hsd"; priv double edge = 7; priv double scope = 40; priv double miles = 30; priv String ded = "cni"; priv int stpt = 1; priv int bingo = 1500; priv int alow = 500; priv double power = 2;
+    priv int timing = -1; priv double stopped;                          // the stop watch: -1 = at zero, 1 = runs, 0 = stands
+    priv u32 white = canvas.rgb(0xe6ece7); priv u32 cyan = canvas.rgb(0x43c4e6); priv u32 green = canvas.rgb(0x4fe58b); priv u32 yellow = canvas.rgb(0xffd84a); priv u32 red = canvas.rgb(0xff5a4c); priv u32 dark = canvas.rgb(0x030607); priv u32 black = canvas.rgb(0x05080a);
+
+    priv int k(String name) { return numbers.round(c.get(name)); }
+    priv bool runs() { return c.n2[0] > 55; }
+    priv double aside() { return state.rel(c.brg - c.get(COURSE)); }
+    priv double megahertz() { return k(UHF + "5") * 100 + k(UHF + "4") * 10 + k(UHF + "3") + k(UHF + "2") * 0.1 + k(UHF + "1") * 0.005; }
+    // One digit of a counter: turns over while the digits below it go through their last part.
+    priv double digit(double v, double n) {
+        double d = v / n;
+        return floor(d) % 10 + mx.clamp((d - floor(d) - 0.95) * 20, 0, 1);
+    }
+    // Fuel in pounds: the tank under the body first, then the wings, then front and rear together.
+    priv double main() { return min(c.fuel, 6062.0); }
+    priv double hand(bool aft) {
+        switch (k("controls/fuel/qty-selector")) {
+            case 0: return 2000;
+            case 2: return min(480.0, main() / 2);
+            case 3: return mx.clamp(c.fuel - 6062, 0, 1100) / 2;
+            case 4: return 0;
+            case 5: return aft ? 0.0 : max(0.0, c.fuel - 7162);
+        }
+        return main() * (aft ? 0.46 : 0.54);
+    }
+    priv bool coming() {
+        for (m : c.msl) if (m.coming) return true;
+        return false;
+    }
+    priv double stands() { return c.gear > 0.995 ? 1 : c.gear < 0.005 ? 0 : c.gear; }
+    fun values() {
+        var a = props;
+        cautions["elec-sys"] = c -> !runs();
+        cautions["engine-fault"] = c -> !c.sw("f16/engine/eec-switch");
+        cautions["sec"] = c -> !c.sw("f16/engine/eec-switch");
+        cautions["fwd-fuel-low"] = c -> main() * 0.54 < 400;
+        cautions["aft-fuel-low"] = c -> main() * 0.46 < 250;
+        cautions["hook"] = c -> c.hook > 0.02;
+        cautions["le-flaps"] = c -> !c.sw("f16/fcs/le-flaps-switch");
+        cautions["oxy-low"] = c -> c.get(AV + "o2-switch") <= 0.05;
+        cautions["seat-not-armed"] = c -> !c.sw("controls/seat/ejection-safety-lever");
+        cautions["cabin-press"] = c -> c.alt > 27000 && k(AIRSOURCE) != 1;
+        cautions["probe-heat"] = c -> c.get(AV + "probe-heat-switch") < 0;
+        cautions["avionics"] = c -> !c.sw(AV + "power-mmc");
+        cautions["equip-hot"] = c -> k(AIRSOURCE) == 0;
+        cautions["overheat"] = c -> c.egt[0] > 1060 || c.sw(TP + "fire-ovht-test");
+        cautions["stores-config"] = c -> !c.sw(FBW + "enable-cat-III") && c.bombs > 0;
+        reds["engine"] = c -> !runs();
+        reds["hyd"] = c -> c.n2[0] < 42;
+        reds["canopy"] = c -> c.canopy > 0.01;
+        reds["dbu"] = c -> c.sw("f16/fcs/digital-backup");
+
+        a.on(AV + "power-ufc-warm", c -> c.power && c.sw(AV + "power-ufc") ? 1 : 0);
+        a.on(SW + "main-pwr", c -> c.battery ? power : 0);
+        a.on(SW + "epu-cover", c -> k(SW + "epu") == 1 ? 0 : 1);
+        a.on("f16/engine/eec-cover", c -> c.sw("f16/engine/eec-switch") ? 0 : 1);
+        a.on(E + "bus/light/main-gen", c -> runs() ? 0 : 1);
+        a.on(E + "bus/light/stby-gen", c -> c.n2[0] > 50 ? 0 : 1);
+        a.on(E + "bus/light/flcs-pmg", c -> c.n2[0] > 40 ? 0 : 1);
+        a.on(E + "bus/light/acft-batt-to-flcs", c -> c.n2[0] > 40 ? 0 : 1);
+        a.on(E + "bus/light/flcs-pwr", c -> c.sw(SW + "flcs-pwr-test") ? 1 : 0);
+        a.on(E + "sources/batt-bus", c -> c.power ? 1 : 0);
+        a.on(E + "sources/epu-cmd", c -> k(SW + "epu") == 2 ? 1 : 0);
+        a.on(E + "sources/epu-gen-volt", c -> k(SW + "epu") == 2 || c.sw(TP + "epu-test") ? 115 : 0);
+        a.on(E + "sources/epu-require-hydrazine", c -> k(SW + "epu") == 2 && c.n2[0] < 75 ? 1 : 0);
+        a.on(TP + "mal-ind-lts", c -> c.power && c.sw(TP + "mal-ind-lts-btn") ? 1 : 0);
+        a.on(LP + "mal-ind-lts-brightness", c -> c.power ? 1 : 0);
+        a.on("controls/lighting/ar-nws", c -> !c.power ? 0 : c.sw("systems/refuel/switch") ? 3 : c.wow ? 2 : 0);
+        a.on(AV + "cockpit_blinker3hz/state", c -> coming() && (int) floor(c.t * 6) % 2 != 0 ? 1 : 0);
+        a.on("payload/armament/MAW-active", c -> coming() ? 1 : 0);
+        a.on("f16/engine/jfs-start-switch", c -> c.apu != engine.OFF ? 1 : 0);
+        a.on("f16/engine/jfs-full-speed", c -> c.apu == engine.READY ? 1 : 0);
+        a.on("f16/engine/cutoff-release-lever", c -> c.engstates[0] == engine.OFF ? 1 : 0);
+        a.on(FBW + "pitch/alpha-indicated", c -> mx.clamp(c.wow && c.ias < 60 ? 0.0 : c.alpha, -5, 32));
+        a.on(FBW + "digital-backup", c -> c.get("f16/fcs/digital-backup"));
+        a.on(FBW + "tef/tef-pos-norm", c -> c.flap);
+        a.on("fdm/jsbsim/fcs/canopy-pos-norm", c -> c.canopy);
+        a.on("fdm/jsbsim/atmosphere/density-altitude", c -> c.alt);
+        a.on("velocities/speed-down-fps", c -> -c.vs / 60);
+        a.on("consumables/fuel/total-fuel-lbs-1", c -> 0);
+        a.on("consumables/fuel/total-fuel-lbs-10", c -> 0);
+        for (n : {100, 1000, 10000}) {
+            double of = n;
+            a.on("consumables/fuel/total-fuel-lbs-{n}", c -> digit(c.fuel, of) * of);
+        }
+        for (n : 3..5) {
+            double of = pow(10, n - 1);
+            a.on("f16/cockpit/fuel-flow-digit-{n}", c -> digit(floor(c.ff[0] / 20 + 0.5) * 20, of));
+        }
+        a.on("f16/fuel/hand-fwd-lag", c -> hand(false));
+        a.on("f16/fuel/hand-aft-lag", c -> hand(true));
+        a.on("engines/engine/ftit-degc", c -> c.egt[0]);
+        a.on("engines/engine/nozzle-pos-norm-lag", c -> c.nozzle);
+        a.on("f16/cockpit/oxygen-liters-output", c -> 4.6);
+        a.on(AV + "oxy-psi", c -> c.get(AV + "o2-switch") > 0.05 ? 72 : 0);
+        a.on("f16/cockpit/pressure-ft", c -> c.alt < 8000 ? c.alt : 8000 + max(0.0, c.alt - 23000) * 0.42);
+        a.on(AV + "vvi-indicated-speed-fps", c -> mx.clamp(c.vs / 60, -100, 100));
+        a.on("fdm/jsbsim/systems/hydraulics/sysa-psi", c -> 3050 * mx.clamp((c.n2[0] - 18) / 34, 0, 1));
+        a.on("fdm/jsbsim/systems/hydraulics/sysb-psi", c -> 3050 * mx.clamp((c.n2[0] - 18) / 34, 0, 1));
+        a.on(S + "speedbrake-pos-anim-lag", c -> !c.power ? -165 : c.sb > 0.03 ? -270 : -35);
+        a.on("instrumentation/attitude-indicator[2]/indicated-pitch-deg", c -> c.pitch);
+        a.on("instrumentation/attitude-indicator[2]/indicated-roll-deg", c -> c.roll);
+        a.on("controls/engines/engine/throttle-movement", c -> c.engstates[0] == engine.OFF ? 0 : 0.123 + 0.877 * c.throttle);
+        a.on("controls/engines/engine/augmentation", c -> c.throttle > 0.905 ? 1 : 0);
+        a.on("f16/cockpit/tailhook-handle", c -> c.hookhandle ? 1 : 0);
+        a.on("controls/lighting/landing-light", c -> c.landlight ? 1 : 0);
+        a.on("controls/gear/brake-parking", c -> c.parking ? 1 : 0);
+        a.on(EX + "master", c -> c.lights ? 1 : 0);
+        for (n : {"", "[1]", "[2]"}) a.on("gear/gear" + n + "/position-norm", c -> stands());
+        a.on("instrumentation/nav/in-range", c -> 0);
+        a.on(COURSE + "-knob", c -> c.get(COURSE));
+        a.on(EW + "rwr-pri", c -> c.get(EW + "rwr-show-priority-only"));
+        a.on(EW + "rwr-unk", c -> c.get(EW + "rwr-show-unknowns"));
+        a.on(AV + "caution/master", c -> c.master ? 1 : 0);
+        a.on("instrumentation/clock/indicated-sec", c -> c.clock + c.get("instrumentation/clock/offset-sec"));
+        a.on("instrumentation/clock/elapsed-sec", c -> stopped);
+        a.on("controls/MFD[1]/mode", c -> 1);
+        for (n : {"batt-1", "batt-2", "emergency-dc-1", "emergency-dc-2", "ess-dc", "flcc/a", "flcc/b", "flcc/c", "flcc/d"}) a.on(E + "bus/" + n, c -> c.power ? 28 : 0);
+        for (n : {"emergency-ac-1", "emergency-ac-2", "ess-ac"}) a.on(E + "bus/" + n, c -> c.power ? 115 : 0);
+        for (n : cautions) {
+            var f = cautions[n];
+            a.on(AV + "caution/" + n, c -> c.power && f(c) ? 1 : 0);
+        }
+        for (n : {"adc", "flcs"}) a.on(AV + "caution/" + n, c -> 0);
+    }
+
+    // ---- displays ----
+    bool on(String name) {
+        if (name == "mfdl") return c.sw(AV + "power-mfd") && c.get(AV + "mfd-l-brt") > 0.02;
+        if (name == "mfdr") return c.sw(AV + "power-mfd") && c.get(AV + "mfd-r-brt") > 0.02;
+        if (name == "ded" || name == "pfl") return c.sw(AV + "power-ufc");
+        if (name == "rwr") return c.sw(EW + "ew-rwr-switch");
+        return true;
+    }
+    priv jetpages.Style plain = new jetpages.Style();
+    fun draw(String name, canvas.Canvas x, double w, double h) {
+        switch (name) {
+            case "mfdl": page(left, x, w, h, 7);
+            case "mfdr": page(right, x, w, h, 33);              // (its inner edge lies behind the panel with the keys)
+            case "ded": lines(x, w, h, entry());
+            case "pfl": faults(x, w, h);
+            case "rwr": jetpages.threats(x, w, h, c, plain);
+            case "ehsi": situation(x, w, h);
+            case "uhf": small(x, w, h, numbers.fixed(megahertz(), 3));
+            case "chan": small(x, w, h, "07");
+        }
+    }
+    priv fun small(canvas.Canvas x, double w, double h, String s) {
+        x.clear(canvas.rgb(0x050705));
+        x.paint(canvas.rgb(0xff6a3c));
+        x.font(62, 700);
+        x.text(s, w / 2, h / 2 + 2, canvas.CENTER);
+    }
+    priv fun page(String name, canvas.Canvas x, double w, double h, double from) {
+        edge = from;
+        x.clear(dark);
+        if (name == "fcr") radar(x, w, h);
+        else if (name == "hsd") around(x, w, h);
+        else stores(x, w, h);
+    }
+    // One name beside a button; the page in use stands in a filled field.
+    priv fun put(canvas.Canvas x, String s, double X, double Y, int side, bool now = false) {
+        if (s == "") return;
+        x.paint(white);
+        if (now) {
+            double l = x.measure(s) + 8;
+            x.area(side == canvas.CENTER ? X - l / 2 : side == canvas.RIGHT ? X - l + 4 : X - 4, Y - 13, l, 25);
+            x.paint(black);
+        }
+        x.text(s, X, Y, side);
+    }
+    priv fun names(canvas.Canvas x, double w, double h, String[] top, String[] beside, String now) {
+        x.font(21, 700);
+        for (i : 0..4) {
+            put(x, top[i], OX[i], 17, canvas.CENTER);
+            put(x, beside[i], edge, OY[i], 0);
+        }
+        String[] below = {"SWAP", "FCR", "HSD", "SMS", "DCLT"};
+        for (i : 0..4) put(x, below[i], OX[i], h - 15, canvas.CENTER, below[i].tolower() == now);
+    }
+    // The range with an arrow up and one down.
+    priv fun arrows(canvas.Canvas x, double v) {
+        x.paint(white);
+        for (i : 0..1) {
+            double u = i == 0 ? -1.0 : 1.0;
+            double y = OY[i];
+            x.poly({edge + 1, y - 7 * u, edge + 19, y - 7 * u, edge + 10, y + 9 * u}, true);
+        }
+        x.font(22, 700);
+        x.text("" + numbers.round(v), edge, (OY[0] + OY[1]) / 2);
+    }
+    // Fire control radar: range upwards, direction across, 60 degrees to each side.
+    priv fun radar(canvas.Canvas x, double w, double h) {
+        double L = 62;
+        double T = 46;
+        double Z = 388;
+        double B = T + Z;
+        double cx = L + Z / 2;
+        double cy = T + Z / 2;
+        var lock = c.lock;
+        state.Track near1 = null;
+        for (b : c.bandits) if (abs(b.off) < 60 && abs(b.el) < 40 && (near1 == null || b.dist < near1.dist)) near1 = b;
+        double far = lock != null ? lock.dist : near1 != null ? near1.dist : 0;
+        scope = 160;
+        for (r : {80.0, 40, 20, 10}) if (r * 1852 >= far * 1.1) scope = r;
+        double most = scope;
+        fun(double) -> double px = a -> cx + mx.clamp(a, -60, 60) / 120 * Z;
+        fun(double) -> double py = d -> B - mx.clamp(d / (most * 1852), 0, 1) * Z;
+        x.pen(cyan);
+        x.width(2);
+        for (a : {-30, 0, 30}) x.line({px(a), B, px(a), B - 12});
+        for (i : 1..3) {
+            double y = T + Z * i / 4;
+            x.line({L + Z, y, L + Z - 12, y, L, y, L + 12, y});
+        }
+        // the horizon
+        x.save();
+        x.clipbox(L, T, Z, Z);
+        x.shift(cx, cy);
+        x.turn(-c.roll * mx.DEG);
+        x.shift(0, mx.clamp(c.pitch, -30, 30) * 4);
+        x.width(2.2);
+        x.path({-118.0, 12, -118, 0, -34, 0});
+        x.path({118.0, 12, 118, 0, 34, 0});
+        x.restore();
+        // where the antenna looks: direction below, height on the left
+        double ax = px(lock != null ? lock.off : 60 * sin(c.t * 1.15));
+        double ey = cy - mx.clamp((lock != null ? lock.el : 0.0) / 40, -1, 1) * Z * 0.42;
+        x.pen(cyan);
+        x.width(3);
+        x.line({ax - 9, B + 9, ax + 9, B + 9, ax, B + 9, ax, B - 2, L - 9, ey - 9, L - 9, ey + 9, L - 9, ey, L + 2, ey});
+        // what it sees; the two bars of the cursor at the nearest one
+        x.paint(white);
+        for (b : c.bandits) if (!b.lock && abs(b.off) < 60 && abs(b.el) < 40 && b.dist <= scope * 1852) x.area(px(b.off) - 7, py(b.dist) - 6, 14, 12);
+        if (lock == null) {
+            double X = near1 != null ? px(near1.off) : cx;
+            double Y = near1 != null ? py(near1.dist) : T + Z * 0.5;
+            x.pen(white);
+            x.width(2.4);
+            x.line({X - 15, Y - 13, X - 15, Y + 13, X + 15, Y - 13, X + 15, Y + 13});
+            x.font(18, 600);
+            x.text(jetpages.pad(min(50.0, c.alt / 1000 + 20), 2), X + 22, Y - 9);
+            x.text("00", X + 22, Y + 9);
+        } else {
+            double X = px(lock.off);
+            double Y = py(lock.dist);
+            double q = (lock.hdg - c.hdg) * mx.DEG;
+            x.ink(yellow);
+            x.width(2.4);
+            x.area(X - 7, Y - 6, 14, 12);
+            x.ring(X, Y, 16);
+            x.line({X + sin(q) * 16, Y - cos(q) * 16, X + sin(q) * 36, Y - cos(q) * 36});
+            x.font(19, 700);
+            x.text("" + numbers.round(lock.alt / 1000), X, Y + 28, canvas.CENTER);
+            x.font(20, 700);
+            x.paint(white);
+            double turned = state.rel(lock.hdg - lock.brg);
+            x.text("{numbers.round((180 - abs(abs(turned) - 180)) / 10)}{turned < 0 ? "L" : "R"}", L + 20, T + 14);
+            x.text("{jetpages.pad(((lock.hdg % 360) + 360) % 360, 3)}°", L + 90, T + 14);
+            x.text("" + numbers.round(lock.kts), L + 200, T + 14);
+            x.text((lock.vc >= 0 ? "+" : "") + numbers.round(lock.vc) + "K", L + Z - 20, T + 14, canvas.RIGHT);
+            x.text(numbers.fixed(lock.dist / 1852, 1), L + Z - 20, B - 16, canvas.RIGHT);
+            if (c.sel == "ir" || c.sel == "rdr") {
+                double least = c.sel == "ir" ? 600 : 2200;
+                double reaches = c.sel == "ir" ? 9000 : 34000;
+                double a = py(least);
+                double b = py(reaches);
+                double y = py(lock.dist);
+                double z = L + Z - 20;
+                x.pen(white);
+                x.line({z - 7, a, z + 5, a, z - 7, b, z + 5, b, z, a, z, b});
+                x.poly({z - 5, y, z - 17, y - 8, z - 17, y + 8}, true);
+                x.ring(cx, cy, 84 - 36 * mx.clamp(abs(lock.off) / 45, 0, 1));
+                x.ring(cx + mx.clamp(lock.off, -40, 40) * 2.3, cy - mx.clamp(lock.el, -30, 30) * 2.3, 5, true);
+                if (lock.dist > least && lock.dist < reaches && (int) floor(c.t * 4) % 2 != 0) {
+                    x.font(30, 700);
+                    x.paint(yellow);
+                    x.text("SHOOT", cx, T + 64, canvas.CENTER);
+                }
+            }
+        }
+        names(x, w, h, {"CRM", lock != null ? "STT" : "RWS", "NORM", "OVRD", "CNTL"}, {"", "", "A6", "4B", ""}, "fcr");
+        arrows(x, scope);
+        if (!c.sw(AV + "power-fcr")) {
+            x.paint(yellow);
+            x.font(30, 700);
+            x.text("FCR OFF", cx, cy + 40, canvas.CENTER);
+        }
+    }
+    // The map: nose up, the own aircraft in the lower third.
+    priv fun around(canvas.Canvas x, double w, double h) {
+        double X = w / 2;
+        double Y = 318;
+        double P = 232;
+        double unit = P / (miles * 1852);
+        double q = c.hdg * mx.DEG;
+        double cq = cos(q);
+        double sq = sin(q);
+        double ox = c.x;
+        double oz = c.z;
+        fun(double, double) -> double px = (u, v) -> X + ((u - ox) * cq + (v - oz) * sq) * unit;
+        fun(double, double) -> double py = (u, v) -> Y + (-(u - ox) * sq + (v - oz) * cq) * unit;
+        x.save();
+        x.clipbox(40, 34, w - 80, h - 68);
+        x.ink(cyan);
+        x.width(1.8);
+        for (i : 1..3) x.ring(X, Y, P * i / 3);
+        double r = P * 0.667;
+        for (i : 0..3) {
+            double g = i * mx.PI / 2 - q;
+            double in = r - (i == 0 ? 22 : 10);
+            x.line({X + sin(g) * r, Y - cos(g) * r, X + sin(g) * in, Y - cos(g) * in});
+        }
+        x.font(18, 700);
+        x.text("N", X + sin(-q) * (r + 13), Y - cos(-q) * (r + 13), canvas.CENTER);
+        // what the radar covers, the airfields, the way to the chosen place
+        double beam = min(P * 1.5, scope * 1852 * unit);
+        double wide = sin(60 * mx.DEG) * beam;
+        x.width(1.6);
+        x.line({X, Y, X - wide, Y - beam / 2, X, Y, X + wide, Y - beam / 2});
+        x.ink(white);
+        x.width(2);
+        x.font(17, 600);
+        for (a : c.fields) {
+            double u = px(a.x, a.z);
+            double v = py(a.x, a.z);
+            if (u < -50 || u > w + 50 || v < -50 || v > h + 50) cont;
+            x.ring(u, v, 6);
+            x.text(a.code, u + 11, v - 9);
+        }
+        if (c.on) {
+            double g = (c.brg - c.hdg) * mx.DEG;
+            double l = min(900.0, c.dist * 1852 * unit);
+            x.pen(yellow);
+            x.dash({7, 6});
+            x.line({X, Y, X + sin(g) * l, Y - cos(g) * l});
+            x.solid();
+        }
+        for (b : c.bandits) {
+            double u = px(b.x, b.z);
+            double v = py(b.x, b.z);
+            if (u < -50 || u > w + 50 || v < -50 || v > h + 50) cont;
+            x.ink(b.lock ? yellow : red);
+            x.width(2.4);
+            x.save();
+            x.shift(u, v);
+            x.turn((b.hdg - c.hdg) * mx.DEG);
+            if (b.lock) x.poly({-9.0, 8, 0, -8, 9, 8}, true);
+            x.path({-9.0, 8, 0, -8, 9, 8});
+            x.line({0.0, -8, 0, -24});
+            x.restore();
+            x.font(16, 700);
+            x.text("" + numbers.round(b.alt / 1000), u, v + 20, canvas.CENTER);
+        }
+        x.restore();
+        x.pen(cyan);
+        x.width(3);
+        x.line({X, Y - 15, X, Y + 17, X - 15, Y, X + 15, Y, X - 7, Y + 15, X + 7, Y + 15});
+        names(x, w, h, {"DEP", "DCPL", "NORM", "", "CNTL"}, {"", "", "", "FZ", ""}, "hsd");
+        arrows(x, miles);
+        if (c.on) {
+            x.paint(yellow);
+            x.font(20, 700);
+            x.text("{jetpages.pad(c.brg, 3)}°", w - 8, 408, canvas.RIGHT);
+            x.text(numbers.fixed(c.dist, 1), w - 8, 432, canvas.RIGHT);
+        }
+    }
+    // How many of a kind still hang on a station.
+    priv int hung(int[] order, int left, int n) {
+        int q = 0;
+        for (i : 0..order.length - 1) if (order[i] == n && i >= order.length - left) q++;
+        return q;
+    }
+    priv fun stores(canvas.Canvas x, double w, double h) {
+        x.font(20, 700);
+        for (n : 1..9) {
+            if (n == 5) cont;
+            bool west = n < 5;
+            double X = west ? 62 : w - 62;
+            double Y = west ? 112 + (4 - n) * 84 : 112 + (n - 6) * 84;
+            int side = west ? 0 : canvas.RIGHT;
+            int r = hung(RADAR, c.rdr, n);
+            int i = hung(HEAT, c.ir, n);
+            int b = hung(BOMBS, c.bombs, n);
+            bool chosen = r > 0 && c.sel == "rdr" || i > 0 && c.sel == "ir" || b > 0 && c.sel == "bomb";
+            x.paint(white);
+            x.text("" + n, west ? X - 6 : X + 6, Y, west ? canvas.RIGHT : 0);
+            x.text(n == 4 || n == 6 ? "1 TER-9A" : "1 LAU-129", west ? X + 8 : X - 8, Y, side);
+            String s = r > 0 ? "{r} A-120B" : i > 0 ? "{i} A-9X" : b > 0 ? "{b} M82" : "---";
+            if (chosen) {
+                double l = x.measure(s) + 8;
+                x.area(west ? X + 4 : X - 4 - l, Y + 11, l, 24);
+            }
+            x.paint(chosen ? black : green);
+            x.text(s, west ? X + 8 : X - 8, Y + 24, side);
+        }
+        x.paint(c.sel == "gun" ? 0xFFFFFFFF : green);
+        x.font(24, 700);
+        x.text("{c.gun} GUN", w / 2, 70, canvas.CENTER);
+        x.font(18, 600);
+        x.paint(white);
+        x.text("PGU-28", w / 2, 94, canvas.CENTER);
+        x.text("5 300GAL", w / 2, 196, canvas.CENTER);
+        x.paint(cyan);
+        x.text("CHAFF/FLARE {c.cm}", w / 2, 408, canvas.CENTER);
+        x.font(26, 700);
+        x.paint(c.arm ? green : white);
+        x.text(c.arm ? "ARM" : "SAF", w / 2, 300, canvas.CENTER);
+        if (c.sel != "") {
+            x.paint(yellow);
+            x.text(c.sel == "ir" ? "AAM  A-9X" : c.sel == "rdr" ? "AAM  A-120B" : c.sel == "bomb" ? "CCIP  M82" : "GUN", w / 2, 336, canvas.CENTER);
+            if (c.arm && c.lock != null) x.text("RDY", w / 2, 368, canvas.CENTER);
+        }
+        names(x, w, h, {c.sel == "bomb" ? "A-G" : "A-A", c.sel == "gun" ? "GUN" : c.sel == "bomb" ? "CCIP" : c.sel == "" ? "" : "AAM", "", "INV", "S-J"}, {"", "", "", "", ""}, "sms");
+    }
+
+    // ---- data entry display, fault list ----
+    priv String time(double t) {
+        int s = ((int) floor(t) % 86400 + 86400) % 86400;
+        return numbers.padded(s / 3600, 2) + ":" + numbers.padded(s / 60 % 60, 2) + ":" + numbers.padded(s % 60, 2);
+    }
+    priv String wide(String s, int n) {
+        while (s.length < n) s = " " + s;
+        return s;
+    }
+    priv int pounds() { return numbers.round(c.fuel / 10) * 10; }
+    priv String[] entry() {
+        String hz = numbers.fixed(megahertz(), 2);
+        switch (ded) {
+            case "stpt": {
+                if (!c.on) return {"        STPT  *{stpt}*  MAN", "", "   NO STEERPOINT", "", ""};
+                return {"        STPT  *{stpt}*  MAN", "   BRG  {jetpages.pad(c.brg, 3)}°", "   DIST {numbers.fixed(c.dist, 1)} NM", "   TOS  " + time(c.clock + c.dist / max(60.0, c.gs) * 3600), ""};
+            }
+            case "uhf": return {"        UHF   MAIN", "        " + hz, "   PRE     7    *       *", "        BOTH", "   MAN"};
+            case "vhf": return {"        VHF    ON", "        121.50", "   PRE    12    *       *", "", "   MAN"};
+            case "iff": return {"  IFF   ON   STAT  DEG", "  M1  34    M4  B(6)", "  M2 4321   MC  (5)", "  M3 6400   MS  (8)", ""};
+            case "ils": return {"  TCN T/R    ILS  ON", "", "  CHAN *20*  CMD STRG", "  BAND X(0) FRQ 110.30", "            CRS   {jetpages.pad(((c.get(COURSE) % 360) + 360) % 360, 3)}°"};
+            case "alow": return {"          ALOW", "", "   CARA ALOW *" + wide("" + alow, 5) + "FT*", "   MSL FLOOR   5000FT", "   TF ADV (MSL)"};
+            case "bingo": return {"         BINGO", "", "   SET    *" + wide("" + bingo, 5) + "LBS*", "   TOTAL   " + wide("" + pounds(), 5) + "LBS", ""};
+            case "time": return {"           TIME", "   SYSTEM     " + time(c.clock), "   HACK       " + time(stopped), "   DELTA TOS  00:00:00", ""};
+            case "list": return {"          LIST", " 1DEST 2BNGO 3VIP  RINTG", " 4NAV  5MAN  6INS  EDLNK", " 7CMDS 8MODE 9VRP  0MISC", ""};
+            case "crus": return {"       *HOME*", "   FUEL   " + pounds() + "LBS", "   RANGE  {numbers.round(c.fuel / max(600.0, c.ff[0]) * c.tas)}NM", "   OPT ALT  35000FT", "   WIND   000°   0KTS"};
+        }
+        return {" UHF " + hz + "   STPT *" + wide("" + stpt, 3), "", " VHF 121.50    " + time(c.clock), "", " M 34  C 6400  MAN  T 20X"};
+    }
+    priv fun lines(canvas.Canvas x, double w, double h, String[] l) {
+        x.clear(canvas.rgb(0x04080a));
+        x.paint(canvas.rgb(0x8dff72));
+        x.fade(0.25 + 0.75 * mx.clamp(c.get(LP + "data-entry-display"), 0, 1));
+        x.font(27.5, 700);
+        for (i : 0..l.length - 1) x.text(l[i], 92, 20 + i * ((h - 38) / 4));
+        x.fade(1);
+    }
+    priv fun faults(canvas.Canvas x, double w, double h) {
+        String[] l = {"      F-ACK", ""};
+        for (s : FAULTS) {
+            var q = s.split("|");
+            if (l.length < 5 && cautions[q[0]](c)) l.add("   " + q[1]);
+        }
+        lines(x, w, h, l.length > 2 ? l : {""});
+    }
+    // ---- horizontal situation: compass, course with its deviation, the way to the station ----
+    priv fun situation(canvas.Canvas x, double w, double h) {
+        double X = w / 2;
+        double Y = h / 2 + 8;
+        double P = 148;
+        double crs = c.get(COURSE);
+        double bug = c.get(BUG);
+        x.clear(canvas.rgb(0x040708));
+        x.ink(white);
+        x.width(2.2);
+        for (i : 0..71) {
+            double g = (i * 5 - c.hdg) * mx.DEG;
+            double r = P - (i % 2 != 0 ? 8 : 15);
+            x.line({X + sin(g) * P, Y - cos(g) * P, X + sin(g) * r, Y - cos(g) * r});
+        }
+        x.font(24, 700);
+        String[] sides = {"N", "3", "6", "E", "12", "15", "S", "21", "24", "W", "30", "33"};
+        for (i : 0..11) {
+            double g = (i * 30 - c.hdg) * mx.DEG;
+            x.save();
+            x.shift(X + sin(g) * (P - 32), Y - cos(g) * (P - 32));
+            x.turn(g);
+            x.text(sides[i], 0, 0, canvas.CENTER);
+            x.restore();
+        }
+        x.poly({X, Y - P + 2, X - 9, Y - P - 15, X + 9, Y - P - 15}, true);
+        double b = (bug - c.hdg) * mx.DEG;
+        x.save();
+        x.shift(X + sin(b) * (P + 7), Y - cos(b) * (P + 7));
+        x.turn(b);
+        x.paint(cyan);
+        x.area(-12, -6, 9, 12);
+        x.area(3, -6, 9, 12);
+        x.restore();
+        double d = aside();
+        bool towards = abs(d) < 90;
+        if (!towards) d = mx.sign(d) * 180 - d;
+        x.save();
+        x.shift(X, Y);
+        x.turn((crs - c.hdg) * mx.DEG);
+        x.ink(yellow);
+        x.width(4);
+        x.line({0.0, -P + 22, 0, -62, 0, 62, 0, P - 22});
+        x.poly({0.0, -P + 18, -10, -P + 40, 10, -P + 40}, true);
+        if (c.on) {
+            double v = mx.clamp(d, -10, 10) * 5.6 * (towards ? 1 : -1);
+            x.pen(green);
+            x.line({v, -54, v, 54});
+            double e = towards ? -1 : 1;
+            x.paint(white);
+            x.poly({30.0, e * 46, 20, e * 28, 40, e * 28}, true);
+        }
+        x.paint(white);
+        for (i : {-56, -28, 28, 56}) x.ring(i, 0, 3.5, true);
+        x.restore();
+        if (c.on) {
+            double g = (c.brg - c.hdg) * mx.DEG;
+            x.pen(green);
+            x.width(5);
+            x.line({X + sin(g) * (P + 8), Y - cos(g) * (P + 8), X + sin(g) * (P + 26), Y - cos(g) * (P + 26)});
+        }
+        x.pen(white);
+        x.width(3);
+        x.line({X, Y - 15, X, Y + 15, X - 14, Y, X + 14, Y, X - 6, Y + 13, X + 6, Y + 13});
+        x.font(25, 700);
+        x.paint(white);
+        x.text(c.on ? numbers.fixed(c.dist, 1) : "---", 8, 18);
+        x.text(jetpages.pad((crs % 360 + 360) % 360, 3), w - 8, 18, canvas.RIGHT);
+        x.font(18, 600);
+        x.text("NM", 8, 42);
+        x.text("CRS", w - 8, 42, canvas.RIGHT);
+        x.paint(cyan);
+        String[] modes = {"TCN", "NAV", "ILS/NAV", "ILS/TCN"};
+        x.text(modes[(k(MODE) % 4 + 4) % 4], 8, h - 14);
+    }
+
+    // ---- switches ----
+    double dimmer() { return c.get(LP + "pri-inst-pnl-knob") + 0.05; }
+    // The buttons round a display: pages below, the range on the left, SWAP.
+    priv fun pressed(bool west, int v) {
+        String mine = west ? left : right;
+        String other = west ? right : left;
+        if (v >= 17 && v <= 19) {
+            String goal = v == 17 ? "fcr" : v == 18 ? "hsd" : "sms";
+            if (other == goal) other = mine;
+            mine = goal;
+        } else if (v == 16) {
+            String q = mine;
+            mine = other;
+            other = q;
+        } else if (mine == "hsd" && (v == 1 || v == 2)) miles = mx.clamp(v == 1 ? miles * 2 : miles / 2, 7.5, 240);
+        else if (mine == "sms" && v == 12) order.add("cycle");
+        left = west ? mine : other;
+        right = west ? other : mine;
+    }
+    priv fun show(String name) { ded = ded == name ? "cni" : name; }
+    bool hook(String n, double v, int dir) {
+        for (s : SPRINGS) if (v != 0 && n.startswith(s)) after(n.startswith("controls/test/") ? 2.5 : 0.22, n, 0);
+        if (n == "controls/gear/gear-down") p.act("gear");
+        else if (n == "f16/cockpit/tailhook-handle") p.act("hook");
+        else if (n == "controls/gear/brake-parking") p.act("park");
+        else if (n == "controls/lighting/landing-light") p.act("landing");
+        else if (n == EX + "master") p.act("lights");
+        else if (n == "f16/engine/jfs-start-switch") p.act("apu");
+        else if (n == "f16/engine/cutoff-release-lever") p.act("engine0");
+        else if (n == SW + "main-pwr") {
+            if (v > 0 != c.battery) p.act("battery");
+            if (v > 0) power = v;
+        } else if (n == "controls/armament/master-arm-switch") {
+            c.arm = v > 0;
+            return false;
+        } else if (n == "controls/armament/alt-rel-button") {
+            if (v != 0) {
+                order.add("fire");
+                after(0.2, n, 0);
+            }
+            return false;
+        } else if (n == "controls/MFD/button-pressed" || n == "controls/MFD[1]/button-pressed") {
+            pressed(!n.contains("[1]"), numbers.round(v));
+            return false;
+        } else if (n == BUG || n == COURSE) store(n, (v % 360 + 360) % 360);
+        else if (n == AV + "ded-up-down") {
+            int by = v > 0 ? 1 : -1;
+            if (ded == "bingo") bingo = (int) mx.clamp(bingo + by * 100, 0, 9000);
+            else if (ded == "alow") alow = (int) mx.clamp(alow + by * 100, 0, 9000);
+            else stpt = (int) mx.clamp(stpt + by, 1, 25);
+            return false;
+        } else {
+            if (v != 0) switch (n) {
+                case "controls/icp/button-a-a": order.add("cycle");
+                case "controls/icp/button-a-g": order.add("cycle");
+                case "controls/icp/button-com1": show("uhf");
+                case "controls/icp/button-com2": show("vhf");
+                case "controls/icp/button-iff": show("iff");
+                case "controls/icp/button-list": ded = "list";
+            }
+            if (n == AV + "rtn-seq" && v < 0) ded = "cni";
+            return false;
+        }
+        return true;
+    }
+    fun nasal(String s, int dir) {
+        int at = s.indexof("ded.Buttons.button");
+        String key = at >= 0 && s.length > at + 19 ? s.charat(at + 18) : "";
+        if (s.contains("master_caution") || s.contains("f_ack")) seen = true;
+        else if (key != "" && "0123456789".contains(key)) {
+            if (ded == "list" && key == "2") ded = "bingo";
+            else if (key == "1") ded = "ils";
+            else if (key == "2") ded = "alow";
+            else if (key == "4") ded = "stpt";
+            else if (key == "5") ded = "crus";
+            else if (key == "6") ded = "time";
+        } else if (s.contains("Buttons.rcl")) ded = "cni";
+        else if (s.contains("buttonup")) stpt = min(25, stpt + 1);
+        else if (s.contains("buttondown")) stpt = max(1, stpt - 1);
+        else if (s.contains("hud-ded")) store(AV + "hud-ded", (k(AV + "hud-ded") + 1) % 3);
+        else if (s.contains("chronograph")) {
+            timing = timing == 1 ? 0 : timing == 0 ? -1 : 1;
+            if (timing < 0) stopped = 0;
+        } else if (s.contains("emer-jett")) {
+            store(AV + "emer-jett-switch", 1);
+            after(0.3, AV + "emer-jett-switch", 0);
+        }
+    }
+    String state(office.Zone z) {
+        if (z.key == "throttle") return c.throttle > 0.905 ? "art yakıcı" : "%{numbers.round(c.throttle / 0.9 * 100)}";
+        if (z.name.startswith(UHF)) return numbers.fixed(megahertz(), 3) + " MHz";
+        if (z.name == COURSE || z.name == BUG) return jetpages.pad((c.get(z.name) % 360 + 360) % 360, 3) + "°";
+        if (z.name.endswith("safe-speed-limit-bug")) return "{numbers.round(c.get(z.name))} kt";
+        return "";
+    }
+    fun tick(double dt) {
+        if (timing == 1) stopped += dt;
+        // a new warning lights the master caution until it is pressed
+        String[] now = {};
+        if (c.power) {
+            for (n : cautions) if (cautions[n](c)) now.add(n);
+            for (n : reds) if (reds[n](c)) now.add("!" + n);
+        }
+        for (n : now) if (lit.indexof(n) < 0) seen = false;
+        lit = now;
+        c.master = now.length > 0 && !seen;
+    }
+}

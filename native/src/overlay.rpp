@@ -198,13 +198,11 @@ class Overlay {
             if (best != null) put("h-near", place(best.code, least, best.x - d.x, d.z - best.z));
             double[] v = {};
             for (n : d.n2) v.add(n / 105);
-            if (v.length == 1) v.add(v[0]);
             engines(v);
             double[] two = {0.0, 0};
             int half = max(1, d.engines / 2);
             for (i : 0..d.engines - 1) two[i < half ? 0 : 1] += d.n2[i] / half;
-            if (d.engines == 1) two[1] = two[0];
-            put("h-engtxt", "{dots(two[0])} / {dots(two[1])} % · GAZ {percent(throttle)}");
+            put("h-engtxt", (d.engines == 1 ? dots(two[0]) : "{dots(two[0])} / {dots(two[1])}") + " % · GAZ {percent(throttle)}");
             gears(d.gear, true);
             node("h-flap").share = mx.clamp(d.flap, 0, 1);
             var h = (hook == "" ? "Fren|{percent(d.slow)}" : hook).split("|");
@@ -218,7 +216,7 @@ class Overlay {
             if (d.alpha > 26 && !d.ground) chips += chip("STALL", "red blink");
             if (!d.gearhandle && !d.ground && d.radio < 700 && d.cas < 200 && d.vs < -200) chips += chip("TAKIM AÇILMADI", "red blink");
             if (d.parking) chips += chip("PARK FRENİ", "amber");
-            if (!d.running) chips += chip("MOTORLAR KAPALI", "amber");
+            if (!d.running) chips += chip(d.engines == 1 ? "MOTOR KAPALI" : "MOTORLAR KAPALI", "amber");
         }
         if (p.paused) chips += chip("DURAKLATILDI", "blue");
         warn.html(chips);

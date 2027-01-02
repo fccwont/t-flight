@@ -1,4 +1,4 @@
-# pack.py <setup.exe> [--map=marmara,ege] [--src=folder] : the native game for Windows as one program that installs it (setup.cs).
+# pack.py <setup.exe> [--map=marmara,guneydogu-anadolu] [--src=folder] : the native game for Windows as one program that installs it (setup.cs).
 # The list of files is the one of ../portable.py; the other regions are separate files (node tools/earth/pack_regions.mjs --join ...), which the setup
 # finds beside itself or in the downloads folder. GitHub takes files below 2 GB (2147483648 bytes).
 # Behind the program: blocks of 16 MB (raw LZMA, or as they are when that gains nothing), the list (also LZMA), 32 bytes at the end. CACHE=folder keeps
@@ -6,7 +6,7 @@
 import concurrent.futures as cf, hashlib, io, json, lzma, os, runpy, struct, subprocess, sys, time, zlib
 here = os.path.dirname(os.path.abspath(__file__)); os.chdir(os.path.join(here, '..', '..', '..'))
 option = lambda n, other: next((a[len(n) + 3:] for a in sys.argv if a.startswith('--%s=' % n)), other)
-out, maps, src = os.path.abspath(sys.argv[1]), option('map', 'marmara,ege'), option('src', ''); CACHE = os.environ.get('CACHE', ''); JOBS = int(os.environ.get('JOBS', '4'))
+out, maps, src = os.path.abspath(sys.argv[1]), option('map', 'marmara,guneydogu-anadolu'), option('src', ''); CACHE = os.environ.get('CACHE', ''); JOBS = int(os.environ.get('JOBS', '4'))
 BLOCK = 1 << 24; HOW = [{'id': lzma.FILTER_LZMA1, 'preset': 5, 'dict_size': BLOCK}]; LIMIT = 2147483647
 squeeze = lambda b: lzma.compress(b, format=lzma.FORMAT_RAW, filters=HOW)
 os.makedirs(os.path.dirname(out), exist_ok=True); [os.makedirs(d, exist_ok=True) for d in [CACHE] if d]

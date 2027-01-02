@@ -21,7 +21,7 @@ final int GUN = 1; final int DEAD = 2; final int PAUSED = 4; final int GROUND = 
 priv final String[] SERVERS = {"web.raincloud.com.tr:40036", "77.90.14.102:40036"};     // the same machine by name and by address
 String server = "";                                      // another one, for tests: 127.0.0.1:41037
 
-priv final String[] CALLED = {"a320", "A320", "a380", "A380", "b737", "737-800", "b744", "747-400", "b779", "777-9", "b77f", "777F", "concorde", "Concorde", "c172", "Cessna 172", "c402", "Cessna 402", "sf50", "Vision Jet", "g120tp", "G 120TP", "lj35", "Learjet 35", "an225", "An-225", "sr22", "SR22", "pa18", "Super Cub", "b58", "Baron 58", "b350", "King Air", "g115", "G 115", "cap10", "CAP 10", "ea300", "Extra 300", "f22", "F-22", "f15", "F-15", "f14", "F-14", "f18", "F/A-18", "a10", "A-10", "mig29", "MiG-29", "su35", "Su-35", "b2", "B-2", "f117", "F-117", "sr71", "SR-71", "a400", "A400M", "c17", "C-17"};
+priv final String[] CALLED = {"a320", "A320", "a380", "A380", "b737", "737-800", "b744", "747-400", "b779", "777-9", "b77f", "777F", "concorde", "Concorde", "c172", "Cessna 172", "c402", "Cessna 402", "sf50", "Vision Jet", "g120tp", "G 120TP", "lj35", "Learjet 35", "an225", "An-225", "sr22", "SR22", "pa18", "Super Cub", "b58", "Baron 58", "b350", "King Air", "g115", "G 115", "cap10", "CAP 10", "ea300", "Extra 300", "f22", "F-22", "f15", "F-15", "f16", "F-16", "f14", "F-14", "f18", "F/A-18", "a10", "A-10", "mig29", "MiG-29", "su35", "Su-35", "b2", "B-2", "f117", "F-117", "sr71", "SR-71", "a400", "A400M", "c17", "C-17"};
 String called(String ac) {
     int i = CALLED.indexof(ac);
     return i >= 0 ? CALLED[i + 1] : ac;

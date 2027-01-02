@@ -930,7 +930,7 @@ export class Combat {
   }
   // continuously computed impact point (same ballistics as the bombs)
   _ccip() {
-    const p = new THREE.Vector3(0, -1.9, 0).applyQuaternion(this._q).add(this.me.pos), v = this.me.vel.clone();
+    const p = new THREE.Vector3(0, -1.9, 0).applyQuaternion(this._q).add(this.me.pos), v = new THREE.Vector3(0, -3, 0).applyQuaternion(this._q).add(this.me.vel); // (pushed away downwards like the bombs)
     let t = 0;
     for (let i = 0; i < 1600; i++) {
       this._bombStep(p, v, 0.05);

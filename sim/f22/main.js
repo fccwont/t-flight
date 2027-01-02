@@ -1323,7 +1323,7 @@ async function main() {
           flightHud ||= new FlightHud($('hud'), { jet: true, engLabel: 'Motor' });
           const n = eng.e.map((e) => e.n2 ?? eng.n2), h2 = n.length >> 1, avg = (a) => a.reduce((q, v) => q + v, 0) / (a.length || 1);
           fuelCap = Math.max(fuelCap, eng.fuel * 2.20462);
-          flightHud.update({ ...r, ias: cas, agl: agl * FT, n1: n.length > 1 ? [avg(n.slice(0, h2)), avg(n.slice(h2))] : [n[0], n[0]], engines: n.map((v) => ({ n1: v })), fuelTotalLbs: eng.fuel * 2.20462, engineRunning: eng.running, stallWarning: !fm.onGround && fcs.alpha > 26,
+          flightHud.update({ ...r, ias: cas, agl: agl * FT, n1: n.length > 1 ? [avg(n.slice(0, h2)), avg(n.slice(h2))] : [n[0], n[0]], engines: n.map((v) => ({ n1: v })), singleEngine: n.length === 1, fuelTotalLbs: eng.fuel * 2.20462, engineRunning: eng.running, stallWarning: !fm.onGround && fcs.alpha > 26,
             ap: { on: ap.on || !!acls?.active || !!aar?.apOn, lateral: ap.on ? (goTo.dest ? 'HEDEF' : 'YÖN') : 'OTO', vertical: ap.on ? 'İRTİFA' : '' } }, {
             c: fm.controls, near: na ? { id: na.id, dist: nb.distance / NM, brg: (Math.atan2(na.x - fm.pos[0], -(na.z - fm.pos[2])) / DEG + 360) % 360 } : null,
             retract: true, gearPos: fm.gearPos ?? 1, flapFrac: fm.flap || 0, flapDeg: 0, flapLabel: spec.hook ? ['Kanca', hookHandle ? 'aşağı' : 'yukarı'] : ['Fren', `${Math.round((fm.speedbrakePos || 0) * 100)}%`],

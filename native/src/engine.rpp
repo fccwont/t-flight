@@ -119,7 +119,7 @@ class Engines {
         aputime = 0;
         return "{starter} çalıştırılıyor…";
     }
-    String name(int i) { return n == 2 ? (i == 0 ? "SOL MOTOR" : "SAĞ MOTOR") : "MOTOR {i + 1}"; }
+    String name(int i) { return n == 1 ? "MOTOR" : n == 2 ? (i == 0 ? "SOL MOTOR" : "SAĞ MOTOR") : "MOTOR {i + 1}"; }
     String toggleengine(int i) {
         if (i < 0 || i >= n) return "";
         var x = e[i];

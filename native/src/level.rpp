@@ -21,8 +21,8 @@ priv fun trial(jets.Type type, spec.Spec s, String how) {
     double pace = flight.trueair(type.knots, h);
     double fuel = s.fuelref * 0.7;
     if (how == "strike") {
-        h = type.photos ? 23775 : type.hauls ? low + 457 : type.mixed ? low + 1100 : max(3658.0, low + 1500);
-        pace = type.photos ? 3.0 * flight.speedofsound(h) : type.hauls ? 92.6 * (1 + h * 4.8e-5) : type.mixed ? flight.trueair(type.pace, h) : 205.0;
+        h = type.photos ? 23775 : type.hauls ? low + 457 : type.slow ? low + 1100 : type.mixed ? low + 2600 : max(3658.0, low + 1500);
+        pace = type.photos ? 3.0 * flight.speedofsound(h) : type.hauls ? 92.6 * (1 + h * 4.8e-5) : type.slow ? flight.trueair(type.pace, h) : 205.0;
         fuel = s.fuelref * 0.75;
     } else if (how == "show") {
         h = 200;

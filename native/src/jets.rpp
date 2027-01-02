@@ -7,6 +7,7 @@ pack c17;
 pack f117;
 pack f14;
 pack f15;
+pack f16;
 pack f18;
 pack haul;
 pack jet;
@@ -21,12 +22,13 @@ class Type {
     String mission = "Savaş";                                           // what the start in the air is called where there is something to do
     String[] foes = {"mig29", "su35"};                                  // models of the opponents
     int heat = 2; int radar = 6; int shells = 480; double[] gun = {1.05, 0.55, -4.6}; bool bays;       // weapons; bays = they leave from bays
-    bool mixed; String calibre = "20 mm"; double rate = 100; double muzzle = 1050; double shell = 9; double tough = 1;       // mixed = an attack aircraft: bombs on racks beside its missiles, for both kinds of mission; its gun: shells a second, m/s, damage of one; how much of a hit it feels
+    bool mixed; bool slow; String calibre = "20 mm"; double rate = 100; double muzzle = 1050; double shell = 9; double tough = 1;       // mixed = bombs on racks beside its missiles, for both kinds of mission; slow = an attack aircraft that fights low and slowly; its gun: shells a second, m/s, damage of one; how much of a hit it feels
     bool bomber; int bombs; bool photos; double[] bay = {3.75, -1.9, -2.2, 0.9, 6}; double fastest = 2.05; double slowest = 140;           // bombs instead of missiles; Mach number and knots that the warnings begin at
     bool hauls; double ramp = 2.6; double[] edge = {0, -2, 14}; double[] holds = {150, 480};             // transports: seconds the ramp needs, where a pallet leaves it; the autopilot's speeds
     String extra = ""; String extrahow = "";                                                                // one more start: its button, its word
     bool display;                                                                                           // an aircraft of an air show: no weapons and no opponents, smoke on F8
     bool ships;                                                                                             // it can use a carrier
+    double nose = 2; double settle = 0.35;                              // the start of a landing: its attitude and throttle; above 2 degrees it is on the way down already (_dbg/f16/finals.mjs)
     double height = 4572; double knots = 400; double approach = 82;                                         // starts in the air: metres above the sea, knots on the dial; m/s when it is ready to land
     double high = 6096; double pace = 450;                                                                 // an air battle: metres above the sea, knots on the dial
     double lever = 0.35; double task = 0.5; double battle = 0.6;                                            // the throttle that keeps it level there, at the start of its mission and of an air battle (level.rpp)
@@ -65,6 +67,8 @@ priv fun seen(Type t, double behind, double above, double away, double nearest, 
 Type[] all() {
     if (made.length > 0) return made;
     var t = add("f22", "F-22A Raptor", "F-22", {"Hava üstünlüğü", "1 pilot", "2× F119", "Mach 2,0", "38 t"});
+    t.nose = 3.6;
+    t.settle = 0.141;
     t.lever = 0.235;
     t.battle = 0.343;
     t.foes = {"su35", "mig29"};
@@ -74,12 +78,31 @@ Type[] all() {
     t.ships = true;
     t.look = -0.165;
     t = add("f15", "F-15C Eagle", "F-15C", {"Avcı uçağı", "1 pilot", "2× F100-PW-220", "Mach 2,5", "31 t"});
+    t.nose = 3.0;
+    t.settle = 0.196;
     t.lever = 0.388;
     t.battle = 0.614;
     t.fastest = 2.53;
     t.heat = 4;
     t.radar = 4;
     t.gun = {1.62, 0.4, -2.95};
+    t = add("f16", "F-16C Fighting Falcon", "F-16C", {"Çok amaçlı avcı", "1 pilot", "1× F110-GE-129", "Mach 2,05", "19,2 t"});
+    t.approach = 80;
+    t.nose = 7.4;
+    t.settle = 0.252;
+    t.lever = 0.385;
+    t.task = 0.314;
+    t.battle = 0.557;
+    t.mixed = true;
+    t.fastest = 2.08;
+    t.shortest = 1200;
+    t.rotate = 145;
+    t.radar = 4;
+    t.shells = 510;
+    t.bombs = 6;
+    t.gun = {-0.62, 0.57, -3.0};
+    t.behind = 24;
+    t.away = 30;
     t = add("f14", "F-14B Tomcat", "F-14B", {"Uçak gemisi avcısı", "2 kişi", "2× F110-GE-400", "Mach 2,3", "33,7 t"});
     t.lever = 0.388;
     t.battle = 0.539;
@@ -104,10 +127,13 @@ Type[] all() {
     t.behind = 25;
     t.away = 31;
     t = add("a10", "A-10A Warthog", "A-10A", {"Yer taarruz uçağı", "1 pilot", "2× TF34-GE-100", "380 kt", "22,7 t"});
+    t.nose = 4.1;
+    t.settle = 0.412;
     t.lever = 0.849;
     t.task = 0.873;
     t.battle = 0.966;
     t.mixed = true;
+    t.slow = true;
     t.mission = "Yer taarruzu";
     t.height = 3048;
     t.knots = 260;
@@ -131,6 +157,8 @@ Type[] all() {
     t.behind = 25;
     t.away = 31;
     t = add("mig29", "MiG-29", "MiG-29", {"Cephe avcısı", "1 pilot", "2× RD-33", "Mach 2,25", "18 t"});
+    t.nose = 4.5;
+    t.settle = 0.256;
     t.lever = 0.373;
     t.battle = 0.567;
     t.fastest = 2.28;
@@ -144,6 +172,8 @@ Type[] all() {
     t.behind = 24;
     t.away = 30;
     t = add("su35", "Su-35S", "Su-35S", {"Avcı uçağı, itki vektörlü", "1 pilot", "2× AL-41F1S", "Mach 2,25", "34,5 t"});
+    t.nose = 3.5;
+    t.settle = 0.183;
     t.lever = 0.328;
     t.battle = 0.455;
     t.fastest = 2.28;
@@ -298,6 +328,7 @@ Type of(String id) {
 // The moving parts outside and the cockpit; null = the recording moves them itself.
 jet.Jet body(String id) {
     if (id == "f15") return new f15.Body();
+    if (id == "f16") return new f16.Body();
     if (id == "f14") return new f14.Body();
     if (id == "f18") return new f18.Body();
     if (id == "a10") return new a10.Body();
@@ -310,6 +341,7 @@ office.Office pit(String id) {
     if (id == "b2") return new b2.Pit();
     if (id == "f117") return new f117.Pit();
     if (id == "f15") return new f15.Pit();
+    if (id == "f16") return new f16.Pit();
     if (id == "f14") return new f14.Pit();
     if (id == "f18") return new f18.Pit();
     if (id == "a10") return new a10.Pit();

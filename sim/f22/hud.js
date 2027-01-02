@@ -88,9 +88,9 @@ export class JetHud {
     this._at(B, 0, 0); const ox = this.X, oy = this.Y; this._at(B, 0, 1); const ppd = Math.max(4, Math.hypot(this.X - ox, this.Y - oy)); this.ppd = ppd; // pixels per degree
 
     // ---------- sizes: letters at least ~10 px high ----------
-    const style = s.style || '', t = clamp((9.8 * dpr) / ppd, 0.56, glass ? 0.95 : 0.8) * (s.scale || 1), lh = t * 1.36, r = Math.max(1.7, t * 2.3), dy = style ? (top > 6 ? 0 : -1.4) : top > 6 ? -0.4 : -2.3;
+    const style = s.style || '', viper = style === 'viper', t = (viper ? clamp((9.2 * dpr) / ppd, 0.5, 0.84) : clamp((9.8 * dpr) / ppd, 0.56, glass ? 0.95 : 0.8)) * (s.scale || 1), lh = t * 1.36, r = Math.max(1.7, t * 2.3), dy = viper ? (top > 6 ? 0 : -4.2) : style ? (top > 6 ? 0 : -1.4) : top > 6 ? -0.4 : -2.3;
     const halfAt = (b) => { const y = b * T1; let m = 0; for (let i = 0; i < R.length; i++) { const p = R[i], n = R[(i + 1) % R.length]; if ((p[1] < y) !== (n[1] < y)) m = Math.max(m, Math.abs(p[0] + (n[0] - p[0]) * (y - p[1]) / (n[1] - p[1]))); } return m / T1; }; // half width of the glass at a height
-    const P = style ? places(style, halfAt, t) : null, dx = P ? P.w - 0.6 : Math.min(8.4, Math.min(halfAt(dy + r * 0.8), halfAt(dy - r * 0.8)) - r - 0.45), inner = P ? P.inner : dx - r - 0.4, yh = Math.min(top - 2.5, style ? 6 : 5), lw = Math.max(1.25 * dpr, ppd * 0.062);
+    const P = style ? places(style, halfAt, t, dy) : null, dx = P ? P.w - 0.6 : Math.min(8.4, Math.min(halfAt(dy + r * 0.8), halfAt(dy - r * 0.8)) - r - 0.45), inner = P ? P.inner : dx - r - 0.4, yh = viper ? (top > 6 ? 6 : s.gearDown && !s.onGround ? -0.5 : top - 0.1) : Math.min(top - 2.5, style ? 6 : 5), lw = Math.max((viper ? 1 : 1.25) * dpr, ppd * 0.062);
     const N = new Path2D(), D = new Path2D(), S = new Path2D(), Bo = new Path2D(), F = new Path2D(); // lines, ladder, thick lines, dots
 
     // ---------- flight path marker ----------
@@ -99,12 +99,12 @@ export class JetHud {
     if (style === 'ru' && s.fpm !== true && !s.gearDown) lim = true; // (Russian display: the marker only for the landing, unless it is a modern one)
     if ((!lim || (this.blink < 0.72 && style !== 'ru'))) { const k = 0.4; this.arc(N, B, fa, fb, k, 0, 360, 20); this.poly(N, B, fa - k, fb, fa - 1.25, fb); this.poly(N, B, fa + k, fb, fa + 1.25, fb); this.poly(N, B, fa, fb + k, fa, fb + 0.92); }
     // ---------- waterline ----------
-    if (style === 'us') { this.poly(N, B, -0.75, 0, 0.75, 0); this.poly(N, B, 0, -0.75, 0, 0.75); } else if (style !== 'ru') this.poly(N, B, -1.05, 0, -0.52, 0, -0.26, -0.45, 0, 0, 0.26, -0.45, 0.52, 0, 1.05, 0); // (F-15: gun cross)
+    if (style === 'us' || (viper && (top > 6 || yh > 0))) { this.poly(N, B, -0.75, 0, 0.75, 0); this.poly(N, B, 0, -0.75, 0, 0.75); } else if (style !== 'ru' && !viper) this.poly(N, B, -1.05, 0, -0.52, 0, -0.26, -0.45, 0, 0, 0.26, -0.45, 0.52, 0, 1.05, 0); // (F-15: gun cross)
 
     // ---------- pitch ladder on the real horizon, centred on the track ----------
     const vw = s.velWorld, hv = Math.hypot(vw[0], vw[2]), hr = s.heading * DEG, trk = !s.onGround && hv > 25 ? Math.atan2(vw[0], -vw[2]) : hr;
     const fw = vec(Math.sin(trk), 0, -Math.cos(trk)), rt = vec(Math.cos(trk), 0, Math.sin(trk)), o = vec(0, 0, 0), u = vec(0, 0, 0), LF = (this.LF ||= new Float64Array(9));
-    const lowBar = s.gearDown && s.carrier?.icls ? bot + 0.6 : Math.max(bot + 0.6, (top > 6 ? -3 : -4.6) - 4); // the bank scale needs the place below
+    const lowBar = viper ? bot + (s.gearDown && !s.onGround ? 0.8 : this.mid ? 4.6 : 7) : s.gearDown && s.carrier?.icls ? bot + 0.6 : Math.max(bot + 0.6, (top > 6 ? -3 : -4.6) - 4); // the bank scale needs the place below
     const iq = q.clone().invert(), gap = 1.1, tl = t * (style ? 0.74 : 0.86), end = style ? Math.max(1.75, Math.min(4.2, inner - textW('10', tl) - 0.25)) : Math.max(2.1, Math.min(4.2, inner - textW('10', t) - 0.3));
     for (let p = -90; p <= 90; p += 5) {
       if (style === 'ru' && (p || !s.fpm)) continue; // (only the horizon, and only on the wide modern display)
@@ -120,7 +120,7 @@ export class JetHud {
     }
 
     const C = s.carrier, ic = C?.icls, app = s.gearDown && !s.onGround, ball = C?.ball != null && app; let y;
-    if (P) { const K = { s, B, N, Bo, F, t, lh, dy, top, bot, yh, half: halfAt, P }; style === 'ru' ? russian(this, K) : american(this, K, style === 'navy'); }
+    if (P) { const K = { s, B, N, Bo, F, t, lh, dy, top, bot, yh, half: halfAt, P, fb }; style === 'ru' ? russian(this, K) : american(this, K, style === 'navy'); }
     else {
     // ---------- dials: ten dots, pointer, digits ----------
     const dots = Math.max(1.1 * dpr, ppd * 0.085), dial = (x, frac) => {
@@ -138,7 +138,7 @@ export class JetHud {
 
     }
     // ---------- heading scale ----------
-    if (style !== 'ru') {
+    if (style !== 'ru' && !viper) {
     const kh = 0.34, half = Math.min(inner + 0.2, 4.6), hb = yh + 0.62 + t * 0.62; this.poly(N, B, -half, yh, half, yh);
     for (let d = Math.ceil((s.heading - half / kh) / 5) * 5; d <= s.heading + half / kh; d += 5) { const x = (d - s.heading) * kh, ten = d % 10 === 0; this.poly(N, B, x, yh, x, yh + (ten ? 0.5 : 0.28)); if (ten && Math.abs(x) > t * 2.55 && Math.abs(x) < half - 0.35) this.text(N, B, pad((((d / 10) % 36) + 36) % 36, 2), x, hb, t * 0.82, 'center'); }
     { const w = textW('000', t) / 2 + 0.28, h = t * 0.5 + 0.24; this.poly(N, B, -w, hb - h, w, hb - h, w, hb + h, -w, hb + h, -w, hb - h); this.text(N, B, pad(Math.round(((s.heading % 360) + 360) % 360) % 360, 3), 0, hb, t, 'center'); }

@@ -201,6 +201,19 @@ Build: `node tools/gltf/pack_jet.mjs f18`, `node tools/gltf/jets/f18_src.mjs`, `
 `f18_pit.mjs` (kit `f18_kit.mjs`; the lettering is marked in the alpha of the picture and shines at night); wiring `sim/f22/f18aircraft.js`, `f18cockpit.js`,
 `flight/f18.js`, native `native/src/f18.rpp`, `f18pages.rpp`.
 
+## F-16C Block 50 Fighting Falcon (2027-01-02)
+Outside, cockpit and paints: FlightGear F-16 (Erik Hofman, Nikolai V. Chr., J Maverick 16, Richard Harrison, Josh Davidson, Jonathan Redpath, Martien Van Der
+Plas, Gary Brown, Enrico Castaldi, Adam Barszczak and contributors), https://github.com/NikolaiVChr/f16, **GPL-2.0**; altimeter from the FlightGear base data
+(fgdata, GPL-2.0). No GPL-3.0 part may get into these files (the seat is the one of that model, not the one of the F-22). The popular F-16 of the model
+exchanges are mostly taken out of commercial games: not usable. The body is about 5 % shorter than the real one; left as it is.
+Build: `node tools/gltf/pack_jet.mjs f16 [--conv]`, `node tools/gltf/pack_jetpit.mjs f16 [--conv]` (with the light about four minutes); settings
+`tools/gltf/jets/f16.mjs`. In the source folder the panels of the other versions are taken out by hand: our converter does not know `<condition>` on `<model>`.
+Paints: `python -I tools/gltf/jets/f16_liv.py [scheme ...]` -> `assets/skins/f16/` (`<id>.webp` = body, `<id>_l.webp` = markings), all of them paints of that
+project: Turkey (191st Filo "Kobra", SoloTürk, "Özgür", 192nd Filo Tiger Meet 2014, Block 50+ 07-1005 and 07-1014), Greece, USAF, aggressors, Poland,
+the Netherlands, Belgium.
+Wiring: `flight/f16.js` (measured with `_dbg/jets/{cl,to2,touch,settle}.mjs`), `sim/f22/f16aircraft.js`, `f16cockpit.js`, native `native/src/f16.rpp`.
+Weapons: 4 AIM-120, 2 AIM-9X, 510 rounds; on the ground mission of the desktop game also six Mk 82 (racks and inner pylons are shown only then).
+
 ## A-10A Thunderbolt II "Warthog" (2026-12-31)
 Outside and cockpit: FlightGear A-10 (Lee Elliott, Alexis Bory, David Bastien, Pinto (l0k1), Rudolf, JMaverick16, Zorka, SammySkycrafts and
 contributors), https://github.com/l0k1/A-10, **GPL-2.0**; altimeter from the FlightGear base data (fgdata, GPL-2.0). No GPL-3.0 part may get into these files.

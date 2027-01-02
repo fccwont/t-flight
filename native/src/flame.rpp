@@ -98,6 +98,11 @@ class Burner {
 // What an engine did a moment ago: the burner lights with a puff.
 class Puff { double was; double kick; }
 
+priv Burner one(double y, double z, double r, double length, double cool) {
+    var b = pair(0, y, z, r, length, cool);
+    b.nozzles.remove(1);
+    return b;
+}
 priv Burner pair(double x, double y, double z, double r, double length, double cool) {
     var b = new Burner();
     for (s : {-1, 1}) {
@@ -116,6 +121,7 @@ priv Burner pair(double x, double y, double z, double r, double length, double c
 Burner of(String id) {
     switch (id) {
         case "f15": return pair(0.71, -0.08, 5.95, 0.47, 15, 0.3);
+        case "f16": return one(0.165, 4.95, 0.46, 15, 0.35);
         case "f14": return pair(1.485, -0.255, 7.0, 0.50, 15, 0.25);
         case "mig29": return pair(0.843, -0.255, 5.65, 0.40, 15, 0.5);
         case "su35": {

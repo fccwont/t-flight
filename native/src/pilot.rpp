@@ -62,8 +62,8 @@ class Pilot {
         folds = s.id == "f18";
     }
     // On the ground with the engines running, or in the air with this speed (m/s).
-    fun begin(double x, double y, double z, double heading, double speed, bool ground, double fuel) {
-        f.reset(x, y, z, heading, speed, ground, ground ? 0 : 2, 0);
+    fun begin(double x, double y, double z, double heading, double speed, bool ground, double fuel, double nose = 2, double path = 0) {
+        f.reset(x, y, z, heading, speed, ground, ground ? 0 : nose, path);
         c.reset();
         ap.reset();
         e.reset(true, fuel);

@@ -8,7 +8,7 @@
 //   native/data/ui/lists.txt           the titles of the check lists: <id>|<title>
 //   native/data/ui/auto.txt            the airline an aircraft wears with "Otomatik": <aircraft>;<airport>=<paint>;...
 import fs from 'node:fs';
-const OUT = 'native/data/ui', read = (f) => fs.readFileSync(f, 'utf8').replace(/\r/g, '');
+const OUT = process.env.OUT || 'native/data/ui', read = (f) => fs.readFileSync(f, 'utf8').replace(/\r/g, '');
 fs.mkdirSync(OUT, { recursive: true });
 
 // what a browser does with elements before any style sheet

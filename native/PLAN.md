@@ -87,7 +87,7 @@ released one until this one has a setup of its own.
 
 ## Friends, called over the radio
 - Key 7 or "Telsiz" in the bar opens the radio (`comms.rpp`, window `#radiowin`): first the frequency of this flight (said at the beginning and as soon
-  as there are opponents; typed with the digits or Enter), then how many (1-4) and with what (F-22, F-15, F-14, Su-35, MiG-29, A-10). Eight aircraft for
+  as there are opponents; typed with the digits or Enter), then how many (1-4) and with what (F-22, F-15, F-16, F-14, Su-35, MiG-29, A-10). Eight aircraft for
   one flight, four at once. Only in fighter flights alone: not online, not for bombers, transports and the display aircraft. As long as it is open it has
   the digits, Tab, Enter and Backspace (`v.mute`, `dialing` in `keys()`); no frequency contains a 7.
 - `support.rpp` decides: they appear 9 s after the call 12.5 km behind the player (A-10 4 km), each takes one opponent, whoever is after the player first;
@@ -129,11 +129,11 @@ released one until this one has a setup of its own.
 - Not there yet: a window for the Vulkan version.
 
 ## Windows setup
-- `tools/native/setup/pack.py <setup.exe> --map=marmara,ege` packs the game behind a small window program (`setup.cs`, `lzma.cs`; C# 5, compiled by the
+- `tools/native/setup/pack.py <setup.exe> --map=marmara,guneydogu-anadolu` packs the game behind a small window program (`setup.cs`, `lzma.cs`; C# 5, compiled by the
   `csc.exe` every Windows has, needs nothing installed). Blocks of 16 MB of raw LZMA (`.gz`, `.jpg` and the like as they are), a list, 32 bytes at the
   end. 6.7 GB become 1.4 GB; several threads unpack it in about a minute. `CACHE=folder` keeps packed blocks, so that a second package takes a minute.
-- **GitHub takes files below 2 GB**, so the map comes in three parts: Marmara and Ege in the setup, the rest of Turkey
-  (`node tools/earth/pack_regions.mjs --out … --join Turkiye=akdeniz,ic-anadolu,karadeniz,dogu-anadolu,guneydogu-anadolu`) and Greece as ordinary region
+- **GitHub takes files below 2 GB**, so the map comes in three parts: Marmara and Güneydoğu Anadolu in the setup (Ege until 1 January, too big since the F-16), the rest of Turkey
+  (`node tools/earth/pack_regions.mjs --out … --join Turkiye=ege,akdeniz,ic-anadolu,karadeniz,dogu-anadolu`) and Greece as ordinary region
   zips. The setup looks for `T-Flight-Earth-*.zip` beside itself, in the downloads and on the desktop; when a map square is in several files, the newest counts.
 - It installs into `%LOCALAPPDATA%\Programs\T-Flight-Rpp` without an administrator, never deletes anything there (the player's settings in
   `native/data/cache` stay), and writes `kurulum.txt`: a second run only adds what is missing. The game finds its data relative to the folder it is started
@@ -176,6 +176,13 @@ released one until this one has a setup of its own.
    (`native/data/frames` → `native/data/packed`; before it `python -I tools/native/trim.py <id>`: empties the unused parts of sheets of 4096 points, for the
    size of the zip), `soft.py <id>` (labels). The glass of the HUD is recorded as seen from `pilotEye`: record again after moving the eye.
 3. `jets.rpp` (entry), `<id>.rpp` (body and office) and its display pages, `warlist.rpp` (start check list), `room.rpp`, `loose.mjs` (single classes).
+   `nose` and `settle` of the entry are the attitude and the throttle of the start "3 NM final": `node tools/native/test/finals.mjs <id>:<approach in m/s>`
+   finds them, else it drops or floats as soon as the player has it. The head-up display has one style per family in `hud.rpp` and `sim/f22/hudstyles.js`
+   (`us`, `ru`, `viper` …); the F-16's glass is narrow: scales, weapons and heading stand close together, and for the landing the heading goes up.
+   The display is drawn with the painter of the pages into a mask of its own (`paint.rpp` puts how much of a point is covered into the opacity only, so
+   `GL_MAX` may be used for the opacity, never for the colours: until 2 January that made all lines three points thick and jagged). Judge it with a view
+   angle of 100 degrees as well, `--hudline=1.3` tries thicker lines.
+   Aircraft whose bombs hang on racks (`stores.rack`) show bombs only together with the racks (`showStores` in `sim/f22/fighter.js`, `jet.rpp`).
 4. Copies for others and for the pages, in this order after every change of the model: `tools/showbake.mjs <id>` (once more with `FLY=1`),
    `tools/cardthumb.mjs <id>`, `fly.mjs mates <id>`, `show.mjs <id>`, `paints.mjs`, `matecoats.mjs <id>`, `stands.mjs`.
 5. Vulkan: run it once with the aircraft, `spirv.mjs`, run it again.
@@ -185,6 +192,7 @@ In this order; `[tiles]` and `[codes]` = only these, without them everything:
 `earth.mjs [tiles]` (ground), `city.mjs [tiles]` (houses, roads, bridges; needs `--max-old-space-size=3500`), `fields.mjs [codes]` (airports; opens Chrome),
 `airports.mjs`, `stands.mjs` (which aircraft fits which parking place), `marks.mjs` (landmarks and terminals), `navaids.sh` (radio stations; opens the browser
 game), `places.py`, `paves.mjs` (airport plans of the pages), `webui.mjs` (pages). All in `tools/native/`.
+`OUT=<folder> node tools/native/webui.mjs` writes the pages somewhere else: `native/data/ui` belongs to the program that is delivered, new pages come together with it.
 
 ## The language, as far as this program needs it
 - Statically typed; classes are references (counted), `struct`s are values. `float`, `i8`, `u16` … only as fields of a `struct`, behind

@@ -87,7 +87,7 @@ export class FighterAircraft {
     await rig.load(C.url, { offset: C.cg.map((x) => -x), drop: C.drop, keep, own: (key) => (C.pilot?.test(key) ? 'pilot' : keep?.test(key) ? key : null), onProgress: (k) => { k0 = k; part(); } }); this.model = rig.group; this.body.add(rig.group);
     if (rig.unknown.size) console.log(`${C.name}: properties without a source`, [...rig.unknown].join(', '));
     for (const me of rig.meshes) if (me.material === glass) { const t = me.clone(); t.material = this.glassTint; t.renderOrder = 5; t.raycast = () => {}; t.castShadow = me.castShadow = t.receiveShadow = false; rig.group.add(t); (this.tints ||= []).push(t); (this.glasses ||= []).push(me); }
-    this._measure(); this._buildFx(); this.showStores({ ir: 99, rdr: 99, bomb: 99 });
+    this._measure(); this._buildFx(); this.showStores({ ir: 99, rdr: 99, bomb: C.stores?.rack ? 0 : 99 });
     this.cockpit = (await pit) || null; if (this.cockpit) { this.cockpit.group.visible = false; if (!this.cockpit.group.parent) this.body.add(this.cockpit.group); }
     this.scene.add(this.root); progress(1, `${C.name} hazır`); return this;
   }
@@ -122,7 +122,7 @@ export class FighterAircraft {
   }
 
   // ---- missiles: shown while they are on board (n = rounds left); station(kind, n) = where round n leaves (body frame), missile(kind) = the round
-  showStores(n) { for (const [kind, L] of Object.entries(this.cfg.stores || {})) L.forEach((re, i) => this.rig.hide(re, i < L.length - (n[kind] ?? 0))); }
+  showStores(n) { if (this.cfg.stores?.rack && !n.rack) n = { ...n, bomb: 0 }; for (const [kind, L] of Object.entries(this.cfg.stores || {})) L.forEach((re, i) => this.rig.hide(re, i < L.length - (n[kind] ?? 0))); }
   station(kind, left) { const L = this.cfg.stores?.[kind]; if (!L?.length) return null; const re = L[clamp(L.length - 1 - left, 0, L.length - 1)]; (this._st ||= {}); return (this._st[re.source] ||= this.at(this.rig.box(re).getCenter(new THREE.Vector3()).toArray())).clone(); }
   missile(kind) { const L = this.cfg.stores?.[kind]; if (!L?.length) return null; return ((this._ms ||= {})[kind] ||= this.rig.copy(L[0])); }
 

@@ -87,7 +87,7 @@ export class Engines {
     e.state = 'crank';
     return `${name} marş…`;
   }
-  engName(i) { return this.n === 2 ? (i === 0 ? 'SOL MOTOR' : 'SAĞ MOTOR') : `MOTOR ${i + 1}`; }
+  engName(i) { return this.n === 1 ? 'MOTOR' : this.n === 2 ? (i === 0 ? 'SOL MOTOR' : 'SAĞ MOTOR') : `MOTOR ${i + 1}`; }
 
   // quick start / shutdown (Ctrl+E / Shift+E): automatic battery -> APU -> engines in order
   toggle() {

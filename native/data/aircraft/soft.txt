@@ -109,6 +109,10 @@ concorde|MeshStandardMaterial warninglights|static_24
 concorde|MeshStandardMaterial|fg2d:Panels/Concorde-engineer-electric.xml
 concorde|MeshStandardMaterial|fg2d:Panels/Concorde-engineer-fuel-top.xml
 concorde|MeshStandardMaterial|fg2d:Panels/Concorde-engineer-pressure.xml
+f16|MeshStandardMaterial atlas1a_ds|f16_pit:atlas1a_ds
+f16|MeshStandardMaterial atlas1a|f16_pit:atlas1a
+f16|MeshStandardMaterial panels-MLU-right_console|f16_pit:panels-MLU-right_console
+f16|MeshStandardMaterial throttle|f16_pit:throttle:m
 lj35|MeshPhysicalMaterial Fuselage|Object_140
 mig29|MeshStandardMaterial mig29_i|mig29:mig29_i
 pa18|MeshStandardMaterial dme|sr71-fg-live

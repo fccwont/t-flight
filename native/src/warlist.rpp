@@ -17,7 +17,7 @@ class Warlist extends checks.Checks {
         power = p.e;
         id = p.s.id;
         var h = where(id);
-        bool fighter = {"f22", "f15", "f14", "f18", "a10", "mig29", "su35"}.indexof(id) >= 0;
+        bool fighter = {"f22", "f15", "f16", "f14", "f18", "a10", "mig29", "su35"}.indexof(id) >= 0;
         String s = power.starter;
         list("Motor öncesi");
         one("park", "Park freni", "ÇEKİLİ", h.park);
@@ -25,7 +25,7 @@ class Warlist extends checks.Checks {
         one("battery", "Akü (BATT)", "AÇIK", h.battery);
         one("starter", s, "START → hazır", h.starter);
         list("Motor marşı");
-        for (i : power.order) one("engine{i}", power.n == 2 ? (i == 0 ? "Sol motor" : "Sağ motor") : "Motor {i + 1}", "START → rölanti", h.engines[i] + ". N2 %22'de ateşleme, %70'te rölanti");
+        for (i : power.order) one("engine{i}", power.n == 1 ? "Motor" : power.n == 2 ? (i == 0 ? "Sol motor" : "Sağ motor") : "Motor {i + 1}", "START → rölanti", h.engines[i] + ". N2 %22'de ateşleme, %70'te rölanti");
         one("generator", "Jeneratörler", "ON LINE", "Motorlar rölantiye gelince kendiliğinden devreye girer");
         one("off", s, "KAPALI", "{s} şalterini kapat");
         list("Taksi öncesi");
@@ -128,6 +128,14 @@ class Warlist extends checks.Checks {
                 h.engines = {"ENGINE paneli, sol kenar: L ENG MASTER şalteri", "ENGINE paneli, sağ kenar: R ENG MASTER şalteri"};
                 h.canopy = "O tuşu";
                 h.lights = "L tuşu veya sol konsol LIGHTS paneli: ANTI-COLLISION";
+            }
+            case "f16": {
+                h.park = "V tuşu";
+                h.battery = "Sol konsol, ELEC paneli: MAIN PWR şalteri";
+                h.starter = "Sol konsol, ENG & JET START paneli: JFS şalteri (~8 sn)";
+                h.engines = {"Gaz kolunun önündeki CUTOFF mandalı"};
+                h.canopy = "O tuşu";
+                h.lights = "L tuşu veya sol konsol, EXT LIGHTING paneli: MASTER şalteri";
             }
             case "f14": {
                 h.park = "V tuşu veya sol yan panel: sarı-siyah BRAKE kolu";

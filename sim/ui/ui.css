@@ -412,6 +412,7 @@ body:has(> #home:not(.hidden)) :is(#checkwin, #apwin, #mapwin, #lessonwin, #svcw
 .aimg.an225 { background-image: url(../../assets/ui/cards/an225.webp); }
 .aimg.f22 { background-image: url(../../assets/ui/cards/f22.webp); }
 .aimg.f15 { background-image: url(../../assets/ui/cards/f15.webp); }
+.aimg.f16 { background-image: url(../../assets/ui/cards/f16.webp); }
 .aimg.f14 { background-image: url(../../assets/ui/cards/f14.webp); }
 .aimg.f18 { background-image: url(../../assets/ui/cards/f18.webp); }
 .aimg.a10 { background-image: url(../../assets/ui/cards/a10.webp); }

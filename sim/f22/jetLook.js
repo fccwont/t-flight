@@ -15,6 +15,7 @@ const DBG = /[?&]reliefdbg/.test(location.search);
 // steel: colour of the bare metal is darkened / tinted by this
 const JETS = {
   f15: { skin: /^f15_paint/, rough: 0.54, deep: 0.5, calm: true, bare: 'step(4.35, p.z) * step(abs(p.x), 1.62) * step(p.y, 0.62)' },
+  f16: { skin: /^f16_paint/, rough: 0.55, deep: 0.45 },
   f14: { skin: /^f14_(side|tb)/, rough: 0.5, deep: 0.5, bare: 'step(6.55, p.z) * step(abs(p.x), 2.35) * step(p.y, -0.42)' },
   f18: { skin: /^(fuselage|wing-stab|rudder)$/, rough: 0.32, deep: 0.35, calm: true, bare: 'step(6.75, p.z) * step(abs(p.x), 1.12) * step(p.y, 0.7)' },
   a10: { skin: /^a10_(paint|detail)/, rough: 0.6, deep: 0.45 },

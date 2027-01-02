@@ -352,7 +352,8 @@ class Strike {
         if (bombs == 0 || p.f.onground || !fight.me.alive) return;
         var at = turned(0, -1.9, 0);
         at.add(fight.me.pos);
-        var v = fight.me.vel.copy();
+        var v = turned(0, -3, 0);                                               // (the rack pushes it away downwards: without that it comes down 60 m short from high up)
+        v.add(fight.me.vel);
         double t = 0;
         while (t < 80) {
             fall(at, v, 0.05);

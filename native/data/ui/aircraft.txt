@@ -23,6 +23,7 @@ b2|||Bombardıman|2 pilot|4× F118-GE-100|Mach 0,95|171 t|
 f117|||Gizli taarruz|1 pilot|2× F404-GE-F1D2|Mach 0,92|24 t|
 sr71|||Keşif|2 kişi|2× J58|Mach 3,2|78 t|
 f15|||Avcı uçağı|1 pilot|2× F100-PW-220|Mach 2,5|31 t|
+f16|||Çok amaçlı avcı|1 pilot|1× F110-GE-129|Mach 2,05|19,2 t|
 f14|||Uçak gemisi avcısı|2 kişi|2× F110-GE-400|Mach 2,3|33,7 t|
 f18|||Gösteri uçağı (Blue Angels)|1 pilot|2× F404-GE-400|Mach 1,8|23,5 t|
 a10|||Yer taarruz uçağı|1 pilot|2× TF34-GE-100|380 kt|22,7 t|

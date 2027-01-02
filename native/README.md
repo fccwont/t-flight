@@ -49,8 +49,8 @@ OpenGL sürümü yedektir: Vulkan 1.3 açılamazsa `T-Flight.exe` yanındaki `T-
 
 İki exe'den ve veriden kurulum programı yapmak için (Windows'un kendi C# derleyicisi ve Python'da Pillow yeter):
 
-    python tools/native/setup/pack.py dist/SCHOOLR++-Setup.exe --map=marmara,ege
-    node tools/earth/pack_regions.mjs --out dist --join Turkiye=akdeniz,ic-anadolu,karadeniz,dogu-anadolu,guneydogu-anadolu
+    python tools/native/setup/pack.py dist/SCHOOLR++-Setup.exe --map=marmara,guneydogu-anadolu
+    node tools/earth/pack_regions.mjs --out dist --join Turkiye=ege,akdeniz,ic-anadolu,karadeniz,dogu-anadolu
 
 Kurulum yerine ayıklanıp açılan tek bir zip:
 

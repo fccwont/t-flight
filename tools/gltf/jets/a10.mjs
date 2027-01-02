@@ -8,8 +8,8 @@ const FIX = { 'sim/variant-id': 1, 'A-10/done': 0, 'sim/rendering/rembrandt/enab
 const AUTHORS = 'Lee Elliott, Alexis Bory, David Bastien, Pinto (l0k1), Rudolf, JMaverick16, Zorka, SammySkycrafts and contributors';
 export const LETTERED = /^(atlas0|atlas1a|atlas2|A-10-armament-panel|A-10-nav-mode-selector|A-10-emer-brake|A-10-throttle|A-10-hud-panel-buttons|emerg-flcs|A-10-fuel-aar|fake-panel)(\.png)?$/;
 // 255 = none .. 128 = letter: bright, without a colour, thin (what a square of 19 points fits into is no stroke), in a dark neighbourhood
-async function letters(sharp, image, not) {
-  const { data: d, info: { width: w, height: h } } = await sharp(image).ensureAlpha().raw().toBuffer({ resolveWithObject: true }), N = w * h, r = Math.max(4, Math.round((9 * w) / 4096)), R = Math.max(12, Math.round((40 * w) / 4096));
+export async function letters(sharp, image, not, thick) { // (thick: half width in points of what is a patch and no letter)
+  const { data: d, info: { width: w, height: h } } = await sharp(image).ensureAlpha().raw().toBuffer({ resolveWithObject: true }), N = w * h, r = thick || Math.max(4, Math.round((9 * w) / 4096)), R = Math.max(12, Math.round((40 * w) / 4096));
   const L = new Float32Array(N), B = new Float32Array(N), A = new Float32Array(N); for (let i = 0; i < N; i++) { const a = d[i * 4], b = d[i * 4 + 1], c = d[i * 4 + 2], m = Math.max(a, b, c); L[i] = (0.3 * a + 0.59 * b + 0.11 * c) / 255; B[i] = m > 105 && m - Math.min(a, b, c) < 0.3 * m ? 1 : 0; A[i] = m > 105 ? 1 : 0; }
   // mean over a square, line by line and then column by column
   const mean = (s, q) => { const o = new Float32Array(N), t = new Float32Array(N), k = 2 * q + 1; for (let y = 0; y < h; y++) { let v = 0; for (let x = -q; x < w; x++) { if (x + q < w) v += s[y * w + x + q]; if (x - q - 1 >= 0) v -= s[y * w + x - q - 1]; if (x >= 0) t[y * w + x] = v / k; } } for (let x = 0; x < w; x++) { let v = 0; for (let y = -q; y < h; y++) { if (y + q < h) v += t[(y + q) * w + x]; if (y - q - 1 >= 0) v -= t[(y - q - 1) * w + x]; if (y >= 0) o[y * w + x] = v / k; } } return o; };

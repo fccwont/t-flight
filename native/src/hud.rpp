@@ -9,14 +9,15 @@ pack paint;
 pack strokes;
 
 priv final double ONE = 0.017455064928217585;       // tangent of one degree
-priv final u32 CORE = 0xFF0000FF;                   // in the mask: red = the line, green = its edge
-priv final u32 HALO = 0xFF00FF00;
+priv final u32 INK = 0xFFFFFFFF;                    // in the mask: opacity = the line, green = its edge
 
 class Hud {
+    double thick = 1;                               // (tests: --hudline= how much thicker the lines are)
     double brightness = 1; double low = 14.9;       // (F-22: below that the control panel is in the way)
     double[] glass = {};                            // corners of the glass, x y z from the eye
     double[] field = null;                          // where the glass is in the picture: left, upper, right and lower edge (points); null = not to be seen
-    String style = ""; double scale = 1; bool fpm;  // looks of other aircraft: us, navy, ru; size of the letters; ru: flight path marker and horizon always
+    String style = ""; double scale = 1; bool fpm;  // looks of other aircraft: us, navy, viper, hog, ru; size of the letters; ru: flight path marker and horizon always
+    priv bool deep; priv bool mid;                  // F-16: the marker has come down to the heading, to the bank scale
     priv double pw; priv double pl; priv double pr; priv double ph;     // places: free half width, line of the left and the right scale, half height of the scales
     double ppd;                                     // points per degree
     priv paint.Paint g;
@@ -41,7 +42,7 @@ class Hud {
         String[] inside = {
             "#version 460 core",
             "in vec2 at; out vec4 o; layout(binding = 0) uniform sampler2D map; layout(location = 2) uniform vec4 core; layout(location = 3) uniform vec4 halo;",
-            "void main() { vec2 m = texelFetch(map, ivec2(at), 0).rg; float a = m.g * halo.a, b = m.r * core.a;",
+            "void main() { vec2 m = texelFetch(map, ivec2(at), 0).ga; float a = m.x * halo.a, b = m.y * core.a;",
             "  o = vec4(halo.rgb * a * (1.0 - b) + core.rgb * b, 1.0 - (1.0 - a) * (1.0 - b)); }"
         };
         program = glCreateProgram();
@@ -140,7 +141,7 @@ class Hud {
     }
     // ---- other looks (sim/f22/hudstyles.js) ----
     // Places of the scales; gives the free width between them.
-    priv double places(bool ru, double t) {
+    priv double places(bool ru, double t, double middle) {
         if (ru) {
             pw = min(min(half(2.5), half(-2.5)), half(0)) - 0.35;
             pl = -pw;
@@ -148,8 +149,9 @@ class Hud {
             ph = 2.7;
             return pw;
         }
-        ph = 3.1;
-        pw = min(min(half(ph), half(-ph)), half(0)) - 0.3;
+        bool viper = style == "viper";
+        ph = viper ? 2.7 : 3.1;
+        pw = viper ? min(half(middle + ph), half(middle - ph)) - 0.75 : min(min(half(ph), half(-ph)), half(0)) - 0.3;     // (F-16: the posts of the glass stand inside its edge)
         double a = strokes.wide("000", t) + 0.78;
         double b = strokes.wide("00", t) + strokes.wide("000", t * 0.8) + t * 0.2 + 0.78;
         pl = a - pw;
@@ -186,7 +188,7 @@ class Hud {
         return s.weapon == "ir" ? "SRM" : s.weapon == "gun" ? "GUN" : "MRM";
     }
     priv int rounds(numbers.Numbers s) { return s.weapon == "bomb" || s.weapon == "cargo" ? s.bombs : s.weapon == "ir" ? s.heatseekers : s.weapon == "gun" ? s.gun : s.radarguided; }
-    priv fun american(numbers.Numbers s, double t, double lh, double middle, double bottom, bool navy) {
+    priv fun american(numbers.Numbers s, double t, double lh, double middle, double top, double bottom, double marker, bool navy) {
         double dy = navy ? 1.1 : middle;
         double h = t * 0.5 + 0.24;
         double ht = navy ? h : ph;
@@ -212,6 +214,10 @@ class Hud {
             if (s.ap) text(lines, jet, "{numbers.round(s.apheight)}", pr + 0.3, y, t * 0.82);
         }
         if (navy) text(lines, jet, "{numbers.round(s.vs / 10) * 10}", e, dy + h + (s.ap ? t * 1.3 : 0) + 0.25 + t * 0.45, t * 0.8, paint.RIGHT);
+        if (style == "viper") {
+            under(s, t, lh, dy, top, bottom, marker);
+            return;
+        }
         // lines under the scales
         rowy = dy - ht - 0.35 - t * 0.6;
         String[] state = {};
@@ -243,6 +249,68 @@ class Hud {
         rowy = max(bottom + 0.75 + t * 0.5, -11);
         String fuel = "F " + numbers.fixed(s.fuel * numbers.POUNDS / 1000, 1);
         pair(navy ? fuel : arms, navy ? arms : s.ab > 0.01 ? "AB{max(1, (int) ceil(s.ab * 5))}" : "{numbers.round(s.spool)}%", t, lh, false);
+    }
+    // The F-16's glass hangs below the line of sight: load factor in the upper corner, lines under the scales, heading and bank along the
+    // lower edge; with the gear down the heading goes up, and both make room when the flight path marker comes down to them.
+    priv fun under(numbers.Numbers s, double t, double lh, double dy, double top, double bottom, double marker) {
+        bool landing = s.gearhandle && !s.ground;
+        bool above = landing && top < 6;
+        double yb = above ? top - 0.7 : bottom + 0.95 + t * 1.5;
+        text(lines, jet, numbers.fixed(s.nz, 1), -pw, min(top - 0.45 - t / 2, dy + ph + 0.55 + t * 0.6 + lh), t * 0.9);
+        String arms = landing ? "" : weapon(s, false);
+        String[] a = {arms != "" ? "{arms} {rounds(s)}" : landing && s.needles ? "ILS" : "NAV", numbers.fixed(s.mach, 2), numbers.fixed(max(s.maxg, 1), 1)};
+        a.add(landing ? "α " + numbers.fixed(s.alpha, 1) : s.ab > 0.01 ? "AB{max(1, (int) ceil(s.ab * 5))}" : "{numbers.round(s.spool)}%");
+        String[] b = {};
+        if (s.radio < 5000) b.add("R {numbers.round(max(0.0, s.radio) / 10) * 10}");
+        if (s.goal != null) b.add((s.dist < 100 ? numbers.fixed(s.dist, 1) : "{numbers.round(s.dist)}") + ">" + s.goal.code);
+        if (landing) b.add("VV {numbers.round(s.vs / 10) * 10}");
+        if (s.gear > 0.02 && s.gear < 0.98) b.add("GEAR");
+        if (s.slow > 0.05) b.add("SB");
+        if (s.parking) b.add("BRK");
+        double y = dy - ph - 0.35 - t * 0.6;
+        double e = min(pw, min(half(y - lh * 3 + t / 2), half(y - lh * 3 - t / 2)) - 0.7) - 0.2;
+        for (i : 0..3) {
+            text(lines, jet, a[i], -e, y - lh * i, t * 0.9);
+            if (i < b.length) text(lines, jet, b[i], e, y - lh * i, t * 0.9, paint.RIGHT);
+        }
+        // the heading: marks over the numbers, the value in a box
+        deep = !landing && marker < yb + (deep ? 2.5 : 1.9);            // (a little play, else they flicker)
+        if (deep) return;
+        double kh = 0.27;
+        double reach = min(min(pw, min(half(yb + t / 2), half(yb - t / 2)) - 0.7) * 0.66, 4.8);
+        double hb = yb - 0.3 - t * 0.55;
+        double bw = strokes.wide("000", t) / 2 + 0.26;
+        double bh = t * 0.5 + 0.2;
+        for (i : (int) ceil((s.heading - reach / kh) / 5)..(int) floor((s.heading + reach / kh) / 5)) {
+            double x = (i * 5 - s.heading) * kh;
+            bool ten = i % 2 == 0;
+            poly(lines, jet, {x, yb, x, yb + (ten ? 0.5 : 0.28)});
+            if (ten && abs(x) > bw + t * 0.72) text(lines, jet, numbers.padded((i / 2 % 36 + 36) % 36, 2), x, hb, t * 0.78, paint.CENTER);
+        }
+        poly(lines, jet, {-bw, hb - bh, bw, hb - bh, bw, hb + bh, -bw, hb + bh, -bw, hb - bh});
+        text(lines, jet, numbers.three(s.heading), 0, hb, t, paint.CENTER);
+        poly(lines, jet, {0, yb + 0.62, 0, yb + 1.05});
+        if (s.goal != null) {
+            double d = ((s.brg - s.heading) % 360 + 540) % 360 - 180;
+            double x = mx.clamp(d * kh, -reach, reach);
+            poly(bold, jet, {x - 0.24, yb + 1.0, x, yb + 0.6, x + 0.24, yb + 1.0});
+        }
+        // the bank: marks under the ladder
+        mid = !landing && marker < yb + (mid ? 5.8 : 5.2);
+        double rb = min(5.6, dy + 1.2 - (yb + 1.6));
+        if (above || mid || rb < 2.5) return;
+        double cb = yb + 1.6 + rb;
+        int[] marks = {-45, -30, -20, -10, 0, 10, 20, 30, 45};
+        for (m : marks) {
+            double k = (180 - m) * mx.DEG;
+            double l = m % 30 == 0 ? 0.5 : 0.3;
+            poly(lines, jet, {sin(k) * rb, cb + cos(k) * rb, sin(k) * (rb + l), cb + cos(k) * (rb + l)});
+        }
+        double k = (180 + mx.clamp(s.bank, -50, 50)) * mx.DEG;
+        double w = 3.2 * mx.DEG;
+        double i = rb - 0.62;
+        double o = rb - 0.08;
+        poly(lines, jet, {sin(k) * o, cb + cos(k) * o, sin(k + w) * i, cb + cos(k + w) * i, sin(k - w) * i, cb + cos(k - w) * i, sin(k) * o, cb + cos(k) * o});
     }
     // The A-10's glass is narrow and reaches only a little above the nose: digits instead of scales, the heading along its lower edge.
     priv fun narrow(numbers.Numbers s, double t, double lh, double bottom) {
@@ -474,22 +542,24 @@ class Hud {
         bool ru = style == "ru";
         bool navy = style == "navy";
         bool hog = style == "hog";
-        if (hog) t = mx.clamp(8.2 * dpr / ppd, 0.5, 0.85) * scale;      // (a small glass)
+        bool viper = style == "viper";
+        bool landing = s.gearhandle && !s.ground;
+        if (hog || viper) t = mx.clamp((viper ? 9.2 : 8.2) * dpr / ppd, 0.5, viper ? 0.84 : 0.85) * scale;      // (a small glass)
         double lh = t * 1.36;
         double rad = max(1.7, t * 2.3);
-        double dy = own ? top > 6 ? -0.4 : -2.3 : top > 6 ? 0 : -1.4;
+        double dy = own ? top > 6 ? -0.4 : -2.3 : top > 6 ? 0 : viper ? -4.2 : -1.4;
         double dx = min(8.4, min(half(dy + rad * 0.8), half(dy - rad * 0.8)) - rad - 0.45);
         double inner = dx - rad - 0.4;
         if (!own) {
-            inner = places(ru, t);
+            inner = places(ru, t, dy);
             if (hog) {
                 pw = min(half(-2.4), half(bottom + 2)) - 0.4;
                 inner = max(1.5, pw - strokes.wide("10000", t * 1.12) - 0.1);
             }
             dx = pw - 0.6;
         }
-        double yh = hog ? top - 0.2 : min(top - 2.5, own ? 5 : 6);
-        double lw = max(1.25 * dpr, ppd * 0.062);
+        double yh = hog ? top - 0.2 : viper ? top > 6 ? 6 : landing ? -0.5 : top - 0.1 : min(top - 2.5, own ? 5 : 6);
+        double lw = max((viper ? 1.0 : 1.25) * dpr, ppd * 0.062) * thick;        // (small letters need a thinner line)
         lines.clear();
         ladder.clear();
         thin.clear();
@@ -520,10 +590,10 @@ class Hud {
             poly(lines, jet, {fa, fb + k, fa, fb + 0.92});
         }
         // ---- waterline ----
-        if (style == "us" || hog) {
+        if (style == "us" || hog || viper && yh > 0) {
             poly(lines, jet, {-0.75, 0, 0.75, 0});
             poly(lines, jet, {0, -0.75, 0, 0.75});
-        } else if (!ru) poly(lines, jet, {-1.05, 0, -0.52, 0, -0.26, -0.45, 0, 0, 0.26, -0.45, 0.52, 0, 1.05, 0});
+        } else if (!ru && !viper) poly(lines, jet, {-1.05, 0, -0.52, 0, -0.26, -0.45, 0, 0, 0.26, -0.45, 0.52, 0, 1.05, 0});
 
         // ---- pitch ladder on the real horizon, centred on the track ----
         double hv = mx.hypot2(s.speed[0], s.speed[2]);
@@ -531,7 +601,7 @@ class Hud {
         double fx = sin(track);
         double fz = -cos(track);
         double[] side = {cos(track), 0, sin(track)};
-        double lowbar = hog ? bottom + 3.4 : max(bottom + 0.6, (top > 6 ? -3 : -4.6) - 4);
+        double lowbar = hog ? bottom + 3.4 : viper ? bottom + (landing ? 0.8 : mid ? 4.6 : 7) : max(bottom + 0.6, (top > 6 ? -3 : -4.6) - 4);
         double gap = hog ? 0.9 : 1.1;
         double wing = hog ? pw : inner + 9;                             // how far the horizon reaches
         double tl = t * (own ? 0.86 : 0.74);
@@ -611,9 +681,9 @@ class Hud {
         }
         } else if (ru) russian(s, t, lh, dy, yh, bottom);
         else if (hog) narrow(s, t, lh, bottom);
-        else american(s, t, lh, dy, bottom, navy);
+        else american(s, t, lh, dy, top, bottom, fb, navy);
 
-        if (!ru && !hog) {
+        if (!ru && !hog && !viper) {
         // ---- heading scale ----
         double kh = 0.34;
         double reach = min(inner + 0.2, 4.6);
@@ -724,29 +794,35 @@ class Hud {
             poly(bold, jet, {-5, 2, 5, -8});
         }
 
-        // ---- into the mask: red = lines, green = a wide faint edge (else the lines drown in a bright sky) ----
+        // ---- into the mask: a wide faint edge (else the lines drown in a bright sky), and the lines. Where lines meet the larger opacity counts,
+        // so that letters do not grow thick; the painter puts how much of a point is covered into the opacity only ----
         int mw = (int) (right - left);
         int mh = (int) (down - up);
         room(mw, mh);
         double halo = (s.night ? 2.4 : 2.4) * dpr;
         g.begin(target, maskwide, maskhigh, true);
         g.wipe(0, 0, 0, 0);
-        glBlendEquation(GL_MAX);
+        glBlendEquationSeparate(GL_FUNC_ADD, GL_MAX);
         g.save();
         if (real) g.within(edge);
-        g.cover(dots, CORE);
-        g.draw(lines, lw + halo, HALO);
-        g.draw(bold, lw * 1.7 + halo, HALO);
-        g.draw(lines, lw, CORE);
-        g.draw(bold, lw * 1.7, CORE);
+        only(true);
+        g.draw(lines, lw + halo, INK);
+        g.draw(bold, lw * 1.7 + halo, INK);
+        only(false);
+        g.cover(dots, INK);
+        g.draw(lines, lw, INK);
+        g.draw(bold, lw * 1.7, INK);
         edge.clear();                               // the ladder stays between the dials
         double[] corners = {-inner, yh - 0.75, inner, yh - 0.75, inner, bottom, -inner, bottom};
         for (i : 0..3) if (at(jet, corners[i * 2], corners[i * 2 + 1])) edge.line(px, py);
         g.within(edge);
-        g.draw(ladder, lw * 0.9 + halo, HALO);
-        g.draw(ladder, lw * 0.9, CORE);
+        only(true);
+        g.draw(ladder, lw * 0.9 + halo, INK);
+        only(false);
+        g.draw(ladder, lw * 0.9, INK);
         g.restore();
         g.end();
+        glColorMask(true, true, true, true);
         // ---- and over the picture ----
         glBindFramebuffer(GL_FRAMEBUFFER, where);
         glViewport(0, 0, w, h);
@@ -786,6 +862,11 @@ class Hud {
         double a = part * 360 * mx.DEG;
         poly(bold, jet, {x + sin(a) * rad * 0.7, dy + cos(a) * rad * 0.7, x + sin(a) * rad * 0.95, dy + cos(a) * rad * 0.95});
     }
+    // What is drawn from now on belongs to the edges or to the lines.
+    priv fun only(bool edges) {
+        g.flush();
+        glColorMask(false, edges, false, !edges);
+    }
     priv fun room(int w, int h) {
         int nw = (w + 63) / 64 * 64;
         int nh = (h + 63) / 64 * 64;
@@ -795,7 +876,7 @@ class Hud {
         unsafe {
             if (mask != 0) glDeleteTextures(1, &mask);
             glCreateTextures(GL_TEXTURE_2D, 1, &mask);
-            glTextureStorage2D(mask, 1, GL_RG8, nw, nh);
+            glTextureStorage2D(mask, 1, GL_RGBA8, nw, nh);
         }
         glNamedFramebufferTexture(target, GL_COLOR_ATTACHMENT0, mask, 0);
     }

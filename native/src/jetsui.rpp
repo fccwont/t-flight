@@ -178,11 +178,11 @@ class Jets extends picker.Picker {
         else if (t.bomber) l.add(picker.way("m:strike", "mission", "m:strike", "Bombardıman", "12.000 ft, hedefe 30 km. Hedefleri uçaksavarlar korur."));
         else if (t.hauls) l.add(picker.way("m:airdrop", "mission", "m:airdrop", "Havadan ikmal", "1.500 ft, bölgeye 14 km. Paletleri ikmal bölgesine at."));
         else if (t.mixed) {
-            l.add(picker.way("m:strike", "mission", "m:strike", "Yer taarruzu", "Alçak irtifa, hedefe 16 km. Top, füze ve bomba. Hedefleri uçaksavarlar korur."));
-            l.add(picker.way("m:fight", "mission", "m:fight", "Hava savaşı", "10.000 ft, düşman uçakları önünde. Silah yenilemek için {home1} in."));
+            l.add(picker.way("m:strike", "mission", "m:strike", "Yer taarruzu", t.slow ? "Alçak irtifa, hedefe 16 km. Top, füze ve bomba. Hedefleri uçaksavarlar korur." : "Hedefe 22 km. Altı bomba, top ve füze. Hedefleri uçaksavarlar korur."));
+            l.add(picker.way("m:fight", "mission", "m:fight", "Hava savaşı", "{t.slow ? "10.000" : "20.000"} ft, düşman uçakları önünde. Silah yenilemek için {home1} in."));
         } else l.add(picker.way("m:fight", "mission", "m:fight", "Hava savaşı", "20.000 ft, düşman uçakları önünde. Silah yenilemek için {home1} in."));
-        if (escorted(t)) l.add(picker.way("m:convoy", "mission", "m:convoy", "Kargo konvoyu", "{t.mixed ? "10.000" : "20.000"} ft, önünde bir C-17 ve onu koruyan F-22'ler. Kargoyu düşür; telsizle destek çağırabilirsin (7)."));
-        if (escorted(t)) l.add(picker.way("m:escort", "mission", "m:escort", "Kargo koruması", "{t.mixed ? "10.000" : "20.000"} ft, bizim C-17'nin yanında iki dost uçakla başlarsın. Üç dalga saldırgan gelir; kargoyu koru."));
+        if (escorted(t)) l.add(picker.way("m:convoy", "mission", "m:convoy", "Kargo konvoyu", "{t.slow ? "10.000" : "20.000"} ft, önünde bir C-17 ve onu koruyan F-22'ler. Kargoyu düşür; telsizle destek çağırabilirsin (7)."));
+        if (escorted(t)) l.add(picker.way("m:escort", "mission", "m:escort", "Kargo koruması", "{t.slow ? "10.000" : "20.000"} ft, bizim C-17'nin yanında iki dost uçakla başlarsın. Üç dalga saldırgan gelir; kargoyu koru."));
         if (t.extrahow == "aar") l.add(picker.way("m:aar", "mission", "m:aar", "Havada yakıt al", "Tankerin 650 m arkasında başlarsın."));
         if (t.extrahow == "tanker") l.add(picker.way("m:tanker", "mission", "m:tanker", "Tanker görevi", "15.000 ft. F-22'lere yakıt ver."));
         return l;
@@ -216,10 +216,10 @@ class Jets extends picker.Picker {
             l.add(w);
         }
         for (r : p.strips) if (logic.usable(r)) for (e : r.ends) l.add(picker.way("{g}:app:{e}", "final", g, "Pist {e}, inişe hazır"));
-        if (!t.ships) l.add(picker.way("{g}:air", "cruise", g, t.hauls ? "Havada, 8.000 ft, meydana 20 NM" : t.bomber ? "Havada, FL250, meydana 25 NM" : t.mixed ? "Havada, 10.000 ft, meydana 25 NM" : "Havada, 15.000 ft, meydana 25 NM"));
+        if (!t.ships) l.add(picker.way("{g}:air", "cruise", g, t.hauls ? "Havada, 8.000 ft, meydana 20 NM" : t.bomber ? "Havada, FL250, meydana 25 NM" : t.slow ? "Havada, 10.000 ft, meydana 25 NM" : "Havada, 15.000 ft, meydana 25 NM"));
         if (escorted(t)) {
-            l.add(picker.way("{g}:convoy", "mission", g, "Kargo konvoyu avı, {t.mixed ? "10.000" : "20.000"} ft"));
-            l.add(picker.way("{g}:escort", "mission", g, "Kargo koruması, {t.mixed ? "10.000" : "20.000"} ft"));
+            l.add(picker.way("{g}:convoy", "mission", g, "Kargo konvoyu avı, {t.slow ? "10.000" : "20.000"} ft"));
+            l.add(picker.way("{g}:escort", "mission", g, "Kargo koruması, {t.slow ? "10.000" : "20.000"} ft"));
         }
         var to = t.hauls ? across(p) : null;
         if (to != null) l.add(picker.way("{g}:cargo", "mission", g, "Kargo uçuşu: {to.name}"));
