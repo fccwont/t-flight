@@ -981,6 +981,7 @@ class Game {
         aids.fresh();
         if (type.display && (how == "fight" || how == "convoy" || how == "escort")) how = "show";
         if ((how == "convoy" || how == "escort") && (fight == null || !fight.convoys)) how = "air";
+        if (how == "strike" && strike == null) how = "air";          // (without targets there is no such mission)
         smoking = how == "show";
         // on a parking place: parked aircraft and vehicles that would be in the way are not there
         if (fields != null) fields.keep(startx, startz, startheading, from != null && !from.ship && from.title.startswith("Park") && {"stand", "cold"}.indexof(how) >= 0 ? from.size : {});
@@ -2210,6 +2211,8 @@ class Game {
     }
     // Another place to fly from, once the picture is finished.
     priv chooser.Start wanted;
+    // A fighter carries bombs only on the ground mission: what hangs under it is made with the program's start.
+    priv bool refit(chooser.Start to) { return type.mixed && !type.slow && to != null && (to.how == "strike") != (strike != null); }
     priv double foreseen;
     // Hour or weather were changed on a page: seen at once.
     priv fun foresee() {
@@ -2241,14 +2244,16 @@ class Game {
         }
         if (todo == "fly") {
             todo = "";
-            // another aircraft, or with others instead of alone: the program starts again, the memory is surely free then
-            if (pages.plane != type.id || company.on != (others != null)) {
+            // another aircraft, with others instead of alone, or a fighter that gets or gives back its bombs: the program starts again, the memory is surely free then
+            bool other = pages.plane != type.id || company.on != (others != null);
+            if (!other) wanted = chooser.choice();
+            if (other || refit(wanted)) {
+                wanted = null;
                 anew = true;
                 leave = true;
-                pages.loading(opengl.width(), opengl.height(), pages.plane, "Uçak değiştiriliyor…", 0);
+                pages.loading(opengl.width(), opengl.height(), pages.plane, other ? "Uçak değiştiriliyor…" : "Silahlar değiştiriliyor…", 0);
                 return;
             }
-            wanted = chooser.choice();
         }
         if (wanted == null) return;
         var to = wanted;

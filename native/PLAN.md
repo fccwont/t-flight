@@ -186,6 +186,10 @@ released one until this one has a setup of its own.
 4. Copies for others and for the pages, in this order after every change of the model: `tools/showbake.mjs <id>` (once more with `FLY=1`),
    `tools/cardthumb.mjs <id>`, `fly.mjs mates <id>`, `show.mjs <id>`, `paints.mjs`, `matecoats.mjs <id>`, `stands.mjs`.
 5. Vulkan: run it once with the aircraft, `spirv.mjs`, run it again.
+6. Fly every mission of its list one after the other in the same program: `--from=LTAC:03C:fight --leap=LTAC:03C:convoy@3,LTBF:36L:final@6,LGSM:09:escort@9`
+   (`--leap` = the page's "Uçuşa başla" without the page, `@` = seconds since the start), not only each of them from a fresh start: what the first mission did not
+   need is missing in the second one. That is how the F-16 ended the program on 2 January (air combat, then ground mission: no bombs had been made). A fighter
+   (`mixed` and not `slow`) that gets or gives back its bombs therefore starts the program again, like for another aircraft (`refit` in `game.rpp`).
 
 ## After a change of the map or of an airport
 In this order; `[tiles]` and `[codes]` = only these, without them everything:
